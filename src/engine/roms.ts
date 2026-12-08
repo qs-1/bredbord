@@ -150,3 +150,17 @@ export function nopRom(): Uint8Array {
 export function countRom(): Uint8Array {
   return rom6502([0xa9, 0x00, 0x85, 0x00, 0x1a, 0x4c, 0x02, 0x80]);
 }
+
+/** Ready-made contents for an EEPROM: for the small ones (28C16) and the big ones (AT28C256). */
+export const ROM_PRESETS: Record<'small' | 'big', readonly { label: string; make: () => Uint8Array; done: string }[]> =
+  {
+    small: [
+      { label: 'Decimal display (8-bit computer)', make: benDisplayRom, done: 'now holds the decimal display' },
+      { label: 'Microcode (8-bit computer)', make: benMicrocodeRom, done: 'now holds the microcode' },
+      { label: 'Hex digit', make: hexDigitRom, done: 'now holds the hex digit decoder' },
+    ],
+    big: [
+      { label: 'Zero page counter (6502)', make: countRom, done: 'now holds the counter, reset vector $8000' },
+      { label: 'All NOP', make: nopRom, done: 'now holds no-ops, reset vector $EAEA' },
+    ],
+  };

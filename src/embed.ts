@@ -22,6 +22,8 @@ import { readDoc } from './engine/document';
 import { displayId, PARTS, type LedColor } from './engine/parts';
 import { LED_COLORS, optionsOf, pinsOf, subtitleOf, type DeskOption, type DeskPins } from './embed-options';
 import { partRef } from './ui/refs';
+import { PROBE_COLORS } from './view/markers';
+import { codeable, cpuOf, fill, memoryOf, sourceOf, write, type DeskCpu, type DeskMemory } from './embed-chips';
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
@@ -40,6 +42,15 @@ export type ToDesk =
   /** Pause or carry on, run on to the next change while paused, and how fast circuit time runs (1 is real time). */
   | { type: 'pause' | 'step' }
   | { type: 'speed'; scale: number }
+  /** Probe traces wanted (the app's Probes panel is open), over the last `span` seconds of circuit time; or not. */
+  | { type: 'traces'; on: boolean; span?: number }
+  /** The selected memory chip's hex view from this address. */
+  | { type: 'memoryFrom'; from: number }
+  /** Fills the selected EEPROM: erased (preset null) or with ready-made contents (an index into `memory.presets`). */
+  | { type: 'fill'; preset: number | null }
+  /** Asks for the selected EEPROM's assembly (answered with 'code'), or assembles `source` into it (answered with 'written'). */
+  | { type: 'code' }
+  | { type: 'write'; source: string }
   /** Turns the selected potentiometer's knob, 0–1000. */
   | { type: 'knob'; value: number }
   | { type: 'top'; on: boolean }
@@ -76,6 +87,12 @@ export type FromDesk =
       behind: boolean;
       /** A live line about the one selected part (an LED's current, a capacitor's voltage, a pot's knob); '' for none. */
       reading: string;
+      /** How many probes are on the desk. */
+      probes: number;
+      /** The one selected memory chip's hex view, a 6502's registers, and whether Code can write into it. */
+      memory: DeskMemory | null;
+      cpu: DeskCpu | null;
+      code: boolean;
       /** The one selected potentiometer's knob, 0–1000; null for anything else. */
       knob: number | null;
       /** Settings of the one selected part, to choose from; empty for anything else. */
@@ -87,6 +104,16 @@ export type FromDesk =
   | { type: 'loaded'; doc: CircuitDoc }
   /** Circuit time since the power went on, as the website's clock shows it, a few times a second while it's on. */
   | { type: 'clock'; text: string }
+  /** The selected EEPROM's assembly, for the app's Code editor. */
+  | { type: 'code'; source: string }
+  /** How Write went: assembled into the chip, or the error (and its line, counted from 1). */
+  | { type: 'written'; ok: boolean; text: string; line?: number }
+  /**
+   * The probes' traces over the last `span` seconds, while the app asks for them. Each lane is `cols`
+   * columns, a letter each: h high, l low, m in between, z floating, x both high and low (it switched
+   * within the column), '.' nothing yet.
+   */
+  | { type: 'traces'; span: number; lanes: { ref: string; color: string; reading: string; cols: string }[] }
   /** The circuit just changed by the user's hand; the app may give a light vibration. */
   | { type: 'bump' }
   /** The picture asked for, with which kind it is. */
@@ -103,6 +130,9 @@ const send = (json: string): void => {
   if (host) host.postMessage(json);
   else if (framed) window.parent.postMessage(json, location.origin);
 };
+/** A probe's colour, as its head on the desk. */
+const probeColor = (i: number): string => `#${PROBE_COLORS[i % PROBE_COLORS.length].toString(16).padStart(6, '0')}`;
+
 const post = (message: FromDesk): void => send(JSON.stringify(message));
 
 async function start(): Promise<void> {
@@ -130,6 +160,9 @@ async function start(): Promise<void> {
     if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
     return '';
   };
+
+  // Where each memory chip's hex view starts.
+  const memFrom = new Map<string, number>();
 
   let last = '';
   const state = (): void => {
@@ -167,6 +200,10 @@ async function start(): Promise<void> {
       scale: sim.timeScale,
       behind: sim.isOn && !sim.isPaused && sim.speed < 0.8,
       reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : '',
+      probes: store.doc.probes?.length ?? 0,
+      memory: many === 1 && part ? memoryOf(sim, part, memFrom.get(part.id) ?? 0) : null,
+      cpu: many === 1 && part ? cpuOf(sim, part) : null,
+      code: many === 1 && !!part && codeable(part),
       knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
       options: many === 1 ? optionsOf(part, !!part && sim.isHeld(part.id)) : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
@@ -179,6 +216,51 @@ async function start(): Promise<void> {
   tools.onChange(state);
   // Power, pause and the speed change in the simulation, not only through the tools.
   sim.onChange(state);
+  // Probe traces for the app's Probes panel, boiled down to a letter a column so they travel light.
+  let tracesOn = false;
+  let traceSpan = 1;
+  const COLUMNS = 240;
+  const letter = (v: number): string => (!Number.isFinite(v) ? 'z' : v >= 2 ? 'h' : v <= 0.8 ? 'l' : 'm');
+  const sendTraces = (): void => {
+    const now = sim.time;
+    const from = now - traceSpan;
+    const lanes = (store.doc.probes ?? []).map((p, i) => {
+      const trace = sim.traces.get(p.id);
+      let cols = '';
+      let k = 0;
+      const t = trace?.t ?? [];
+      const v = trace?.v ?? [];
+      // The value going into each column, then every change inside it.
+      for (let c = 0; c < COLUMNS; c++) {
+        const a = from + (c / COLUMNS) * traceSpan;
+        const b = from + ((c + 1) / COLUMNS) * traceSpan;
+        while (k < t.length && t[k] <= a) k++;
+        if (k === 0 && (!t.length || t[0] > b)) {
+          cols += '.';
+          continue;
+        }
+        const seen = new Set<string>();
+        if (k > 0) seen.add(letter(v[k - 1]));
+        let j = k;
+        while (j < t.length && t[j] <= b) seen.add(letter(v[j++]));
+        cols += seen.has('h') && seen.has('l') ? 'x' : [...seen][seen.size - 1];
+      }
+      const last = v.length ? v[v.length - 1] : NaN;
+      const reading = !v.length
+        ? sim.isOn
+          ? 'No voltage'
+          : 'Nothing yet'
+        : Number.isFinite(last)
+          ? `${last.toFixed(2)} V`
+          : 'Floating';
+      return { ref: `P${i + 1}`, color: probeColor(i), reading, cols };
+    });
+    post({ type: 'traces', span: traceSpan, lanes });
+  };
+  window.setInterval(() => {
+    if (tracesOn && sim.isOn && !sim.isPaused) sendTraces();
+  }, 150);
+
   let clock = '';
   window.setInterval(() => {
     if (!sim.isOn) return;
@@ -299,6 +381,30 @@ async function start(): Promise<void> {
         return tools.togglePause();
       case 'step':
         return tools.step();
+      case 'traces':
+        traceSpan = m.span ?? traceSpan;
+        tracesOn = m.on;
+        if (m.on) sendTraces();
+        return;
+      case 'memoryFrom':
+      case 'fill':
+      case 'code':
+      case 'write': {
+        const sel = tools.selection;
+        const part = sel?.kind === 'part' ? store.doc.parts.find((p) => p.id === sel.id) : undefined;
+        if (!part) return;
+        if (m.type === 'memoryFrom') {
+          memFrom.set(part.id, Math.max(0, m.from));
+          return state();
+        }
+        if (m.type === 'fill') {
+          const said = fill(store, part, m.preset);
+          if (said) post({ type: 'toast', text: said });
+          return;
+        }
+        if (m.type === 'code') return post({ type: 'code', source: sourceOf(part) });
+        return post({ type: 'written', ...write(store, part, m.source) });
+      }
       case 'knob': {
         const sel = tools.selection;
         if (sel?.kind === 'part') sim.setKnob(sel.id, m.value);
