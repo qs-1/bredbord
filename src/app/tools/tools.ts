@@ -276,7 +276,10 @@ const round1 = (v: number): number => Math.round(v * 10) / 10;
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 const desk = (v: THREE.Vector3): DeskPoint => ({ x: round1(v.x), z: round1(v.z) });
 /** The keys that work on a circuit played on its page: the view, power, pause and step. */
-const PLAY_KEYS = new Set([' ', 'p', 'k', '.', 't', 'home']);
+/** How long (ms) a finger rests on a hole, drawing a wire, to bend the wire there instead of ending it. */
+const BEND_HOLD_MS = 450;
+
+const PLAY_KEYS = new Set([' ', 'p', 'k', '.', 't', 'h', 'home']);
 
 /** How near (mm) a click has to land to a DIP switch's slider slot to flip it rather than select the switch. */
 const DIP_SLOT_REACH = 2.4;
@@ -474,6 +477,12 @@ export class Tools {
   private middleDown = false;
   /** Shift is down: while drawing a wire, a click on a hole bends it there instead of ending it. */
   private shiftHeld = false;
+  /** Alt is down: does the same as Shift while drawing a wire. */
+  private altHeld = false;
+  /** A finger resting while a wire is drawn: once `fired`, letting go bends the wire there. */
+  private bendHold: { timer: number; fired: boolean } | null = null;
+  /** The click being handled bends the wire being drawn, even on a hole (Alt, or a finger held). */
+  private bendHere = false;
   private readonly listeners = new Set<() => void>();
   /** Fingers on the view, by pointer, where each is now. */
   private readonly fingers = new Map<number, { x: number; y: number }>();
@@ -548,6 +557,8 @@ export class Tools {
     window.addEventListener('pointerup', () => this.releaseButton());
     window.addEventListener('blur', () => {
       this.shiftHeld = false;
+      this.altHeld = false;
+      this.hideWires(false);
       this.middleDown = false;
       this.releaseButton();
       this.releaseRange();
@@ -1495,6 +1506,7 @@ export class Tools {
     this.releaseButton();
     this.endPointer();
     this.down = null;
+    this.cancelBendHold();
     this.viewFingers = true;
     this.twisted = 0;
     this.view.stopGliding();
@@ -1586,6 +1598,8 @@ export class Tools {
   private onPointerMove(e: PointerEvent): void {
     this.track(e);
     this.shiftHeld = e.shiftKey;
+    this.altHeld = e.altKey;
+    if (this.bendHold && !this.bendHold.fired && this.down && movedFrom(this.down, e)) this.cancelBendHold();
     const g = this.gesture;
     switch (g?.kind) {
       case 'bend': {
@@ -1693,6 +1707,19 @@ export class Tools {
 
   private onPointerDown(e: PointerEvent): void {
     this.down = { x: e.clientX, y: e.clientY, button: e.button };
+    this.cancelBendHold();
+    if (this.mode === 'wire' && this.pending && e.pointerType === 'touch' && e.button === 0) {
+      // Held still on a hole, the wire bends there when the finger lifts, as Alt+click does with a mouse.
+      const hold = {
+        fired: false,
+        timer: window.setTimeout(() => {
+          hold.fired = true;
+          navigator.vibrate?.(12);
+          this.refresh();
+        }, BEND_HOLD_MS),
+      };
+      this.bendHold = hold;
+    }
     if (e.button === 1) this.middleDown = true;
     if (e.button !== 0 || this.spaceHeld) return;
     const capture = (gesture: Gesture): void => {
@@ -1844,6 +1871,8 @@ export class Tools {
   private onPointerUp(e: PointerEvent): void {
     const down = this.down;
     this.down = null;
+    const held = this.bendHold?.fired ?? false;
+    this.cancelBendHold();
     if (e.button === 1) this.middleDown = false;
     if (this.releaseRange() || this.releaseButton()) return;
     const g = this.gesture;
@@ -1909,8 +1938,19 @@ export class Tools {
     // Taps and pens can click without moving first, so re-aim at the click itself.
     this.track(e);
     this.refresh();
-    if (e.button === 0 && !this.spaceHeld) this.click(e.shiftKey || this.multiSelect, e.ctrlKey || e.metaKey);
-    else if (e.button === 2) this.cancel();
+    if (e.button === 0 && !this.spaceHeld) {
+      this.bendHere = e.altKey || held;
+      this.click(e.shiftKey || this.multiSelect, e.ctrlKey || e.metaKey);
+      this.bendHere = false;
+    } else if (e.button === 2) this.cancel();
+  }
+
+  private cancelBendHold(): void {
+    if (!this.bendHold) return;
+    clearTimeout(this.bendHold.timer);
+    const fired = this.bendHold.fired;
+    this.bendHold = null;
+    if (fired) this.refresh();
   }
 
   /** Lets go of anything being dragged or turned without changing it. */
@@ -2196,6 +2236,7 @@ export class Tools {
 
   private onKeyDown(e: KeyboardEvent): void {
     if (e.key === 'Shift') this.setShift(true);
+    if (e.key === 'Alt') this.setAlt(true);
     const target = e.target as HTMLElement | null;
     const typing =
       target &&
@@ -2287,6 +2328,9 @@ export class Tools {
       case 'l':
         this.toggleSelectFirst();
         return true;
+      case 'h':
+        this.hideWires(true);
+        return true;
       case 'w':
         this.toggleWireTool();
         return true;
@@ -2321,6 +2365,8 @@ export class Tools {
 
   private onKeyUp(e: KeyboardEvent): void {
     if (e.key === 'Shift') this.setShift(false);
+    if (e.key === 'Alt') this.setAlt(false);
+    if (e.key.toLowerCase() === 'h') this.hideWires(false);
     if (e.key !== ' ') return;
     this.spaceHeld = false;
     this.view.setLeftButtonPans(false);
@@ -2332,6 +2378,17 @@ export class Tools {
     this.shiftHeld = down;
     // The ghost of the wire being drawn switches between ending in the hole and bending over it.
     if (this.mode === 'wire' && this.pending) this.refresh();
+  }
+
+  private setAlt(down: boolean): void {
+    if (down === this.altHeld) return;
+    this.altHeld = down;
+    if (this.mode === 'wire' && this.pending) this.refresh();
+  }
+
+  /** While H is held every wire is out of sight; the holes they use still show their ends. */
+  private hideWires(on: boolean): void {
+    if (this.sync.wires.setHidden(on)) this.refresh();
   }
 
   // ---- clicks ----
@@ -2418,8 +2475,8 @@ export class Tools {
   }
 
   private clickWire(h: HoleHit | null, shift: boolean): void {
-    if (this.pending && (shift || !h)) {
-      // Started, and clicked off the holes (or Shift-clicked, over one): the wire bends there and
+    if (this.pending && (shift || this.bendHere || !h)) {
+      // Started, and clicked off the holes (or Shift- or Alt-clicked, or held with a finger, over one): the wire bends there and
       // carries on, as its ghost shows. Esc, a right-click or its first hole again drops it.
       const point = h && this.snapping ? h.world : this.snapBend(this.deskPoint());
       if (point && !this.atLastPoint(point)) this.bends.push(new THREE.Vector3(point.x, H, point.z));
@@ -3379,13 +3436,13 @@ export class Tools {
 
   /**
    * The wire being drawn as it would be if the pointer were clicked now: into the hole under it, or,
-   * away from the holes (or with Shift held), bending there and carrying on.
+   * away from the holes (or with Shift or Alt held, or a finger resting), bending there and carrying on.
    */
   private ghostWire(): PendingWire | null {
     const start = this.pending;
     const h = this.hover;
     if (!start || (h && sameHole(h.ref, start.ref))) return null;
-    if (!h || this.shiftHeld) {
+    if (!h || this.shiftHeld || this.altHeld || this.bendHold?.fired) {
       const point = h && this.snapping ? h.world : this.snapBend(this.deskPoint());
       if (!point || this.atLastPoint(point)) return null;
       const color = this.leadColor(start.ref, start.ref) ?? this.wireColor;
@@ -3545,13 +3602,8 @@ export class Tools {
         return [esc('Done')];
       case 'wire':
         return this.pending
-          ? [
-              ['Click off a hole', 'Bend'],
-              ['Shift-click', 'Bend over a hole'],
-              ['Backspace', 'Undo bend'],
-              esc('Cancel'),
-            ]
-          : [['1–8', 'Colour'], esc('Done')];
+          ? [['Click off a hole', 'Bend'], ['Alt-click', 'Bend over a hole'], ['Backspace', 'Undo bend'], esc('Cancel')]
+          : [['1–8', 'Colour'], ['Hold H', 'Hide wires'], esc('Done')];
       case 'place': {
         const def = this.placing;
         if (!def) return [esc('Done')];
