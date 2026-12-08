@@ -17,7 +17,8 @@ const sync = new SceneSync(view, store);
 const sim = new Simulation(store, sync, view);
 const tools = new Tools(view, store, sync, sim, canvas);
 const ui = new UI(store, tools, view, sync, sim);
-view.fit(sync.boardsBox(), false);
+// On a phone a circuit opens seen from straight above, as in the app: the easiest view to work in there.
+view.fit(sync.boardsBox(), false, document.documentElement.classList.contains('phone') || undefined);
 
 /** Settles once a circuit asked for in the address is on the desk (straight away when none is). */
 export const ready = ui.opened;

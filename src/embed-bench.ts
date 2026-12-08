@@ -1,0 +1,308 @@
+// What the phone app's card shows for a selected board, bench supply, multimeter, oscilloscope or wire:
+// its title, reference, a live reading and its settings, in the same `DeskOption` rows a part's use.
+// The app sends a setting back as `{ type: 'option', id, value }`, applied by `applyBench` below.
+
+import type { SceneSync } from './app/scene-sync';
+import type { Simulation } from './app/simulation';
+import type { Store } from './app/store';
+import type { Tools } from './app/tools/tools';
+import { isRailStrip, pieceOf, RAIL_HOLES, railStrip } from './engine/breadboard';
+import type { Id } from './engine/circuit';
+import { isMeterMode, meterDisplay, METER_MODES, MODE_NAMES } from './engine/meter';
+import {
+  DEFAULT_TRIGGER,
+  formatFrequency,
+  formatTime,
+  formatVolts,
+  SCOPE_TIMEBASES,
+  SCOPE_VOLTS_PER_DIV,
+} from './engine/scope';
+import type { DeskOption } from './embed-options';
+import { meterRef, scopeRef, supplyRef, wireRef } from './ui/refs';
+
+export interface BenchDeps {
+  store: Store;
+  sim: Simulation;
+  sync: SceneSync;
+  tools: Tools;
+}
+
+export interface BenchCard {
+  title: string;
+  ref: string;
+  /** A live line, as the part card's reading. */
+  reading: string;
+  options: DeskOption[];
+  /** Whether Rotate and Delete apply (a rail on its own turns; everything here can be deleted). */
+  rotate: boolean;
+}
+
+const BOARD_TITLE: Record<string, string> = {
+  bb830: 'Breadboard',
+  'core-bb830': 'Breadboard',
+  bb400: 'Half breadboard',
+  mini: 'Mini breadboard',
+};
+
+const choices = <T>(list: readonly T[], label: (v: T) => string): DeskOption['choices'] =>
+  list.map((v) => ({ value: String(v), label: label(v) }));
+
+const amps = (a: number): string => (a < 1 ? `${(a * 1000).toFixed(0)} mA` : `${a.toFixed(2)} A`);
+
+/** The card for what's selected, if it's a board, an instrument or a wire; null for a part or nothing. */
+export function benchOf(kind: string, id: Id, deps: BenchDeps): BenchCard | null {
+  const { store, sim, sync } = deps;
+  const doc = store.doc;
+  switch (kind) {
+    case 'board': {
+      const type = doc.boards.find((b) => b.id === id)?.type ?? 'bb830';
+      const strip = railStrip(type);
+      const name = isRailStrip(type) ? 'Power rail' : (BOARD_TITLE[type] ?? 'Breadboard');
+      const many = doc.boards.filter((b) => !b.on).length > 1 && !isRailStrip(type);
+      const options: DeskOption[] = [];
+      if (strip) {
+        const steps: number[] = [];
+        for (let h = RAIL_HOLES.min; h <= RAIL_HOLES.max; h += RAIL_HOLES.step) steps.push(h);
+        options.push({
+          id: 'holes',
+          label: 'Holes a row',
+          choices: choices(steps, String),
+          current: String(strip.holes),
+        });
+      }
+      const piece = pieceOf(type);
+      if (piece && piece.piece !== 'core' && piece.parent !== 'bb830-split')
+        options.push({
+          id: 'railsize',
+          label: 'Size',
+          choices: [
+            { value: 'bb830', label: 'Full' },
+            { value: 'bb400', label: 'Half' },
+          ],
+          current: piece.parent === 'bb400' ? 'bb400' : 'bb830',
+        });
+      let reading = '';
+      if (type === 'core-bb830') reading = 'No power rails';
+      else if (!strip && piece?.piece === 'core') {
+        const off = doc.boards.filter((b) => b.on === id).length;
+        if (off < 2) reading = off === 1 ? 'One rail off' : 'Rails off';
+      }
+      return {
+        title: many ? `${name} ${sync.boardNumber(id)}` : name,
+        ref: '',
+        reading,
+        options,
+        rotate: !!strip,
+      };
+    }
+    case 'supply': {
+      const s = doc.supplies?.find((x) => x.id === id);
+      if (!s) return null;
+      let reading = 'Off';
+      if (sim.isOn && !s.off) {
+        const r = sim.result.supplies.get(id);
+        reading = r ? `${r.volts.toFixed(2)} V, ${amps(r.amps)}` : 'Not wired';
+      }
+      return {
+        title: 'Bench supply',
+        ref: supplyRef(doc, id),
+        reading,
+        rotate: false,
+        options: [
+          {
+            id: 'volts',
+            label: 'Voltage',
+            look: 'number',
+            number: { value: s.volts, min: 0, max: 30, step: 0.1, unit: 'V' },
+            choices: [],
+            current: String(s.volts),
+          },
+          {
+            id: 'limit',
+            label: 'Limit',
+            look: 'number',
+            number: { value: s.limit, min: 0.1, max: 5, step: 0.05, unit: 'A' },
+            choices: [],
+            current: String(s.limit),
+          },
+          {
+            id: 'output',
+            label: 'Output',
+            choices: [
+              { value: '1', label: 'On' },
+              { value: '0', label: 'Off' },
+            ],
+            current: s.off ? '0' : '1',
+          },
+        ],
+      };
+    }
+    case 'meter': {
+      const m = doc.meters?.find((x) => x.id === id);
+      if (!m) return null;
+      let reading = 'Off';
+      if (m.mode !== 'off') {
+        const d = meterDisplay(m.mode, sim.meterInputs(m));
+        reading = d ? `${d.text.trim()} ${d.unit}${d.flags?.beep ? ', connected' : ''}`.trim() : '';
+        if ((m.mode === 'acv' || m.mode === 'hz') && !sim.isOn) reading = 'Power off';
+      }
+      return {
+        title: 'Multimeter',
+        ref: meterRef(doc, id),
+        reading,
+        rotate: false,
+        options: [{ id: 'mode', label: 'Mode', choices: choices(METER_MODES, (x) => MODE_NAMES[x]), current: m.mode }],
+      };
+    }
+    case 'scope': {
+      const s = doc.scopes?.find((x) => x.id === id);
+      if (!s) return null;
+      const running = sync.scopes.runState(id) === 'run';
+      const trigger = s.trigger ?? DEFAULT_TRIGGER;
+      const measured = sim.isOn ? sync.scopes.measurements(id) : null;
+      const f = measured?.CH1?.frequency;
+      const reading = !running ? 'Stopped' : f && Number.isFinite(f) && f > 0 ? formatFrequency(f) : '';
+      const channel = (ch: 1 | 2): DeskOption => {
+        const off = ch === 1 ? s.off1 : s.off2;
+        const perDiv = ch === 1 ? s.voltsPerDiv : (s.voltsPerDiv2 ?? s.voltsPerDiv);
+        return {
+          id: ch === 1 ? 'ch1' : 'ch2',
+          label: `Channel ${ch}`,
+          choices: [{ value: 'off', label: 'Off' }, ...choices(SCOPE_VOLTS_PER_DIV, (v) => `${formatVolts(v)}/div`)],
+          current: off ? 'off' : String(perDiv),
+        };
+      };
+      return {
+        title: 'Oscilloscope',
+        ref: scopeRef(doc, id),
+        reading,
+        rotate: false,
+        options: [
+          {
+            id: 'scope',
+            label: '',
+            look: 'buttons',
+            choices: [
+              { value: 'run', label: running ? 'Stop' : 'Run' },
+              { value: 'single', label: 'Single' },
+              { value: 'auto', label: 'Auto' },
+            ],
+            current: '',
+          },
+          {
+            id: 'timebase',
+            label: 'Time',
+            choices: choices(SCOPE_TIMEBASES, (v) => `${formatTime(v / 10)}/div`),
+            current: String(s.timebase),
+          },
+          channel(1),
+          channel(2),
+          {
+            id: 'source',
+            label: 'Trigger on',
+            choices: [
+              { value: 'CH1', label: 'Channel 1' },
+              { value: 'CH2', label: 'Channel 2' },
+            ],
+            current: trigger.source,
+          },
+          {
+            id: 'edge',
+            label: 'Edge',
+            choices: [
+              { value: 'rise', label: 'Rising' },
+              { value: 'fall', label: 'Falling' },
+            ],
+            current: trigger.edge,
+          },
+          {
+            id: 'level',
+            label: 'Level',
+            look: 'number',
+            number: { value: deps.tools.scopeLevel(id), min: -40, max: 40, step: 0.1, unit: 'V', reset: 'Middle' },
+            choices: [],
+            current: '',
+          },
+          {
+            id: 'trigmode',
+            label: 'No trigger',
+            choices: [
+              { value: 'auto', label: 'Keep drawing' },
+              { value: 'normal', label: 'Wait' },
+            ],
+            current: trigger.mode === 'normal' ? 'normal' : 'auto',
+          },
+          ...([1, 2] as const).map((ch): DeskOption => ({
+            id: ch === 1 ? 'ac1' : 'ac2',
+            label: `Coupling ${ch}`,
+            choices: [
+              { value: '0', label: 'DC' },
+              { value: '1', label: 'AC' },
+            ],
+            current: (ch === 1 ? s.ac1 : s.ac2) ? '1' : '0',
+          })),
+        ],
+      };
+    }
+    case 'wire':
+      return { title: 'Wire', ref: wireRef(doc, id), reading: '', options: [], rotate: false };
+    default:
+      return null;
+  }
+}
+
+/** A setting from the app's card for the selected board or instrument. `value` 'reset' on a number puts it back to automatic. */
+export function applyBench(kind: string, id: Id, option: string, value: string, deps: BenchDeps): void {
+  const { tools: t } = deps;
+  const n = Number(value);
+  const num = Number.isFinite(n);
+  switch (`${kind}:${option}`) {
+    case 'board:holes':
+      if (num) t.setRailHoles(id, n);
+      return;
+    case 'board:railsize':
+      if (value === 'bb830' || value === 'bb400') t.setRailSize(id, value);
+      return;
+    case 'supply:volts':
+      if (num) t.setSupply(id, { volts: Math.min(30, Math.max(0, n)) }, true);
+      return;
+    case 'supply:limit':
+      if (num) t.setSupply(id, { limit: Math.min(5, Math.max(0.1, n)) }, true);
+      return;
+    case 'supply:output':
+      return t.setSupply(id, { off: value !== '1' }, true);
+    case 'meter:mode':
+      if (isMeterMode(value)) t.setMeter(id, value);
+      return;
+    case 'scope:scope':
+      if (value === 'run' || value === 'single' || value === 'auto') t.pressScope(id, value);
+      return;
+    case 'scope:timebase':
+      if (num) t.setScope(id, { timebase: n });
+      return;
+    case 'scope:ch1':
+    case 'scope:ch2': {
+      const one = option === 'ch1';
+      if (value === 'off') return t.setScope(id, one ? { off1: true } : { off2: true });
+      if (!num) return;
+      return t.setScope(id, one ? { off1: false, voltsPerDiv: n } : { off2: false, voltsPerDiv2: n });
+    }
+    case 'scope:source':
+      if (value === 'CH1' || value === 'CH2') t.setScope(id, { trigger: { source: value } });
+      return;
+    case 'scope:edge':
+      if (value === 'rise' || value === 'fall') t.setScope(id, { trigger: { edge: value } });
+      return;
+    case 'scope:level':
+      if (value === 'reset') return t.pressScope(id, 'level');
+      if (num) t.setScope(id, { trigger: { level: Math.min(40, Math.max(-40, n)) } });
+      return;
+    case 'scope:trigmode':
+      if (value === 'auto' || value === 'normal') t.setScope(id, { trigger: { mode: value } });
+      return;
+    case 'scope:ac1':
+      return t.setScope(id, { ac1: value === '1' });
+    case 'scope:ac2':
+      return t.setScope(id, { ac2: value === '1' });
+  }
+}

@@ -62,7 +62,7 @@ import { Inspector, WIRE_CSS } from './inspector';
 import { Issues } from './issues';
 import { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
-import { logoSVG, paintIcons, snapPixels, wireIcon } from './px';
+import { icon, logoSVG, paintIcons, snapPixels, wireIcon } from './px';
 import { SelectionBar } from './selection-bar';
 import { readFlag, readSetting, writeFlag, writeSetting } from './settings';
 import { TagLayer } from './tags';
@@ -158,6 +158,19 @@ export class UI {
       },
       signIn: () => account.open(),
       toast: (m, ms) => this.toast(m, ms),
+      rename: (id, name) => {
+        if (id === currentId()) {
+          this.store.update((doc) => {
+            doc.name = name;
+          });
+          return;
+        }
+        const doc = readCircuit(id);
+        if (!doc) return;
+        doc.name = name;
+        saveCircuit(id, doc);
+      },
+      frame: (id, done) => this.frame(id, done),
     });
     // The logo goes back to the landing page, offering to save first like New does. Opening it in
     // a new tab leaves this one as it is, so that needs no asking.
@@ -194,9 +207,18 @@ export class UI {
       codeFromSearch(location.search, 'edit') ??
       codeFromSearch(location.search, 'remix') ??
       codeFromSearch(location.search, 'c');
+    // One of the built-in examples, from Community's From Bredbord row.
+    const askedExample = EXAMPLES[Number(new URLSearchParams(location.search).get('example') ?? NaN)];
+    if (askedExample && !code) {
+      const url = new URL(location.href);
+      url.searchParams.delete('example');
+      history.replaceState(null, '', url);
+    }
     this.opened = code
       ? Promise.race([this.openShared(code).catch(() => undefined), new Promise<void>((r) => setTimeout(r, 15000))])
-      : Promise.resolve();
+      : askedExample
+        ? this.openExample(askedExample)
+        : Promise.resolve();
   }
 
   // ---- My circuits: the desk's circuit is one of a list, kept in the account when signed in ----
@@ -241,6 +263,56 @@ export class UI {
     });
     whenSyncFails((text) => this.toast(text, 9000));
     startSync();
+  }
+
+  /**
+   * Framing a circuit's picture, as in the phone app: it's put on the desk, a 4:3 frame shows what the
+   * picture will be, and only the view moves until Use this view (or Cancel, or Esc).
+   */
+  private frame(id: string, done: (jpeg: string | null) => void): void {
+    if (id !== currentId()) this.switchTo(id);
+    closeMenus();
+    this.tools.cancel();
+    this.tools.deselect();
+    const wasPlayOnly = this.tools.playOnly;
+    this.tools.playOnly = true;
+    const desk = $('#desk');
+    const hole = el('i');
+    const framer = el('div', 'framer');
+    framer.append(hole);
+    const bar = el('div', 'framer-bar');
+    const cancel = el('button', 'btn', 'Cancel');
+    const use = el('button', 'primary', 'Use this view');
+    bar.append(el('span', 'framer-t', 'Move the view until the picture shows what you want'), cancel, use);
+    desk.append(framer, bar);
+    // The picture is the 4:3 middle of the desk (see View.picture).
+    const size = (): void => {
+      const w = desk.clientWidth;
+      const h = desk.clientHeight;
+      const cw = w / h < 4 / 3 ? w : (h * 4) / 3;
+      hole.style.width = `${Math.round(cw)}px`;
+      hole.style.height = `${Math.round((cw * 3) / 4)}px`;
+    };
+    size();
+    const watch = new ResizeObserver(size);
+    watch.observe(desk);
+    const end = (jpeg: string | null): void => {
+      watch.disconnect();
+      framer.remove();
+      bar.remove();
+      window.removeEventListener('keydown', esc, true);
+      this.tools.playOnly = wasPlayOnly;
+      done(jpeg);
+    };
+    const esc = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      end(null);
+    };
+    window.addEventListener('keydown', esc, true);
+    cancel.addEventListener('click', () => end(null));
+    use.addEventListener('click', () => end(this.view.picture()));
   }
 
   /** Keeps the desk's circuit in the list if it changed since it was last kept. */
@@ -324,7 +396,7 @@ export class UI {
         b.setAttribute('role', 'menuitem');
         b.addEventListener('click', () => {
           closeMenus();
-          this.openExample(example);
+          void this.openExample(example);
         });
         list.append(b);
       }
@@ -336,7 +408,11 @@ export class UI {
         if (what === 'new') this.newCircuit();
         else if (what === 'open') $<HTMLInputElement>('#import-file').click();
         else if (what === 'mine') this.circuits.openList();
-        else if (what === 'share') {
+        else if (what === 'edit') {
+          this.keepDesk();
+          const id = currentId();
+          if (id) this.circuits.openEdit(id);
+        } else if (what === 'share') {
           this.keepDesk();
           const id = currentId();
           if (id) this.circuits.openShare(id);
@@ -467,6 +543,9 @@ export class UI {
 
   /** The phone layout: the parts list and the card as sheets from the bottom, and the More menu. */
   private bindPhone(work: HTMLElement): void {
+    // As in the phone app: while the circuit runs, Pause, Step, the time and the speed in a strip over
+    // the foot of the desk, just above the card.
+    $('#desk').append($('.bar1 .grp.run'));
     const parts = $('#parts');
     const setOpen = (open: boolean): void => {
       work.classList.toggle('collapsed', !open);
@@ -792,12 +871,13 @@ export class UI {
     this.tools.dropUnfinished();
     return whileBusy($('#desk'), 'Opening the circuit', () => {
       this.store.replace(doc);
-      this.view.fit(this.sync.boardsBox(), false);
+      // A phone starts from straight above, as the app does.
+      this.view.fit(this.sync.boardsBox(), false, PHONE || undefined);
     });
   }
 
-  private openExample(example: (typeof EXAMPLES)[number]): void {
-    void Promise.resolve(example.make()).then(
+  private openExample(example: (typeof EXAMPLES)[number]): Promise<void> {
+    return Promise.resolve(example.make()).then(
       (doc) => this.placeNew(doc),
       () => this.toast('Couldn’t load that example. Check the connection and try again'),
     );
@@ -974,14 +1054,7 @@ export class UI {
     const selectBtn = $('#t-select');
     selectBtn.classList.toggle('on', t.selecting);
     selectBtn.setAttribute('aria-pressed', String(t.selecting));
-    if (PHONE) {
-      for (const id of ['pause', 'step']) {
-        const item = $<HTMLButtonElement>(`[data-more="${id}"]`);
-        item.disabled = $<HTMLButtonElement>(`#${id}`).disabled;
-        item.lastChild!.textContent = $(`#${id}`).textContent!.trim();
-      }
-      $('[data-more="snap"]').setAttribute('aria-checked', String(t.snapping));
-    }
+    if (PHONE) $('[data-more="snap"]').setAttribute('aria-checked', String(t.snapping));
     const wireBtn = $('#t-wire');
     wireBtn.classList.toggle('on', t.mode === 'wire');
     wireBtn.setAttribute('aria-pressed', String(t.mode === 'wire'));
@@ -1013,8 +1086,13 @@ export class UI {
     const paused = on && sim.isPaused;
     const pause = $<HTMLButtonElement>('#pause');
     pause.disabled = !on;
-    pause.classList.toggle('on', paused);
+    pause.classList.toggle('on', paused && !PHONE);
     pause.dataset.tip = paused ? 'Carry on' : 'Pause';
+    // On a phone the strip says what a tap does, as the app's does.
+    if (PHONE && pause.dataset.paused !== String(paused)) {
+      pause.dataset.paused = String(paused);
+      pause.replaceChildren(icon(paused ? 'play' : 'pause'), paused ? 'Carry on' : 'Pause');
+    }
     $<HTMLButtonElement>('#step').disabled = !paused;
     const scale = sim.timeScale;
     const clock = $('#clock');

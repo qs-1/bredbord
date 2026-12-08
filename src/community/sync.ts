@@ -15,6 +15,7 @@ import {
   adopt,
   allCircuits,
   autoTags,
+  changeCircuit,
   dropDeletedElsewhere,
   fromAccount,
   getCircuit,
@@ -120,6 +121,45 @@ export async function push(id: string): Promise<void> {
     }
   }
   markSynced(id, rev, { remote, synced: stamp });
+}
+
+/**
+ * A circuit's picture, framed by hand on the desk (`jpeg`), kept in the account until it's set again;
+ * or, with null, back to the automatic one from above, taken the next time it's saved.
+ */
+export async function setPicture(id: string, jpeg: string | null): Promise<void> {
+  const me = signedIn();
+  if (!me) throw new Error('Sign in first');
+  if (!jpeg) {
+    pictured.delete(id);
+    changeCircuit(id, { pictureCustom: false });
+    return push(id);
+  }
+  let info = getCircuit(id);
+  if (!info?.remote || info.remote.owner !== me.uid) {
+    await push(id);
+    info = getCircuit(id);
+  }
+  const remote = info?.remote;
+  if (!remote) throw new Error('That didn’t work. Try again');
+  const sb = await need();
+  const path = `${me.uid}/${remote.id}.jpg`;
+  const up = await sb.storage
+    .from('pictures')
+    .upload(path, await jpegBlob(jpeg), { contentType: 'image/jpeg', upsert: true });
+  if (up.error) throw new Error(up.error.message);
+  const { data, error } = await sb
+    .from('circuits')
+    .update({ picture_path: path, picture_custom: true })
+    .eq('id', remote.id)
+    .select('updated_at')
+    .single();
+  if (error) throw new Error(error.message);
+  changeCircuit(
+    id,
+    { picturePath: path, pictureCustom: true, synced: (data?.updated_at as string) ?? info?.synced },
+    false,
+  );
 }
 
 async function flushGone(uid: string): Promise<void> {

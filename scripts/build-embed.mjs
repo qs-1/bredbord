@@ -146,3 +146,58 @@ await writeFile(
     `export const CATALOGUE: Tile[] = ${JSON.stringify(catalogue, null, 2)};\n`,
 );
 console.log(`mobile/src/generated/catalogue.ts written (${catalogue.length} tiles)`);
+
+// Every picture above as a PNG in the app's assets, drawn here once: the app shows these, since building
+// an SVG on the phone each time one appears was slow enough to show. Named by what's drawn, so a picture
+// the parts list and a part share is one file.
+const { Resvg } = await import('@resvg/resvg-js');
+const { createHash } = await import('node:crypto');
+const { readdir } = await import('node:fs/promises');
+const fontDir = join(root, 'mobile', 'node_modules', '@expo-google-fonts', 'atkinson-hyperlegible-mono');
+const fontFiles = [
+  join(fontDir, '400Regular', 'AtkinsonHyperlegibleMono_400Regular.ttf'),
+  join(fontDir, '500Medium', 'AtkinsonHyperlegibleMono_500Medium.ttf'),
+];
+const imageDir = join(root, 'mobile', 'assets', 'parts');
+await mkdir(imageDir, { recursive: true });
+for (const f of await readdir(imageDir)) await rm(join(imageDir, f));
+const pngs = new Map();
+const png = (markup) => {
+  const plain = markup
+    .replaceAll('AtkinsonHyperlegibleMono_400Regular', 'Atkinson Hyperlegible Mono')
+    .replace(/^<svg(?![^>]*xmlns=)/, '<svg xmlns="http://www.w3.org/2000/svg"');
+  const name = `${createHash('sha1').update(plain).digest('hex').slice(0, 10)}.png`;
+  if (!pngs.has(name)) {
+    let image;
+    try {
+      image = new Resvg(plain, {
+        fitTo: { mode: 'width', value: 256 },
+        font: { fontFiles, loadSystemFonts: false, defaultFontFamily: 'Atkinson Hyperlegible Mono' },
+      }).render();
+    } catch (e) {
+      throw new Error(`Couldn't draw ${JSON.stringify(plain.slice(0, 120))}: ${e.message}`);
+    }
+    pngs.set(name, image.asPng());
+  }
+  return name;
+};
+const partImages = Object.fromEntries([
+  ...Object.entries(parts).map(([id, p]) => [id, png(p.svg)]),
+  ...Object.entries(tiles).map(([id, markup]) => [id, png(markup)]),
+]);
+const tileImages = Object.fromEntries(catalogue.map((t) => [t.id, png(t.svg)]));
+for (const [name, bytes] of pngs) await writeFile(join(imageDir, name), bytes);
+const requireMap = (map) =>
+  `{\n${Object.entries(map)
+    .map(([id, name]) => `  ${JSON.stringify(id)}: require('../../assets/parts/${name}'),`)
+    .join('\n')}\n}`;
+await writeFile(
+  join(root, 'mobile', 'src', 'generated', 'images.ts'),
+  `// Made by scripts/build-embed.mjs: the pictures in parts.ts and catalogue.ts as PNGs. Don't edit.\n` +
+    `import type { ImageSourcePropType } from 'react-native';\n\n` +
+    `/** Each part's picture, and the boards' and instruments' tiles, by id. */\n` +
+    `export const PART_IMAGES: Record<string, ImageSourcePropType> = ${requireMap(partImages)};\n\n` +
+    `/** The parts list's tiles, by tile id. */\n` +
+    `export const TILE_IMAGES: Record<string, ImageSourcePropType> = ${requireMap(tileImages)};\n`,
+);
+console.log(`mobile/assets/parts written (${pngs.size} pictures)`);
