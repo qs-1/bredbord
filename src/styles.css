@@ -2872,6 +2872,97 @@ a.primary {
   max-width: calc(100% - 16px);
   white-space: normal;
 }
+/* As in the phone app: the view is one button, top view or 3D (whichever it isn't now), over Fit;
+   fingers pinch to zoom. */
+.phone #zoom-in,
+.phone #zoom-out,
+.phone .camera [data-view][aria-pressed='true'] {
+  display: none;
+}
+.phone .camera {
+  gap: 0;
+}
+.phone .camera > .grp {
+  overflow: hidden;
+}
+.phone .camera > .grp:first-child {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.phone .camera > .grp + .grp {
+  margin-top: -1px;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.phone .camera button {
+  width: 44px;
+  height: 44px;
+  border-radius: 0;
+}
+/* The running strip: Pause, Step, the time and the speed, while the power's on and nothing is being put
+   down. What else stands at the foot of the desk stands on it. */
+.phone .desk > .grp.run {
+  display: none;
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--ch, 0px) + 12px);
+  height: 46px;
+  z-index: 24;
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow);
+}
+.phone .running .work:not(.tasking) .desk > .grp.run {
+  display: flex;
+}
+.phone .running .work:not(.tasking) .selbar,
+.phone .running .work:not(.tasking) .probs {
+  bottom: calc(var(--ch, 0px) + 66px);
+}
+.phone .desk > .grp.run > * {
+  height: 100%;
+  font-size: 14px;
+}
+.phone .desk > .grp.run > button {
+  gap: 6px;
+  padding: 0 14px 0 12px;
+}
+.phone .desk > .grp.run > #pause {
+  order: 0;
+  border-radius: calc(var(--r-card) - 1px) 0 0 calc(var(--r-card) - 1px);
+}
+.phone .desk > .grp.run > #step {
+  order: 1;
+  border-left: 1px solid var(--line);
+}
+.phone .desk > .grp.run > .mw {
+  order: 2;
+  flex: 1;
+  min-width: 0;
+}
+.phone .desk > .grp.run .clock {
+  width: 100%;
+  height: 100%;
+  justify-content: flex-end;
+  padding: 0 10px 0 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border-radius: 0 calc(var(--r-card) - 1px) calc(var(--r-card) - 1px) 0;
+}
+.phone .desk > .grp.run .clock .time {
+  margin-right: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.phone .desk > .grp.run .clock .speed {
+  display: inline;
+}
+.phone .desk > .grp.run .menu {
+  top: auto;
+  right: 0;
+  left: auto;
+  bottom: calc(100% + 6px);
+}
 /* Held sideways there's little height: shorter bars, no labels under the tools, taller sheets. */
 @media (orientation: landscape) {
   .phone .app {

@@ -62,7 +62,7 @@ import { Inspector, WIRE_CSS } from './inspector';
 import { Issues } from './issues';
 import { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
-import { logoSVG, paintIcons, snapPixels, wireIcon } from './px';
+import { icon, logoSVG, paintIcons, snapPixels, wireIcon } from './px';
 import { SelectionBar } from './selection-bar';
 import { readFlag, readSetting, writeFlag, writeSetting } from './settings';
 import { TagLayer } from './tags';
@@ -467,6 +467,9 @@ export class UI {
 
   /** The phone layout: the parts list and the card as sheets from the bottom, and the More menu. */
   private bindPhone(work: HTMLElement): void {
+    // As in the phone app: while the circuit runs, Pause, Step, the time and the speed in a strip over
+    // the foot of the desk, just above the card.
+    $('#desk').append($('.bar1 .grp.run'));
     const parts = $('#parts');
     const setOpen = (open: boolean): void => {
       work.classList.toggle('collapsed', !open);
@@ -974,14 +977,7 @@ export class UI {
     const selectBtn = $('#t-select');
     selectBtn.classList.toggle('on', t.selecting);
     selectBtn.setAttribute('aria-pressed', String(t.selecting));
-    if (PHONE) {
-      for (const id of ['pause', 'step']) {
-        const item = $<HTMLButtonElement>(`[data-more="${id}"]`);
-        item.disabled = $<HTMLButtonElement>(`#${id}`).disabled;
-        item.lastChild!.textContent = $(`#${id}`).textContent!.trim();
-      }
-      $('[data-more="snap"]').setAttribute('aria-checked', String(t.snapping));
-    }
+    if (PHONE) $('[data-more="snap"]').setAttribute('aria-checked', String(t.snapping));
     const wireBtn = $('#t-wire');
     wireBtn.classList.toggle('on', t.mode === 'wire');
     wireBtn.setAttribute('aria-pressed', String(t.mode === 'wire'));
@@ -1013,8 +1009,13 @@ export class UI {
     const paused = on && sim.isPaused;
     const pause = $<HTMLButtonElement>('#pause');
     pause.disabled = !on;
-    pause.classList.toggle('on', paused);
+    pause.classList.toggle('on', paused && !PHONE);
     pause.dataset.tip = paused ? 'Carry on' : 'Pause';
+    // On a phone the strip says what a tap does, as the app's does.
+    if (PHONE && pause.dataset.paused !== String(paused)) {
+      pause.dataset.paused = String(paused);
+      pause.replaceChildren(icon(paused ? 'play' : 'pause'), paused ? 'Carry on' : 'Pause');
+    }
     $<HTMLButtonElement>('#step').disabled = !paused;
     const scale = sim.timeScale;
     const clock = $('#clock');
