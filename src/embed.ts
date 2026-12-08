@@ -54,6 +54,8 @@ export type ToDesk =
   /** Turns the selected potentiometer's knob, 0–1000. */
   | { type: 'knob'; value: number }
   | { type: 'top'; on: boolean }
+  /** Only the view moves (framing the circuit's picture): taps pan and turn, nothing is picked up. */
+  | { type: 'look'; on: boolean }
   /**
    * A picture of the circuit: `top` (the default) from straight above with the boards framed, whatever
    * the camera is looking at; `current` the view as it is now (a picture the person framed themselves).
@@ -417,6 +419,10 @@ async function start(): Promise<void> {
         return view.fit(sync.boardsBox());
       case 'top':
         return view.setTopView(m.on);
+      case 'look':
+        tools.playOnly = m.on || playing;
+        if (m.on) tools.deselect();
+        return state();
       case 'settings':
         tools.magnifier = m.magnifier;
         tools.pinNames = m.pinNames;
