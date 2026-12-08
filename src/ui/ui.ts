@@ -117,6 +117,7 @@ export class UI {
     tools.snapping = readFlag('snapping', true);
     tools.pinNames = readFlag('pinNames', false);
     tools.magnifier = readFlag('magnifier', true);
+    tools.selectFirst = readFlag('selectFirst', false);
     this.tagLayer = new TagLayer($('#tags'), view);
     this.library = new Library(tools);
     this.code = new CodePanel(
@@ -378,6 +379,11 @@ export class UI {
     $('#set-magnifier').addEventListener('click', () => {
       this.tools.magnifier = !this.tools.magnifier;
       writeFlag('magnifier', this.tools.magnifier);
+      this.syncChecks();
+    });
+    $('#set-select-first').addEventListener('click', () => {
+      this.tools.selectFirst = !this.tools.selectFirst;
+      writeFlag('selectFirst', this.tools.selectFirst);
       this.syncChecks();
     });
     $('[data-check="names"]').addEventListener('click', () => {
@@ -691,6 +697,7 @@ export class UI {
     $('[data-check="fade"]').setAttribute('aria-checked', String(this.faded));
     $('[data-check="names"]').setAttribute('aria-checked', String(!this.tools.pinNames));
     $('#set-magnifier').setAttribute('aria-checked', String(this.tools.magnifier));
+    $('#set-select-first').setAttribute('aria-checked', String(this.tools.selectFirst));
     $('[data-more="set-magnifier"]').setAttribute('aria-checked', String(this.tools.magnifier));
   }
 

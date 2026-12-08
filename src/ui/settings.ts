@@ -15,6 +15,7 @@ const KEYS = {
   lowResMoving: 'breadboard-sim/low-res-moving',
   pinNames: 'breadboard-sim/pin-names',
   magnifier: 'bredbord/magnifier',
+  selectFirst: 'bredbord/select-first',
   polarityOnHover: 'breadboard-sim/polarity-on-hover',
   recentParts: 'breadboard-sim/recent-parts',
   probeMode: 'breadboard-sim/probe-mode',
