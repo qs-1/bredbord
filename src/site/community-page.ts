@@ -4,6 +4,7 @@
 
 import { startSite, card, h, placeholders, toast } from './site';
 import { PAGE, TAGS, feed, type FeedSort } from '../community/community';
+import { EXAMPLE_LIST } from '../app/example-list';
 import { HAS_SUPABASE } from '../community/account';
 import { closeMenus } from '../ui/menus';
 import { paintIcons } from '../ui/px';
@@ -24,6 +25,22 @@ let chosen = new Set((params.get('tags') ?? '').split(',').filter((t) => (TAGS a
 search.value = params.get('q') ?? '';
 const askedSort = params.get('sort');
 sort.value = askedSort === 'new' || askedSort === 'remixed' ? askedSort : 'popular';
+
+// The built-in examples, as the app's From Bredbord row: each opens in the simulator.
+$('examples').append(
+  ...EXAMPLE_LIST.map((x, i) => {
+    const img = h('img', { src: `/examples/${i}.jpg`, alt: '', loading: 'lazy', decoding: 'async' });
+    img.addEventListener('load', () => img.classList.add('in'));
+    const a = h(
+      'a',
+      { className: 'ccard ex', href: `/app/?example=${i}` },
+      h('div', { className: 'cpic' }, img),
+      h('h3', {}, x.title),
+      h('p', { className: 'cdesc' }, x.description),
+    );
+    return a;
+  }),
+);
 
 const tagItems = TAGS.map((t) => {
   const b = h('button', { className: 'mi chk', type: 'button' });

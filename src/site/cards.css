@@ -137,3 +137,40 @@
   opacity: 0.45;
   pointer-events: none;
 }
+
+/* Community's From Bredbord row: the built-in examples, a row that scrolls sideways when it runs out of room. */
+.from h2 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.from {
+  margin-bottom: 28px;
+}
+.crow {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(180px, 1fr);
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.crow::-webkit-scrollbar {
+  display: none;
+}
+.crow .ccard {
+  scroll-snap-align: start;
+}
+.ccard .cdesc {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
