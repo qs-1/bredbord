@@ -871,7 +871,8 @@ export class UI {
     this.tools.dropUnfinished();
     return whileBusy($('#desk'), 'Opening the circuit', () => {
       this.store.replace(doc);
-      this.view.fit(this.sync.boardsBox(), false);
+      // A phone starts from straight above, as the app does.
+      this.view.fit(this.sync.boardsBox(), false, PHONE || undefined);
     });
   }
 

@@ -32,6 +32,8 @@ import { View } from './view/view';
 
 export type ToDesk =
   | { type: 'load'; doc: unknown }
+  /** A circuit from a file, put on the desk beside this one (the website's Add from file). */
+  | { type: 'add'; doc: unknown; name: string }
   /** One of the built-in examples, by its place in the list; the desk answers with its 'doc'. */
   | { type: 'example'; index: number }
   | { type: 'place'; part: string }
@@ -412,6 +414,17 @@ async function start(): Promise<void> {
     switch (m.type) {
       case 'load':
         return load(m.doc);
+      case 'add': {
+        const read = readDoc(m.doc);
+        if ('error' in read) return post({ type: 'toast', text: read.error });
+        tools.powerOff();
+        tools.dropUnfinished();
+        const before = store.doc;
+        tools.addCircuit(read.doc, 'right');
+        // An empty file says so itself.
+        if (store.doc !== before) post({ type: 'toast', text: `Added ${m.name}. Drag it into place` });
+        return;
+      }
       case 'example': {
         const example = EXAMPLES[m.index];
         if (!example) return;
