@@ -160,7 +160,9 @@ The same page, as `/embed/?play` in a frame, is the player on a circuit's page: 
 
 The parts list is shared too: `src/ui/catalogue.ts` is the one list of parts and their sections. The
 site's Library builds from it, and `build:desk` writes it into the app as
-`mobile/src/generated/catalogue.ts`, with the part pictures.
+`mobile/src/generated/catalogue.ts`. It also draws every part picture to a PNG in
+`mobile/assets/parts/` (listed in `mobile/src/generated/images.ts`), so the phone shows images rather
+than building SVGs.
 
 ## Accounts and sharing
 
