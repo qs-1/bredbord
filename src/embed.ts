@@ -47,7 +47,7 @@ export type ToDesk =
   /** A pin of the selected part tapped in the app's diagram (its index, pin 1 is 0): its hole lights up. null lets go. */
   | { type: 'pin'; index: number | null }
   /** The app's settings that the desk carries out. */
-  | { type: 'settings'; graphics: 'high' | 'low'; magnifier: boolean; pinNames: boolean };
+  | { type: 'settings'; graphics: 'high' | 'low'; magnifier: boolean; pinNames: boolean; hideWires?: boolean };
 
 export type FromDesk =
   | { type: 'ready' }
@@ -259,6 +259,7 @@ async function start(): Promise<void> {
       case 'settings':
         tools.magnifier = m.magnifier;
         tools.pinNames = m.pinNames;
+        tools.setWiresHidden(!!m.hideWires);
         sync.wires.setQuality(m.graphics === 'low' ? 'fast' : 'smooth');
         view.setLow(m.graphics === 'low');
         view.invalidateShadows();
