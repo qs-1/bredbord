@@ -481,6 +481,10 @@ export class Tools {
   private bendHold: { timer: number; fired: boolean } | null = null;
   /** The click being handled bends the wire being drawn, even on a hole (a finger held there). */
   private bendHere = false;
+  /** H is held: wires are out of sight till it's let go. */
+  private wiresHeld = false;
+  /** Hide wires is ticked in the Wire menu. */
+  private wiresHidden = false;
   private readonly listeners = new Set<() => void>();
   /** Fingers on the view, by pointer, where each is now. */
   private readonly fingers = new Map<number, { x: number; y: number }>();
@@ -2376,7 +2380,20 @@ export class Tools {
 
   /** While H is held every wire is out of sight; the holes they use still show their ends. */
   private hideWires(on: boolean): void {
-    if (this.sync.wires.setHidden(on)) this.refresh();
+    this.wiresHeld = on;
+    this.applyWiresHidden();
+  }
+
+  /** Hide wires, from the Wire menu: wires stay out of sight until it's ticked off. */
+  setWiresHidden(on: boolean): void {
+    this.wiresHidden = on;
+    this.applyWiresHidden();
+  }
+
+  private applyWiresHidden(): void {
+    if (!this.sync.wires.setHidden(this.wiresHeld || this.wiresHidden)) return;
+    this.view.invalidateShadows();
+    this.refresh();
   }
 
   // ---- clicks ----

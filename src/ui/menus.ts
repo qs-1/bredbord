@@ -192,7 +192,7 @@ export function installMenus(): void {
       }
       return;
     }
-    // Items that keep the menu open (ticks like Fade wires, the panels) say so with data-keep.
+    // Items that keep the menu open (ticks like Hide wires, the panels) say so with data-keep.
     if (t.closest('.mi') && !t.closest('[data-keep]')) return closeMenus();
     if (!t.closest('.menu')) closeMenus();
   });

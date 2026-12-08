@@ -334,22 +334,6 @@ function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor | 'leve
   return mesh;
 }
 
-/** See-through stand-ins for wire materials while Fade wires is on, one per material. */
-const faded = new Map<THREE.Material, THREE.Material>();
-function fadedOf(m: THREE.Material): THREE.Material {
-  let f = faded.get(m);
-  if (!f) {
-    f = m.clone();
-    f.onBeforeCompile = m.onBeforeCompile;
-    f.customProgramCacheKey = m.customProgramCacheKey;
-    f.transparent = true;
-    f.opacity = 0.14;
-    f.depthWrite = false;
-    faded.set(m, f);
-  }
-  return f;
-}
-
 export class WireLayer {
   readonly group = new THREE.Group();
   /**
@@ -359,8 +343,6 @@ export class WireLayer {
   private readonly body = new THREE.Group();
   /** While wires are hidden, a dot in each wire's colour on the holes it uses. */
   private ends: THREE.InstancedMesh | null = null;
-  /** Fade wires: drawn see-through, so the parts under them show. */
-  private faded = false;
   private entries = new Map<Id, Entry>();
   private readonly router = new Router();
   private placed: Placed[] = [];
@@ -430,21 +412,6 @@ export class WireLayer {
     this.entries.clear();
     for (const key of [...this.merged.keys()]) this.rebuild(key);
     this.reroute();
-  }
-
-  /** Fade wires on or off. True if that changed anything. */
-  setFaded(on: boolean): boolean {
-    if (this.faded === on) return false;
-    this.faded = on;
-    for (const mesh of this.merged.values()) this.applyFade(mesh);
-    if (this.levels) this.applyFade(this.levels.mesh);
-    return true;
-  }
-
-  private applyFade(mesh: THREE.Mesh): void {
-    const own = (mesh.userData.material ??= mesh.material) as THREE.Material;
-    mesh.material = this.faded ? fadedOf(own) : own;
-    mesh.castShadow = !this.faded;
   }
 
   /** Shows or hides jumper geometry without changing the electrical circuit. */
@@ -555,9 +522,9 @@ export class WireLayer {
     this.refreshSleeves();
   }
 
-  /** Nearest wire under the ray, if any. Faded wires can't be picked: clicks go through to what's under them. */
+  /** Nearest wire under the ray, if any. Hidden wires can't be picked: clicks go through to what's under them. */
   pick(ray: THREE.Ray): { id: Id; distance: number } | null {
-    if (!this.group.visible || this.faded || this.hidden) return null;
+    if (!this.group.visible || this.hidden) return null;
     let best: { id: Id; distance: number } | null = null;
     const onRay = new THREE.Vector3();
     const reach = PICK_REACH ** 2;
@@ -698,7 +665,6 @@ export class WireLayer {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
     } else mesh = insulationMesh(geometry, key);
-    if (this.faded) this.applyFade(mesh);
     (key === 'bare' ? this.group : this.body).add(mesh);
     this.merged.set(key, mesh);
   }

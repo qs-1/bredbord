@@ -93,7 +93,7 @@ export class UI {
   private readonly dock: Dock;
   private readonly code: CodePanel;
   private toastTimer = 0;
-  private faded = false;
+  private wiresHidden = false;
   /** The circuit can't keep up with the speed asked for. */
   private behind = false;
   /** What to do once the "save first?" popup is answered. */
@@ -171,7 +171,7 @@ export class UI {
       // A moment's wait, so a file being saved isn't cut off by leaving the page.
       this.saveFirst(() => setTimeout(() => location.assign('/'), 300));
     });
-    this.setFaded(readFlag('fadeWires', false));
+    this.setWiresHidden(readFlag('hideWires', false));
     this.setGraphics(readSetting('wireQuality') === 'fast' ? 'low' : 'high', false);
     this.view.lowResWhileMoving = false;
 
@@ -407,7 +407,7 @@ export class UI {
       });
       swatches.append(b);
     });
-    $('[data-check="fade"]').addEventListener('click', () => this.setFaded(!this.faded));
+    $('[data-check="hide-wires"]').addEventListener('click', () => this.setWiresHidden(!this.wiresHidden));
     $('#t-rotate').addEventListener('click', () => this.tools.rotate());
     $('#t-delete').addEventListener('click', () => this.tools.deleteSelection());
     $('#t-undo').addEventListener('click', () => this.tools.undo());
@@ -681,16 +681,15 @@ export class UI {
     this.view.invalidateShadows();
   }
 
-  private setFaded(on: boolean): void {
-    this.faded = on;
-    if (this.sync.wires.setFaded(on)) this.view.invalidateShadows();
-    this.view.invalidate();
-    writeFlag('fadeWires', on);
+  private setWiresHidden(on: boolean): void {
+    this.wiresHidden = on;
+    this.tools.setWiresHidden(on);
+    writeFlag('hideWires', on);
     this.syncChecks();
   }
 
   private syncChecks(): void {
-    $('[data-check="fade"]').setAttribute('aria-checked', String(this.faded));
+    $('[data-check="hide-wires"]').setAttribute('aria-checked', String(this.wiresHidden));
     $('[data-check="names"]').setAttribute('aria-checked', String(!this.tools.pinNames));
     $('#set-magnifier').setAttribute('aria-checked', String(this.tools.magnifier));
     $('[data-more="set-magnifier"]').setAttribute('aria-checked', String(this.tools.magnifier));
