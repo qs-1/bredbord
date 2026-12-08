@@ -96,6 +96,17 @@ svg {
   outline: 2px solid var(--ink);
   outline-offset: 1px;
 }
+/* The browser's own surfaces in the bench's colours, not its blue and grey. */
+::selection {
+  background: rgba(232, 163, 23, 0.32);
+}
+input,
+textarea {
+  caret-color: var(--ink);
+}
+html {
+  scrollbar-color: rgba(31, 29, 26, 0.28) transparent;
+}
 kbd {
   font: 400 11px/1 var(--mono);
   color: var(--ink-3);

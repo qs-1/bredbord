@@ -276,6 +276,10 @@ interface Entry extends Placed {
   box: THREE.Box3;
 }
 
+/** The dot marking a hidden wire's hole: about as wide as the wire, lying flat. */
+const endDot = new THREE.CircleGeometry(0.75, 20).rotateX(-Math.PI / 2);
+const endMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
 /** How near (mm) a ray has to pass a wire's centre line to pick it. */
 const PICK_REACH = WIRE_RADIUS + 0.35;
 
@@ -330,26 +334,15 @@ function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor | 'leve
   return mesh;
 }
 
-/** See-through stand-ins for wire materials while Fade wires is on, one per material. */
-const faded = new Map<THREE.Material, THREE.Material>();
-function fadedOf(m: THREE.Material): THREE.Material {
-  let f = faded.get(m);
-  if (!f) {
-    f = m.clone();
-    f.onBeforeCompile = m.onBeforeCompile;
-    f.customProgramCacheKey = m.customProgramCacheKey;
-    f.transparent = true;
-    f.opacity = 0.14;
-    f.depthWrite = false;
-    faded.set(m, f);
-  }
-  return f;
-}
-
 export class WireLayer {
   readonly group = new THREE.Group();
-  /** Fade wires: drawn see-through, so the parts under them show. */
-  private faded = false;
+  /**
+   * Everything but the stripped ends in their holes: hidden while wires are held out of sight (H),
+   * so the holes they use still show tin in them.
+   */
+  private readonly body = new THREE.Group();
+  /** While wires are hidden, a dot in each wire's colour on the holes it uses. */
+  private ends: THREE.InstancedMesh | null = null;
   private entries = new Map<Id, Entry>();
   private readonly router = new Router();
   private placed: Placed[] = [];
@@ -371,6 +364,46 @@ export class WireLayer {
   /** What the wires were last laid out from: their ends, bends and colours in order, and the parts in their way. */
   private signature = '';
 
+  constructor() {
+    this.group.add(this.body);
+  }
+
+  /** Hides every wire but its ends in their holes, or shows them again. True if that changed anything. */
+  setHidden(on: boolean): boolean {
+    if (this.body.visible === !on) return false;
+    this.body.visible = !on;
+    this.markEnds();
+    return true;
+  }
+
+  /** Puts a dot on both ends of every wire while they're hidden, or takes the dots away. */
+  private markEnds(): void {
+    if (this.ends) {
+      this.group.remove(this.ends);
+      this.ends.dispose();
+      this.ends = null;
+    }
+    if (!this.hidden || !this.entries.size) return;
+    const mesh = new THREE.InstancedMesh(endDot, endMaterial, this.entries.size * 2);
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    let i = 0;
+    for (const e of this.entries.values()) {
+      c.setHex(WIRE_HEX[e.color]);
+      for (const p of [e.a, e.b]) {
+        mesh.setMatrixAt(i, m.makeTranslation(p.x, p.y + 0.04, p.z));
+        mesh.setColorAt(i++, c);
+      }
+    }
+    mesh.renderOrder = 2;
+    this.ends = mesh;
+    this.group.add(mesh);
+  }
+
+  get hidden(): boolean {
+    return !this.body.visible;
+  }
+
   /** Redraws every wire in the given quality. */
   setQuality(q: WireQuality): void {
     if (quality === QUALITY[q]) return;
@@ -379,21 +412,6 @@ export class WireLayer {
     this.entries.clear();
     for (const key of [...this.merged.keys()]) this.rebuild(key);
     this.reroute();
-  }
-
-  /** Fade wires on or off. True if that changed anything. */
-  setFaded(on: boolean): boolean {
-    if (this.faded === on) return false;
-    this.faded = on;
-    for (const mesh of this.merged.values()) this.applyFade(mesh);
-    if (this.levels) this.applyFade(this.levels.mesh);
-    return true;
-  }
-
-  private applyFade(mesh: THREE.Mesh): void {
-    const own = (mesh.userData.material ??= mesh.material) as THREE.Material;
-    mesh.material = this.faded ? fadedOf(own) : own;
-    mesh.castShadow = !this.faded;
   }
 
   /** Shows or hides jumper geometry without changing the electrical circuit. */
@@ -491,21 +509,22 @@ export class WireLayer {
     for (const key of dirty) this.rebuild(key);
     // The levels mesh is remade, coloured, the next time levels are shown; till then, own colours.
     if (dirty.size && this.levels) {
-      this.group.remove(this.levels.mesh);
+      this.body.remove(this.levels.mesh);
       this.levels.mesh.geometry.dispose();
       this.levels = null;
       this.levelsOn = false;
       for (const mesh of this.merged.values()) mesh.visible = true;
     }
     this.showGhost(pending, pending ? (routes.get(pending) ?? null) : null);
+    if (this.hidden) this.markEnds();
     if (this.hoverId && !next.has(this.hoverId)) this.hoverId = null;
     for (const id of this.selected) if (!next.has(id)) this.selected.delete(id);
     this.refreshSleeves();
   }
 
-  /** Nearest wire under the ray, if any. Faded wires can't be picked: clicks go through to what's under them. */
+  /** Nearest wire under the ray, if any. Hidden wires can't be picked: clicks go through to what's under them. */
   pick(ray: THREE.Ray): { id: Id; distance: number } | null {
-    if (!this.group.visible || this.faded) return null;
+    if (!this.group.visible || this.hidden) return null;
     let best: { id: Id; distance: number } | null = null;
     const onRay = new THREE.Vector3();
     const reach = PICK_REACH ** 2;
@@ -610,7 +629,7 @@ export class WireLayer {
     if (!geometry) return null;
     geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(at * 3), 3));
     const mesh = insulationMesh(geometry, 'levels');
-    this.group.add(mesh);
+    this.body.add(mesh);
     return { mesh, ranges, shown: new Map() };
   }
 
@@ -630,7 +649,7 @@ export class WireLayer {
     const old = this.merged.get(key);
     if (old) {
       old.geometry.dispose();
-      this.group.remove(old);
+      old.removeFromParent();
       this.merged.delete(key);
     }
     const geoms: THREE.BufferGeometry[] = [];
@@ -646,8 +665,7 @@ export class WireLayer {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
     } else mesh = insulationMesh(geometry, key);
-    if (this.faded) this.applyFade(mesh);
-    this.group.add(mesh);
+    (key === 'bare' ? this.group : this.body).add(mesh);
     this.merged.set(key, mesh);
   }
 
@@ -692,7 +710,7 @@ export class WireLayer {
    */
   private refreshSleeves(): void {
     for (const s of this.sleeves) {
-      this.group.remove(s);
+      this.body.remove(s);
       s.geometry.dispose();
       (s.material as THREE.Material).dispose();
     }
@@ -718,7 +736,7 @@ export class WireLayer {
         new THREE.MeshBasicMaterial({ color, side: THREE.BackSide, transparent: true, opacity, depthWrite: false }),
       );
       sleeve.renderOrder = order;
-      this.group.add(sleeve);
+      this.body.add(sleeve);
       this.sleeves.push(sleeve);
     };
     // Ink outside, a light ring inside it, so it shows on a black wire as well as a white one.

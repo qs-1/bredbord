@@ -3,6 +3,7 @@
 // Code panel, the problems button, hover info and the Hold buttons have modules of their own; this
 // wires them up and refreshes them all when anything changes.
 
+import { formatClock } from '../app/clock-text';
 import { EXAMPLES } from '../app/example';
 import {
   addCircuit,
@@ -77,11 +78,6 @@ const CODE_WIDTH = 480;
 /** A speed the circuit really runs at, in two figures: 0.42, 0.081, 0.0035. */
 const formatSpeed = (x: number): string => (x >= 0.1 ? x.toFixed(2) : String(Number(x.toPrecision(2))));
 
-/** Circuit time with four digits whatever it is (9.999 s, 99.99 s, 999.9 s), so the clock keeps one width. */
-function formatClock(t: number): string {
-  return `${t < 10 ? t.toFixed(3) : t < 100 ? t.toFixed(2) : t < 1000 ? t.toFixed(1) : Math.round(t)} s`;
-}
-
 export class UI {
   private readonly library: Library;
   private readonly inspector: Inspector;
@@ -93,7 +89,7 @@ export class UI {
   private readonly dock: Dock;
   private readonly code: CodePanel;
   private toastTimer = 0;
-  private faded = false;
+  private wiresHidden = false;
   /** The circuit can't keep up with the speed asked for. */
   private behind = false;
   /** What to do once the "save first?" popup is answered. */
@@ -171,7 +167,7 @@ export class UI {
       // A moment's wait, so a file being saved isn't cut off by leaving the page.
       this.saveFirst(() => setTimeout(() => location.assign('/'), 300));
     });
-    this.setFaded(readFlag('fadeWires', false));
+    this.setWiresHidden(readFlag('hideWires', false));
     this.setGraphics(readSetting('wireQuality') === 'fast' ? 'low' : 'high', false);
     this.view.lowResWhileMoving = false;
 
@@ -407,7 +403,7 @@ export class UI {
       });
       swatches.append(b);
     });
-    $('[data-check="fade"]').addEventListener('click', () => this.setFaded(!this.faded));
+    $('[data-check="hide-wires"]').addEventListener('click', () => this.setWiresHidden(!this.wiresHidden));
     $('#t-rotate').addEventListener('click', () => this.tools.rotate());
     $('#t-delete').addEventListener('click', () => this.tools.deleteSelection());
     $('#t-undo').addEventListener('click', () => this.tools.undo());
@@ -681,16 +677,15 @@ export class UI {
     this.view.invalidateShadows();
   }
 
-  private setFaded(on: boolean): void {
-    this.faded = on;
-    if (this.sync.wires.setFaded(on)) this.view.invalidateShadows();
-    this.view.invalidate();
-    writeFlag('fadeWires', on);
+  private setWiresHidden(on: boolean): void {
+    this.wiresHidden = on;
+    this.tools.setWiresHidden(on);
+    writeFlag('hideWires', on);
     this.syncChecks();
   }
 
   private syncChecks(): void {
-    $('[data-check="fade"]').setAttribute('aria-checked', String(this.faded));
+    $('[data-check="hide-wires"]').setAttribute('aria-checked', String(this.wiresHidden));
     $('[data-check="names"]').setAttribute('aria-checked', String(!this.tools.pinNames));
     $('#set-magnifier').setAttribute('aria-checked', String(this.tools.magnifier));
     $('[data-more="set-magnifier"]').setAttribute('aria-checked', String(this.tools.magnifier));

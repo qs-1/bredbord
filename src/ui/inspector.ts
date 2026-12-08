@@ -24,7 +24,7 @@ import {
   type LedColor,
   type PartDef,
 } from '../engine/parts';
-import { benDisplayRom, benMicrocodeRom, countRom, hexDigitRom, nopRom, parseRomImage } from '../engine/roms';
+import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
 import { CUSTOM_IMAGE, IMAGES, parseFirmwareHex, SKETCHES, sketchOf } from '../engine/sim/nano';
 import { encodeBytes } from '../engine/sim/simulator';
@@ -128,18 +128,6 @@ const CHIP_NOTES: Record<string, string> = {
   '28C16': '2K EEPROM',
   '62256': '32K RAM',
   '74LS189': '64-bit RAM, 16 words of 4 bits, inverted outputs',
-};
-
-const ROM_PRESETS: Record<'small' | 'big', readonly { label: string; make: () => Uint8Array; done: string }[]> = {
-  small: [
-    { label: 'Decimal display (8-bit computer)', make: benDisplayRom, done: 'now holds the decimal display' },
-    { label: 'Microcode (8-bit computer)', make: benMicrocodeRom, done: 'now holds the microcode' },
-    { label: 'Hex digit', make: hexDigitRom, done: 'now holds the hex digit decoder' },
-  ],
-  big: [
-    { label: 'Zero page counter (6502)', make: countRom, done: 'now holds the counter, reset vector $8000' },
-    { label: 'All NOP', make: nopRom, done: 'now holds no-ops, reset vector $EAEA' },
-  ],
 };
 
 const capacitorValues = (def: CapacitorDef): readonly number[] =>

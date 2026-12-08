@@ -20,7 +20,7 @@ const KEYS = {
   recentParts: 'breadboard-sim/recent-parts',
   probeMode: 'breadboard-sim/probe-mode',
   folded: 'breadboard-sim/folded',
-  fadeWires: 'breadboard-sim/fade-wires',
+  hideWires: 'breadboard-sim/hide-wires',
   dockHeight: 'breadboard-sim/dock-height',
   dockMin: 'breadboard-sim/dock-min',
 } as const;
