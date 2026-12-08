@@ -3,6 +3,7 @@
 // Code panel, the problems button, hover info and the Hold buttons have modules of their own; this
 // wires them up and refreshes them all when anything changes.
 
+import { formatClock } from '../app/clock-text';
 import { EXAMPLES } from '../app/example';
 import {
   addCircuit,
@@ -76,11 +77,6 @@ const CODE_WIDTH = 480;
 
 /** A speed the circuit really runs at, in two figures: 0.42, 0.081, 0.0035. */
 const formatSpeed = (x: number): string => (x >= 0.1 ? x.toFixed(2) : String(Number(x.toPrecision(2))));
-
-/** Circuit time with four digits whatever it is (9.999 s, 99.99 s, 999.9 s), so the clock keeps one width. */
-function formatClock(t: number): string {
-  return `${t < 10 ? t.toFixed(3) : t < 100 ? t.toFixed(2) : t < 1000 ? t.toFixed(1) : Math.round(t)} s`;
-}
 
 export class UI {
   private readonly library: Library;

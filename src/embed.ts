@@ -22,6 +22,7 @@ import { readDoc } from './engine/document';
 import { displayId, PARTS, type LedColor } from './engine/parts';
 import { LED_COLORS, optionsOf, pinsOf, subtitleOf, type DeskOption, type DeskPins } from './embed-options';
 import { partRef } from './ui/refs';
+import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
 
@@ -36,6 +37,9 @@ export type ToDesk =
   | { type: 'wire' }
   | { type: 'color'; color: WireColor }
   | { type: 'rotate' | 'duplicate' | 'delete' | 'deselect' | 'cancel' | 'undo' | 'redo' | 'power' | 'fit' }
+  /** Pause or carry on, run on to the next change while paused, and how fast circuit time runs (1 is real time). */
+  | { type: 'pause' | 'step' }
+  | { type: 'speed'; scale: number }
   | { type: 'top'; on: boolean }
   /**
    * A picture of the circuit: `top` (the default) from straight above with the boards framed, whatever
@@ -64,6 +68,10 @@ export type FromDesk =
       canUndo: boolean;
       canRedo: boolean;
       top: boolean;
+      /** Paused while on; how fast circuit time is asked to run; and whether it can't keep up. */
+      paused: boolean;
+      scale: number;
+      behind: boolean;
       /** Settings of the one selected part, to choose from; empty for anything else. */
       options: DeskOption[];
       /** The one selected part's pins, for a diagram; null for anything else. */
@@ -71,6 +79,8 @@ export type FromDesk =
     }
   /** A circuit was opened: its document as it now stands (how the app learns an example's parts). */
   | { type: 'loaded'; doc: CircuitDoc }
+  /** Circuit time since the power went on, as the website's clock shows it, a few times a second while it's on. */
+  | { type: 'clock'; text: string }
   /** The circuit just changed by the user's hand; the app may give a light vibration. */
   | { type: 'bump' }
   /** The picture asked for, with which kind it is. */
@@ -135,6 +145,9 @@ async function start(): Promise<void> {
       canUndo: tools.canUndo,
       canRedo: store.canRedo,
       top: view.isTopView(),
+      paused: sim.isOn && sim.isPaused,
+      scale: sim.timeScale,
+      behind: sim.isOn && !sim.isPaused && sim.speed < 0.8,
       options: many === 1 ? optionsOf(part, !!part && sim.isHeld(part.id)) : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
     };
@@ -144,6 +157,16 @@ async function start(): Promise<void> {
     send(json);
   };
   tools.onChange(state);
+  // Power, pause and the speed change in the simulation, not only through the tools.
+  sim.onChange(state);
+  let clock = '';
+  window.setInterval(() => {
+    if (!sim.isOn) return;
+    const text = formatClock(sim.sincePowerOn);
+    if (text === clock) return;
+    clock = text;
+    post({ type: 'clock', text });
+  }, 200);
   view.onCameraChange(state);
 
   // The app saves what it's sent: the whole circuit, a moment after it last changed.
@@ -252,6 +275,13 @@ async function start(): Promise<void> {
         return;
       case 'power':
         return tools.toggleRunning();
+      case 'pause':
+        return tools.togglePause();
+      case 'step':
+        return tools.step();
+      case 'speed':
+        sim.timeScale = m.scale;
+        return state();
       case 'fit':
         return view.fit(sync.boardsBox());
       case 'top':
