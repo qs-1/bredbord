@@ -277,8 +277,10 @@ async function start(): Promise<void> {
   let timer = 0;
   let loading = false;
   store.subscribe(() => {
-    state();
+    // Loading swaps the whole circuit in as one change that's then wiped from the history: saying so
+    // midway would light Undo for a moment. load() sends the state once it's done.
     if (loading) return;
+    state();
     post({ type: 'bump' });
     window.clearTimeout(timer);
     timer = window.setTimeout(() => post({ type: 'doc', doc: store.doc }), 400);
