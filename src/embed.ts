@@ -40,6 +40,8 @@ export type ToDesk =
   /** Pause or carry on, run on to the next change while paused, and how fast circuit time runs (1 is real time). */
   | { type: 'pause' | 'step' }
   | { type: 'speed'; scale: number }
+  /** Turns the selected potentiometer's knob, 0–1000. */
+  | { type: 'knob'; value: number }
   | { type: 'top'; on: boolean }
   /**
    * A picture of the circuit: `top` (the default) from straight above with the boards framed, whatever
@@ -72,6 +74,10 @@ export type FromDesk =
       paused: boolean;
       scale: number;
       behind: boolean;
+      /** A live line about the one selected part (an LED's current, a capacitor's voltage, a pot's knob); '' for none. */
+      reading: string;
+      /** The one selected potentiometer's knob, 0–1000; null for anything else. */
+      knob: number | null;
       /** Settings of the one selected part, to choose from; empty for anything else. */
       options: DeskOption[];
       /** The one selected part's pins, for a diagram; null for anything else. */
@@ -113,6 +119,18 @@ async function start(): Promise<void> {
   else tools.touching = true;
   tools.toast = (text) => post({ type: 'toast', text });
 
+  /** The live line for a part: what the website's card shows as its reading. */
+  const readingOf = (id: string, kind: string | undefined): string => {
+    if (kind === 'pot') return `${Math.round((store.doc.parts.find((p) => p.id === id)?.state ?? 500) / 10)} %`;
+    if (!sim.isOn) return '';
+    if (kind === 'led') {
+      const current = sim.result.leds.get(id)?.current ?? 0;
+      return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
+    }
+    if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
+    return '';
+  };
+
   let last = '';
   const state = (): void => {
     const many = tools.selectionCount;
@@ -148,6 +166,8 @@ async function start(): Promise<void> {
       paused: sim.isOn && sim.isPaused,
       scale: sim.timeScale,
       behind: sim.isOn && !sim.isPaused && sim.speed < 0.8,
+      reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : '',
+      knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
       options: many === 1 ? optionsOf(part, !!part && sim.isHeld(part.id)) : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
     };
@@ -279,6 +299,11 @@ async function start(): Promise<void> {
         return tools.togglePause();
       case 'step':
         return tools.step();
+      case 'knob': {
+        const sel = tools.selection;
+        if (sel?.kind === 'part') sim.setKnob(sel.id, m.value);
+        return;
+      }
       case 'speed':
         sim.timeScale = m.scale;
         return state();
