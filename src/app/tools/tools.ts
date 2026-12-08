@@ -53,6 +53,7 @@ import {
   stepSetting,
 } from '../../engine/scope';
 import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../../engine/supply';
+import { writeFlag } from '../../ui/settings';
 import type { ScreenTag } from '../../ui/tags';
 import { buildPart, buttonCapAt, potKnobAt, powerJumperAt, pushKnobAt, slideLeverAt } from '../../view/components';
 import { owned, tube } from '../../view/geometry';
@@ -484,6 +485,16 @@ export class Tools {
   private multiSelect = false;
   /** Show the magnifier while a finger aims at a hole (a setting). */
   magnifier = true;
+  /** Lock: a mouse drag only moves what's already selected, as a finger's does (remembered). */
+  selectFirst = false;
+
+  /** Turns Lock on or off (its button, or L). */
+  toggleSelectFirst(): void {
+    this.selectFirst = !this.selectFirst;
+    writeFlag('selectFirst', this.selectFirst);
+    this.toast(this.selectFirst ? 'Locked: only what’s selected moves' : 'Unlocked: drag anything to move it');
+    this.refresh();
+  }
   /** Whether the last press was a finger rather than a mouse or pen. */
   touching = false;
   /**
@@ -1742,15 +1753,15 @@ export class Tools {
       if (!adding || this.playOnly) return capture({ kind: 'pan', ...at, last: at, active: false });
       return capture({ kind: 'box', ...at, add: adding, active: false });
     }
-    // A finger only moves what's already selected: on anything else a drag moves the view and a tap
-    // selects it, so nothing gets shifted by a finger that was only looking around. Knobs, buttons
-    // and switches still work straight away.
-    const fingerLooking = e.pointerType === 'touch' && !this.selected.some((s) => s.id === item.id);
+    // A finger only moves what's already selected, and so does a mouse with Lock on:
+    // on anything else a drag moves the view and a click or tap selects it, so nothing gets shifted by
+    // a press that was only looking around. Knobs, buttons and switches still work straight away.
+    const looking = (e.pointerType === 'touch' || this.selectFirst) && !this.selected.some((s) => s.id === item.id);
     if (item.kind === 'supply' || item.kind === 'meter' || item.kind === 'scope') {
       const control =
         !!this.benchTerminal() ||
         (item.kind === 'supply' ? !!item.knob : item.kind === 'meter' ? !!item.dial || !!item.button : !!item.control);
-      if ((fingerLooking || this.playOnly) && !control) return capture({ kind: 'pan', ...at, last: at, active: false });
+      if ((looking || this.playOnly) && !control) return capture({ kind: 'pan', ...at, last: at, active: false });
       return this.pressInstrument(item, e, capture);
     }
     const def = item.kind === 'part' ? this.fit.partDef(item.id) : undefined;
@@ -1769,7 +1780,7 @@ export class Tools {
       return capture({ kind: 'knob', ...at, id: item.id, was: this.fit.part(item.id)?.state ?? 500 });
     }
     // Played, a drag anywhere else moves the view; a click still flips a switch (see clickSelect).
-    if (fingerLooking || this.playOnly) return capture({ kind: 'pan', ...at, last: at, active: false });
+    if (looking || this.playOnly) return capture({ kind: 'pan', ...at, last: at, active: false });
     capture({
       kind: 'press',
       ...at,
@@ -2272,6 +2283,9 @@ export class Tools {
             : 'Boards, instruments and wire bends move freely',
         );
         this.refresh();
+        return true;
+      case 'l':
+        this.toggleSelectFirst();
         return true;
       case 'w':
         this.toggleWireTool();

@@ -572,6 +572,9 @@ kbd {
   display: grid;
   gap: 8px;
 }
+.field + .field {
+  margin-top: 14px;
+}
 .flabel {
   color: var(--ink-2);
 }
@@ -778,6 +781,13 @@ kbd {
 /* Only where there's a touch screen. */
 @media not (any-pointer: coarse) {
   .touch-only {
+    display: none !important;
+  }
+}
+
+/* Only where there's a mouse (or a trackpad). */
+@media not (any-pointer: fine) {
+  .mouse-only {
     display: none !important;
   }
 }

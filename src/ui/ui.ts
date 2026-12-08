@@ -117,6 +117,7 @@ export class UI {
     tools.snapping = readFlag('snapping', true);
     tools.pinNames = readFlag('pinNames', false);
     tools.magnifier = readFlag('magnifier', true);
+    tools.selectFirst = readFlag('selectFirst', false);
     this.tagLayer = new TagLayer($('#tags'), view);
     this.library = new Library(tools);
     this.code = new CodePanel(
@@ -418,6 +419,7 @@ export class UI {
       writeFlag('snapping', this.tools.snapping);
       this.refresh();
     });
+    $('#lock').addEventListener('click', () => this.tools.toggleSelectFirst());
     $('#code').addEventListener('click', () => this.code.toggle());
   }
 
@@ -991,6 +993,9 @@ export class UI {
     const snap = $('#snap');
     snap.classList.toggle('on', t.snapping);
     snap.setAttribute('aria-pressed', String(t.snapping));
+    const lock = $('#lock');
+    lock.classList.toggle('on', t.selectFirst);
+    lock.setAttribute('aria-pressed', String(t.selectFirst));
 
     const wire = sel?.kind === 'wire' ? doc.wires.find((w) => w.id === sel.id) : undefined;
     const color = wire?.color ?? t.wireColor;
