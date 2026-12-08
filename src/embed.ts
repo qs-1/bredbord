@@ -21,8 +21,10 @@ import { emptyDoc, WIRE_COLORS, type CircuitDoc, type WireColor } from './engine
 import { readDoc } from './engine/document';
 import { displayId, PARTS, type LedColor } from './engine/parts';
 import { LED_COLORS, optionsOf, pinsOf, subtitleOf, type DeskOption, type DeskPins } from './embed-options';
-import { partRef } from './ui/refs';
+import { partRef, supplyRef } from './ui/refs';
 import { PROBE_COLORS } from './view/markers';
+import { applyBench, benchOf } from './embed-bench';
+import { sketchOf } from './engine/sim/nano';
 import { codeable, cpuOf, fill, memoryOf, sourceOf, write, type DeskCpu, type DeskMemory } from './embed-chips';
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
@@ -41,6 +43,10 @@ export type ToDesk =
   | { type: 'rotate' | 'duplicate' | 'delete' | 'deselect' | 'cancel' | 'undo' | 'redo' | 'power' | 'fit' }
   /** Pause or carry on, run on to the next change while paused, and how fast circuit time runs (1 is real time). */
   | { type: 'pause' | 'step' }
+  /** Select several: drags on the desk draw a box instead of moving the view. */
+  | { type: 'select'; on: boolean }
+  /** One of `problems` from the last 'state' tapped: what it's about gets selected. */
+  | { type: 'problem'; index: number }
   | { type: 'speed'; scale: number }
   /** Probe traces wanted (the app's Probes panel is open), over the last `span` seconds of circuit time; or not. */
   | { type: 'traces'; on: boolean; span?: number }
@@ -66,7 +72,15 @@ export type ToDesk =
   /** A pin of the selected part tapped in the app's diagram (its index, pin 1 is 0): its hole lights up. null lets go. */
   | { type: 'pin'; index: number | null }
   /** The app's settings that the desk carries out. */
-  | { type: 'settings'; graphics: 'high' | 'low'; magnifier: boolean; pinNames: boolean; hideWires?: boolean };
+  | {
+      type: 'settings';
+      graphics: 'high' | 'low';
+      magnifier: boolean;
+      pinNames: boolean;
+      hideWires?: boolean;
+      /** Boards and instruments line up with each other when put down. */
+      snapping?: boolean;
+    };
 
 export type FromDesk =
   | { type: 'ready' }
@@ -101,6 +115,12 @@ export type FromDesk =
       options: DeskOption[];
       /** The one selected part's pins, for a diagram; null for anything else. */
       pins: DeskPins | null;
+      /** What's wrong with the one selected thing, while the power's on ('' when nothing is). */
+      warning: string;
+      /** Everything wrong while the power's on: what, and whose it is ("U2, 74LS173"). */
+      problems: { text: string; owner: string }[];
+      /** Select several is on. */
+      selecting: boolean;
     }
   /** A circuit was opened: its document as it now stands (how the app learns an example's parts). */
   | { type: 'loaded'; doc: CircuitDoc }
@@ -160,11 +180,35 @@ async function start(): Promise<void> {
       return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
     }
     if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
+    if (kind === 'nano') {
+      const mcu = sim.result.mcus.get(id);
+      const part = store.doc.parts.find((p) => p.id === id);
+      if (!mcu) return 'Starting';
+      if (mcu.progress === undefined) return 'Running';
+      if (mcu.progress >= 1) return 'Done';
+      const doing = part && sketchOf(part).usesImage ? 'Programming' : 'Reading';
+      return `${doing}, ${Math.floor(mcu.progress * 100)} %`;
+    }
     return '';
   };
 
   // Where each memory chip's hex view starts.
   const memFrom = new Map<string, number>();
+  const bench = { store, sim, sync, tools };
+
+  /** What's wrong, while the power's on, as the website's problems button lists it. */
+  const problemsNow = () => (sim.isOn ? sim.result.problems : []);
+  const ownerOf = (partId: string | undefined): string => {
+    const doc = store.doc;
+    const part = partId ? doc.parts.find((x) => x.id === partId) : undefined;
+    if (part) {
+      const def = PARTS[part.def];
+      const what = def?.kind === 'dip' ? def.id : def?.kind === 'led' ? 'LED' : (def?.title ?? part.def);
+      return `${partRef(doc, part.id)}, ${what}`;
+    }
+    if (partId && doc.supplies?.some((x) => x.id === partId)) return `${supplyRef(doc, partId)}, bench supply`;
+    return 'The whole circuit';
+  };
 
   let last = '';
   const state = (): void => {
@@ -173,6 +217,8 @@ async function start(): Promise<void> {
     const part = sel?.kind === 'part' ? store.doc.parts.find((p) => p.id === sel.id) : undefined;
     // A selected wire's own colour shows on the Colour tool, as on the site.
     const wire = many === 1 && sel?.kind === 'wire' ? store.doc.wires.find((w) => w.id === sel.id) : undefined;
+    const other = many === 1 && sel && sel.kind !== 'part' ? benchOf(sel.kind, sel.id, bench) : null;
+    const problems = problemsNow();
     const title =
       many > 1
         ? `${many} things`
@@ -189,6 +235,7 @@ async function start(): Promise<void> {
             count: many,
             rotate: tools.canRotate,
             ...(many === 1 && part ? { ref: partRef(store.doc, part.id), sub: subtitleOf(PARTS[part.def]) } : {}),
+            ...(other ? { title: other.title, ref: other.ref || undefined, rotate: other.rotate } : {}),
           }
         : null,
       task: tools.task.replace(/\bClick\b/g, 'Tap').replace(/\bclick\b/g, 'tap'),
@@ -201,14 +248,23 @@ async function start(): Promise<void> {
       paused: sim.isOn && sim.isPaused,
       scale: sim.timeScale,
       behind: sim.isOn && !sim.isPaused && sim.speed < 0.8,
-      reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : '',
+      reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : (other?.reading ?? ''),
       probes: store.doc.probes?.length ?? 0,
       memory: many === 1 && part ? memoryOf(sim, part, memFrom.get(part.id) ?? 0) : null,
       cpu: many === 1 && part ? cpuOf(sim, part) : null,
       code: many === 1 && !!part && codeable(part),
       knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
-      options: many === 1 ? optionsOf(part, !!part && sim.isHeld(part.id)) : [],
+      options: many === 1 ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id))) : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
+      warning:
+        many === 1 && sel
+          ? problems
+              .filter((p) => p.partId === sel.id)
+              .map((p) => p.message)
+              .join('. ')
+          : '',
+      problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p.partId) })),
+      selecting: tools.selecting,
     };
     const json = JSON.stringify(message);
     if (json === last) return;
@@ -265,6 +321,8 @@ async function start(): Promise<void> {
 
   let clock = '';
   window.setInterval(() => {
+    // Readings (a meter's, a supply's, an LED's current) and problems change as it runs; only a change is sent.
+    if (tools.selection || sim.isOn) state();
     if (!sim.isOn) return;
     const text = formatClock(sim.sincePowerOn);
     if (text === clock) return;
@@ -303,6 +361,7 @@ async function start(): Promise<void> {
   /** A setting chosen in the app's card, for the one selected part. */
   const applyOption = (id: DeskOption['id'], value: string): void => {
     const sel = tools.selection;
+    if (sel && sel.kind !== 'part') return applyBench(sel.kind, sel.id, id, value, bench);
     const part = sel?.kind === 'part' ? store.doc.parts.find((p) => p.id === sel.id) : undefined;
     const def = part && PARTS[part.def];
     if (!part || !def) return;
@@ -332,6 +391,20 @@ async function start(): Promise<void> {
       case 'jumper0':
       case 'jumper1':
         return sim.setPowerJumper(part.id, id === 'jumper0' ? 0 : 1, n);
+      case 'sketch':
+      case 'image':
+        if (!Number.isInteger(n) || n < 0) return;
+        store.update((doc) => {
+          const p = doc.parts.find((x) => x.id === part.id);
+          if (!p) return;
+          if (id === 'image') p.value = n;
+          else {
+            delete p.firmware;
+            delete p.firmwareName;
+            p.state = n;
+          }
+        });
+        return;
     }
   };
 
@@ -385,6 +458,17 @@ async function start(): Promise<void> {
         return tools.togglePause();
       case 'step':
         return tools.step();
+      case 'select':
+        tools.selecting = m.on;
+        return state();
+      case 'problem': {
+        const p = problemsNow()[m.index];
+        const id = p?.partId;
+        if (!id) return;
+        if (store.doc.parts.some((x) => x.id === id)) tools.select({ kind: 'part', id });
+        else if (store.doc.supplies?.some((x) => x.id === id)) tools.select({ kind: 'supply', id });
+        return;
+      }
       case 'traces':
         traceSpan = m.span ?? traceSpan;
         tracesOn = m.on;
@@ -429,6 +513,7 @@ async function start(): Promise<void> {
         tools.magnifier = m.magnifier;
         tools.pinNames = m.pinNames;
         tools.setWiresHidden(!!m.hideWires);
+        if (m.snapping !== undefined) tools.snapping = m.snapping;
         sync.wires.setQuality(m.graphics === 'low' ? 'fast' : 'smooth');
         view.setLow(m.graphics === 'low');
         view.invalidateShadows();

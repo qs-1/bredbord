@@ -4,6 +4,7 @@
 // `{ type: 'pin', index }` (see src/embed.ts, where `applyOption` below is called).
 
 import type { PartDoc } from './engine/circuit';
+import { CUSTOM_IMAGE, IMAGES, SKETCHES, sketchOf } from './engine/sim/nano';
 import {
   CERAMIC_VALUES,
   displayId,
@@ -24,16 +25,20 @@ export interface DeskOption {
   /**
    * What it sets: 'color' (an LED's or a display's colour), 'size' (an LED's), 'value' (resistance or
    * capacitance), 'def' (which kind: diode, transistor, display), 'held' (a push button), 'switch' (a
-   * slide or push switch, or one of a DIP switch's), 'jumper0' / 'jumper1' (a power module's sides).
+   * slide or push switch, or one of a DIP switch's), 'jumper0' / 'jumper1' (a power module's sides),
+   * 'sketch' / 'image' (an Arduino Nano's); and a board's or an instrument's (see embed-bench.ts).
    */
-  id: 'color' | 'size' | 'value' | 'def' | 'held' | 'switch' | 'jumper0' | 'jumper1';
+  id: string;
   label: string;
   /**
    * How it's drawn: 'choice' (one of, the default), 'swatch' (one of, as colour squares: each choice has
    * a `color`), 'toggles' (each choice on or off by itself: a DIP switch's switches; `current` is a
-   * bit mask and a tap sends the choice's `value`, the switch's number).
+   * bit mask and a tap sends the choice's `value`, the switch's number), 'number' (a value stepped or
+   * typed, in `number`; sent as the number, or 'reset' for its `reset` button), 'buttons' (each choice
+   * is a button that does something: a scope's Run and Auto).
    */
-  look?: 'choice' | 'swatch' | 'toggles';
+  look?: 'choice' | 'swatch' | 'toggles' | 'number' | 'buttons';
+  number?: { value: number; min: number; max: number; step: number; unit: string; reset?: string };
   choices: { value: string; label: string; color?: string }[];
   /** The `value` of the choice that is on now (for 'toggles', the bit mask). */
   current: string;
@@ -183,6 +188,34 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
         choices: POWER_JUMPERS.map((j, i) => ({ value: String(i), label: j.label })).reverse(),
         current: String(powerJumper(part.state, side)),
       }));
+    case 'nano': {
+      const sketch = sketchOf(part);
+      const own = !!part.firmware;
+      const out: DeskOption[] = [
+        {
+          id: 'sketch',
+          label: 'Sketch',
+          choices: [
+            ...SKETCHES.map((s, i) => ({ value: String(i), label: s.title })),
+            ...(own ? [{ value: '-1', label: part.firmwareName ?? 'Own .hex file' }] : []),
+          ],
+          current: own ? '-1' : String(SKETCHES.indexOf(sketch)),
+        },
+      ];
+      if (!own && sketch.usesImage) {
+        const value = part.value ?? 0;
+        out.push({
+          id: 'image',
+          label: 'Image',
+          choices: [
+            ...IMAGES.map((img, i) => ({ value: String(i), label: img.title })),
+            ...(value === CUSTOM_IMAGE ? [{ value: String(CUSTOM_IMAGE), label: 'A file you loaded' }] : []),
+          ],
+          current: String(value),
+        });
+      }
+      return out;
+    }
     default:
       return [];
   }
