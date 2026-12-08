@@ -55,7 +55,7 @@ export type FromDesk =
   | {
       type: 'state';
       /** What's selected: its title, reference ("U3") and a line about it ("Timer"), or how many things. */
-      selection: { title: string; count: number; ref?: string; sub?: string } | null;
+      selection: { title: string; count: number; ref?: string; sub?: string; rotate: boolean } | null;
       /** What's being put down, in the desk's words ('' when nothing is). */
       task: string;
       wire: boolean;
@@ -124,6 +124,7 @@ async function start(): Promise<void> {
         ? {
             title,
             count: many,
+            rotate: tools.canRotate,
             ...(many === 1 && part ? { ref: partRef(store.doc, part.id), sub: subtitleOf(PARTS[part.def]) } : {}),
           }
         : null,
@@ -164,7 +165,8 @@ async function start(): Promise<void> {
     tools.dropUnfinished();
     store.replace(read.doc);
     loading = false;
-    view.fit(sync.boardsBox(), false);
+    // In the app a circuit opens seen from straight above, the easiest view to work in on a phone.
+    view.fit(sync.boardsBox(), false, playing ? undefined : true);
     state();
     post({ type: 'loaded', doc: store.doc });
   };

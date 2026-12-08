@@ -1058,6 +1058,15 @@ export class Tools {
     return this.selected.length;
   }
 
+  /** Whether Rotate would do anything to what's selected: a part (not a power module) or a rail on its own. */
+  get canRotate(): boolean {
+    const board =
+      this.selection?.kind === 'board' ? this.store.doc.boards.find((b) => b.id === this.selection!.id) : undefined;
+    if (board && railStrip(board.type)) return true;
+    const picked = this.group.length ? this.group : this.selection ? [this.selection] : [];
+    return picked.some((g) => g.kind === 'part' && this.fit.partDef(g.id)?.kind !== 'power');
+  }
+
   /** Puts the selection away. */
   deselect(): void {
     this.setGroup([]);
