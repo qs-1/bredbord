@@ -923,7 +923,8 @@ export class UI {
     }
     const title = c.title.trim() || 'Untitled circuit';
     const by = c.maker?.username ?? '';
-    const doc = { ...read.doc, name: title };
+    // "Copy of …", as Tinkercad does, so it's plainly yours and not the original.
+    const doc = { ...read.doc, name: `Copy of ${title}` };
     const go = (): Promise<void> =>
       this.remix(doc, c.id).then(() => this.toast(`Remixed “${title}”${by ? ` by ${by}` : ''}. It’s in My circuits`));
     if (read.notes.length) this.confirmPartial(title, read.notes, () => void go());
