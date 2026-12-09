@@ -56,12 +56,22 @@ export class AccountUI {
       // Signed in with a name, the button opens its menu (menus.ts, through data-menu) instead.
       if (!this.button.dataset.menu) this.open();
     });
+    const here = (path: string): string => (location.pathname.replace(/\/$/, '') === path ? ' cur' : '');
+    const mine = h('a', { className: `mi${here('/mine')}`, href: '/mine' }, icon('list', true), 'My circuits');
     this.profileLink = h('a', { className: 'mi' }, icon('person', true), 'Profile');
-    if (newTab) Object.assign(this.profileLink, { target: '_blank', rel: 'noopener' });
+    const settings = h('a', { className: `mi${here('/account')}`, href: '/account' }, icon('gear', true), 'Settings');
+    for (const a of [this.profileLink, settings]) if (newTab) Object.assign(a, { target: '_blank', rel: 'noopener' });
     const out = h('button', { className: 'mi' }, icon('signout', true), 'Sign out');
     out.addEventListener('click', () => this.askSignOut());
-    for (const item of [this.profileLink, out]) item.setAttribute('role', 'menuitem');
-    const menu = h('div', { className: 'menu right acct-menu', id: 'menu-acct' }, this.profileLink, out);
+    for (const item of [mine, this.profileLink, settings, out]) item.setAttribute('role', 'menuitem');
+    const menu = h(
+      'div',
+      { className: 'menu right acct-menu', id: 'menu-acct' },
+      mine,
+      this.profileLink,
+      settings,
+      out,
+    );
     menu.setAttribute('role', 'menu');
     const wrap = h('div', { className: 'mw acct-w' }, this.button, menu);
     wrap.hidden = !canSignIn;
@@ -190,7 +200,6 @@ export class AccountUI {
       const slot = h('div', { className: 'acct-g' }, 'Loading Google sign-in…');
       this.dlg.replaceChildren(
         h('h3', { id: 'acct-t' }, 'Sign in'),
-        h('p', {}, 'Save your circuits to your account and share them.'),
         slot,
         problem,
         h(

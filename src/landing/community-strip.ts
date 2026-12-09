@@ -32,7 +32,15 @@ async function fill(grid: HTMLElement, note: HTMLElement, card: typeof import('.
     const { feed } = await import('../community/community');
     const rows = await feed({ sort: 'popular' });
     if (rows.length) {
-      grid.replaceChildren(...rows.slice(0, 8).map((r) => card(r)));
+      const shown = rows.slice(0, 8);
+      grid.replaceChildren(...shown.map((r) => card(r)));
+      // A circuit opened here steps on through the rest of the most liked.
+      const { keepTrail } = await import('../site/browse');
+      keepTrail(
+        grid,
+        () => shown,
+        () => ({ sort: 'popular' }),
+      );
       return;
     }
     note.textContent = 'Nothing shared yet. Build something in the simulator and share it as Public to be the first.';

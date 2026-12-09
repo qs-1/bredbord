@@ -8,6 +8,8 @@ import { EXAMPLE_LIST } from '../app/example-list';
 import { HAS_SUPABASE } from '../community/account';
 import { closeMenus } from '../ui/menus';
 import { paintIcons } from '../ui/px';
+import { keepTrail } from './browse';
+import type { RemoteCircuit } from '../community/supabase';
 
 startSite();
 
@@ -78,6 +80,14 @@ paintTags();
 let page = 0;
 let first = true;
 let asked = 0;
+let shown: RemoteCircuit[] = [];
+
+// A circuit opened from here steps through what's shown, and on into the pages not loaded yet.
+keepTrail(
+  grid,
+  () => shown,
+  () => (more.hidden ? null : { sort: sort.value as FeedSort, tags: [...chosen], search: search.value }),
+);
 
 function remember(): void {
   const p = new URLSearchParams();
@@ -117,7 +127,11 @@ async function load(fresh: boolean): Promise<void> {
     first = false;
     grid.classList.remove('busy');
     empty.hidden = true;
-    if (fresh) grid.replaceChildren();
+    if (fresh) {
+      grid.replaceChildren();
+      shown = [];
+    }
+    shown.push(...rows);
     grid.append(...rows.map((r) => card(r)));
     more.hidden = rows.length < PAGE;
     if (!grid.children.length) {
@@ -130,6 +144,7 @@ async function load(fresh: boolean): Promise<void> {
     grid.classList.remove('busy');
     if (fresh) {
       grid.replaceChildren();
+      shown = [];
       empty.textContent = 'Couldn’t load circuits. Check your connection, then reload the page.';
       empty.hidden = false;
     } else toast('Couldn’t load more. Try again');

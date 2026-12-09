@@ -25,7 +25,7 @@ function redirect(req: IncomingMessage, res: ServerResponse, next: () => void): 
     req.url = `/u/index.html${query ?? ''}`;
     return next();
   }
-  for (const page of ['/privacy', '/community', '/account'])
+  for (const page of ['/privacy', '/community', '/account', '/mine'])
     if (path === page || path === `${page}/`) {
       req.url = `${page}/index.html${query ?? ''}`;
       return next();
@@ -54,6 +54,7 @@ export default defineConfig({
         community: 'community/index.html',
         person: 'u/index.html',
         account: 'account/index.html',
+        mine: 'mine/index.html',
         // The desk on its own: a circuit played on its page runs in it, in a frame.
         embed: 'embed/index.html',
       },

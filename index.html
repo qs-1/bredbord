@@ -10,6 +10,7 @@
       content="Build and simulate electronics circuits on a free 3D virtual breadboard, right in your browser."
     />
     <link rel="canonical" href="https://bredbord.vercel.app/" />
+    <meta name="theme-color" content="#cfcac0" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Bredbord" />
     <meta property="og:title" content="Bredbord – Free 3D Breadboard Simulator" />
@@ -178,44 +179,39 @@
           bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px));
         }
       }
-      /* On a phone, before the first scroll: three pixels lighting up one after another, downwards, where
-         the Try it button will be. */
+      /* Before the first scroll: three pixels lighting up one after another, downwards, where the Try it
+         button will be. */
       .scroll-hint {
-        display: none;
+        position: absolute;
+        left: 50%;
+        bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px));
+        translate: -50% 0;
+        display: grid;
+        gap: 4px;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.4s var(--ease);
       }
-      @media (pointer: coarse) {
-        .scroll-hint {
-          position: absolute;
-          left: 50%;
-          bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px));
-          translate: -50% 0;
-          display: grid;
-          gap: 4px;
-          opacity: 0;
-          pointer-events: none;
-          transition: opacity 0.4s var(--ease);
-        }
-        .ready .scroll-hint {
-          opacity: 1;
-          transition-delay: 1.2s;
-        }
-        .turning .scroll-hint {
-          opacity: 0;
-          transition-delay: 0s;
-        }
-        .scroll-hint i {
-          width: 4px;
-          height: 4px;
-          background: var(--ink-2);
-          opacity: 0.18;
-          animation: hint 1.5s steps(1) infinite;
-        }
-        .scroll-hint i:nth-child(2) {
-          animation-delay: 0.25s;
-        }
-        .scroll-hint i:nth-child(3) {
-          animation-delay: 0.5s;
-        }
+      .ready .scroll-hint {
+        opacity: 1;
+        transition-delay: 1.2s;
+      }
+      .turning .scroll-hint {
+        opacity: 0;
+        transition-delay: 0s;
+      }
+      .scroll-hint i {
+        width: 4px;
+        height: 4px;
+        background: var(--ink-2);
+        opacity: 0.18;
+        animation: hint 1.5s steps(1) infinite;
+      }
+      .scroll-hint i:nth-child(2) {
+        animation-delay: 0.25s;
+      }
+      .scroll-hint i:nth-child(3) {
+        animation-delay: 0.5s;
       }
       @keyframes hint {
         0% {
@@ -286,11 +282,8 @@
           height: 40px;
         }
       }
-      .community .lead {
-        margin: 14px 0 28px;
-        color: var(--ink-2);
-      }
       .community .cgrid {
+        margin-top: 28px;
         --ink-3: var(--ink-2);
         --line: rgba(31, 29, 26, 0.16);
         --line-2: rgba(31, 29, 26, 0.3);
@@ -480,7 +473,6 @@
         <h2 class="pxh" id="community-h">
           <svg data-px="Community" role="img" aria-label="Community"></svg>
         </h2>
-        <p class="lead">Circuits people built. Play one, or remix it into your own.</p>
         <div class="cgrid"></div>
         <p class="note" hidden></p>
         <a class="all" href="/community">See all of Community</a>

@@ -162,6 +162,35 @@ export function readCircuit(id: string): CircuitDoc | null {
 export const currentId = (): string | null => get(CURRENT);
 export const setCurrent = (id: string): void => void set(CURRENT, id);
 
+/** The desk's own autosave of what's on it (app/store.ts). */
+const DESK = 'breadboard-sim/doc';
+
+/**
+ * After the desk's circuit was deleted away from the desk (on the My circuits page), the desk moves to
+ * the newest one left, or to an empty desk, so its autosave doesn't bring the deleted one back.
+ */
+export function moveDeskOff(id: string): void {
+  if (currentId() !== id) return;
+  const next = listCircuits()[0];
+  const doc = next ? get(docKey(next.id)) : null;
+  if (next && doc) {
+    setCurrent(next.id);
+    set(DESK, doc);
+  } else {
+    remove(CURRENT);
+    remove(DESK);
+  }
+}
+
+/** A new name, given away from the desk (on the My circuits page); the desk's autosave follows. */
+export function renameCircuit(id: string, name: string): void {
+  const doc = readCircuit(id);
+  if (!doc) return;
+  doc.name = name;
+  saveCircuit(id, doc);
+  if (currentId() === id) set(DESK, JSON.stringify(doc));
+}
+
 /** A new circuit in the list (the signed-in account's, if any). False if the browser wouldn't keep it. */
 export function addCircuit(doc: CircuitDoc, extra: Partial<CircuitInfo> = {}): CircuitInfo | null {
   const now = Date.now();

@@ -148,14 +148,6 @@ export class UI {
     this.bindAsk();
     const account = new AccountUI($('.bar1'), (m, ms) => this.toast(m, ms), true);
     this.circuits = new CircuitsUI({
-      open: (id) => this.switchTo(id),
-      newCircuit: () => this.newCircuit(),
-      deleted: (id) => {
-        if (id !== currentId()) return;
-        const next = listCircuits()[0];
-        if (next) this.switchTo(next.id);
-        else void this.placeNew(emptyDoc());
-      },
       signIn: () => account.open(),
       toast: (m, ms) => this.toast(m, ms),
       rename: (id, name) => {
@@ -172,13 +164,13 @@ export class UI {
       },
       frame: (id, done) => this.frame(id, done),
     });
-    // The logo goes back to the landing page, offering to save first like New does. Opening it in
-    // a new tab leaves this one as it is, so that needs no asking.
+    // The logo goes to My circuits, as Tinkercad's goes to your designs, offering to save first when
+    // the circuit is only in this browser. Opening it in a new tab leaves this one as it is, so that
+    // needs no asking.
     $('#home').addEventListener('click', (e) => {
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      // A moment's wait, so a file being saved isn't cut off by leaving the page.
-      this.saveFirst(() => setTimeout(() => location.assign('/'), 300));
+      this.toMine();
     });
     this.setWiresHidden(readFlag('hideWires', false));
     this.setGraphics(readSetting('wireQuality') === 'fast' ? 'low' : 'high', false);
@@ -207,6 +199,19 @@ export class UI {
       codeFromSearch(location.search, 'edit') ??
       codeFromSearch(location.search, 'remix') ??
       codeFromSearch(location.search, 'c');
+    // From the My circuits page: one of them (with Edit up, for framing its picture), or a new one.
+    const params = new URLSearchParams(location.search);
+    const asked = params.get('open');
+    const fresh = params.has('new');
+    if (asked !== null || fresh) {
+      const url = new URL(location.href);
+      for (const key of ['open', 'details', 'new']) url.searchParams.delete(key);
+      history.replaceState(null, '', url);
+    }
+    if (asked && getCircuit(asked)) {
+      if (asked !== currentId()) this.switchTo(asked);
+      if (params.has('details')) this.circuits.openEdit(asked);
+    } else if (fresh) this.newCircuit();
     // One of the built-in examples, from Community's From Bredbord row.
     const askedExample = EXAMPLES[Number(new URLSearchParams(location.search).get('example') ?? NaN)];
     if (askedExample && !code) {
@@ -283,7 +288,7 @@ export class UI {
     const bar = el('div', 'framer-bar');
     const cancel = el('button', 'btn', 'Cancel');
     const use = el('button', 'primary', 'Use this view');
-    bar.append(el('span', 'framer-t', 'Move the view until the picture shows what you want'), cancel, use);
+    bar.append(cancel, use);
     desk.append(framer, bar);
     // The picture is the 4:3 middle of the desk (see View.picture).
     const size = (): void => {
@@ -407,7 +412,7 @@ export class UI {
         const what = b.dataset.file;
         if (what === 'new') this.newCircuit();
         else if (what === 'open') $<HTMLInputElement>('#import-file').click();
-        else if (what === 'mine') this.circuits.openList();
+        else if (what === 'mine') this.toMine();
         else if (what === 'edit') {
           this.keepDesk();
           const id = currentId();
@@ -788,12 +793,18 @@ export class UI {
    * circuits, but a file is the only copy that doesn't depend on this browser. Signed in, it's kept in
    * the account too, so nothing is asked.
    */
+  /** Off to the My circuits page; a moment's wait, so a file being saved isn't cut off by leaving. */
+  private toMine(): void {
+    this.keepDesk();
+    this.saveFirst(() => setTimeout(() => location.assign('/mine'), 300));
+  }
+
   private saveFirst(then: () => void): void {
     const a = getAccount();
     if (!this.hasSomething() || !this.store.changed || (a.session && a.profile)) return then();
     const n = this.store.doc.name?.trim() || 'Untitled circuit';
     setText($('#ask-t'), `Save “${n}” first?`);
-    setText($('#ask-p'), 'It stays in My circuits and will be here when you come back, but only a file keeps it safe.');
+    setText($('#ask-p'), 'It’s only in this browser. A file keeps it safe.');
     this.openAsk('save', then);
   }
 
@@ -923,7 +934,8 @@ export class UI {
     }
     const title = c.title.trim() || 'Untitled circuit';
     const by = c.maker?.username ?? '';
-    const doc = { ...read.doc, name: title };
+    // "Copy of …", as Tinkercad does, so it's plainly yours and not the original.
+    const doc = { ...read.doc, name: `Copy of ${title}` };
     const go = (): Promise<void> =>
       this.remix(doc, c.id).then(() => this.toast(`Remixed “${title}”${by ? ` by ${by}` : ''}. It’s in My circuits`));
     if (read.notes.length) this.confirmPartial(title, read.notes, () => void go());

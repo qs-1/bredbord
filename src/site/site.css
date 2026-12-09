@@ -172,16 +172,16 @@ body {
 .arow.bad > .grow {
   color: #b4271d;
 }
-.edit {
+.aedit {
   padding: 4px 0 16px;
   border-bottom: 1px solid var(--line);
   animation: rise 0.18s var(--ease) both;
 }
-.edit .acct-name .inp {
+.aedit .acct-name .inp {
   height: 32px;
   font-size: 14px;
 }
-.edit .acct-err {
+.aedit .acct-err {
   margin-top: 8px !important;
 }
 
@@ -282,5 +282,128 @@ body {
   }
   .tools .sel.tagb {
     width: 100%;
+  }
+}
+
+/* ---------- My circuits (/mine) ---------- */
+.mine-h {
+  margin-bottom: 24px;
+}
+.mine-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 20px;
+}
+.mine-tools .inp {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+}
+.chips {
+  display: flex;
+  gap: 6px;
+}
+.chip {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  background: var(--card);
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color 0.12s var(--ease),
+    border-color 0.12s var(--ease);
+}
+.chip:hover {
+  border-color: var(--ink-2);
+}
+.chip.on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.ccard-w {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.cmore {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: rgba(251, 250, 247, 0.92);
+  color: var(--ink);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s var(--ease);
+}
+.cmore svg {
+  width: 14px;
+  height: 14px;
+}
+.ccard-w:hover .cmore,
+.cmore[aria-expanded='true'],
+.cmore:focus-visible {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .cmore {
+    opacity: 1;
+  }
+}
+.ccard-w .menu.card-menu {
+  top: 38px;
+  right: 6px;
+}
+.vis {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+/* Public: out in Community, so it stands out. */
+.cmeta.vis-public {
+  color: #2a62d8;
+}
+.cnew .cpic {
+  display: grid;
+  place-items: center;
+  border-style: dashed;
+  border-color: var(--line-2);
+  background: none;
+  color: var(--ink-2);
+}
+.cnew .cpic .ic svg {
+  width: 20px;
+  height: 20px;
+}
+.cnew:hover .cpic {
+  color: var(--ink);
+  border-color: var(--ink-2);
+}
+/* Two to a row on a phone, as in the app. */
+.cgrid.mine-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+@media (min-width: 760px) {
+  .cgrid.mine-grid {
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .mine-tools {
+    flex-wrap: wrap;
+  }
+  .mine-tools .inp {
+    flex-basis: 100%;
   }
 }

@@ -1,47 +1,16 @@
-// My circuits, Share and Edit, as dialogs over the desk. My circuits lists the circuits kept in this browser
-// (and in the account, when signed in): open, share or delete one, or start a new one. Share sets who
-// can open a circuit (Only me, Anyone with the link, Public) and copies its link, like the app's sheet.
-// Edit sets its title, description, tags and preview picture, like the app's Edit screen.
+// Share and Edit, as dialogs over the desk or the My circuits page. Share sets who can open a circuit
+// (Only me, Anyone with the link, Public) and copies its link, like the app's sheet. Edit sets its
+// title, description, tags and preview picture, like the app's Edit screen.
 
-import {
-  autoTags,
-  changeCircuit,
-  currentId,
-  deleteCircuit,
-  getCircuit,
-  listCircuits,
-  onCircuitsChange,
-  readCircuit,
-  type CircuitInfo,
-  type Visibility,
-} from '../app/circuits';
+import { autoTags, changeCircuit, getCircuit, onCircuitsChange, readCircuit, type Visibility } from '../app/circuits';
 import { canSignIn, getAccount } from '../community/account';
 import { linkFor } from '../community/links';
 import { push, setPicture } from '../community/sync';
 import { h } from './account-ui';
 
-const VIS: Record<Visibility, { label: string; sub: string }> = {
-  me: { label: 'Only me', sub: 'Nobody else can open it.' },
-  link: { label: 'Anyone with the link', sub: 'Not listed in Community.' },
-  public: { label: 'Public', sub: 'In Community, with your name on it.' },
-};
-
-const when = (t: number): string => {
-  const d = new Date(t);
-  const today = new Date();
-  return d.toDateString() === today.toDateString()
-    ? `today, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
-    : d.toLocaleDateString(undefined, {
-        day: 'numeric',
-        month: 'short',
-        year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric',
-      });
-};
+const VIS: Record<Visibility, string> = { me: 'Only me', link: 'Anyone with the link', public: 'Public' };
 
 export interface CircuitsHost {
-  open(id: string): void;
-  newCircuit(): void;
-  deleted(id: string): void;
   signIn(): void;
   toast(message: string, ms?: number): void;
   /** Gives a circuit a new name (on the desk too, if it's the one there). */
@@ -92,26 +61,17 @@ const button = (label: string, cls: string, fn: () => void, disabled = false): H
 };
 
 export class CircuitsUI {
-  private readonly list = new Dialog('mine', 'mine');
   private readonly share = new Dialog('share', 'share');
   private readonly edit = new Dialog('edit', 'edit');
   /** What Edit is showing, kept while the picture's framed on the desk. */
   private editing: { id: string; name: string; description: string; tags: string[]; problem: string } | null = null;
-  private asking: string | null = null;
   private sharing: string | null = null;
   private shareProblem = '';
 
   constructor(private readonly host: CircuitsHost) {
     onCircuitsChange(() => {
-      if (this.list.isOpen) this.renderList();
       if (this.share.isOpen && !this.share.busy) this.renderShare();
     });
-  }
-
-  openList(): void {
-    this.asking = null;
-    this.renderList();
-    this.list.show();
   }
 
   openEdit(id: string): void {
@@ -252,98 +212,6 @@ export class CircuitsUI {
     this.share.show();
   }
 
-  private renderList(): void {
-    const signed = !!getAccount().profile;
-    const items = listCircuits();
-    const cur = currentId();
-    const rows = items.map((c) => this.row(c, c.id === cur));
-    this.list.dlg.replaceChildren(
-      h(
-        'div',
-        { className: 'mine-head' },
-        h('h3', { id: 'mine-t' }, 'My circuits'),
-        h('span', { className: 'grow' }),
-        button('New circuit', 'btn', () => {
-          this.list.close();
-          this.host.newCircuit();
-        }),
-      ),
-      h(
-        'p',
-        { className: 'mine-note' },
-        signed
-          ? 'Saved to your account.'
-          : canSignIn
-            ? 'Saved in this browser. Sign in to save them to your account.'
-            : 'Saved in this browser.',
-      ),
-      rows.length
-        ? h('ul', { className: 'mine-list' }, ...rows)
-        : h('p', { className: 'mine-empty' }, 'No circuits yet.'),
-      h(
-        'div',
-        { className: 'dlg-b' },
-        h('span', { className: 'grow' }),
-        button('Done', 'primary', () => this.list.close()),
-      ),
-    );
-  }
-
-  private row(c: CircuitInfo, onDesk: boolean): HTMLLIElement {
-    const li = h('li', { className: onDesk ? 'cur' : '' });
-    if (this.asking === c.id) {
-      li.append(
-        h(
-          'div',
-          { className: 'mine-text' },
-          h('b', {}, `Delete “${c.name}”?`),
-          h('span', {}, c.remote ? 'It’s deleted from your account and your phone too.' : 'It can’t be got back.'),
-        ),
-        button('Cancel', 'btn', () => {
-          this.asking = null;
-          this.renderList();
-        }),
-        button('Delete', 'primary bad', () => {
-          this.asking = null;
-          deleteCircuit(c.id);
-          this.host.deleted(c.id);
-        }),
-      );
-      return li;
-    }
-    const pic = h('span', { className: 'mine-pic' });
-    if (c.picturePath)
-      void import('../community/supabase').then(({ pictureUrl }) => {
-        const src = pictureUrl(c.picturePath, c.synced ?? undefined);
-        if (src) pic.append(h('img', { src, alt: '', loading: 'lazy', decoding: 'async' }));
-      });
-    const sub = [onDesk ? 'On the desk' : `Changed ${when(c.changed)}`];
-    if (c.visibility !== 'me') sub.push(VIS[c.visibility].label);
-    li.append(
-      pic,
-      h('div', { className: 'mine-text' }, h('b', {}, c.name), h('span', {}, sub.join(', '))),
-      button('Edit', 'btn quiet', () => {
-        this.list.close();
-        this.openEdit(c.id);
-      }),
-      button('Share', 'btn quiet', () => this.openShare(c.id)),
-      button('Delete', 'btn quiet', () => {
-        this.asking = c.id;
-        this.renderList();
-      }),
-      button(
-        'Open',
-        'btn',
-        () => {
-          this.list.close();
-          this.host.open(c.id);
-        },
-        onDesk,
-      ),
-    );
-    return li;
-  }
-
   private renderShare(): void {
     const id = this.sharing;
     const c = id ? getCircuit(id) : null;
@@ -360,7 +228,7 @@ export class CircuitsUI {
     if (!getAccount().profile) {
       d.replaceChildren(
         title,
-        h('p', {}, 'Sign in to share circuits. Shared circuits are kept in your account.'),
+        h('p', {}, 'Sign in to share circuits.'),
         h(
           'div',
           { className: 'dlg-b' },
@@ -389,8 +257,7 @@ export class CircuitsUI {
       const b = h(
         'button',
         { className: `choice${c.visibility === v ? ' on' : ''}`, disabled: this.share.busy },
-        h('b', {}, VIS[v].label),
-        h('span', {}, VIS[v].sub),
+        h('b', {}, VIS[v]),
       );
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String(c.visibility === v));

@@ -4,10 +4,13 @@
 // in the simulator) or Remix on someone else's (a credited copy in My circuits), a like with its count,
 // and copy link. The ⋯ menu holds Report (and Hide, for the admin), or on your own circuit who can see
 // it and Delete. The simulator fetches the circuit again by its code, so nothing large goes through the
-// address. How it all fits together: docs/COMMUNITY.md.
+// address. Opened from a list (Community, someone's page), ‹ and ›, the arrow keys and a sideways swipe
+// step through it, drawing each circuit in place from the list's own rows (browse.ts). How it all fits
+// together: docs/COMMUNITY.md.
 
 import { startSite, button, dialog, fillPicture, h, iconHTML, ago, toast } from '../site/site';
-import { circuitByLink, codeFromPath, linkFor } from '../community/links';
+import { circuitByLink, codeFromPath, linkFor, type LinkResult } from '../community/links';
+import { moreOfTrail, readTrail, saveTrail, type Trail } from '../site/browse';
 import { deleteShared, liked, report, setHidden, setLiked, setVisibility } from '../community/community';
 import { getAccount, onAccountChange, type Account } from '../community/account';
 import type { RemoteCircuit } from '../community/supabase';
@@ -18,8 +21,27 @@ import { paintIcons } from '../ui/px';
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const account = startSite();
 
+/** The circuit on the page, and a count that goes up each time another one takes its place. */
+let current: RemoteCircuit;
+let gen = 0;
+let trail: Trail | null = readTrail();
+
+/** Each circuit asked for once: the neighbours are fetched ahead, so Play has their document ready. */
+const fetched = new Map<string, Promise<LinkResult>>();
+function fetchCircuit(code: string): Promise<LinkResult> {
+  let p = fetched.get(code);
+  if (!p) {
+    p = circuitByLink(code);
+    fetched.set(code, p);
+    void p.then((r) => r.kind === 'found' || fetched.delete(code));
+  }
+  return p;
+}
+
 function gone(title: string, text: string): void {
+  stopPlayer();
   $('shared').hidden = true;
+  $('page').classList.remove('stepping');
   $('gone-t').textContent = title;
   $('gone-p').textContent = text;
   $('gone').hidden = false;
@@ -27,35 +49,83 @@ function gone(title: string, text: string): void {
   done();
 }
 
+function goneFor(kind: Exclude<LinkResult['kind'], 'found'>): void {
+  if (kind === 'unavailable')
+    gone('Shared circuits aren’t available here', 'This copy of Bredbord isn’t connected to shared circuits.');
+  else if (kind === 'offline') gone('Couldn’t load this circuit', 'Check your connection, then reload the page.');
+  else
+    gone(
+      'This circuit isn’t available',
+      'Its maker may have deleted it or made it private, or it may have been hidden.',
+    );
+}
+
 function done(): void {
   $('page').removeAttribute('aria-busy');
   document.body.classList.add('ready');
 }
 
-async function show(): Promise<void> {
+async function start(): Promise<void> {
   const code = codeFromPath(location.pathname);
   if (!code) {
     gone('This isn’t a circuit link', 'Check that the whole link was copied, then try again.');
     return;
   }
-  const result = await circuitByLink(code);
-  if (result.kind === 'unavailable') {
-    gone('Shared circuits aren’t available here', 'This copy of Bredbord isn’t connected to shared circuits.');
-    return;
+  // Opened from a list: its row is here already, so the page is drawn now and checked after.
+  const row = trail?.rows.find((r) => r.link_code === code);
+  if (row) {
+    draw(row);
+    check(row.link_code);
+  } else {
+    trail = null;
+    const result = await fetchCircuit(code);
+    if (result.kind !== 'found') return goneFor(result.kind);
+    draw(result.circuit);
   }
-  if (result.kind === 'offline') {
-    gone('Couldn’t load this circuit', 'Check your connection, then reload the page.');
-    return;
-  }
-  if (result.kind === 'missing') {
-    gone(
-      'This circuit isn’t available',
-      'Its maker may have deleted it or made it private, or it may have been hidden.',
-    );
-    return;
-  }
+  wire();
+  done();
+}
 
-  const c = result.circuit;
+/**
+ * The server's word on the circuit drawn from a list: its document and latest likes, or that it's gone
+ * since. Stepped to, a gone one leaves the list and the step goes on past it.
+ */
+function check(code: string, dir: -1 | 0 | 1 = 0): void {
+  const g = gen;
+  void fetchCircuit(code).then((r) => {
+    if (g !== gen) return;
+    if (r.kind === 'missing') {
+      const t = trail;
+      const i = at();
+      if (!dir || !t || i < 0) return goneFor('missing');
+      t.rows.splice(i, 1);
+      saveTrail(t);
+      // Past it, or, at the end of the list, back to the one the step came from.
+      const next = t.rows[dir > 0 ? i : i - 1] ?? t.rows[dir > 0 ? i - 1 : i];
+      if (!next) return goneFor('missing');
+      draw(next);
+      return check(next.link_code, next === t.rows[dir > 0 ? i : i - 1] ? dir : 0);
+    }
+    if (r.kind !== 'found') return;
+    current.doc = r.circuit.doc;
+    if (r.circuit.like_count !== current.like_count) {
+      likeN += r.circuit.like_count - current.like_count;
+      current.like_count = r.circuit.like_count;
+      paintLike();
+    }
+  });
+}
+
+/** Puts `c` on the page, coming in from the side it was on when stepped to. */
+function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
+  gen++;
+  current = c;
+  stopPlayer();
+  $('shared').hidden = false;
+  $('gone').hidden = true;
+  const code = c.link_code;
+  if (location.pathname !== `/c/${code}`) history.replaceState(null, '', `/c/${code}`);
+
   const title = c.title.trim() || 'Untitled circuit';
   document.title = `${title} – Bredbord`;
   $('title').textContent = title;
@@ -70,10 +140,14 @@ async function show(): Promise<void> {
   desc.textContent = c.description.trim();
   desc.hidden = !desc.textContent;
 
-  void fillPicture($('pic'), c, title);
+  const pic = $('pic');
+  pic.querySelectorAll(':scope > img, :scope > svg.part').forEach((n) => n.remove());
+  void fillPicture(pic, c);
+  $('play').hidden = false;
 
   const list = partsInOrder(c.parts ?? {});
   const ul = $('parts');
+  ul.replaceChildren();
   for (const { id, count } of list) {
     const li = document.createElement('li');
     li.innerHTML = `<svg viewBox="0 0 64 48" aria-hidden="true">${partPictureBody(id)}</svg>`;
@@ -87,73 +161,240 @@ async function show(): Promise<void> {
   }
   $('parts-box').hidden = list.length === 0;
 
-  if (c.doc) player(c, title);
+  likeOn = false;
+  likeN = c.like_count;
+  likeFor = '';
+  paintLike();
+  const a = getAccount();
+  if (a.ready) forAccount(a);
+
+  const shared = $('shared');
+  shared.classList.remove('from-l', 'from-r');
+  if (from) {
+    void shared.offsetWidth; // so the animation starts again on a second step the same way
+    shared.classList.add(from < 0 ? 'from-l' : 'from-r');
+  }
+  paintSteps();
+  ahead();
+}
+
+/** What's set up once for the page: the buttons act on whichever circuit is on it. */
+function wire(): void {
   $('copy').addEventListener(
     'click',
     () =>
-      void navigator.clipboard.writeText(linkFor(code)).then(
+      void navigator.clipboard.writeText(linkFor(current.link_code)).then(
         () => toast('Link copied'),
         () => toast('Couldn’t copy. The link is in the address bar'),
       ),
   );
-  likes(c);
-  onAccountChange((a) => {
-    if (!a.ready) return;
-    // Your own: Edit, the circuit itself. Someone else's: Remix, a copy of your own.
-    const mine = a.session?.user.id === c.owner;
-    const go = $<HTMLAnchorElement>('go');
-    go.href = `/app/?${mine ? 'edit' : 'remix'}=${encodeURIComponent(code)}`;
-    go.innerHTML = `${iconHTML(mine ? 'edit' : 'remix')}${mine ? 'Edit' : 'Remix'}`;
-    moreMenu(c, a);
-    $('acts').hidden = false;
-  });
+  $('like').addEventListener('click', like);
+  $('play').addEventListener('click', play);
+  onAccountChange((a) => a.ready && forAccount(a));
+  document
+    .querySelectorAll<HTMLButtonElement>('[data-step]')
+    .forEach((b) => b.addEventListener('click', () => void step(Number(b.dataset.step) as -1 | 1)));
+  keysAndSwipes();
   paintIcons();
-  done();
 }
 
-/** Play: the circuit runs where its picture was, run only, with Power and full screen over it. */
-function player(c: RemoteCircuit, title: string): void {
-  const box = $('pic');
-  const play = $<HTMLButtonElement>('play');
-  play.hidden = false;
-  play.addEventListener('click', () => {
-    play.hidden = true;
-    const frame = document.createElement('iframe');
-    frame.title = `${title}, running`;
-    const send = (m: unknown): void => frame.contentWindow?.postMessage(JSON.stringify(m), location.origin);
-    const wait = h('div', { className: 'pwait', role: 'status' }, 'Starting…');
-    const power = button('', 'pbtn', () => send({ type: 'power' }));
-    power.innerHTML = `${iconHTML('power')}<span>Power</span>`;
-    power.setAttribute('aria-pressed', 'false');
-    const full = button('', 'pbtn ib', () => fullScreen(box));
-    full.innerHTML = iconHTML('fit');
-    full.setAttribute('aria-label', 'Full screen');
-    full.dataset.tip = 'Full screen';
-    const bar = h('div', { className: 'pbar' }, power, h('span', { className: 'grow' }), full);
-    bar.hidden = true;
-    window.addEventListener('message', (e) => {
-      if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
-      let m: { type: string; on?: boolean; text?: string };
-      try {
-        m = JSON.parse(String(e.data)) as typeof m;
-      } catch {
-        return;
-      }
-      if (m.type === 'ready') send({ type: 'load', doc: c.doc });
-      else if (m.type === 'loaded') {
-        wait.remove();
-        bar.hidden = false;
-        box.classList.add('running');
-        frame.focus();
-      } else if (m.type === 'state') {
-        power.classList.toggle('on', !!m.on);
-        power.setAttribute('aria-pressed', String(!!m.on));
-      } else if (m.type === 'toast' && m.text) toast(m.text);
-      else if (m.type === 'escape' && box.classList.contains('full')) fullScreen(box);
-    });
-    frame.src = '/embed/?play';
-    box.append(frame, bar, wait);
+/** Edit or Remix, the ⋯ menu and the heart: they depend on who's signed in. */
+function forAccount(a: Account): void {
+  // Your own: Edit, the circuit itself. Someone else's: Remix, a copy of your own.
+  const mine = a.session?.user.id === current.owner;
+  const go = $<HTMLAnchorElement>('go');
+  go.href = `/app/?${mine ? 'edit' : 'remix'}=${encodeURIComponent(current.link_code)}`;
+  go.innerHTML = `${iconHTML(mine ? 'edit' : 'remix')}${mine ? 'Edit' : 'Remix'}`;
+  moreMenu(current, a);
+  $('acts').hidden = false;
+  checkLiked(a);
+}
+
+// ---------- previous and next ----------
+
+const at = (): number => (trail ? trail.rows.findIndex((r) => r.link_code === current.link_code) : -1);
+
+function paintSteps(): void {
+  const i = at();
+  const on = !!trail && i >= 0 && (trail.rows.length > 1 || !!trail.feed);
+  $('page').classList.toggle('stepping', on);
+  document.querySelectorAll<HTMLElement>('.side, .byline .step').forEach((e) => (e.hidden = !on));
+  if (!on || !trail) return;
+  const rows = trail.rows;
+  document.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => {
+    const dir = Number(b.dataset.step);
+    const to = rows[i + dir];
+    const can = !!to || (dir > 0 && !!trail?.feed);
+    const word = dir < 0 ? 'Previous' : 'Next';
+    b.setAttribute('aria-label', to ? `${word}: ${to.title.trim() || 'Untitled circuit'}` : word);
+    if (to) b.dataset.tip = to.title.trim() || 'Untitled circuit';
+    else delete b.dataset.tip;
+    if (can) b.removeAttribute('aria-disabled');
+    else b.setAttribute('aria-disabled', 'true');
   });
+}
+
+let stepping = false;
+async function step(dir: -1 | 1): Promise<void> {
+  const t = trail;
+  const i = at();
+  if (!t || i < 0 || stepping) return;
+  const j = i + dir;
+  if (j < 0) return;
+  if (j >= t.rows.length) {
+    if (!t.feed) return;
+    stepping = true;
+    await moreOfTrail(t).catch(() => toast('Couldn’t load more. Try again'));
+    stepping = false;
+    if (j >= t.rows.length) return paintSteps();
+  }
+  closeMenus();
+  draw(t.rows[j], dir);
+  check(t.rows[j].link_code, dir);
+}
+
+/** The neighbours' pictures and documents, fetched while this one is looked at, so a step is instant. */
+function ahead(): void {
+  const t = trail;
+  const i = at();
+  if (!t || i < 0) return;
+  const g = gen;
+  const near = [t.rows[i + 1], t.rows[i - 1]].filter((r): r is RemoteCircuit => !!r);
+  void import('../community/supabase').then(({ pictureUrl }) => {
+    for (const r of near) {
+      const src = pictureUrl(r.picture_path, r.updated_at);
+      if (src) new Image().src = src;
+    }
+  });
+  const later = (fn: () => void): void => {
+    if ('requestIdleCallback' in window) requestIdleCallback(fn, { timeout: 1500 });
+    else setTimeout(fn, 300);
+  };
+  later(() => {
+    if (g !== gen) return;
+    for (const r of near) void fetchCircuit(r.link_code);
+    // Near the end of what's loaded: the next page, before it's asked for.
+    if (t.feed && i >= t.rows.length - 2)
+      void moreOfTrail(t).then(
+        () => g === gen && paintSteps(),
+        () => {},
+      );
+  });
+}
+
+/** ← and → step, as do a sideways swipe on a touch screen (not one from the screen's edges, the phone's own back). */
+function keysAndSwipes(): void {
+  const still = (): boolean =>
+    !$('page').classList.contains('stepping') ||
+    $('pic').classList.contains('full') ||
+    !!document.querySelector('.modal.open');
+  document.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || still()) return;
+    if ((e.target as Element).closest?.('input, textarea, select, [contenteditable], .menu')) return;
+    if (e.key === 'ArrowLeft') void step(-1);
+    else if (e.key === 'ArrowRight') void step(1);
+  });
+  let x0 = 0;
+  let y0 = 0;
+  let t0 = 0;
+  let live = false;
+  document.addEventListener(
+    'touchstart',
+    (e) => {
+      const p = e.touches[0];
+      live =
+        e.touches.length === 1 &&
+        p.clientX > 24 &&
+        p.clientX < innerWidth - 24 &&
+        !still() &&
+        !(e.target as Element).closest?.('.menu, .pbar');
+      x0 = p.clientX;
+      y0 = p.clientY;
+      t0 = e.timeStamp;
+    },
+    { passive: true },
+  );
+  document.addEventListener(
+    'touchend',
+    (e) => {
+      if (!live) return;
+      live = false;
+      const p = e.changedTouches[0];
+      const dx = p.clientX - x0;
+      const dy = p.clientY - y0;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy) && e.timeStamp - t0 < 700) void step(dx < 0 ? 1 : -1);
+    },
+    { passive: true },
+  );
+  document.addEventListener('touchcancel', () => (live = false), { passive: true });
+}
+
+// ---------- Play ----------
+
+let stopPlayer: () => void = () => {};
+
+/** Play: the circuit runs where its picture was, run only, with Power and full screen over it. */
+function play(): void {
+  const c = current;
+  const g = gen;
+  const title = c.title.trim() || 'Untitled circuit';
+  const box = $('pic');
+  const playButton = $<HTMLButtonElement>('play');
+  playButton.hidden = true;
+  const frame = document.createElement('iframe');
+  frame.title = `${title}, running`;
+  const send = (m: unknown): void => frame.contentWindow?.postMessage(JSON.stringify(m), location.origin);
+  const wait = h('div', { className: 'pwait', role: 'status' }, 'Starting…');
+  const power = button('', 'pbtn', () => send({ type: 'power' }));
+  power.innerHTML = `${iconHTML('power')}<span>Power</span>`;
+  power.setAttribute('aria-pressed', 'false');
+  const full = button('', 'pbtn ib', () => fullScreen(box));
+  full.innerHTML = iconHTML('fit');
+  full.setAttribute('aria-label', 'Full screen');
+  full.dataset.tip = 'Full screen';
+  const bar = h('div', { className: 'pbar' }, power, h('span', { className: 'grow' }), full);
+  bar.hidden = true;
+  const onMessage = (e: MessageEvent): void => {
+    if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+    let m: { type: string; on?: boolean; text?: string };
+    try {
+      m = JSON.parse(String(e.data)) as typeof m;
+    } catch {
+      return;
+    }
+    if (m.type === 'ready')
+      void fetchCircuit(c.link_code).then((r) => {
+        if (g !== gen) return;
+        if (r.kind === 'found') send({ type: 'load', doc: r.circuit.doc });
+        else {
+          stopPlayer();
+          toast('Couldn’t load it to play. Try again');
+        }
+      });
+    else if (m.type === 'loaded') {
+      wait.remove();
+      bar.hidden = false;
+      box.classList.add('running');
+      frame.focus();
+    } else if (m.type === 'state') {
+      power.classList.toggle('on', !!m.on);
+      power.setAttribute('aria-pressed', String(!!m.on));
+    } else if (m.type === 'toast' && m.text) toast(m.text);
+    else if (m.type === 'escape' && box.classList.contains('full')) fullScreen(box);
+  };
+  window.addEventListener('message', onMessage);
+  stopPlayer = () => {
+    window.removeEventListener('message', onMessage);
+    frame.remove();
+    bar.remove();
+    wait.remove();
+    box.classList.remove('running');
+    if (box.classList.contains('full')) fullScreen(box);
+    playButton.hidden = false;
+    stopPlayer = () => {};
+  };
+  frame.src = '/embed/?play';
+  box.append(frame, bar, wait);
 }
 
 /** The player fills the whole window (not the screen, so the browser stays as it is); again, or Esc, puts it back. */
@@ -170,42 +411,55 @@ function fullScreen(box: HTMLElement): void {
   window.addEventListener('keydown', esc);
 }
 
-/** The heart: signed out, it asks to sign in first; the count changes at once and goes back if saving fails. */
-function likes(c: RemoteCircuit): void {
+// ---------- the heart ----------
+
+let likeOn = false;
+let likeN = 0;
+/** Whose like was last looked up, for which circuit. */
+let likeFor = '';
+
+function paintLike(): void {
   const b = $<HTMLButtonElement>('like');
-  let on = false;
-  let n = c.like_count;
-  let checkedFor: string | null = null;
-  const paint = (): void => {
-    b.innerHTML = `${iconHTML(on ? 'heartf' : 'heart')}<span>${n}</span>`;
-    b.setAttribute('aria-pressed', String(on));
-    b.setAttribute('aria-label', `${on ? 'Liked' : 'Like'}, ${n} ${n === 1 ? 'like' : 'likes'}`);
-  };
-  paint();
-  onAccountChange((a) => {
-    const uid = a.session?.user.id ?? null;
-    if (!a.ready || uid === checkedFor) return;
-    checkedFor = uid;
-    if (!uid) {
-      on = false;
-      return paint();
-    }
-    void liked(c.id).then((yes) => {
-      on = yes;
-      paint();
-    });
+  b.innerHTML = `${iconHTML(likeOn ? 'heartf' : 'heart')}<span>${likeN}</span>`;
+  b.setAttribute('aria-pressed', String(likeOn));
+  b.setAttribute('aria-label', `${likeOn ? 'Liked' : 'Like'}, ${likeN} ${likeN === 1 ? 'like' : 'likes'}`);
+}
+
+function checkLiked(a: Account): void {
+  const uid = a.session?.user.id ?? null;
+  const key = `${uid}/${current.id}`;
+  if (key === likeFor) return;
+  likeFor = key;
+  if (!uid) {
+    likeOn = false;
+    return paintLike();
+  }
+  const g = gen;
+  void liked(current.id).then((yes) => {
+    if (g !== gen) return;
+    likeOn = yes;
+    paintLike();
   });
-  b.addEventListener('click', () => {
-    if (!getAccount().profile) return account.open();
-    on = !on;
-    n += on ? 1 : -1;
-    paint();
-    setLiked(c.id, on).catch(() => {
-      on = !on;
-      n += on ? 1 : -1;
-      paint();
-      toast('That didn’t work. Try again');
-    });
+}
+
+/** Signed out, it asks to sign in first; the count changes at once and goes back if saving fails. */
+function like(): void {
+  if (!getAccount().profile) return account.open();
+  const c = current;
+  const g = gen;
+  const on = !likeOn;
+  likeOn = on;
+  likeN += on ? 1 : -1;
+  c.like_count += on ? 1 : -1;
+  paintLike();
+  setLiked(c.id, on).catch(() => {
+    c.like_count -= on ? 1 : -1;
+    if (g === gen) {
+      likeOn = !on;
+      likeN -= on ? 1 : -1;
+      paintLike();
+    }
+    toast('That didn’t work. Try again');
   });
 }
 
@@ -307,7 +561,6 @@ function askReport(c: RemoteCircuit): void {
     });
     return [
       h('h3', {}, 'Report this circuit?'),
-      h('p', {}, 'The person who runs Bredbord will look at it, and can hide it.'),
       h('div', { className: 'reasons' }, ...choices),
       h('div', { className: 'dlg-b' }, h('span', { className: 'grow' }), button('Cancel', 'btn', close), send),
     ];
@@ -358,4 +611,4 @@ function confirmDelete(c: RemoteCircuit): void {
   );
 }
 
-void show();
+void start();

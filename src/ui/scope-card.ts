@@ -67,6 +67,7 @@ export function scopeCard(deps: InspectorDeps, scope: ScopeDoc, card: Card): (()
       scope.timebase,
       (v) => `${formatTime(v / 10)} a division`,
       (v) => t.setScope(id, { timebase: v }),
+      'Time a division',
     ),
   );
 
@@ -83,6 +84,7 @@ export function scopeCard(deps: InspectorDeps, scope: ScopeDoc, card: Card): (()
         perDiv,
         (v) => `${formatVolts(v)} a division`,
         (v) => t.setScope(id, ch === 1 ? { voltsPerDiv: v } : { voltsPerDiv2: v }),
+        `Channel ${ch} volts a division`,
       ),
     );
     card.row(

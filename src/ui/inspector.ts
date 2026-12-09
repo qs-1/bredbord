@@ -381,7 +381,7 @@ export class Inspector {
       for (let h = RAIL_HOLES.min; h <= RAIL_HOLES.max; h += RAIL_HOLES.step) steps.push(h);
       card.row(
         'Holes a row',
-        valueSelect(steps, strip.holes, String, (v) => tools.setRailHoles(id, v)),
+        valueSelect(steps, strip.holes, String, (v) => tools.setRailHoles(id, v), 'Holes a row'),
       );
     }
     const piece = pieceOf(type);
@@ -515,13 +515,13 @@ export class Inspector {
         card.note('Eight resistors with pin 1 common to all of them');
         card.row(
           'Resistance',
-          valueSelect(NETWORK_VALUES, value ?? 1000, formatOhms, (v) => t.setValue(v)),
+          valueSelect(NETWORK_VALUES, value ?? 1000, formatOhms, (v) => t.setValue(v), 'Resistance'),
         );
         return '';
       case 'capacitor':
         card.row(
           'Capacitance',
-          valueSelect(capacitorValues(def), value ?? 1e-6, formatFarads, (v) => t.setValue(v)),
+          valueSelect(capacitorValues(def), value ?? 1e-6, formatFarads, (v) => t.setValue(v), 'Capacitance'),
         );
         if (live && part) card.reading('Voltage', () => `${(sim.result.capacitors.get(part.id) ?? 0).toFixed(2)} V`);
         return '';
@@ -562,7 +562,7 @@ export class Inspector {
       case 'pot':
         card.row(
           'Resistance',
-          valueSelect(POT_VALUES, value ?? 1e6, formatOhms, (v) => t.setValue(v)),
+          valueSelect(POT_VALUES, value ?? 1e6, formatOhms, (v) => t.setValue(v), 'Resistance'),
         );
         if (part) {
           this.knob(part.id, card);

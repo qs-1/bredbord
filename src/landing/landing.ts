@@ -216,8 +216,8 @@ const FEET: [number, number][] = [
 const BACK = {
   scale: Math.min(1, LX / 170),
   logo: 0,
-  text: -12.5,
-  type: 3.1,
+  text: -10.3,
+  type: 2.5,
 };
 
 /** A place on the back, as you look at it, in the board's x, z. */
@@ -551,7 +551,7 @@ async function main(): Promise<void> {
     cam.aspect = w / h;
     // Far enough that the board, with room round it, fits both ways.
     const half = THREE.MathUtils.degToRad(cam.fov / 2);
-    const [across, along] = [LX * 1.5, LZ * 1.9];
+    const [across, along] = [LX * 1.5, LZ * 2.15];
     const byWidth = across / (2 * Math.tan(half) * cam.aspect);
     const byHeight = along / (2 * Math.tan(half));
     const dist = Math.max(byWidth, byHeight);

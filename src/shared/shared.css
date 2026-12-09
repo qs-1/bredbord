@@ -381,6 +381,96 @@ h1 {
   }
 }
 
+/* Previous and next, through the list the circuit was opened from (browse.ts): at the end of the
+   line under the title on a phone, one either side of the picture on a wide screen. */
+.byline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.byline .maker {
+  flex: 1;
+  min-width: 0;
+}
+.step {
+  display: flex;
+  gap: 6px;
+}
+:is(.step, .side) .ib.line[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+}
+:is(.step, .side) .ib.line[aria-disabled='true']:hover {
+  background: var(--card);
+}
+:is(.step, .side) .ib.line:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.side {
+  display: none;
+}
+@media (min-width: 760px) {
+  .page.stepping {
+    max-width: 1088px;
+  }
+  .stepping .shared {
+    grid-template-columns: 40px minmax(0, 1.15fr) minmax(0, 1fr) 40px;
+  }
+  .stepping .shared > .pic {
+    grid-column: 2;
+  }
+  .stepping .shared > :not(.pic, .plist, .side) {
+    grid-column: 3;
+  }
+  .stepping .shared > .plist {
+    grid-column: 2 / 4;
+  }
+  .stepping .shared > .side:not([hidden]) {
+    display: grid;
+    place-items: center;
+    grid-row: 1 / span 5;
+  }
+  .stepping .shared > .side.prev {
+    grid-column: 1;
+  }
+  .stepping .shared > .side.next {
+    grid-column: 4;
+  }
+  .side .ib.line {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+  }
+  .byline .step {
+    display: none;
+  }
+}
+/* A step: the next circuit comes in from the side it's on. */
+.shared.from-l > :not(.side) {
+  animation: from-l 0.2s var(--ease) both;
+}
+.shared.from-r > :not(.side) {
+  animation: from-r 0.2s var(--ease) both;
+}
+@keyframes from-l {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+@keyframes from-r {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shared:is(.from-l, .from-r) > * {
+    animation: none;
+  }
+}
+
 /* Plain pages of text (the privacy page). */
 .prose {
   max-width: 640px;

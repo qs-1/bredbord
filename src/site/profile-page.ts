@@ -1,10 +1,10 @@
 // /u/<name>: a person's page, as in the app: their picture, name, when they joined, counts, and the
-// circuits they've made public. On your own page a gear at the top right leads to Account.
+// circuits they've made public.
 
 import { startSite, card, h, pic, placeholders, plural } from './site';
-import { feed, profileByName } from '../community/community';
-import { HAS_SUPABASE, nameProblem, onAccountChange } from '../community/account';
-import { pxSVG } from '../ui/px';
+import { PAGE, feed, profileByName } from '../community/community';
+import { HAS_SUPABASE, nameProblem } from '../community/account';
+import { keepTrail } from './browse';
 
 startSite();
 
@@ -52,15 +52,16 @@ async function show(): Promise<void> {
       ),
     );
     $('grid').replaceChildren(...circuits.map((c) => card(c, false)));
+    keepTrail(
+      $('grid'),
+      () => circuits,
+      () => (circuits.length < PAGE ? null : { sort: 'popular', owner: who.id }),
+    );
     $('empty').hidden = circuits.length > 0;
-    onAccountChange((a) => {
-      $('gear').hidden = a.profile?.id !== who.id;
-    });
     document.body.classList.add('ready');
   } catch {
     gone('Couldn’t load this page', 'Check your connection, then reload the page.');
   }
 }
 
-$('gear').innerHTML = `<span class="ic">${pxSVG('gear')}</span>`;
 void show();
