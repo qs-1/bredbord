@@ -2,8 +2,9 @@
 // circuits they've made public.
 
 import { startSite, card, h, pic, placeholders, plural } from './site';
-import { feed, profileByName } from '../community/community';
+import { PAGE, feed, profileByName } from '../community/community';
 import { HAS_SUPABASE, nameProblem } from '../community/account';
+import { keepTrail } from './browse';
 
 startSite();
 
@@ -51,6 +52,11 @@ async function show(): Promise<void> {
       ),
     );
     $('grid').replaceChildren(...circuits.map((c) => card(c, false)));
+    keepTrail(
+      $('grid'),
+      () => circuits,
+      () => (circuits.length < PAGE ? null : { sort: 'popular', owner: who.id }),
+    );
     $('empty').hidden = circuits.length > 0;
     document.body.classList.add('ready');
   } catch {

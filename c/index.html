@@ -27,11 +27,26 @@
     </header>
     <main class="page" id="page" aria-busy="true">
       <article class="shared" id="shared">
+        <div class="side prev" hidden>
+          <button class="ib line" type="button" data-step="-1" aria-label="Previous">
+            <span class="ic" data-ic="chevl"></span>
+          </button>
+        </div>
         <div class="pic" id="pic">
           <button class="playbig" id="play" type="button" hidden><span class="ic" data-ic="play"></span>Play</button>
         </div>
         <h1 id="title"><span class="ph w60"></span></h1>
-        <p class="maker" id="maker"><span class="ph w30"></span></p>
+        <div class="byline">
+          <p class="maker" id="maker"><span class="ph w30"></span></p>
+          <span class="step" hidden>
+            <button class="ib line" type="button" data-step="-1" aria-label="Previous">
+              <span class="ic" data-ic="chevl"></span>
+            </button>
+            <button class="ib line" type="button" data-step="1" aria-label="Next">
+              <span class="ic" data-ic="chevr"></span>
+            </button>
+          </span>
+        </div>
         <div class="acts" id="acts" hidden>
           <a class="primary" id="go" href="/app/"></a>
           <button class="btn like" id="like" type="button" aria-pressed="false"></button>
@@ -57,6 +72,11 @@
           <h2>Parts</h2>
           <ul id="parts"></ul>
         </section>
+        <div class="side next" hidden>
+          <button class="ib line" type="button" data-step="1" aria-label="Next">
+            <span class="ic" data-ic="chevr"></span>
+          </button>
+        </div>
       </article>
       <section class="gone" id="gone" hidden>
         <h1 id="gone-t"></h1>
