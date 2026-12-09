@@ -84,7 +84,7 @@ function render(a: Account): void {
     });
     const ok = button(busy ? 'Saving…' : 'Save', 'primary', save);
     ok.disabled = busy;
-    kids.push(h('div', { className: 'edit' }, h('div', { className: 'acct-name' }, input, ok), err));
+    kids.push(h('div', { className: 'aedit' }, h('div', { className: 'acct-name' }, input, ok), err));
     queueMicrotask(() => input.focus());
   }
 
@@ -111,7 +111,7 @@ function render(a: Account): void {
       );
       grid.append(c);
     }
-    kids.push(h('div', { className: 'edit' }, grid));
+    kids.push(h('div', { className: 'aedit' }, grid));
   }
 
   kids.push(

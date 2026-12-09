@@ -8,7 +8,8 @@
     { "source": "/privacy", "destination": "/privacy/index.html" },
     { "source": "/community", "destination": "/community/index.html" },
     { "source": "/u/:name", "destination": "/u/index.html" },
-    { "source": "/account", "destination": "/account/index.html" }
+    { "source": "/account", "destination": "/account/index.html" },
+    { "source": "/mine", "destination": "/mine/index.html" }
   ],
   "git": {
     "deploymentEnabled": {
