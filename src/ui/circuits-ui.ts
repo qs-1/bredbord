@@ -8,11 +8,7 @@ import { linkFor } from '../community/links';
 import { push, setPicture } from '../community/sync';
 import { h } from './account-ui';
 
-const VIS: Record<Visibility, { label: string; sub: string }> = {
-  me: { label: 'Only me', sub: 'Nobody else can open it.' },
-  link: { label: 'Anyone with the link', sub: 'Not listed in Community.' },
-  public: { label: 'Public', sub: 'In Community, with your name on it.' },
-};
+const VIS: Record<Visibility, string> = { me: 'Only me', link: 'Anyone with the link', public: 'Public' };
 
 export interface CircuitsHost {
   signIn(): void;
@@ -232,7 +228,7 @@ export class CircuitsUI {
     if (!getAccount().profile) {
       d.replaceChildren(
         title,
-        h('p', {}, 'Sign in to share circuits. Shared circuits are kept in your account.'),
+        h('p', {}, 'Sign in to share circuits.'),
         h(
           'div',
           { className: 'dlg-b' },
@@ -261,8 +257,7 @@ export class CircuitsUI {
       const b = h(
         'button',
         { className: `choice${c.visibility === v ? ' on' : ''}`, disabled: this.share.busy },
-        h('b', {}, VIS[v].label),
-        h('span', {}, VIS[v].sub),
+        h('b', {}, VIS[v]),
       );
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String(c.visibility === v));

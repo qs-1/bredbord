@@ -3259,22 +3259,10 @@ a.primary {
   align-items: center;
   gap: 8px;
   max-width: calc(100% - 24px);
-  padding: 8px 8px 8px 14px;
+  padding: 8px;
   border-radius: var(--r-card);
   background: var(--card);
   box-shadow: var(--shadow);
-}
-.framer-t {
-  color: var(--ink-2);
-  font-size: 13px;
-  margin-right: 4px;
-}
-.phone .framer-bar {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-.phone .framer-t {
-  flex-basis: 100%;
 }
 /* Opening a circuit from its page: the last circuit's name stays hidden until the new one is in. */
 .opening #name {

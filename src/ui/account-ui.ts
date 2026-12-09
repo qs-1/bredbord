@@ -200,7 +200,6 @@ export class AccountUI {
       const slot = h('div', { className: 'acct-g' }, 'Loading Google sign-in…');
       this.dlg.replaceChildren(
         h('h3', { id: 'acct-t' }, 'Sign in'),
-        h('p', {}, 'Save your circuits to your account and share them.'),
         slot,
         problem,
         h(

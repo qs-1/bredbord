@@ -307,7 +307,6 @@ function askReport(c: RemoteCircuit): void {
     });
     return [
       h('h3', {}, 'Report this circuit?'),
-      h('p', {}, 'The person who runs Bredbord will look at it, and can hide it.'),
       h('div', { className: 'reasons' }, ...choices),
       h('div', { className: 'dlg-b' }, h('span', { className: 'grow' }), button('Cancel', 'btn', close), send),
     ];

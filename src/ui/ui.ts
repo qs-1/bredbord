@@ -288,7 +288,7 @@ export class UI {
     const bar = el('div', 'framer-bar');
     const cancel = el('button', 'btn', 'Cancel');
     const use = el('button', 'primary', 'Use this view');
-    bar.append(el('span', 'framer-t', 'Move the view until the picture shows what you want'), cancel, use);
+    bar.append(cancel, use);
     desk.append(framer, bar);
     // The picture is the 4:3 middle of the desk (see View.picture).
     const size = (): void => {
@@ -804,7 +804,7 @@ export class UI {
     if (!this.hasSomething() || !this.store.changed || (a.session && a.profile)) return then();
     const n = this.store.doc.name?.trim() || 'Untitled circuit';
     setText($('#ask-t'), `Save “${n}” first?`);
-    setText($('#ask-p'), 'It stays in My circuits and will be here when you come back, but only a file keeps it safe.');
+    setText($('#ask-p'), 'It’s only in this browser. A file keeps it safe.');
     this.openAsk('save', then);
   }
 
