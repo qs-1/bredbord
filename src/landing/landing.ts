@@ -11,6 +11,7 @@ import { boardSpec, gridZ, RAIL_GRID_ROW, SEAM_Z } from '../engine/breadboard';
 import '../fonts.css';
 import { canvasFont, loadFonts } from '../fonts';
 import { Clock } from './clock';
+import { Strays } from './strays';
 import { tryButton } from './try';
 
 const spec = boardSpec('bb400');
@@ -36,6 +37,8 @@ const colX = (col: number): number => (col - 1 - (spec.columns - 1) / 2) * 2.54;
 const LIFT = 12;
 /** How far the tallest parts on the front stand above it. */
 const PARTS_TALL = 12;
+/** The layer the loose parts round the board are drawn on. */
+const STRAYS = 1;
 
 // ---- shapes ----
 
@@ -488,7 +491,8 @@ async function main(): Promise<void> {
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pmrem.dispose();
   scene.environmentIntensity = 0.22;
-  scene.add(new THREE.HemisphereLight(0xfff8ee, 0xb8b0a2, 0.7));
+  const sky = new THREE.HemisphereLight(0xfff8ee, 0xb8b0a2, 0.7);
+  scene.add(sky);
   const key = new THREE.DirectionalLight(0xffeedb, 1.7);
   key.position.set(-1, 0.62, -0.7).normalize().multiplyScalar(400);
   key.position.y += LIFT;
@@ -505,9 +509,12 @@ async function main(): Promise<void> {
   const rim = new THREE.DirectionalLight(0xe6edff, 0.3);
   rim.position.set(0.8, 0.5, -0.6).normalize().multiplyScalar(400);
   scene.add(key, key.target, rim);
+  // The loose parts are drawn on a layer of their own, in the same light.
+  for (const light of [sky, key, rim]) light.layers.enable(STRAYS);
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(2000, 2000).rotateX(-Math.PI / 2),
-    new THREE.ShadowMaterial({ opacity: 0.16 }),
+    // Drawn last, so it writes no depth: the loose parts, drawn after it, aren't hidden by it.
+    new THREE.ShadowMaterial({ opacity: 0.16, depthWrite: false }),
   );
   floor.receiveShadow = true;
   scene.add(floor);
@@ -518,6 +525,9 @@ async function main(): Promise<void> {
   const holder = new THREE.Group();
   turn.add(holder);
   scene.add(turn);
+  // Loose parts, under the board until it first lands face up.
+  const strays = new Strays(STRAYS);
+  scene.add(strays.group);
   let board = new THREE.Group();
 
   // Straight above, looking down at the board flat in front of you: the back to start, the front to finish.
@@ -592,6 +602,8 @@ async function main(): Promise<void> {
     // The Try it button comes up as the board lands.
     const landed = p > 0.9;
     if (landed && !document.body.classList.contains('landed')) tryIt.show();
+    // With the Try it button, the loose parts burst out from behind the board, and stay out.
+    if (landed && !strays.started) strays.burst({ cam, w: canvas.clientWidth, h: canvas.clientHeight, lx: LX, lz: LZ });
     document.body.classList.toggle('landed', landed);
     document.body.classList.toggle('turning', p > 0.03);
     holder.rotation.x = angle;
@@ -624,13 +636,26 @@ async function main(): Promise<void> {
       Math.max(0, -Math.cos(angle)) * PARTS_TALL;
     floor.position.y = Math.min(0, LIFT + rise - reach - 1);
     r.render(scene, cam);
+    // Then the loose parts, after the floor, so its shadow, which moves as the board turns, never falls
+    // on them. The board still hides them where it's in front of them.
+    if (strays.started) {
+      cam.layers.set(STRAYS);
+      r.autoClear = false;
+      r.render(scene, cam);
+      r.autoClear = true;
+      cam.layers.set(0);
+    }
   };
   fit();
   holder.position.y = LIFT;
   await breathe();
   // Compile every shader before the first frame, off the main thread where the browser can, so the
   // loader keeps running and the board doesn't stall on its first turn.
+  strays.compiling(true);
+  cam.layers.enableAll();
   await r.compileAsync(scene, cam);
+  cam.layers.set(0);
+  strays.compiling(false);
   await breathe();
   draw();
   await (window as { loader?: { finish(): Promise<void> } }).loader?.finish();
@@ -642,9 +667,13 @@ async function main(): Promise<void> {
   lenis?.on('scroll', () => (dirty = true));
   if (still) addEventListener('scroll', () => (dirty = true), { passive: true });
   let prev = performance.now();
+  // Once they're out, the loose parts keep the board drawing, but not while it's scrolled out of sight.
+  let onScreen = true;
+  new IntersectionObserver(([e]) => (onScreen = e.isIntersecting)).observe(canvas);
   const loop = (t: number): void => {
     lenis?.raf(t);
     clock.step((t - prev) / 1000);
+    if (onScreen && strays.step((t - prev) / 1000)) dirty = true;
     prev = t;
     if (dirty) draw();
     requestAnimationFrame(loop);
