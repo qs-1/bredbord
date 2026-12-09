@@ -70,7 +70,7 @@ async function show(): Promise<void> {
   desc.textContent = c.description.trim();
   desc.hidden = !desc.textContent;
 
-  void fillPicture($('pic'), c, title);
+  void fillPicture($('pic'), c);
 
   const list = partsInOrder(c.parts ?? {});
   const ul = $('parts');

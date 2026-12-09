@@ -37,7 +37,7 @@ export function ago(iso: string): string {
  * A circuit's picture inside `box`: the photo the phone took, fading in when it arrives, or else a
  * drawing of its biggest part.
  */
-export async function fillPicture(box: HTMLElement, c: RemoteCircuit, title: string): Promise<void> {
+export async function fillPicture(box: HTMLElement, c: RemoteCircuit): Promise<void> {
   const drawing = (): void => {
     const first = partsInOrder(c.parts ?? {})[0];
     if (first)
@@ -50,7 +50,7 @@ export async function fillPicture(box: HTMLElement, c: RemoteCircuit, title: str
   const src = pictureUrl(c.picture_path, c.updated_at);
   if (!src) return drawing();
   const img = new Image();
-  img.alt = `A picture of ${title}`;
+  img.alt = ''; // the card's heading already names it
   img.decoding = 'async';
   img.loading = 'lazy';
   img.onload = () => img.classList.add('in');
@@ -66,7 +66,7 @@ export async function fillPicture(box: HTMLElement, c: RemoteCircuit, title: str
 export function card(c: RemoteCircuit, showMaker = true): HTMLAnchorElement {
   const title = c.title.trim() || 'Untitled circuit';
   const box = el('div', 'cpic');
-  void fillPicture(box, c, title);
+  void fillPicture(box, c);
   const meta = el('p', 'cmeta');
   if (showMaker && c.maker) meta.append(el('span', 'cby', c.maker.username));
   meta.insertAdjacentHTML('beforeend', `<span class="clikes">${iconHTML('heart', true)}${c.like_count}</span>`);

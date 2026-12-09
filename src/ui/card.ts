@@ -135,12 +135,14 @@ export function valueSelect(
   current: number,
   format: (v: number) => string,
   pick: (v: number) => void,
+  label = '',
 ): HTMLSelectElement {
   const all = values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
   return select(
     all.map((v) => [v, format(v)] as const),
     current,
     pick,
+    label,
   );
 }
 
