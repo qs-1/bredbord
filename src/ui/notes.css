@@ -1,5 +1,5 @@
-/* Notes on the board (notes.ts): a small white label above its hole, on a short line down to a dot in
-   the hole. Plain HTML over the 3D view, so they stay sharp and readable at any zoom. */
+/* Notes on the board (notes.ts): a small white label, a dot in its hole, and a faint line between
+   them. Plain HTML over the 3D view, so they stay sharp and readable at any zoom. */
 .notes {
   position: absolute;
   inset: 0;
@@ -33,33 +33,49 @@
   user-select: none;
   touch-action: none;
 }
-/* The line down to the hole, and the dot in it. */
-.note::after {
-  content: '';
+/* The faint line from the dot to the label. */
+.note-lines {
   position: absolute;
-  left: 50%;
-  top: 100%;
-  width: 1px;
-  height: 12px;
-  background: #57524a;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
-.note::before {
+.note-lines line {
+  stroke: rgba(31, 29, 26, 0.32);
+  stroke-width: 1;
+}
+/* The dot in the hole: a 15px handle to drag it to another hole, drawn as a 5px dot. */
+.note-dot {
+  position: absolute;
+  left: -7.5px;
+  top: -7.5px;
+  width: 15px;
+  height: 15px;
+  pointer-events: auto;
+  cursor: move;
+  touch-action: none;
+}
+.note-dot::before {
   content: '';
   position: absolute;
-  left: calc(50% - 3px);
-  top: calc(100% + 10px);
+  left: 4px;
+  top: 4px;
   width: 5px;
   height: 5px;
   border: 1px solid #fff;
   border-radius: 50%;
   background: #1f1d1a;
 }
+.notes.read .note-dot {
+  pointer-events: none;
+}
 .notes.read .note {
   pointer-events: none;
 }
-.note.dragging {
+.notes.dragging .note,
+.notes.dragging .note-dot {
   cursor: grabbing;
-  opacity: 0.85;
 }
 .note-t {
   min-width: 1ch;

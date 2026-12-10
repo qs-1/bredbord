@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDoc, NOTE_MAX, type CircuitDoc } from '../src/engine/circuit';
+import { createDoc, NOTE_MAX, NOTE_REACH, type CircuitDoc } from '../src/engine/circuit';
 import { readDoc } from '../src/engine/document';
 import { boardWithParts, mergeInto } from '../src/engine/merge';
 import { deleteItem } from '../src/app/tools/edits';
@@ -37,11 +37,24 @@ describe('notes on the board', () => {
     expect(notes[0].text).toHaveLength(NOTE_MAX);
   });
 
+  it('keep a label moved off its hole, and drop a spot that is broken or too far', () => {
+    const doc = withNote();
+    doc.notes![0].off = [12.5, -30];
+    expect(read(JSON.parse(JSON.stringify(doc))).notes![0].off).toEqual([12.5, -30]);
+    const raw = JSON.parse(JSON.stringify(doc));
+    raw.notes[0].off = [NOTE_REACH + 1, 0];
+    expect(read(raw).notes![0].off).toBeUndefined();
+    raw.notes[0].off = ['a', 2];
+    expect(read(raw).notes![0]).toEqual({ id: doc.notes![0].id, at: doc.notes![0].at, text: 'Clock' });
+  });
+
   it('go with their board when it is copied in, and are renamed', () => {
     const doc = withNote();
     const board = doc.boards[0].id;
+    doc.notes![0].off = [5, 5];
     const copy = boardWithParts(doc, board)!;
     expect(copy.notes?.map((n) => n.text)).toEqual(['Clock']);
+    expect(copy.notes?.[0].off).toEqual([5, 5]);
     const merged = mergeInto(doc, copy, 200, 0);
     expect(doc.notes).toHaveLength(2);
     expect(doc.notes![1].at.board).toBe(merged.boards[0]);

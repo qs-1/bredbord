@@ -68,7 +68,7 @@ import { Inspector, WIRE_CSS } from './inspector';
 import { Issues } from './issues';
 import { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
-import { icon, logoSVG, paintIcons, snapPixels, wireIcon } from './px';
+import { icon, logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
 import { SelectionBar } from './selection-bar';
 import { readFlag, readSetting, writeFlag, writeSetting } from './settings';
 import { TagLayer } from './tags';
@@ -929,7 +929,16 @@ export class UI {
     $('[data-check="names"]').setAttribute('aria-checked', String(!this.tools.pinNames));
     $('#set-magnifier').setAttribute('aria-checked', String(this.tools.magnifier));
     $('[data-more="set-magnifier"]').setAttribute('aria-checked', String(this.tools.magnifier));
-    $('#hide-notes').setAttribute('aria-checked', String(this.notes.isHidden));
+    const eye = $('#hide-notes');
+    const shut = this.notes.isHidden;
+    eye.setAttribute('aria-pressed', String(shut));
+    eye.setAttribute('aria-label', shut ? 'Show notes' : 'Hide notes');
+    eye.dataset.tip = shut ? 'Show notes' : 'Hide notes';
+    const ic = eye.querySelector<HTMLElement>('.ic')!;
+    if (ic.dataset.ic !== (shut ? 'eyeshut' : 'eye')) {
+      ic.dataset.ic = shut ? 'eyeshut' : 'eye';
+      ic.innerHTML = pxSVG(ic.dataset.ic as PixelIcon);
+    }
     $('[data-more="hide-notes"]').setAttribute('aria-checked', String(this.notes.isHidden));
   }
 

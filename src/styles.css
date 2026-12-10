@@ -525,6 +525,15 @@ kbd {
 .mi.chk[aria-checked='true'] .ic svg {
   visibility: visible;
 }
+/* Hide wires, alone under the colours: centred, with the tick's room matched on the right. */
+#menu-wire .mi.chk {
+  justify-content: center;
+}
+#menu-wire .mi.chk::after {
+  content: '';
+  flex: none;
+  width: 18px;
+}
 .mlabel {
   padding: 8px 10px 4px;
   font-size: 12px;

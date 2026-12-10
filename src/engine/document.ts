@@ -5,6 +5,7 @@
 import { boardSpec, isBoardType, type BoardType } from './breadboard';
 import {
   NOTE_MAX,
+  NOTE_REACH,
   NOTES_MAX,
   WIRE_COLORS,
   type BoardDoc,
@@ -251,7 +252,12 @@ export function readDoc(raw: unknown): ReadResult {
       continue;
     }
     const text = n.text.trim().slice(0, NOTE_MAX);
-    if (text) labels.push({ id: n.id, at, text });
+    if (!text) continue;
+    const note: NoteDoc = { id: n.id, at, text };
+    const off = n.off;
+    if (Array.isArray(off) && off.length === 2 && off.every((v) => isNumber(v) && Math.abs(v) <= NOTE_REACH))
+      note.off = [off[0], off[1]];
+    labels.push(note);
   }
 
   // New ids carry on past every id in use, whatever the saved counter says.
