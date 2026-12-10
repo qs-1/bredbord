@@ -4,6 +4,7 @@
 
 import { getAccount, need } from './account';
 import type { Profile, RemoteCircuit } from './supabase';
+import { keepFeed } from './feed-cache';
 
 export const LIST_COLUMNS =
   'id, owner, link_code, title, description, tags, parts, picture_path, visibility, remix_of, is_remix, like_count, remix_count, created_at, updated_at, maker:profiles!circuits_owner_fkey(username, picture)';
@@ -36,7 +37,10 @@ export async function feed(opts: {
     .order('created_at', { ascending: false })
     .range(from, from + PAGE - 1);
   if (error) throw new Error(error.message);
-  return (data ?? []) as unknown as RemoteCircuit[];
+  const rows = (data ?? []) as unknown as RemoteCircuit[];
+  // The first page is kept, so the next visit shows it at once (feed-cache.ts).
+  if (!opts.page) keepFeed(opts, rows);
+  return rows;
 }
 
 export async function liked(circuitId: string): Promise<boolean> {

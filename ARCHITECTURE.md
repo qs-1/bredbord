@@ -200,10 +200,21 @@ Community. Pages, each its own Vite page so none of them loads the simulator (on
 | `/privacy`   | `privacy/index.html`, `src/privacy/privacy.ts`       | what's kept     |
 
 Vercel serves them by rewrites in `vercel.json`; the dev server does the same in `vite.config.ts`.
-`src/site/site.ts` is what they share: the top bar (logo, the account button, Open simulator),
+`src/site/site.ts` is what they share: the top bar (logo; Community and My circuits as plain links,
+the page you're on underlined; search, an icon that grows into a field over the links, ✕ in its place, and searches
+Community, also on /; + New with New circuit, Open simulator and the examples; your picture, or Sign
+in when signed out; on a phone the links go under ☰ and + New is just the plus),
 the desk's menus, dropdowns and tooltips (`menus.ts`), short messages, circuit cards, and a small
 dialog. `src/site/site.css` uses the desk's `styles.css` for those controls and `shared.css` for the
-page's type, and makes the page scroll. The queries are in `src/community/community.ts`, the same as
+page's type, and makes the page scroll. Going between pages is a quick cross-fade with the bar held still (view transitions), and a link is
+fetched ahead when it's hovered (speculation rules). The first page of each feed fetched (Community's
+choices, a person's circuits) and the people looked up are kept in this browser
+(`src/community/feed-cache.ts`), so the next visit draws them at once and swaps in the fresh list only
+if it differs; pictures the browser already has show without fading in again. Small motions are in `src/ui/motion.ts`
+(the heart's pop and the count's roll, a copy button's tick, and cards moving to their places when a
+filter changes a grid), and the current page's underline slides between pages; buttons give a little
+when pressed. None of it runs for people who've asked for less motion. The queries are in
+`src/community/community.ts`, the same as
 the phone's `mobile/src/community.ts`.
 
 - **Community**: its name in the logo's pixel capitals (`src/ui/pixel-text.ts`), search by title,
@@ -241,7 +252,7 @@ the phone's `mobile/src/community.ts`.
   and their public circuits. On your own page a gear leads to Account.
 - **Your profile** (`/u/<you>`) is your page as others see it: your public circuits only, so nothing
   is listed twice. Your picture and name open Edit profile (name and picture, `profile-edit.ts`);
-  Delete account (the `delete-account` function) is a quiet link at the bottom. `/account` sends you
+  Delete account (the `delete-account` function) is a quiet link at the foot of Edit profile. `/account` sends you
   there with Edit profile open; for the admin it is Moderation: open reports (one row per circuit,
   with its reasons; Dismiss or Hide) and hidden circuits (Unhide).
 - **My circuits.** The site keeps a list of circuits in the browser (`src/app/circuits.ts`, the same
@@ -272,11 +283,13 @@ the phone's `mobile/src/community.ts`.
   saved at once, and Copy link. Signed out, it asks to sign in.
 - A circuit that was deleted, hidden or made private looks the same from outside (`circuit_by_link`
   returns nothing for all three), so the page says one plain thing for all of them.
-- **Signing in** is Google only (no email). `src/ui/account-ui.ts` puts a "Sign in" button in the
+- **Signing in** is Google only (no email). `src/ui/account-ui.ts` puts the account button in the
   top bar of the desk and of every page (once signed in, the person's part picture is the button
-  itself) and a dialog with Google's button and, the first time, a name to pick. Signed in,
-  the picture opens a menu with My circuits, Profile (both in a new tab from the desk) and Sign
-  out; signed out it's a plain person picture with My circuits and Sign in.
+  itself) and a dialog with Google's button and, the first time, a name to pick. Signed in, the
+  picture opens a menu headed by your picture and name (your page), then My circuits, Moderation for
+  the admin, and Sign out (from the desk they open in a new tab). Signed out, the
+  desk shows a plain person picture with My circuits and Sign in; the website's pages show a Sign in
+  button instead. The landing page's bar has Community, My circuits, GitHub and Open simulator.
   `src/community/account.ts` has the same rules as the app's `mobile/src/account.ts`. Sign-in uses
   Google's own button and popup (Google Identity Services); Google's ID token is traded for a Supabase
   session with `signInWithIdToken`, so nobody sees a Supabase address and no redirect URL is needed.

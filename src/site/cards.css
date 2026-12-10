@@ -14,6 +14,13 @@
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 20px 16px;
 }
+/* Two to a row on a phone, as in the app: one card the whole width was far too big. */
+@media (max-width: 560px) {
+  .cgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+}
 .ccard {
   display: block;
   min-width: 0;
@@ -118,6 +125,14 @@
 .cgrid .w30 {
   width: 30%;
 }
+/* Cards drawn from what this browser kept, or redrawn in place, don't rise in again. */
+.still .ccard {
+  animation: none;
+}
+/* A picture the browser already had shows at once, without fading in. */
+.cpic img.now {
+  transition: none;
+}
 @keyframes rise {
   from {
     opacity: 0;
@@ -147,13 +162,19 @@
   color: var(--ink-3);
 }
 .from {
-  margin-bottom: 28px;
+  margin-bottom: 48px;
 }
+@media (max-width: 560px) {
+  .from {
+    margin-bottom: 32px;
+  }
+}
+/* The examples: a short row of small cards, a starting point, not the main thing on the page. */
 .crow {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(180px, 1fr);
-  gap: 16px;
+  grid-auto-columns: calc((100% - 5 * 12px) / 6);
+  gap: 12px;
   overflow-x: auto;
   padding-bottom: 4px;
   scroll-snap-type: x mandatory;
@@ -164,4 +185,17 @@
 }
 .crow .ccard {
   scroll-snap-align: start;
+}
+.crow .cpic {
+  aspect-ratio: 16 / 10;
+}
+.crow .ccard h3 {
+  margin-top: 8px;
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .crow {
+    grid-auto-columns: 132px;
+    gap: 12px;
+  }
 }

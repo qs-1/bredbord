@@ -1,14 +1,15 @@
 // /u/<name>: a person's page, as in the app: their picture, name, when they joined, counts, and the
 // circuits they've made public. Yours is the page as others see it, so nothing is listed twice (every
-// circuit of yours is on My circuits, /mine), plus Edit profile, My circuits and Delete account.
+// circuit of yours is on My circuits, /mine), plus Edit profile (with Delete account in it).
 
 import { startSite, card, h, pic, placeholders, plural } from './site';
 import { icon } from '../ui/px';
 import { PAGE, feed, profileByName } from '../community/community';
 import { HAS_SUPABASE, nameProblem, onAccountChange, type Account } from '../community/account';
-import type { Profile } from '../community/supabase';
+import type { Profile, RemoteCircuit } from '../community/supabase';
+import { keepPerson, keptFeed, keptPerson } from '../community/feed-cache';
 import { keepTrail } from './browse';
-import { confirmDelete, editProfile } from './profile-edit';
+import { editProfile } from './profile-edit';
 
 startSite();
 
@@ -55,12 +56,10 @@ function editable(who: Profile): HTMLElement[] {
   return [h('div', { className: 'who-me' }, picture, h('h1', {}, name))];
 }
 
-/** What's only on your own page, besides Edit profile from the picture and name: Delete account, last
- * and out of the way. A new picture shows at once; a new name is a new address. */
+/** What's only on your own page: Edit profile from the picture and name. A new picture shows at once;
+ * a new name is a new address. */
 function yoursToo(who: Profile, repaint: (me: Profile) => void): void {
-  $('delete').hidden = false;
   document.body.classList.add('yours');
-  $('delete').querySelector('button')!.addEventListener('click', confirmDelete);
   // From the old Settings page (/account): Edit profile is what it was.
   if (new URLSearchParams(location.search).has('settings')) {
     history.replaceState(null, '', location.pathname);
@@ -81,12 +80,11 @@ function yoursToo(who: Profile, repaint: (me: Profile) => void): void {
 async function show(yours: Profile | null): Promise<void> {
   if (!HAS_SUPABASE) return gone('People’s pages aren’t available here', 'This copy of Bredbord isn’t connected.');
   if (nameProblem(name)) return gone('Nobody by that name', 'Check the address, then try again.');
-  $('grid').replaceChildren(...placeholders(4));
-  try {
-    const who = yours ?? (await profileByName(name));
-    if (!who) return gone('Nobody by that name', 'They may have changed their name or deleted their account.');
-    document.title = `${who.username} – Bredbord`;
-    const circuits = await feed({ sort: 'popular', owner: who.id }).catch(() => []);
+  const grid = $('grid');
+
+  // Shows them and their circuits; drawn again only if something changed.
+  let drawn = '';
+  const render = (who: Profile, circuits: RemoteCircuit[]): ((me: Profile) => void) => {
     const likes = circuits.reduce((n, c) => n + c.like_count, 0);
     const remixes = circuits.reduce((n, c) => n + c.remix_count, 0);
     const paint = (me: Profile): void => {
@@ -95,22 +93,41 @@ async function show(yours: Profile | null): Promise<void> {
         [count(circuits.length, 'circuit'), count(likes, 'like'), count(remixes, 'remix', 'remixes')],
         !!yours,
       );
-      // Every circuit of yours, private ones too, is on My circuits.
-      if (yours) $('who').append(h('a', { className: 'btn who-in', href: '/mine' }, 'My circuits'));
     };
+    const now = JSON.stringify([who, circuits]);
+    if (now === drawn) return paint;
+    drawn = now;
+    document.title = `${who.username} – Bredbord`;
     paint(who);
-    $('grid').replaceChildren(...circuits.map((c) => card(c, false)));
+    grid.replaceChildren(...circuits.map((c) => card(c, false)));
     keepTrail(
-      $('grid'),
+      grid,
       () => circuits,
       () => (circuits.length < PAGE ? null : { sort: 'popular', owner: who.id }),
     );
     $('none').textContent = yours ? 'None of your circuits are public yet.' : 'No public circuits yet.';
     $('none').hidden = circuits.length > 0;
+    document.body.classList.add('ready');
+    return paint;
+  };
+
+  // What this browser saw last time, at once; then the fresh page, only if it's different.
+  const keptWho = yours ?? keptPerson(name);
+  const keptRows = keptWho ? keptFeed({ sort: 'popular', owner: keptWho.id }) : null;
+  if (keptWho && keptRows) {
+    grid.classList.add('still');
+    render(keptWho, keptRows);
+  } else grid.replaceChildren(...placeholders(4));
+  try {
+    const who = yours ?? (await profileByName(name));
+    if (!who) return gone('Nobody by that name', 'They may have changed their name or deleted their account.');
+    keepPerson(who);
+    const circuits = await feed({ sort: 'popular', owner: who.id }).catch(() => keptRows ?? []);
+    const paint = render(who, circuits);
     if (yours) yoursToo(who, paint);
     document.body.classList.add('ready');
   } catch {
-    gone('Couldn’t load this page', 'Check your connection, then reload the page.');
+    if (!keptRows) gone('Couldn’t load this page', 'Check your connection, then reload the page.');
   }
 }
 

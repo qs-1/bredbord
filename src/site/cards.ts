@@ -53,13 +53,25 @@ export async function fillPicture(box: HTMLElement, c: RemoteCircuit): Promise<v
   img.alt = ''; // the card's heading already names it
   img.decoding = 'async';
   img.loading = 'lazy';
-  img.onload = () => img.classList.add('in');
+  showWhenLoaded(img);
   img.onerror = () => {
     img.remove();
     drawing();
   };
   img.src = src;
   box.append(img);
+}
+
+/**
+ * Fades `img` in once it's loaded, or shows it at once if the browser already had it (it loads
+ * almost straight away), so going back to a page doesn't fade every picture in again.
+ */
+export function showWhenLoaded(img: HTMLImageElement): void {
+  const asked = performance.now();
+  img.addEventListener('load', () => {
+    if (performance.now() - asked < 120) img.classList.add('now');
+    img.classList.add('in');
+  });
 }
 
 /** A card in a grid of circuits, linking to the circuit's page. */

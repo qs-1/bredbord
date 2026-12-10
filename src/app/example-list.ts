@@ -8,4 +8,5 @@ export const EXAMPLE_LIST: readonly { title: string }[] = [
   { title: '4-bit counter' },
   { title: '4-bit register' },
   { title: '8-bit computer clock' },
+  { title: 'SR latch' },
 ];

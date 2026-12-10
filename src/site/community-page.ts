@@ -2,13 +2,15 @@
 // title, 24 at a time. What's picked is kept in the address, so a search can be linked to and the
 // back button returns to it.
 
-import { startSite, card, h, placeholders, toast } from './site';
+import { startSite, card, h, placeholders, showWhenLoaded, toast } from './site';
 import { PAGE, TAGS, feed, type FeedSort } from '../community/community';
 import { EXAMPLE_LIST } from '../app/example-list';
 import { HAS_SUPABASE } from '../community/account';
 import { closeMenus } from '../ui/menus';
 import { paintIcons } from '../ui/px';
 import { keepTrail } from './browse';
+import { keptFeed, sameRows } from '../community/feed-cache';
+import { moveCards } from '../ui/motion';
 import type { RemoteCircuit } from '../community/supabase';
 
 startSite();
@@ -32,7 +34,7 @@ sort.value = askedSort === 'new' || askedSort === 'remixed' ? askedSort : 'popul
 $('examples').append(
   ...EXAMPLE_LIST.map((x, i) => {
     const img = h('img', { src: `/examples/${i}.jpg`, alt: '', loading: 'lazy', decoding: 'async' });
-    img.addEventListener('load', () => img.classList.add('in'));
+    showWhenLoaded(img);
     const a = h(
       'a',
       { className: 'ccard ex', href: `/app/?example=${i}` },
@@ -106,38 +108,39 @@ async function load(fresh: boolean): Promise<void> {
     return;
   }
   const ask = ++asked;
+  const want = { sort: sort.value as FeedSort, tags: [...chosen], search: search.value };
+  // What this browser last saw for the same choice, drawn at once; the fresh list replaces it only
+  // if it's different.
+  let kept: RemoteCircuit[] | null = null;
   if (fresh) {
     page = 0;
     remember();
+    kept = keptFeed(want);
+    if (kept) {
+      grid.classList.add('still');
+      draw(kept);
+      first = false;
+    }
     // The first time, grey cards hold the place; after that what's there dims while the new ones come,
     // so changing a filter doesn't flash.
-    if (first) grid.replaceChildren(...placeholders(8));
+    else if (first) grid.replaceChildren(...placeholders(8));
     else grid.classList.add('busy');
   }
   more.disabled = true;
   try {
-    const rows = await feed({
-      sort: sort.value as FeedSort,
-      tags: [...chosen],
-      search: search.value,
-      page,
-    });
+    const rows = await feed({ ...want, page });
     if (ask !== asked) return;
+    // Cards that arrive after grey ones rise in; ones redrawn from what was kept don't move.
+    grid.classList.toggle('still', !first);
     first = false;
     grid.classList.remove('busy');
-    empty.hidden = true;
-    if (fresh) {
-      grid.replaceChildren();
-      shown = [];
+    if (fresh && kept && sameRows(kept, rows)) return;
+    if (fresh) draw(rows);
+    else {
+      shown.push(...rows);
+      grid.append(...rows.map((r) => card(r)));
     }
-    shown.push(...rows);
-    grid.append(...rows.map((r) => card(r)));
     more.hidden = rows.length < PAGE;
-    if (!grid.children.length) {
-      empty.textContent =
-        search.value.trim() || chosen.size ? 'No circuits match. Try other words or tags.' : 'Nothing shared yet.';
-      empty.hidden = false;
-    }
   } catch {
     if (ask !== asked) return;
     grid.classList.remove('busy');
@@ -150,6 +153,21 @@ async function load(fresh: boolean): Promise<void> {
   } finally {
     more.disabled = false;
   }
+}
+
+const cardKey = (el: Element): string | null => (el.classList.contains('cph') ? null : el.getAttribute('href'));
+
+/** Shows `rows` as the whole list (the first page). */
+function draw(rows: RemoteCircuit[]): void {
+  grid.classList.remove('busy');
+  shown = [...rows];
+  // Cards already showing move to their new places; new ones fade in, gone ones shrink away.
+  moveCards(grid, () => grid.replaceChildren(...rows.map((r) => card(r))), cardKey);
+  more.hidden = rows.length < PAGE;
+  empty.hidden = rows.length > 0;
+  if (!rows.length)
+    empty.textContent =
+      search.value.trim() || chosen.size ? 'No circuits match. Try other words or tags.' : 'Nothing shared yet.';
 }
 
 let typing = 0;
