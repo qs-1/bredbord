@@ -26,6 +26,8 @@ import { deleteCircuit, getCircuit, moveDeskOff, onCircuitsChange, readCircuit, 
 import { startSync, syncNow } from '../community/sync';
 import { CircuitsUI } from '../ui/circuits-ui';
 import { readPicture } from '../app/pictures';
+import { downloadPartsCsv } from './bom';
+import type { CircuitDoc } from '../engine/circuit';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const account = startSite();
@@ -149,6 +151,7 @@ function startMine(id: string): void {
   $('more-w').hidden = false;
   $('acts').hidden = false;
   $('play').addEventListener('click', play);
+  $('csv').addEventListener('click', partsFile);
   // Renamed, or shared from here: the page follows.
   onCircuitsChange(() => {
     const now = getCircuit(id);
@@ -285,6 +288,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   }
   $('parts-box').hidden = list.length === 0;
 
+  $('seen').hidden = true;
   likeOn = false;
   likeN = c.like_count;
   likeFor = '';
@@ -315,6 +319,7 @@ function wire(): void {
   );
   $('like').addEventListener('click', like);
   $('play').addEventListener('click', play);
+  $('csv').addEventListener('click', partsFile);
   onAccountChange((a) => a.ready && forAccount(a));
   document
     .querySelectorAll<HTMLButtonElement>('[data-step]')
@@ -331,8 +336,32 @@ function forAccount(a: Account): void {
   go.href = `/app/?${mine ? 'edit' : 'remix'}=${encodeURIComponent(current.link_code)}`;
   go.innerHTML = `${iconHTML(mine ? 'edit' : 'remix')}${mine ? 'Edit' : 'Remix'}`;
   moreMenu(current, a);
+  paintSeen(mine);
   $('acts').hidden = false;
   checkLiked(a);
+}
+
+/** On your own circuit, who can see it, in words (the ⋯ menu changes it). */
+const SEEN: Record<RemoteCircuit['visibility'], string> = {
+  private: 'Only you can see it',
+  link: 'Anyone with the link can see it',
+  public: 'Anyone can see it, in Community',
+};
+function paintSeen(mine: boolean): void {
+  const el = $('seen');
+  el.hidden = !mine;
+  el.textContent = mine ? SEEN[current.visibility] : '';
+}
+
+/** The parts list as a file, from the circuit's document (fetched first if a list's row came without it). */
+function partsFile(): void {
+  const c = current;
+  const title = c.title.trim() || 'Untitled circuit';
+  if (c.doc) return downloadPartsCsv(c.doc as CircuitDoc, title);
+  void fetchCircuit(c.link_code).then((r) => {
+    if (r.kind === 'found' && r.circuit.doc) downloadPartsCsv(r.circuit.doc as CircuitDoc, title);
+    else toast('Couldn’t get the parts list. Try again');
+  });
 }
 
 // ---------- previous and next ----------
@@ -626,6 +655,7 @@ function moreMenu(c: RemoteCircuit, a: Account): void {
           const was = c.visibility;
           c.visibility = v;
           moreMenu(c, getAccount());
+          if (c === current) paintSeen(true);
           setVisibility(c.id, v).then(
             () =>
               toast(
@@ -638,6 +668,7 @@ function moreMenu(c: RemoteCircuit, a: Account): void {
             () => {
               c.visibility = was;
               moreMenu(c, getAccount());
+              if (c === current) paintSeen(true);
               toast('That didn’t change. Try again');
             },
           );

@@ -285,8 +285,20 @@ h1 {
 .plist {
   margin-top: 28px;
 }
+/* Who can see your own circuit, under its buttons. */
+.seen {
+  margin: 8px 0 0;
+}
+/* "Parts", with Download CSV quietly at the other end of the line. */
+.phead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
 .plist h2 {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-3);
