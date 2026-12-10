@@ -1,13 +1,19 @@
 // My circuits as cards (/mine): every one you have, kept in this browser or in your account. A card
 // opens the circuit's page; its ⋯ menu has Open (in the simulator), Edit details, Share and Delete. Edit and
 // Share are the desk's own dialogs (circuits-ui.ts). Signed in, the account's circuits come down as on
-// the desk.
+// the desk. Deleted, the last filter, shows the bin: what was deleted in this browser in the last 30
+// days, with Restore and Delete forever.
 
-import { button, dialog, h, iconHTML, showWhenLoaded } from './site';
+import { button, dialog, h, iconHTML, showWhenLoaded, toast } from './site';
 import { moveCards } from '../ui/motion';
 import {
+  BIN_DAYS,
   deleteCircuit,
+  deleteForever,
+  listBin,
   listCircuits,
+  restoreCircuit,
+  type Binned,
   moveDeskOff,
   onCircuitsChange,
   renameCircuit,
@@ -19,20 +25,34 @@ import type { AccountUI } from '../ui/account-ui';
 import { partPictureBody, partsInOrder } from '../ui/part-picture';
 import { readPicture } from '../app/pictures';
 import { pxSVG, type PixelIcon } from '../ui/px';
+import { syncSelect } from '../ui/menus';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 const at = (id: string, more = ''): string => `/app/?open=${encodeURIComponent(id)}${more}`;
 
 let circuits: CircuitsUI;
 
-type Show = 'all' | 'shared' | 'remixes';
+type Show = 'all' | 'shared' | 'remixes' | 'deleted';
 const SHOW: [Show, string][] = [
   ['all', 'All'],
   ['shared', 'Shared'],
   ['remixes', 'Remixes'],
+  ['deleted', 'Deleted'],
 ];
 let show: Show = 'all';
 let query = '';
+
+/** The order of the cards, kept for next time. */
+type Order = 'changed' | 'created' | 'name';
+const ORDER_KEY = 'bredbord/mine-order';
+let order: Order =
+  (['changed', 'created', 'name'] as const).find((o) => o === localStorage.getItem(ORDER_KEY)) ?? 'changed';
+const ORDERS: Record<Order, (a: CircuitInfo, b: CircuitInfo) => number> = {
+  changed: (a, b) => b.changed - a.changed,
+  created: (a, b) => b.created - a.created,
+  name: (a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || b.changed - a.changed,
+};
 
 const VIS: Record<CircuitInfo['visibility'], [PixelIcon, string]> = {
   me: ['lock', 'Only me'],
@@ -124,6 +144,7 @@ function askDelete(c: CircuitInfo): void {
   let cancel: HTMLButtonElement | null = null;
   dialog((close) => [
     h('h3', {}, `Delete “${c.name}”?`),
+    h('p', {}, deleteNote(c)),
     h(
       'div',
       { className: 'dlg-b' },
@@ -134,11 +155,100 @@ function askDelete(c: CircuitInfo): void {
         deleteCircuit(c.id);
         moveDeskOff(c.id);
         void syncNow();
+        toast('Moved to Deleted');
       }),
     ),
   ]);
   // Enter mustn't delete: the safe choice has the focus (the dialog gives it to Delete at first).
   requestAnimationFrame(() => requestAnimationFrame(() => cancel?.focus()));
+}
+
+/** What deleting it does, in the confirm: where it goes, and that a shared one's link stops working. */
+export function deleteNote(c: CircuitInfo): string {
+  const back = `It stays in Deleted, in My circuits, for ${BIN_DAYS} days`;
+  return c.remote && c.visibility !== 'me'
+    ? `${back}. Its link stops working now, and likes don't come back with it.`
+    : `${back}.`;
+}
+
+/** "Deleted today", "Deleted 3 days ago". */
+function deletedWhen(t: number): string {
+  const days = Math.floor((Date.now() - t) / 86_400_000);
+  return days < 1 ? 'Deleted today' : days < 2 ? 'Deleted yesterday' : `Deleted ${days} days ago`;
+}
+function goneIn(t: number): string {
+  const days = Math.max(1, BIN_DAYS - Math.floor((Date.now() - t) / 86_400_000));
+  return `Gone for good in ${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
+function askForever(c: CircuitInfo): void {
+  let cancel: HTMLButtonElement | null = null;
+  dialog((close) => [
+    h('h3', {}, `Delete “${c.name}” for good?`),
+    h('p', {}, 'This can’t be undone.'),
+    h(
+      'div',
+      { className: 'dlg-b' },
+      h('span', { className: 'grow' }),
+      (cancel = button('Cancel', 'btn', close)),
+      button('Delete forever', 'primary bad', () => {
+        close();
+        deleteForever(c.id);
+      }),
+    ),
+  ]);
+  requestAnimationFrame(() => requestAnimationFrame(() => cancel?.focus()));
+}
+
+function restore(c: CircuitInfo): void {
+  if (restoreCircuit(c.id)) toast(`“${c.name}” is back in My circuits`);
+  else toast('There’s no room in this browser to bring it back');
+}
+
+/** A card in Deleted: not a link; Restore on the picture while pointed at, and in its ⋯ menu with Delete forever. */
+const binCards = new Map<string, { el: HTMLElement; update: (b: Binned) => void }>();
+function binCard(b: Binned): HTMLElement {
+  const kept = binCards.get(b.info.id);
+  if (kept) {
+    kept.update(b);
+    return kept.el;
+  }
+  const c = b.info;
+  const title = h('h3', {}, c.name);
+  const meta = h('p', { className: 'cmeta' });
+  const sub = h('p', { className: 'cmeta' });
+  const body = h('div', { className: 'ccard binned' }, picture(c), title, meta, sub);
+  const back = h('button', { className: 'copen', type: 'button', innerHTML: iconHTML('undo', true) }, 'Restore');
+  back.setAttribute('aria-label', `Restore ${c.name}`);
+  back.addEventListener('click', () => restore(c));
+  const name = `b-${c.id}`;
+  const more = h('button', { className: 'cmore', type: 'button', innerHTML: pxSVG('more') });
+  more.dataset.menu = name;
+  more.setAttribute('aria-haspopup', 'menu');
+  more.setAttribute('aria-expanded', 'false');
+  more.setAttribute('aria-label', `More for ${c.name}`);
+  const item = (icon: PixelIcon, text: string, fn: () => void, bad = false): HTMLButtonElement => {
+    const it = h('button', { className: `mi${bad ? ' bad' : ''}`, type: 'button', innerHTML: iconHTML(icon, true) });
+    it.append(text);
+    it.setAttribute('role', 'menuitem');
+    it.addEventListener('click', fn);
+    return it;
+  };
+  const menu = h(
+    'div',
+    { className: 'menu right card-menu', id: `menu-${name}` },
+    item('undo', 'Restore', () => restore(c)),
+    item('trash', 'Delete forever', () => askForever(c), true),
+  );
+  menu.setAttribute('role', 'menu');
+  const el = h('div', { className: 'ccard-w mw' }, body, back, more, menu);
+  const update = (next: Binned): void => {
+    meta.textContent = deletedWhen(next.deleted);
+    sub.textContent = goneIn(next.deleted);
+  };
+  update(b);
+  binCards.set(c.id, { el, update });
+  return el;
 }
 
 /** Cards kept from one drawing of the list to the next, changed in place, so none of them flashes. */
@@ -155,6 +265,8 @@ function card(c: CircuitInfo): HTMLElement {
   const meta = h('p', {});
   const sub = h('p', { className: 'cmeta' });
   const link = h('a', { className: 'ccard' }, picture(c), title, meta, sub);
+  const open = h('a', { className: 'copen' }, 'Open');
+  open.href = at(c.id);
 
   const name = `c-${c.id}`;
   const more = h('button', { className: 'cmore', type: 'button', innerHTML: pxSVG('more') });
@@ -177,7 +289,7 @@ function card(c: CircuitInfo): HTMLElement {
     item('trash', 'Delete', () => askDelete(cur), true),
   );
   menu.setAttribute('role', 'menu');
-  const el = h('div', { className: 'ccard-w mw' }, link, more, menu);
+  const el = h('div', { className: 'ccard-w mw' }, link, open, more, menu);
 
   let shown = '';
   const update = (next: CircuitInfo): void => {
@@ -194,6 +306,7 @@ function card(c: CircuitInfo): HTMLElement {
     meta.innerHTML = `<span class="vis">${iconHTML(icon, true)}${word}</span>`;
     sub.textContent = when;
     more.setAttribute('aria-label', `More for ${next.name}`);
+    open.setAttribute('aria-label', `Open ${next.name} in the simulator`);
   };
   update(c);
   cards.set(c.id, { el, update });
@@ -209,18 +322,27 @@ function newCard(): HTMLElement {
 
 function render(): void {
   const q = query.trim().toLowerCase();
-  const list = listCircuits().filter(
-    (c) =>
-      (show === 'all' || (show === 'shared' ? c.visibility !== 'me' : !!c.remixOf)) &&
-      (!q || c.name.toLowerCase().includes(q)),
-  );
+  const binned = show === 'deleted';
+  const bin = listBin();
+  const inBin = new Set(bin.map((b) => b.info.id));
+  for (const id of [...binCards.keys()]) if (!inBin.has(id)) binCards.delete(id);
+  const list = listCircuits()
+    .filter(
+      (c) =>
+        (show === 'all' || (show === 'shared' ? c.visibility !== 'me' : !!c.remixOf)) &&
+        (!q || c.name.toLowerCase().includes(q)),
+    )
+    .sort(ORDERS[order]);
   const filtered = show !== 'all' || !!q;
   const all = new Set(listCircuits().map((c) => c.id));
-  for (const id of [...cards.keys()]) if (!all.has(id)) (cards.delete(id), pics.delete(id));
+  for (const id of [...cards.keys()]) if (!all.has(id)) cards.delete(id);
+  for (const id of [...pics.keys()]) if (!all.has(id) && !inBin.has(id)) pics.delete(id);
   // Put in order without taking out the cards already there in that order: moving one replays its
   // rise and reloads nothing, but taking them all out and back would make every one flash.
   const grid = $('grid');
-  const want = [...(filtered ? [] : [newCard()]), ...list.map(card)];
+  const want = binned
+    ? bin.filter((b) => !q || b.info.name.toLowerCase().includes(q)).map(binCard)
+    : [...(filtered ? [] : [newCard()]), ...list.map(card)];
   // After the first time, cards move to their new places rather than rising in again (motion.ts).
   const first = !grid.children.length;
   const put = (): void => {
@@ -232,7 +354,13 @@ function render(): void {
   if (first) put();
   else moveCards(grid, put, (el) => el.getAttribute('href'));
   if (!first) grid.classList.add('still');
-  $('empty').hidden = !filtered || list.length > 0;
+  $('empty').hidden = binned ? want.length > 0 : !filtered || list.length > 0;
+  $('empty').textContent = binned && !q ? 'Nothing deleted' : 'Nothing matches';
+  const note = $('binnote');
+  note.hidden = !binned;
+  note.textContent = `Deleted circuits stay in this browser for ${BIN_DAYS} days, then they’re gone for good.`;
+  // Deleted is always last deleted first: no sort there.
+  $('order').parentElement!.classList.toggle('binview', binned);
   $('show')
     .querySelectorAll<HTMLButtonElement>('.chip')
     .forEach((b) => {
@@ -265,6 +393,14 @@ export function showMyCircuits(account: AccountUI): void {
     });
     $('show').append(b);
   }
+  const sort = $('order') as HTMLSelectElement;
+  sort.value = order;
+  syncSelect(sort);
+  sort.addEventListener('change', () => {
+    order = sort.value as Order;
+    localStorage.setItem(ORDER_KEY, order);
+    render();
+  });
   $('q').addEventListener('input', (e) => {
     query = (e.target as HTMLInputElement).value;
     render();

@@ -29,6 +29,7 @@ import { codeable, cpuOf, fill, memoryOf, sourceOf, write, type DeskCpu, type De
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
+import { NoteLayer } from './ui/notes';
 
 export type ToDesk =
   | { type: 'load'; doc: unknown }
@@ -40,6 +41,10 @@ export type ToDesk =
   | { type: 'board'; board: BoardType }
   | { type: 'carry'; what: 'supply' | 'meter' | 'scope' }
   | { type: 'probe' }
+  /** Note mode: the next tap on a hole starts a note there. */
+  | { type: 'note' }
+  /** Notes shown or hidden (the circuit page's Notes button). */
+  | { type: 'notes'; on: boolean }
   | { type: 'wire' }
   | { type: 'color'; color: WireColor }
   | { type: 'rotate' | 'duplicate' | 'delete' | 'deselect' | 'cancel' | 'undo' | 'redo' | 'power' | 'fit' }
@@ -107,6 +112,10 @@ export type FromDesk =
       reading: string;
       /** How many probes are on the desk. */
       probes: number;
+      /** How many notes are on the board, whether they're showing, and whether Note is waiting for a hole. */
+      notes: number;
+      notesShown: boolean;
+      note: boolean;
       /** The one selected memory chip's hex view, a 6502's registers, and whether Code can write into it. */
       memory: DeskMemory | null;
       cpu: DeskCpu | null;
@@ -172,6 +181,12 @@ async function start(): Promise<void> {
   if (playing) tools.playOnly = true;
   else tools.touching = true;
   tools.toast = (text) => post({ type: 'toast', text });
+  // Notes on the board: read only in the circuit page's player; in the app, typed into on the desk.
+  const notes = new NoteLayer(document.body, view, store, sync, playing);
+  notes.toast = tools.toast;
+  tools.onNoteAdded = (at) => notes.start(at);
+  tools.onToggleNotes = () => notes.toggle();
+  notes.onHiddenChange = () => state();
 
   /** The live line for a part: what the website's card shows as its reading. */
   const readingOf = (id: string, kind: string | undefined): string => {
@@ -252,6 +267,9 @@ async function start(): Promise<void> {
       behind: sim.isOn && !sim.isPaused && sim.speed < 0.8,
       reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : (other?.reading ?? ''),
       probes: store.doc.probes?.length ?? 0,
+      notes: notes.count,
+      notesShown: !notes.isHidden,
+      note: tools.mode === 'note',
       memory: many === 1 && part ? memoryOf(sim, part, memFrom.get(part.id) ?? 0) : null,
       cpu: many === 1 && part ? cpuOf(sim, part) : null,
       code: many === 1 && !!part && codeable(part),
@@ -445,6 +463,11 @@ async function start(): Promise<void> {
         return tools.carry(m.what);
       case 'probe':
         return tools.setMode('probe');
+      case 'note':
+        return tools.setMode('note');
+      case 'notes':
+        notes.setHidden(!m.on, false);
+        return state();
       case 'wire':
         return tools.toggleWireTool();
       case 'color':

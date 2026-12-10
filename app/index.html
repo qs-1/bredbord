@@ -230,6 +230,10 @@
                       <dd>Wire colour</dd>
                       <dt><span class="keycap">X</span></dt>
                       <dd>Probe the hole you point at</dd>
+                      <dt><span class="keycap">N</span></dt>
+                      <dd>Note on the hole you point at</dd>
+                      <dt><span class="keycap">Shift</span> <span class="keycap">N</span></dt>
+                      <dd>Hide or show notes</dd>
                       <dt><span class="keycap">R</span></dt>
                       <dd>Rotate</dd>
                       <dt><span class="keycap">←</span> <span class="keycap">→</span></dt>
@@ -297,6 +301,14 @@
             </div>
           </div>
         </div>
+        <div class="grp no-phone">
+          <button class="w" id="t-note" aria-pressed="false" data-tip="Note: click a hole to label it" data-key="N">
+            <span class="ic" data-ic="note"></span>Note
+          </button>
+          <button id="hide-notes" data-tip="Hide notes" data-key="Shift N" aria-label="Hide notes" aria-pressed="false">
+            <span class="ic" data-ic="eye"></span>
+          </button>
+        </div>
         <div class="grp touch-only">
           <button class="w" id="t-select" aria-pressed="false" data-tip="Select several">
             <span class="ic" data-ic="marquee"></span>Select
@@ -341,6 +353,12 @@
               </button>
               <button class="mi chk" role="menuitemcheckbox" data-more="set-magnifier" aria-checked="true">
                 <span class="ic sm" data-ic="check"></span>Magnifier
+              </button>
+              <button class="mi" role="menuitem" data-more="t-note">
+                <span class="ic sm" data-ic="note"></span>Note on a hole
+              </button>
+              <button class="mi chk" role="menuitemcheckbox" data-more="hide-notes" aria-checked="false">
+                <span class="ic sm" data-ic="check"></span>Hide notes
               </button>
               <button class="mi" role="menuitem" data-more="code">
                 <span class="ic sm" data-ic="code"></span>Code editor

@@ -121,6 +121,27 @@ export interface ProbeDoc {
   break?: Edge;
 }
 
+/** A note on the board: a short label pinned to a hole, to say what something is ("Clock", "A register"). */
+export interface NoteDoc {
+  id: Id;
+  /** The hole it's pinned to. */
+  at: HoleRef;
+  text: string;
+  /**
+   * Where the label sits, moved off its hole: across and back on the desk (x, z, in the desk's units)
+   * from the hole, with a faint line back to it. Unset: just above the hole.
+   */
+  off?: [number, number];
+}
+
+/** The furthest a note's label can sit from its hole, either way, in the desk's units. */
+export const NOTE_REACH = 400;
+
+/** The longest a note can be, in characters. */
+export const NOTE_MAX = 140;
+/** The most notes a circuit can hold. */
+export const NOTES_MAX = 100;
+
 export interface CircuitDoc {
   version: 1;
   name?: string;
@@ -128,6 +149,7 @@ export interface CircuitDoc {
   wires: WireDoc[];
   parts: PartDoc[];
   probes?: ProbeDoc[];
+  notes?: NoteDoc[];
   supplies?: SupplyDoc[];
   meters?: MeterDoc[];
   scopes?: ScopeDoc[];

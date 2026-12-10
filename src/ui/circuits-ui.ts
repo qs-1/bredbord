@@ -1,6 +1,6 @@
 // Share and Edit, as dialogs over the desk or the My circuits page. Share sets who can open a circuit
 // (Only me, Anyone with the link, Public) and copies its link, like the app's sheet. Edit sets its
-// title, description, tags and preview picture, like the app's Edit screen.
+// title, description, tags and preview picture, and who can open it, like the app's Edit screen.
 
 import { autoTags, changeCircuit, getCircuit, onCircuitsChange, readCircuit, type Visibility } from '../app/circuits';
 import { readPicture } from '../app/pictures';
@@ -84,15 +84,18 @@ export class CircuitsUI {
   private editing: { id: string; name: string; description: string; tags: string[]; problem: string } | null = null;
   private sharing: string | null = null;
   private shareProblem = '';
+  /** Who can open it is being changed (from Share or from Edit). */
+  private visBusy = false;
 
   constructor(private readonly host: CircuitsHost) {
     onCircuitsChange(() => {
-      if (this.share.isOpen && !this.share.busy) this.renderShare();
+      if (this.share.isOpen && !this.visBusy) this.renderShare();
+      if (this.edit.isOpen && !this.visBusy) this.redrawEditShare();
     });
     // Edit can be up before the sign-in is read (the desk opened from My circuits with it up).
     onAccountChange(() => {
       if (this.edit.isOpen && !this.edit.busy) this.renderEdit(true);
-      if (this.share.isOpen && !this.share.busy) this.renderShare();
+      if (this.share.isOpen && !this.visBusy) this.renderShare();
     });
   }
 
@@ -100,6 +103,7 @@ export class CircuitsUI {
     const c = getCircuit(id);
     if (!c) return;
     this.editing = { id, name: c.name, description: c.description, tags: c.tags ?? autoTags(c.parts), problem: '' };
+    this.shareProblem = '';
     this.renderEdit();
     this.edit.show();
   }
@@ -110,8 +114,9 @@ export class CircuitsUI {
     const c = e ? getCircuit(e.id) : null;
     if (!e || !c) return this.edit.close();
     if (keepFocus && this.edit.dlg.contains(document.activeElement)) {
-      // Only the picture depends on the account: swap it and leave the fields alone.
+      // Only the picture and who can open it depend on the account: swap them and leave the fields alone.
       this.edit.dlg.querySelector('.edit-pic')?.replaceWith(this.editPicture(e.id));
+      this.redrawEditShare();
       return;
     }
     const name = h('input', { className: 'inp', value: e.name, maxLength: 60 });
@@ -162,6 +167,7 @@ export class CircuitsUI {
       description,
       h('div', { className: 'flabel' }, 'Tags'),
       tags,
+      this.editShare(e.id),
     ];
     if (e.problem)
       parts.push(h('p', { className: 'acct-err', role: 'alert' } as Partial<HTMLParagraphElement>, e.problem));
@@ -320,25 +326,67 @@ export class CircuitsUI {
       return;
     }
 
+    d.replaceChildren(title, ...this.shareOptions(id, () => this.renderShare()), done);
+  }
+
+  /** Edit's own Who can open it, as on the phone's Edit screen: it changes at once, not on Save. */
+  private editShare(id: string): HTMLElement {
+    const box = h('div', { className: 'edit-share share' });
+    const c = getCircuit(id);
+    const a = getAccount();
+    const doc = readCircuit(id);
+    if (!c) return box;
+    if (a.ready && !a.profile && c.visibility === 'me') {
+      // Signed out, nothing's shared yet: one plain line, as the Share dialog says.
+      const signIn = h('button', { className: 'linkish', type: 'button' }, 'Sign in');
+      signIn.addEventListener('click', () => {
+        this.edit.close();
+        this.host.signIn();
+      });
+      box.append(
+        h('div', { className: 'flabel' }, 'Who can open it'),
+        h('p', { className: 'edit-share-note' }, 'Only you. ', ...(canSignIn ? [signIn, ' to share it.'] : [])),
+      );
+      return box;
+    }
+    if (!doc || (!doc.boards.length && !doc.parts.length && !doc.wires.length)) return box;
+    box.append(...this.shareOptions(id, () => this.redrawEditShare()));
+    return box;
+  }
+
+  private redrawEditShare(): void {
+    const e = this.editing;
+    if (e) this.edit.dlg.querySelector('.edit-share')?.replaceWith(this.editShare(e.id));
+  }
+
+  /** Who can open it, and the link to copy once it isn't only you: in Share, and in Edit. */
+  private shareOptions(id: string, redraw: () => void): Node[] {
+    const c = getCircuit(id);
+    if (!c) return [];
     const choices = h('div', { className: 'share-choices' });
     choices.setAttribute('role', 'radiogroup');
     choices.setAttribute('aria-label', 'Who can open it');
     for (const v of ['me', 'link', 'public'] as const) {
       const b = h(
         'button',
-        { className: `choice${c.visibility === v ? ' on' : ''}`, disabled: this.share.busy },
+        { className: `choice${c.visibility === v ? ' on' : ''}`, disabled: this.visBusy },
         h('b', {}, VIS[v]),
       );
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String(c.visibility === v));
-      b.addEventListener('click', () => void this.setVisibility(id, v));
+      b.addEventListener('click', () => void this.setVisibility(id, v, redraw));
       choices.append(b);
     }
 
-    const parts: Node[] = [title, h('div', { className: 'flabel' }, 'Who can open it'), choices];
+    const parts: Node[] = [h('div', { className: 'flabel' }, 'Who can open it'), choices];
     if (c.visibility !== 'me') {
       const link = c.remote ? linkFor(c.remote.code) : 'Saving…';
-      const copyB: HTMLButtonElement = button('Copy link', 'btn', () => void this.copy(id, copyB), this.share.busy);
+      const copyB: HTMLButtonElement = button(
+        'Copy link',
+        'btn',
+        () => void this.copy(id, copyB, redraw),
+        this.visBusy,
+      );
       const input = h('input', { className: 'inp', value: link, readOnly: true });
       input.setAttribute('aria-label', 'Link');
       input.addEventListener('focus', () => input.select());
@@ -346,17 +394,24 @@ export class CircuitsUI {
     }
     if (this.shareProblem)
       parts.push(h('p', { className: 'acct-err', role: 'alert' } as Partial<HTMLParagraphElement>, this.shareProblem));
-    parts.push(done);
-    d.replaceChildren(...parts);
+    return parts;
   }
 
-  private async setVisibility(id: string, v: Visibility): Promise<void> {
+  private async setVisibility(id: string, v: Visibility, redraw: () => void): Promise<void> {
     const before = getCircuit(id)?.visibility;
-    if (!before || before === v || this.share.busy) return;
-    this.share.busy = true;
+    if (!before || before === v || this.visBusy) return;
+    if (!getAccount().profile) {
+      // Signed out (Edit can show the choices when it was shared before): sign in first.
+      this.edit.close();
+      this.share.close();
+      if (canSignIn) this.host.signIn();
+      return;
+    }
+    this.visBusy = true;
+    this.share.busy = this.share.isOpen;
     this.shareProblem = '';
     changeCircuit(id, { visibility: v });
-    this.renderShare();
+    redraw();
     try {
       await push(id);
     } catch (e) {
@@ -364,11 +419,12 @@ export class CircuitsUI {
       changeCircuit(id, { visibility: before }, false);
       this.shareProblem = e instanceof Error ? e.message : 'That didn’t work. Try again';
     }
+    this.visBusy = false;
     this.share.busy = false;
-    this.renderShare();
+    redraw();
   }
 
-  private async copy(id: string, b: HTMLButtonElement): Promise<void> {
+  private async copy(id: string, b: HTMLButtonElement, redraw: () => void): Promise<void> {
     let c = getCircuit(id);
     if (!c) return;
     if (!c.remote || c.dirty) {
@@ -376,7 +432,7 @@ export class CircuitsUI {
         await push(id);
       } catch (e) {
         this.shareProblem = e instanceof Error ? e.message : 'That didn’t work. Try again';
-        return this.renderShare();
+        return redraw();
       }
       c = getCircuit(id);
     }
@@ -388,7 +444,7 @@ export class CircuitsUI {
       else this.host.toast(c.visibility === 'public' ? 'Public link copied' : 'Link copied');
     } catch {
       this.shareProblem = 'Couldn’t copy. Select the link and copy it yourself.';
-      this.renderShare();
+      redraw();
     }
   }
 }

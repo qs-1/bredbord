@@ -68,10 +68,11 @@ import { Inspector, WIRE_CSS } from './inspector';
 import { Issues } from './issues';
 import { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
-import { icon, logoSVG, paintIcons, snapPixels, wireIcon } from './px';
+import { icon, logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
 import { SelectionBar } from './selection-bar';
 import { readFlag, readSetting, writeFlag, writeSetting } from './settings';
 import { TagLayer } from './tags';
+import { NoteLayer } from './notes';
 
 /** The phone layout is on (see app/index.html). */
 const PHONE = document.documentElement.classList.contains('phone');
@@ -90,6 +91,7 @@ export class UI {
   private readonly issues: Issues;
   private readonly holdChips: HoldChips;
   private readonly tagLayer: TagLayer;
+  private readonly notes: NoteLayer;
   private readonly hover: HoverCard;
   private readonly selectionBar: SelectionBar;
   private readonly dock: Dock;
@@ -121,6 +123,7 @@ export class UI {
     tools.magnifier = readFlag('magnifier', true);
     tools.selectFirst = readFlag('selectFirst', false);
     this.tagLayer = new TagLayer($('#tags'), view);
+    this.notes = new NoteLayer($('#tags').parentElement!, view, store, sync);
     this.library = new Library(tools);
     this.code = new CodePanel(
       store,
@@ -180,6 +183,10 @@ export class UI {
     this.view.lowResWhileMoving = false;
 
     tools.toast = (message) => this.toast(message);
+    this.notes.toast = (message) => this.toast(message);
+    tools.onNoteAdded = (at) => this.notes.start(at);
+    tools.onToggleNotes = () => this.notes.toggle();
+    this.notes.onHiddenChange = () => this.syncChecks();
     tools.onChange(() => this.refresh());
     store.subscribe(() => this.refresh());
     sim.onChange(() => this.refresh());
@@ -510,8 +517,10 @@ export class UI {
 
   private bindBar1(): void {
     const name = $<HTMLInputElement>('#name');
-    const fit = (): void => void (name.style.width = `${Math.max(60, Math.min(320, name.value.length * 8 + 20))}px`);
+    const fit = (): void => fitName(name);
     name.addEventListener('input', fit);
+    // Measured in the bar's font, which may still be loading on the first paint.
+    void document.fonts?.ready.then(fit);
     name.addEventListener('change', () => {
       const value = name.value.trim();
       this.store.update((doc) => {
@@ -635,6 +644,8 @@ export class UI {
     $('#t-undo').addEventListener('click', () => this.tools.undo());
     $('#t-redo').addEventListener('click', () => this.store.redo());
     $('#t-wire').addEventListener('click', () => this.tools.toggleWireTool());
+    $('#t-note').addEventListener('click', () => this.tools.toggleNoteTool());
+    $('#hide-notes').addEventListener('click', () => this.notes.toggle());
     $('#t-select').addEventListener('click', () => (this.tools.selecting = !this.tools.selecting));
     $('#snap').addEventListener('click', () => {
       this.tools.snapping = !this.tools.snapping;
@@ -918,6 +929,17 @@ export class UI {
     $('[data-check="names"]').setAttribute('aria-checked', String(!this.tools.pinNames));
     $('#set-magnifier').setAttribute('aria-checked', String(this.tools.magnifier));
     $('[data-more="set-magnifier"]').setAttribute('aria-checked', String(this.tools.magnifier));
+    const eye = $('#hide-notes');
+    const shut = this.notes.isHidden;
+    eye.setAttribute('aria-pressed', String(shut));
+    eye.setAttribute('aria-label', shut ? 'Show notes' : 'Hide notes');
+    eye.dataset.tip = shut ? 'Show notes' : 'Hide notes';
+    const ic = eye.querySelector<HTMLElement>('.ic')!;
+    if (ic.dataset.ic !== (shut ? 'eyeshut' : 'eye')) {
+      ic.dataset.ic = shut ? 'eyeshut' : 'eye';
+      ic.innerHTML = pxSVG(ic.dataset.ic as PixelIcon);
+    }
+    $('[data-more="hide-notes"]').setAttribute('aria-checked', String(this.notes.isHidden));
   }
 
   // ---- files and examples ----
@@ -1200,7 +1222,7 @@ export class UI {
     const name = $<HTMLInputElement>('#name');
     if (document.activeElement !== name) {
       name.value = this.store.doc.name ?? 'Untitled circuit';
-      name.style.width = `${Math.max(60, Math.min(320, name.value.length * 8 + 20))}px`;
+      fitName(name);
     }
     const empty = $('#empty');
     empty.hidden = this.hasSomething();
@@ -1238,6 +1260,9 @@ export class UI {
     const wireBtn = $('#t-wire');
     wireBtn.classList.toggle('on', t.mode === 'wire');
     wireBtn.setAttribute('aria-pressed', String(t.mode === 'wire'));
+    const noteBtn = $('#t-note');
+    noteBtn.classList.toggle('on', t.mode === 'note');
+    noteBtn.setAttribute('aria-pressed', String(t.mode === 'note'));
     const snap = $('#snap');
     snap.classList.toggle('on', t.snapping);
     snap.setAttribute('aria-pressed', String(t.snapping));
@@ -1343,4 +1368,19 @@ export class UI {
       );
     }, 500);
   }
+}
+
+let measure: CanvasRenderingContext2D | null = null;
+/** The name box as wide as its text (and its padding), so "Saved" sits right after it. */
+function fitName(input: HTMLInputElement): void {
+  measure ??= document.createElement('canvas').getContext('2d');
+  const cs = getComputedStyle(input);
+  let w = input.value.length * 8;
+  if (measure) {
+    measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    w = measure.measureText(input.value).width;
+  }
+  const edge = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) * 2;
+  // A couple of pixels for the caret at the end.
+  input.style.width = `${Math.max(60, Math.min(320, Math.ceil(w + edge + 2)))}px`;
 }

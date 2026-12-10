@@ -58,7 +58,9 @@ const LIST = 'breadboard-sim/circuits';
 const CURRENT = 'breadboard-sim/current';
 const GONE = 'breadboard-sim/circuits-gone';
 const KEPT = 'breadboard-sim/kept';
+const BIN = 'breadboard-sim/bin';
 const docKey = (id: string): string => `breadboard-sim/circuit/${id}`;
+const binDocKey = (id: string): string => `breadboard-sim/bin/${id}`;
 
 const get = (key: string): string | null => {
   try {
@@ -335,14 +337,99 @@ export function markSynced(id: string, rev: number, fields: Partial<CircuitInfo>
   writeList(all().map((c) => (c.id === id ? { ...c, ...fields, dirty: c.rev !== rev } : c)));
 }
 
-/** Deletes it here; one kept in an account is deleted there too (now, or when back online). */
+/**
+ * Deletes it: out of the list and into Deleted (the bin, kept in this browser for 30 days). One kept
+ * in an account is deleted there now (or when back online), so its link stops working at once; brought
+ * back, it goes up again as a new private circuit.
+ */
 export function deleteCircuit(id: string): void {
   const info = getCircuit(id);
   if (!info) return;
   if (info.remote && info.owner) set(GONE, JSON.stringify([...readGone(), { id: info.remote.id, owner: info.owner }]));
+  const doc = get(docKey(id));
+  // Kept in the bin if there's room; if the browser is full it's just deleted, as before the bin.
+  if (doc && set(binDocKey(id), doc))
+    writeBin([...readBin().filter((b) => b.info.id !== id), { info, deleted: Date.now() }]);
+  else dropPicture(id);
   remove(docKey(id));
-  dropPicture(id);
   writeList(all().filter((c) => c.id !== id));
+}
+
+// ---------- Deleted (the bin) ----------
+
+/** How long a deleted circuit is kept before it's gone for good. */
+export const BIN_DAYS = 30;
+const BIN_MS = BIN_DAYS * 86_400_000;
+
+export interface Binned {
+  /** The circuit as it was when deleted. */
+  info: CircuitInfo;
+  /** When it was deleted. */
+  deleted: number;
+}
+
+function readBin(): Binned[] {
+  try {
+    const list = JSON.parse(get(BIN) ?? '[]') as Binned[];
+    return Array.isArray(list) ? list.filter((b) => b?.info && typeof b.info.id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function writeBin(list: Binned[]): void {
+  set(BIN, JSON.stringify(list));
+  listeners.forEach((fn) => fn());
+}
+
+/** Takes out what's been in the bin for longer than 30 days. */
+function emptyOld(): Binned[] {
+  const list = readBin();
+  const keep = list.filter((b) => Date.now() - b.deleted < BIN_MS);
+  if (keep.length === list.length) return list;
+  for (const b of list) if (!keep.includes(b)) forget(b.info.id);
+  set(BIN, JSON.stringify(keep));
+  return keep;
+}
+function forget(id: string): void {
+  remove(binDocKey(id));
+  dropPicture(id);
+}
+
+/** What's in Deleted for whoever's circuits show, last deleted first. */
+export const listBin = (): Binned[] =>
+  emptyOld()
+    .filter((b) => b.info.owner === owner)
+    .sort((a, b) => b.deleted - a.deleted);
+
+/**
+ * Back into the list, as it was, but as a private circuit not yet in the account: its account copy (and
+ * link) went when it was deleted, so it goes up again as a new one. False if it couldn't be kept.
+ */
+export function restoreCircuit(id: string): boolean {
+  const b = readBin().find((x) => x.info.id === id);
+  const doc = get(binDocKey(id));
+  if (!b || !doc || !set(docKey(id), doc)) return false;
+  remove(binDocKey(id));
+  const info: CircuitInfo = {
+    ...b.info,
+    visibility: 'me',
+    remote: null,
+    picturePath: null,
+    pictureUp: undefined,
+    base: undefined,
+    synced: null,
+    dirty: true,
+    rev: b.info.rev + 1,
+  };
+  set(BIN, JSON.stringify(readBin().filter((x) => x.info.id !== id)));
+  writeList([...all().filter((c) => c.id !== id), info]);
+  return true;
+}
+
+/** Out of the bin for good. */
+export function deleteForever(id: string): void {
+  forget(id);
+  writeBin(readBin().filter((b) => b.info.id !== id));
 }
 
 /**
@@ -393,6 +480,9 @@ export function fromAccount(
 
 /** Circuits made while signed out join the account that signs in. */
 export function adopt(uid: string): void {
+  const bin = readBin();
+  if (bin.some((b) => b.info.owner === null))
+    set(BIN, JSON.stringify(bin.map((b) => (b.info.owner === null ? { ...b, info: { ...b.info, owner: uid } } : b))));
   if (!all().some((c) => c.owner === null)) return;
   writeList(all().map((c) => (c.owner === null ? { ...c, owner: uid, dirty: true, rev: c.rev + 1 } : c)));
 }

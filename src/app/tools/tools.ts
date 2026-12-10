@@ -19,6 +19,7 @@ import {
 import {
   allocId,
   holeKey,
+  NOTES_MAX,
   sameHole,
   WIRE_COLORS,
   type CircuitDoc,
@@ -109,7 +110,7 @@ import { Highlights } from './highlights';
 import { boardWithParts, mergeInto, type Merged } from '../../engine/merge';
 import { bendable, flips, placementFor, straddles, twoLegged, type Placement } from './placement';
 
-export type ToolMode = 'select' | 'wire' | 'probe' | 'place';
+export type ToolMode = 'select' | 'wire' | 'probe' | 'note' | 'place';
 
 /** A key and what it does right now, for the status bar. */
 export type Hint = readonly [key: string, action: string];
@@ -401,6 +402,13 @@ export class Tools {
   /** What's under way that a click finishes or Esc cancels, in a few words for the hint bar; '' when nothing is. */
   task = '';
   toast: (message: string) => void = () => {};
+  /**
+   * A note is to go on this hole: the note layer opens one there to type into (ui/notes.ts). It joins
+   * the circuit once it has text, so one undo takes it away again.
+   */
+  onNoteAdded: (at: HoleRef) => void = () => {};
+  /** Shift+N: notes hidden or shown. */
+  onToggleNotes: () => void = () => {};
   /** A part went into the board from the place tool, with its value (for the Recent parts). */
   onPlaced: (def: PartDef, value: number | undefined) => void = () => {};
 
@@ -596,6 +604,11 @@ export class Tools {
     this.setMode(this.mode === 'wire' ? 'select' : 'wire');
   }
 
+  /** The Note button: click a hole next, or back to selecting. */
+  toggleNoteTool(): void {
+    this.setMode(this.mode === 'note' ? 'select' : 'note');
+  }
+
   /** The push button under the pointer, for its Hold popup. */
   get hoveredButton(): Id | null {
     const item = this.hoverItem;
@@ -675,6 +688,16 @@ export class Tools {
       else this.toast('Drop it on a hole');
     }
     this.setMode('select');
+  }
+
+  /** A note dragged in from the parts panel let go: over a hole it's put there. Back to selecting either way. */
+  /** Starts a note on a hole: the note layer opens it to type in. */
+  addNote(at: HoleRef): void {
+    if ((this.store.doc.notes?.length ?? 0) >= NOTES_MAX) {
+      this.toast(`${NOTES_MAX} notes at most`);
+      return;
+    }
+    this.onNoteAdded({ ...at });
   }
 
   /** Lets go of what was being dragged in: placed if it's over the 3D view somewhere it fits. */
@@ -1134,7 +1157,7 @@ export class Tools {
 
   /** Something picked up and not yet put down: a part or probe to place, a copy being carried. */
   private get inHand(): boolean {
-    return !!this.pasting || !!this.dragIn || this.mode === 'place' || this.mode === 'probe';
+    return !!this.pasting || !!this.dragIn || this.mode === 'place' || this.mode === 'probe' || this.mode === 'note';
   }
 
   undo(): void {
@@ -2268,6 +2291,11 @@ export class Tools {
       if (this.nudge(arrow)) e.preventDefault();
       return;
     }
+    if (key === 'n' && e.shiftKey) {
+      this.onToggleNotes();
+      e.preventDefault();
+      return;
+    }
     if (this.onKey(key)) e.preventDefault();
   }
 
@@ -2314,6 +2342,10 @@ export class Tools {
       case 'x':
         // Probes the hole pointed at, or takes off the probe that's there.
         if (this.hover && !this.hover.terminal) this.toggleProbe(this.hover.ref);
+        return true;
+      case 'n':
+        // N puts a note on the hole pointed at (Shift+N, hiding them, is in onKeyDown).
+        if (this.hover && !this.hover.terminal) this.addNote(this.hover.ref);
         return true;
       case 'p':
         this.toggleRunning();
@@ -2436,6 +2468,12 @@ export class Tools {
         if (h && !h.terminal) {
           this.toggleProbe(h.ref);
           this.setMode('select');
+        }
+        return;
+      case 'note':
+        if (h && !h.terminal) {
+          this.setMode('select');
+          this.addNote(h.ref);
         }
         return;
       case 'wire':
@@ -3298,7 +3336,7 @@ export class Tools {
     const drag = this.drag;
     const placingBody = this.mode === 'place' || (!!drag && drag.end === null);
     let tone: MarkerTone = 'info';
-    if (h && this.mode !== 'select' && this.mode !== 'probe')
+    if (h && this.mode !== 'select' && this.mode !== 'probe' && this.mode !== 'note')
       tone = this.sync.occupancy.has(holeKey(h.ref)) || this.sync.covered.has(holeKey(h.ref)) ? 'bad' : 'ok';
     // A finger moving the view isn't pointing at anything: holes light up under it only while it aims
     // (a wire, a probe, a leg being moved), not as it pans in passing.
@@ -3594,6 +3632,8 @@ export class Tools {
         return this.pending ? 'Click another hole to finish the wire' : '';
       case 'probe':
         return 'Click a hole to probe it';
+      case 'note':
+        return 'Click a hole to put a note on it';
       case 'place':
         return this.placing ? `Click a breadboard to put down the ${placingName(this.placing)}` : '';
     }
@@ -3613,6 +3653,7 @@ export class Tools {
       case 'select':
         return this.selectHint();
       case 'probe':
+      case 'note':
         return [esc('Done')];
       case 'wire':
         return this.pending

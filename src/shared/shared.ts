@@ -22,10 +22,21 @@ import type { RemoteCircuit } from '../community/supabase';
 import { partName, partPictureBody, partsInOrder } from '../ui/part-picture';
 import { closeMenus } from '../ui/menus';
 import { paintIcons, type PixelIcon } from '../ui/px';
-import { deleteCircuit, getCircuit, moveDeskOff, onCircuitsChange, readCircuit, renameCircuit } from '../app/circuits';
+import {
+  allCircuits,
+  deleteCircuit,
+  getCircuit,
+  moveDeskOff,
+  onCircuitsChange,
+  readCircuit,
+  renameCircuit,
+} from '../app/circuits';
+import { deleteNote } from '../site/my-circuits';
 import { startSync, syncNow } from '../community/sync';
 import { CircuitsUI } from '../ui/circuits-ui';
 import { readPicture } from '../app/pictures';
+import { boardsOf, downloadPartsCsv } from './bom';
+import type { CircuitDoc } from '../engine/circuit';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const account = startSite();
@@ -149,6 +160,7 @@ function startMine(id: string): void {
   $('more-w').hidden = false;
   $('acts').hidden = false;
   $('play').addEventListener('click', play);
+  $('csv').addEventListener('click', partsFile);
   // Renamed, or shared from here: the page follows.
   onCircuitsChange(() => {
     const now = getCircuit(id);
@@ -171,6 +183,7 @@ function askDeleteMine(id: string): void {
   let cancel: HTMLButtonElement | null = null;
   dialog((close) => [
     h('h3', {}, `Delete “${c.name}”?`),
+    h('p', {}, deleteNote(c)),
     h(
       'div',
       { className: 'dlg-b' },
@@ -232,6 +245,7 @@ function check(code: string, dir: -1 | 0 | 1 = 0): void {
     }
     if (r.kind !== 'found') return;
     current.doc = r.circuit.doc;
+    paintParts(current);
     if (r.circuit.like_count !== current.like_count) {
       likeN += r.circuit.like_count - current.like_count;
       current.like_count = r.circuit.like_count;
@@ -269,22 +283,9 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   void fillPicture(pic, c);
   $('play').hidden = false;
 
-  const list = partsInOrder(c.parts ?? {});
-  const ul = $('parts');
-  ul.replaceChildren();
-  for (const { id, count } of list) {
-    const li = document.createElement('li');
-    li.innerHTML = `<svg viewBox="0 0 64 48" aria-hidden="true">${partPictureBody(id)}</svg>`;
-    const name = document.createElement('span');
-    name.textContent = partName(id);
-    const n = document.createElement('span');
-    n.className = 'n';
-    n.textContent = `×\u00a0${count}`;
-    li.append(name, n);
-    ul.append(li);
-  }
-  $('parts-box').hidden = list.length === 0;
+  paintParts(c);
 
+  $('seen').hidden = true;
   likeOn = false;
   likeN = c.like_count;
   likeFor = '';
@@ -303,6 +304,36 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   ahead();
 }
 
+/**
+ * The parts list: the breadboards first (from the circuit's document, once it's here: a list's row
+ * comes without it), then the parts, chips first.
+ */
+function paintParts(c: RemoteCircuit): void {
+  const boards = c.doc ? boardsOf(c.doc as CircuitDoc) : [];
+  const list = [
+    ...boards,
+    ...partsInOrder(c.parts ?? {}).map(({ id, count }) => ({
+      name: partName(id),
+      picture: partPictureBody(id),
+      count,
+    })),
+  ];
+  const ul = $('parts');
+  const rows = list.map(({ name, picture, count }) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<svg viewBox="0 0 64 48" aria-hidden="true">${picture}</svg>`;
+    const text = document.createElement('span');
+    text.textContent = name;
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = `×\u00a0${count}`;
+    li.append(text, n);
+    return li;
+  });
+  ul.replaceChildren(...rows);
+  $('parts-box').hidden = list.length === 0;
+}
+
 /** What's set up once for the page: the buttons act on whichever circuit is on it. */
 function wire(): void {
   $('copy').addEventListener(
@@ -315,6 +346,7 @@ function wire(): void {
   );
   $('like').addEventListener('click', like);
   $('play').addEventListener('click', play);
+  $('csv').addEventListener('click', partsFile);
   onAccountChange((a) => a.ready && forAccount(a));
   document
     .querySelectorAll<HTMLButtonElement>('[data-step]')
@@ -331,8 +363,32 @@ function forAccount(a: Account): void {
   go.href = `/app/?${mine ? 'edit' : 'remix'}=${encodeURIComponent(current.link_code)}`;
   go.innerHTML = `${iconHTML(mine ? 'edit' : 'remix')}${mine ? 'Edit' : 'Remix'}`;
   moreMenu(current, a);
+  paintSeen(mine);
   $('acts').hidden = false;
   checkLiked(a);
+}
+
+/** On your own circuit, who can see it, in words (the ⋯ menu changes it). */
+const SEEN: Record<RemoteCircuit['visibility'], string> = {
+  private: 'Only you can see it',
+  link: 'Anyone with the link can see it',
+  public: 'Anyone can see it, in Community',
+};
+function paintSeen(mine: boolean): void {
+  const el = $('seen');
+  el.hidden = !mine;
+  el.textContent = mine ? SEEN[current.visibility] : '';
+}
+
+/** The parts list as a file, from the circuit's document (fetched first if a list's row came without it). */
+function partsFile(): void {
+  const c = current;
+  const title = c.title.trim() || 'Untitled circuit';
+  if (c.doc) return downloadPartsCsv(c.doc as CircuitDoc, title);
+  void fetchCircuit(c.link_code).then((r) => {
+    if (r.kind === 'found' && r.circuit.doc) downloadPartsCsv(r.circuit.doc as CircuitDoc, title);
+    else toast('Couldn’t get the parts list. Try again');
+  });
 }
 
 // ---------- previous and next ----------
@@ -473,15 +529,20 @@ function play(): void {
   const power = button('', 'pbtn', () => send({ type: 'power' }));
   power.innerHTML = `${iconHTML('power')}<span>Power</span>`;
   power.setAttribute('aria-pressed', 'false');
+  // Notes on the board show while playing; this hides them (only there when the circuit has some).
+  let notesShown = true;
+  const notes = button('', 'pbtn', () => send({ type: 'notes', on: !notesShown }));
+  notes.innerHTML = `${iconHTML('note')}<span>Notes</span>`;
+  notes.hidden = true;
   const full = button('', 'pbtn ib', () => fullScreen(box));
   full.innerHTML = iconHTML('fit');
   full.setAttribute('aria-label', 'Full screen');
   full.dataset.tip = 'Full screen';
-  const bar = h('div', { className: 'pbar' }, power, h('span', { className: 'grow' }), full);
+  const bar = h('div', { className: 'pbar' }, power, h('span', { className: 'grow' }), notes, full);
   bar.hidden = true;
   const onMessage = (e: MessageEvent): void => {
     if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
-    let m: { type: string; on?: boolean; text?: string };
+    let m: { type: string; on?: boolean; text?: string; notes?: number; notesShown?: boolean };
     try {
       m = JSON.parse(String(e.data)) as typeof m;
     } catch {
@@ -505,6 +566,10 @@ function play(): void {
     } else if (m.type === 'state') {
       power.classList.toggle('on', !!m.on);
       power.setAttribute('aria-pressed', String(!!m.on));
+      notesShown = m.notesShown !== false;
+      notes.hidden = !m.notes;
+      notes.setAttribute('aria-pressed', String(notesShown));
+      notes.dataset.tip = notesShown ? 'Hide notes' : 'Show notes';
     } else if (m.type === 'toast' && m.text) toast(m.text);
     else if (m.type === 'escape' && box.classList.contains('full')) fullScreen(box);
   };
@@ -626,6 +691,7 @@ function moreMenu(c: RemoteCircuit, a: Account): void {
           const was = c.visibility;
           c.visibility = v;
           moreMenu(c, getAccount());
+          if (c === current) paintSeen(true);
           setVisibility(c.id, v).then(
             () =>
               toast(
@@ -638,6 +704,7 @@ function moreMenu(c: RemoteCircuit, a: Account): void {
             () => {
               c.visibility = was;
               moreMenu(c, getAccount());
+              if (c === current) paintSeen(true);
               toast('That didn’t change. Try again');
             },
           );
@@ -711,7 +778,34 @@ function hide(c: RemoteCircuit): void {
   );
 }
 
+/**
+ * Delete on your own shared circuit's page. Kept in this browser's list (as it is once signed in here),
+ * it goes to Deleted like any other; otherwise it's deleted in the account straight away.
+ */
 function confirmDelete(c: RemoteCircuit): void {
+  const uid = getAccount().session?.user.id;
+  const here = uid ? allCircuits().find((x) => x.remote?.id === c.id && x.owner === uid) : undefined;
+  if (here) {
+    let cancel: HTMLButtonElement | null = null;
+    dialog((close) => [
+      h('h3', {}, `Delete “${c.title.trim() || 'Untitled circuit'}”?`),
+      h('p', {}, deleteNote(here)),
+      h(
+        'div',
+        { className: 'dlg-b' },
+        h('span', { className: 'grow' }),
+        (cancel = button('Cancel', 'btn', close)),
+        button('Delete', 'primary bad', () => {
+          close();
+          deleteCircuit(here.id);
+          moveDeskOff(here.id);
+          void syncNow().finally(() => location.replace('/mine'));
+        }),
+      ),
+    ]);
+    requestAnimationFrame(() => requestAnimationFrame(() => cancel?.focus()));
+    return;
+  }
   let working = false;
   dialog(
     (close) => {

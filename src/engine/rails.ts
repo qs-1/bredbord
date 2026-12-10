@@ -119,6 +119,7 @@ function retarget(doc: CircuitDoc, to: (r: HoleRef) => Id | null): void {
     w.b = move(w.b);
   }
   for (const p of doc.probes ?? []) p.at = move(p.at);
+  for (const n of doc.notes ?? []) n.at = move(n.at);
 }
 
 /**

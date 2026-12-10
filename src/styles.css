@@ -205,6 +205,8 @@ kbd {
 }
 .saved.gone {
   opacity: 0;
+  /* Faded: no tooltip from an empty spot. */
+  pointer-events: none;
 }
 .saved .ic {
   width: calc(9 * var(--us));
@@ -522,6 +524,15 @@ kbd {
 }
 .mi.chk[aria-checked='true'] .ic svg {
   visibility: visible;
+}
+/* Hide wires, alone under the colours: centred, with the tick's room matched on the right. */
+#menu-wire .mi.chk {
+  justify-content: center;
+}
+#menu-wire .mi.chk::after {
+  content: '';
+  flex: none;
+  width: 18px;
 }
 .mlabel {
   padding: 8px 10px 4px;
@@ -3331,6 +3342,27 @@ a.primary {
 }
 .edit .dlg-b {
   margin-top: 18px;
+}
+/* Edit's Who can open it: the Share dialog's choices and link, under the tags. */
+.edit .edit-share .acct-name .inp {
+  width: auto;
+  flex: 1;
+  min-width: 0;
+}
+.edit-share-note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.edit-share-note .linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 /* Framing a circuit's picture on the desk: the 4:3 middle stays clear, the rest dims. */
 .framer {
