@@ -3343,6 +3343,27 @@ a.primary {
 .edit .dlg-b {
   margin-top: 18px;
 }
+/* Edit's Who can open it: the Share dialog's choices and link, under the tags. */
+.edit .edit-share .acct-name .inp {
+  width: auto;
+  flex: 1;
+  min-width: 0;
+}
+.edit-share-note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.edit-share-note .linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 /* Framing a circuit's picture on the desk: the 4:3 middle stays clear, the rest dims. */
 .framer {
   position: absolute;
