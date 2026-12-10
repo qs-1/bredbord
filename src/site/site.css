@@ -577,6 +577,11 @@ header.top {
   min-width: 0;
   height: 32px;
 }
+.mine-tools .sel.dd,
+.mine-tools select.sel {
+  width: auto;
+  height: 32px;
+}
 .chips {
   display: flex;
   gap: 6px;
@@ -636,6 +641,38 @@ header.top {
 @media (pointer: coarse) {
   .cmore {
     opacity: 1;
+  }
+}
+/* Open, straight into the simulator, while the pointer is on the card (a click on the card opens its page). */
+.copen {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: rgba(251, 250, 247, 0.92);
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity 0.12s var(--ease);
+}
+.copen:hover {
+  background: var(--card);
+}
+.ccard-w:hover .copen,
+.copen:focus-visible {
+  opacity: 1;
+}
+/* On a touch screen there's no hover: the ⋯ menu has Open. */
+@media (pointer: coarse) {
+  .copen {
+    display: none;
   }
 }
 .ccard-w .menu.card-menu {

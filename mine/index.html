@@ -33,6 +33,11 @@
           autocomplete="off"
         />
         <div class="chips" id="show" role="radiogroup" aria-label="Show"></div>
+        <select class="sel" id="order" aria-label="Sort">
+          <option value="changed">Last changed</option>
+          <option value="created">Newest</option>
+          <option value="name">Name</option>
+        </select>
       </div>
       <div class="cgrid mine-grid" id="grid"></div>
       <p class="cempty" id="empty" hidden>Nothing matches</p>

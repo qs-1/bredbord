@@ -34,6 +34,16 @@ const SHOW: [Show, string][] = [
 let show: Show = 'all';
 let query = '';
 
+/** The order of the cards, kept for next time. */
+type Order = 'changed' | 'created' | 'name';
+const ORDER_KEY = 'bredbord/mine-order';
+let order: Order = (['changed', 'created', 'name'] as const).find((o) => o === localStorage.getItem(ORDER_KEY)) ?? 'changed';
+const ORDERS: Record<Order, (a: CircuitInfo, b: CircuitInfo) => number> = {
+  changed: (a, b) => b.changed - a.changed,
+  created: (a, b) => b.created - a.created,
+  name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || b.changed - a.changed,
+};
+
 const VIS: Record<CircuitInfo['visibility'], [PixelIcon, string]> = {
   me: ['lock', 'Only me'],
   link: ['link', 'Anyone with the link'],
@@ -155,6 +165,8 @@ function card(c: CircuitInfo): HTMLElement {
   const meta = h('p', {});
   const sub = h('p', { className: 'cmeta' });
   const link = h('a', { className: 'ccard' }, picture(c), title, meta, sub);
+  const open = h('a', { className: 'copen', innerHTML: iconHTML('launch', true) }, 'Open');
+  open.href = at(c.id);
 
   const name = `c-${c.id}`;
   const more = h('button', { className: 'cmore', type: 'button', innerHTML: pxSVG('more') });
@@ -177,7 +189,7 @@ function card(c: CircuitInfo): HTMLElement {
     item('trash', 'Delete', () => askDelete(cur), true),
   );
   menu.setAttribute('role', 'menu');
-  const el = h('div', { className: 'ccard-w mw' }, link, more, menu);
+  const el = h('div', { className: 'ccard-w mw' }, link, open, more, menu);
 
   let shown = '';
   const update = (next: CircuitInfo): void => {
@@ -194,6 +206,7 @@ function card(c: CircuitInfo): HTMLElement {
     meta.innerHTML = `<span class="vis">${iconHTML(icon, true)}${word}</span>`;
     sub.textContent = when;
     more.setAttribute('aria-label', `More for ${next.name}`);
+    open.setAttribute('aria-label', `Open ${next.name} in the simulator`);
   };
   update(c);
   cards.set(c.id, { el, update });
@@ -213,7 +226,7 @@ function render(): void {
     (c) =>
       (show === 'all' || (show === 'shared' ? c.visibility !== 'me' : !!c.remixOf)) &&
       (!q || c.name.toLowerCase().includes(q)),
-  );
+  ).sort(ORDERS[order]);
   const filtered = show !== 'all' || !!q;
   const all = new Set(listCircuits().map((c) => c.id));
   for (const id of [...cards.keys()]) if (!all.has(id)) (cards.delete(id), pics.delete(id));
@@ -265,6 +278,13 @@ export function showMyCircuits(account: AccountUI): void {
     });
     $('show').append(b);
   }
+  const sort = $('order') as HTMLSelectElement;
+  sort.value = order;
+  sort.addEventListener('change', () => {
+    order = sort.value as Order;
+    localStorage.setItem(ORDER_KEY, order);
+    render();
+  });
   $('q').addEventListener('input', (e) => {
     query = (e.target as HTMLInputElement).value;
     render();
