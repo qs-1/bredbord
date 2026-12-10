@@ -8,6 +8,7 @@ import { pieceOf, railStrip, type BoardType } from '../engine/breadboard';
 import type { BoardDoc, CircuitDoc, PartDoc } from '../engine/circuit';
 import { formatFarads, formatOhms, PARTS } from '../engine/parts';
 import { partName } from '../ui/part-picture';
+import { PICTURES } from '../ui/pictures';
 import { partRef } from '../ui/refs';
 
 /** What to ask a shop for: the value first where there is one. */
@@ -32,26 +33,46 @@ function partLabel(p: PartDoc): string | null {
  * What to buy for a board on the desk, or null for a piece that's part of another board: a rail clipped
  * to a board, or one taken off a board that's on the desk too (it came with that board).
  */
-function boardItem(b: BoardDoc, doc: CircuitDoc): { part: string; about: string } | null {
+interface BoardItem {
+  part: string;
+  about: string;
+  pic: keyof typeof PICTURES;
+}
+function boardItem(b: BoardDoc, doc: CircuitDoc): BoardItem | null {
   const type = b.type as BoardType;
   const piece = pieceOf(type);
   const parent = piece ? piece.parent : type;
   if (piece && piece.piece !== 'core') {
     const core = `core-${piece.parent}`;
-    return b.on || doc.boards.some((o) => o.type === core) ? null : { part: 'Power rail', about: '' };
+    return b.on || doc.boards.some((o) => o.type === core) ? null : RAIL;
   }
-  if (railStrip(type) || type === 'power-rail') return b.on ? null : { part: 'Power rail', about: '' };
+  if (railStrip(type) || type === 'power-rail') return b.on ? null : RAIL;
   switch (parent) {
     case 'bb830':
     case 'bb830-split':
-      return { part: 'Breadboard', about: '830 holes' };
+      return { part: 'Breadboard', about: '830 holes', pic: 'bb' };
     case 'bb400':
-      return { part: 'Half breadboard', about: '400 holes' };
+      return { part: 'Half breadboard', about: '400 holes', pic: 'half' };
     case 'mini':
-      return { part: 'Mini breadboard', about: '170 holes' };
+      return { part: 'Mini breadboard', about: '170 holes', pic: 'mini' };
     default:
       return null;
   }
+}
+
+const RAIL: BoardItem = { part: 'Power rail', about: '', pic: 'rail' };
+
+/** The boards to buy, for the page's parts list: each kind once with its picture and how many. */
+export function boardsOf(doc: CircuitDoc): { name: string; picture: string; count: number }[] {
+  const out = new Map<string, { name: string; picture: string; count: number }>();
+  for (const b of doc.boards) {
+    const item = boardItem(b, doc);
+    if (!item) continue;
+    const had = out.get(item.part);
+    if (had) had.count++;
+    else out.set(item.part, { name: item.part, picture: PICTURES[item.pic], count: 1 });
+  }
+  return [...out.values()];
 }
 
 /** The part's few words from the parts panel, where they describe the part (not how to use it). */
@@ -77,7 +98,7 @@ export function partsCsv(doc: CircuitDoc): string {
     if (!item) continue;
     const key = `board\n${item.part}`;
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { refs: [], ...item }));
+    if (!g) groups.set(key, (g = { refs: [], part: item.part, about: item.about }));
     g.refs.push(`BB${++boards}`);
   }
   for (const p of doc.parts) {

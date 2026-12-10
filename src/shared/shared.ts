@@ -26,7 +26,7 @@ import { deleteCircuit, getCircuit, moveDeskOff, onCircuitsChange, readCircuit, 
 import { startSync, syncNow } from '../community/sync';
 import { CircuitsUI } from '../ui/circuits-ui';
 import { readPicture } from '../app/pictures';
-import { downloadPartsCsv } from './bom';
+import { boardsOf, downloadPartsCsv } from './bom';
 import type { CircuitDoc } from '../engine/circuit';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -235,6 +235,7 @@ function check(code: string, dir: -1 | 0 | 1 = 0): void {
     }
     if (r.kind !== 'found') return;
     current.doc = r.circuit.doc;
+    paintParts(current);
     if (r.circuit.like_count !== current.like_count) {
       likeN += r.circuit.like_count - current.like_count;
       current.like_count = r.circuit.like_count;
@@ -272,21 +273,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   void fillPicture(pic, c);
   $('play').hidden = false;
 
-  const list = partsInOrder(c.parts ?? {});
-  const ul = $('parts');
-  ul.replaceChildren();
-  for (const { id, count } of list) {
-    const li = document.createElement('li');
-    li.innerHTML = `<svg viewBox="0 0 64 48" aria-hidden="true">${partPictureBody(id)}</svg>`;
-    const name = document.createElement('span');
-    name.textContent = partName(id);
-    const n = document.createElement('span');
-    n.className = 'n';
-    n.textContent = `×\u00a0${count}`;
-    li.append(name, n);
-    ul.append(li);
-  }
-  $('parts-box').hidden = list.length === 0;
+  paintParts(c);
 
   $('seen').hidden = true;
   likeOn = false;
@@ -305,6 +292,32 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   if (local) return;
   paintSteps();
   ahead();
+}
+
+/**
+ * The parts list: the breadboards first (from the circuit's document, once it's here: a list's row
+ * comes without it), then the parts, chips first.
+ */
+function paintParts(c: RemoteCircuit): void {
+  const boards = c.doc ? boardsOf(c.doc as CircuitDoc) : [];
+  const list = [
+    ...boards,
+    ...partsInOrder(c.parts ?? {}).map(({ id, count }) => ({ name: partName(id), picture: partPictureBody(id), count })),
+  ];
+  const ul = $('parts');
+  const rows = list.map(({ name, picture, count }) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<svg viewBox="0 0 64 48" aria-hidden="true">${picture}</svg>`;
+    const text = document.createElement('span');
+    text.textContent = name;
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = `×\u00a0${count}`;
+    li.append(text, n);
+    return li;
+  });
+  ul.replaceChildren(...rows);
+  $('parts-box').hidden = list.length === 0;
 }
 
 /** What's set up once for the page: the buttons act on whichever circuit is on it. */
