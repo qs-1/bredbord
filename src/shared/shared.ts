@@ -532,7 +532,7 @@ function play(): void {
   // Notes on the board show while playing; this hides them (only there when the circuit has some).
   let notesShown = true;
   const notes = button('', 'pbtn', () => send({ type: 'notes', on: !notesShown }));
-  notes.innerHTML = `${iconHTML('list')}<span>Notes</span>`;
+  notes.innerHTML = `${iconHTML('note')}<span>Notes</span>`;
   notes.hidden = true;
   const full = button('', 'pbtn ib', () => fullScreen(box));
   full.innerHTML = iconHTML('fit');

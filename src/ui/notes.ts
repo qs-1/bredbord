@@ -49,6 +49,8 @@ export class NoteLayer {
 
   /** Something to say in passing ("Notes hidden"). */
   toast: (text: string) => void = () => {};
+  /** Hidden or shown: the bar's Hide notes tick follows. */
+  onHiddenChange: () => void = () => {};
 
   constructor(
     parent: HTMLElement,
@@ -83,6 +85,7 @@ export class NoteLayer {
     this.hidden = on;
     this.box.classList.toggle('off', on);
     if (!this.readOnly) localStorage.setItem(HIDDEN_KEY, on ? '1' : '0');
+    this.onHiddenChange();
     if (say && this.count) this.toast(on ? 'Notes hidden. Shift N shows them' : 'Notes shown');
   }
 

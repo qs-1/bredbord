@@ -205,6 +205,8 @@ kbd {
 }
 .saved.gone {
   opacity: 0;
+  /* Faded: no tooltip from an empty spot. */
+  pointer-events: none;
 }
 .saved .ic {
   width: calc(9 * var(--us));

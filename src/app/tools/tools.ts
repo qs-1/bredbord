@@ -604,6 +604,11 @@ export class Tools {
     this.setMode(this.mode === 'wire' ? 'select' : 'wire');
   }
 
+  /** The Note button: click a hole next, or back to selecting. */
+  toggleNoteTool(): void {
+    this.setMode(this.mode === 'note' ? 'select' : 'note');
+  }
+
   /** The push button under the pointer, for its Hold popup. */
   get hoveredButton(): Id | null {
     const item = this.hoverItem;
@@ -686,17 +691,6 @@ export class Tools {
   }
 
   /** A note dragged in from the parts panel let go: over a hole it's put there. Back to selecting either way. */
-  dropNote(e: { clientX: number; clientY: number } | null): void {
-    if (e) {
-      this.track(e);
-      this.refresh();
-      const h = this.hover;
-      if (h && !h.terminal) this.addNote(h.ref);
-      else this.toast('Drop it on a hole');
-    }
-    this.setMode('select');
-  }
-
   /** Starts a note on a hole: the note layer opens it to type in. */
   addNote(at: HoleRef): void {
     if ((this.store.doc.notes?.length ?? 0) >= NOTES_MAX) {
