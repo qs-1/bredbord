@@ -4,12 +4,15 @@
 
 import { boardSpec, isBoardType, type BoardType } from './breadboard';
 import {
+  NOTE_MAX,
+  NOTES_MAX,
   WIRE_COLORS,
   type BoardDoc,
   type CircuitDoc,
   type DeskPoint,
   type HoleRef,
   type MeterDoc,
+  type NoteDoc,
   type PartDoc,
   type ProbeDoc,
   type ScopeDoc,
@@ -240,6 +243,17 @@ export function readDoc(raw: unknown): ReadResult {
     probes.push(probe);
   }
 
+  const labels: NoteDoc[] = [];
+  for (const n of upTo(doc.notes, NOTES_MAX, 'other')) {
+    const at = isObject(n) ? hole(n.at) : null;
+    if (!isObject(n) || !at || typeof n.text !== 'string' || !fresh(n.id)) {
+      dropped.other++;
+      continue;
+    }
+    const text = n.text.trim().slice(0, NOTE_MAX);
+    if (text) labels.push({ id: n.id, at, text });
+  }
+
   // New ids carry on past every id in use, whatever the saved counter says.
   let next = isNumber(doc.nextId) ? Math.floor(doc.nextId) : 1;
   for (const id of ids) {
@@ -250,6 +264,7 @@ export function readDoc(raw: unknown): ReadResult {
   const out: CircuitDoc = { version: DOC_VERSION, boards, wires, parts, nextId: Math.max(1, next) };
   if (typeof doc.name === 'string') out.name = doc.name.slice(0, 200);
   if (probes.length) out.probes = probes;
+  if (labels.length) out.notes = labels;
   if (supplies.length) out.supplies = supplies;
   if (meters.length) out.meters = meters;
   if (scopes.length) out.scopes = scopes;

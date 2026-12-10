@@ -71,14 +71,20 @@ export function mergeInto(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: num
     p.at = hole(p.at);
     (doc.probes ??= []).push(p);
   }
+  for (const n of src.notes ?? []) {
+    n.id = fresh(n.id);
+    n.at = hole(n.at);
+    (doc.notes ??= []).push(n);
+  }
   // Tidy: no empty lists left behind for kinds neither circuit has.
-  for (const key of ['supplies', 'meters', 'scopes', 'probes'] as const) if (doc[key]?.length === 0) delete doc[key];
+  for (const key of ['supplies', 'meters', 'scopes', 'probes', 'notes'] as const)
+    if (doc[key]?.length === 0) delete doc[key];
   return out;
 }
 
 /**
  * A board with everything on it, as a circuit of its own: the rails clipped to it, the parts with
- * every leg in it, the wires with both ends in it, and its probes. Wires off to other boards stay behind.
+ * every leg in it, the wires with both ends in it, and its probes and notes. Wires off to other boards stay behind.
  */
 export function boardWithParts(doc: CircuitDoc, id: Id): CircuitDoc | null {
   const board = doc.boards.find((b) => b.id === id);
@@ -92,6 +98,7 @@ export function boardWithParts(doc: CircuitDoc, id: Id): CircuitDoc | null {
     parts: doc.parts.filter((p) => p.pins.length > 0 && p.pins.every(on)),
     wires: doc.wires.filter((w) => on(w.a) && on(w.b)),
     ...(doc.probes?.some((p) => on(p.at)) ? { probes: doc.probes.filter((p) => on(p.at)) } : {}),
+    ...(doc.notes?.some((n) => on(n.at)) ? { notes: doc.notes.filter((n) => on(n.at)) } : {}),
     nextId: 1,
   });
 }

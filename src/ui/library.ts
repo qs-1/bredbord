@@ -18,7 +18,8 @@ type Pick =
   | { kind: 'part'; def: () => PartDef }
   | { kind: 'board'; type: BoardType }
   | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' }
-  | { kind: 'probe' };
+  | { kind: 'probe' }
+  | { kind: 'note' };
 
 interface Entry {
   id: string;
@@ -126,6 +127,8 @@ export class Library {
         return t.carrying === e.pick.what;
       case 'probe':
         return t.mode === 'probe';
+      case 'note':
+        return t.mode === 'note';
     }
   }
 
@@ -151,6 +154,9 @@ export class Library {
         return t.carry(e.pick.what);
       case 'probe':
         t.setMode('probe');
+        return;
+      case 'note':
+        t.setMode('note');
     }
   }
 
@@ -237,6 +243,9 @@ export class Library {
             break;
           case 'probe':
             t.setMode('probe');
+            break;
+          case 'note':
+            t.setMode('note');
         }
       }
       // Over the 3D view the part itself shows where it'll go; elsewhere a picture follows the pointer.
@@ -255,6 +264,7 @@ export class Library {
       document.body.classList.remove('dragging');
       ghost.classList.remove('show');
       if (e.pick.kind === 'probe') t.dropProbe(over(ev) ? ev : null);
+      else if (e.pick.kind === 'note') t.dropNote(over(ev) ? ev : null);
       else t.endDragIn(ev, over(ev));
     };
     window.addEventListener('pointermove', move);

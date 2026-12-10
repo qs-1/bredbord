@@ -207,6 +207,9 @@ a {
 .pbtn.ib {
   padding: 0;
 }
+.pbtn[hidden] {
+  display: none;
+}
 .pbtn:hover {
   background: var(--raised);
 }

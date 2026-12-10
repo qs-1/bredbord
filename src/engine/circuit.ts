@@ -121,6 +121,18 @@ export interface ProbeDoc {
   break?: Edge;
 }
 
+/** A note on the board: a short label pinned to a hole, to say what something is ("Clock", "A register"). */
+export interface NoteDoc {
+  id: Id;
+  at: HoleRef;
+  text: string;
+}
+
+/** The longest a note can be, in characters. */
+export const NOTE_MAX = 140;
+/** The most notes a circuit can hold. */
+export const NOTES_MAX = 100;
+
 export interface CircuitDoc {
   version: 1;
   name?: string;
@@ -128,6 +140,7 @@ export interface CircuitDoc {
   wires: WireDoc[];
   parts: PartDoc[];
   probes?: ProbeDoc[];
+  notes?: NoteDoc[];
   supplies?: SupplyDoc[];
   meters?: MeterDoc[];
   scopes?: ScopeDoc[];

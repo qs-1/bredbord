@@ -113,6 +113,7 @@ export function deleteItem(doc: CircuitDoc, sel: ItemRef): void {
   const offBench = (id: Id): void => {
     doc.wires = doc.wires.filter((w) => w.a.board !== id && w.b.board !== id);
     doc.probes = (doc.probes ?? []).filter((p) => p.at.board !== id);
+    doc.notes = (doc.notes ?? []).filter((n) => n.at.board !== id);
   };
   switch (sel.kind) {
     case 'wire':
@@ -136,6 +137,7 @@ export function deleteItem(doc: CircuitDoc, sel: ItemRef): void {
       doc.parts = doc.parts.filter((p) => p.pins.every((r) => !gone.has(r.board)));
       doc.wires = doc.wires.filter((w) => !gone.has(w.a.board) && !gone.has(w.b.board));
       doc.probes = (doc.probes ?? []).filter((p) => !gone.has(p.at.board));
+      doc.notes = (doc.notes ?? []).filter((n) => !gone.has(n.at.board));
     }
   }
 }

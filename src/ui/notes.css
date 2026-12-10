@@ -1,0 +1,111 @@
+/* Notes on the board (notes.ts): a small white label above its hole, on a short line down to a dot in
+   the hole. Plain HTML over the 3D view, so they stay sharp and readable at any zoom. */
+.notes {
+  position: absolute;
+  inset: 0;
+  /* Under the loader that covers the desk while a circuit opens (9), the pin names and the card. */
+  z-index: 8;
+  overflow: hidden;
+  pointer-events: none;
+}
+.notes.off {
+  display: none;
+}
+.note {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 200px;
+  padding: 3px 7px;
+  border: 1px solid rgba(31, 29, 26, 0.2);
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  color: #1f1d1a;
+  font: 400 12px/1.35 var(--font, 'Atkinson Hyperlegible Next', system-ui, sans-serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+/* The line down to the hole, and the dot in it. */
+.note::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1px;
+  height: 12px;
+  background: #57524a;
+}
+.note::before {
+  content: '';
+  position: absolute;
+  left: calc(50% - 3px);
+  top: calc(100% + 10px);
+  width: 5px;
+  height: 5px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #1f1d1a;
+}
+.notes.read .note {
+  pointer-events: none;
+}
+.note.dragging {
+  cursor: grabbing;
+  opacity: 0.85;
+}
+.note-t {
+  min-width: 1ch;
+  outline: none;
+}
+.note.editing {
+  cursor: text;
+  border-color: #1f1d1a;
+  user-select: text;
+}
+.note.editing .note-t {
+  min-width: 80px;
+}
+.note-t:empty::before {
+  content: 'Note';
+  color: #7b756b;
+}
+/* × to delete it: on the label while pointed at or being typed in. */
+.note-x {
+  display: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 -4px 0 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: #57524a;
+  font: 400 14px/16px var(--font, system-ui, sans-serif);
+  cursor: pointer;
+}
+.note-x:hover {
+  background: #f0eee9;
+  color: #1f1d1a;
+}
+.note:hover .note-x,
+.note.editing .note-x {
+  display: block;
+}
+.notes.read .note-x {
+  display: none;
+}
+@media (pointer: coarse) {
+  .note.editing .note-x {
+    width: 22px;
+    height: 22px;
+  }
+}

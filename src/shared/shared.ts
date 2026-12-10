@@ -529,15 +529,20 @@ function play(): void {
   const power = button('', 'pbtn', () => send({ type: 'power' }));
   power.innerHTML = `${iconHTML('power')}<span>Power</span>`;
   power.setAttribute('aria-pressed', 'false');
+  // Notes on the board show while playing; this hides them (only there when the circuit has some).
+  let notesShown = true;
+  const notes = button('', 'pbtn', () => send({ type: 'notes', on: !notesShown }));
+  notes.innerHTML = `${iconHTML('list')}<span>Notes</span>`;
+  notes.hidden = true;
   const full = button('', 'pbtn ib', () => fullScreen(box));
   full.innerHTML = iconHTML('fit');
   full.setAttribute('aria-label', 'Full screen');
   full.dataset.tip = 'Full screen';
-  const bar = h('div', { className: 'pbar' }, power, h('span', { className: 'grow' }), full);
+  const bar = h('div', { className: 'pbar' }, power, h('span', { className: 'grow' }), notes, full);
   bar.hidden = true;
   const onMessage = (e: MessageEvent): void => {
     if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
-    let m: { type: string; on?: boolean; text?: string };
+    let m: { type: string; on?: boolean; text?: string; notes?: number; notesShown?: boolean };
     try {
       m = JSON.parse(String(e.data)) as typeof m;
     } catch {
@@ -561,6 +566,10 @@ function play(): void {
     } else if (m.type === 'state') {
       power.classList.toggle('on', !!m.on);
       power.setAttribute('aria-pressed', String(!!m.on));
+      notesShown = m.notesShown !== false;
+      notes.hidden = !m.notes;
+      notes.setAttribute('aria-pressed', String(notesShown));
+      notes.dataset.tip = notesShown ? 'Hide notes' : 'Show notes';
     } else if (m.type === 'toast' && m.text) toast(m.text);
     else if (m.type === 'escape' && box.classList.contains('full')) fullScreen(box);
   };

@@ -72,6 +72,7 @@ import { icon, logoSVG, paintIcons, snapPixels, wireIcon } from './px';
 import { SelectionBar } from './selection-bar';
 import { readFlag, readSetting, writeFlag, writeSetting } from './settings';
 import { TagLayer } from './tags';
+import { NoteLayer } from './notes';
 
 /** The phone layout is on (see app/index.html). */
 const PHONE = document.documentElement.classList.contains('phone');
@@ -90,6 +91,7 @@ export class UI {
   private readonly issues: Issues;
   private readonly holdChips: HoldChips;
   private readonly tagLayer: TagLayer;
+  private readonly notes: NoteLayer;
   private readonly hover: HoverCard;
   private readonly selectionBar: SelectionBar;
   private readonly dock: Dock;
@@ -121,6 +123,7 @@ export class UI {
     tools.magnifier = readFlag('magnifier', true);
     tools.selectFirst = readFlag('selectFirst', false);
     this.tagLayer = new TagLayer($('#tags'), view);
+    this.notes = new NoteLayer($('#tags').parentElement!, view, store, sync);
     this.library = new Library(tools);
     this.code = new CodePanel(
       store,
@@ -180,6 +183,9 @@ export class UI {
     this.view.lowResWhileMoving = false;
 
     tools.toast = (message) => this.toast(message);
+    this.notes.toast = (message) => this.toast(message);
+    tools.onNoteAdded = (at) => this.notes.start(at);
+    tools.onToggleNotes = () => this.notes.toggle();
     tools.onChange(() => this.refresh());
     store.subscribe(() => this.refresh());
     sim.onChange(() => this.refresh());

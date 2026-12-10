@@ -55,14 +55,15 @@ const MEMORY_ORDER = ['W65C02S', 'AT28C256', '62256', '28C16', '74LS189'];
 
 /**
  * What picking a tile brings out: a part by its id ('led' is the LED in the last colour picked), a
- * board, something for the desk, or the probe.
+ * board, something for the desk, the probe, or a note.
  */
 export type CataloguePick =
   | { kind: 'part'; part: string }
   | { kind: 'led' }
   | { kind: 'board'; type: BoardType }
   | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' }
-  | { kind: 'probe' };
+  | { kind: 'probe' }
+  | { kind: 'note' };
 
 export interface CatalogueEntry {
   id: string;
@@ -105,6 +106,15 @@ function build(): CatalogueEntry[] {
     pic: 'probe',
     keywords: 'logic analyser analyzer',
     pick: { kind: 'probe' },
+  });
+  out.push({
+    id: 'note',
+    name: 'Note',
+    sub: 'Label a hole',
+    section: 'Instruments',
+    pic: 'note',
+    keywords: 'label text comment annotate',
+    pick: { kind: 'note' },
   });
   desk('meter', 'Multimeter', 'Volts, ohms, amps', 'Instruments', 'meter', 'voltmeter ammeter dmm continuity');
   desk('scope', 'Oscilloscope', '2 channels', 'Instruments', 'scope', 'scope');
