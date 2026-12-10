@@ -112,9 +112,10 @@ export type FromDesk =
       reading: string;
       /** How many probes are on the desk. */
       probes: number;
-      /** How many notes are on the board, and whether they're showing. */
+      /** How many notes are on the board, whether they're showing, and whether Note is waiting for a hole. */
       notes: number;
       notesShown: boolean;
+      note: boolean;
       /** The one selected memory chip's hex view, a 6502's registers, and whether Code can write into it. */
       memory: DeskMemory | null;
       cpu: DeskCpu | null;
@@ -185,6 +186,7 @@ async function start(): Promise<void> {
   notes.toast = tools.toast;
   tools.onNoteAdded = (at) => notes.start(at);
   tools.onToggleNotes = () => notes.toggle();
+  notes.onHiddenChange = () => state();
 
   /** The live line for a part: what the website's card shows as its reading. */
   const readingOf = (id: string, kind: string | undefined): string => {
@@ -267,6 +269,7 @@ async function start(): Promise<void> {
       probes: store.doc.probes?.length ?? 0,
       notes: notes.count,
       notesShown: !notes.isHidden,
+      note: tools.mode === 'note',
       memory: many === 1 && part ? memoryOf(sim, part, memFrom.get(part.id) ?? 0) : null,
       cpu: many === 1 && part ? cpuOf(sim, part) : null,
       code: many === 1 && !!part && codeable(part),

@@ -62,6 +62,22 @@ function editable(el: HTMLElement, on: boolean): void {
   }
 }
 
+/** Hidden or not, kept for next time where the browser lets it (the phone's desk has no storage). */
+function remembered(): string | null {
+  try {
+    return localStorage.getItem(HIDDEN_KEY);
+  } catch {
+    return null;
+  }
+}
+function remember(v: string): void {
+  try {
+    localStorage.setItem(HIDDEN_KEY, v);
+  } catch {
+    // Not kept: fine.
+  }
+}
+
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 const overlaps = (a: Box, b: Box): boolean =>
   a.x < b.x + b.w + APART && b.x < a.x + a.w + APART && a.y < b.y + b.h + APART && b.y < a.y + a.h + APART;
@@ -114,7 +130,7 @@ export class NoteLayer {
     this.lines.setAttribute('aria-hidden', 'true');
     this.box.append(this.lines);
     parent.append(this.box);
-    this.hidden = !readOnly && localStorage.getItem(HIDDEN_KEY) === '1';
+    this.hidden = !readOnly && remembered() === '1';
     this.box.classList.toggle('off', this.hidden);
     store.subscribe(() => this.redraw());
     this.redraw();
@@ -134,7 +150,7 @@ export class NoteLayer {
     if (on === this.hidden) return;
     this.hidden = on;
     this.box.classList.toggle('off', on);
-    if (!this.readOnly) localStorage.setItem(HIDDEN_KEY, on ? '1' : '0');
+    if (!this.readOnly) remember(on ? '1' : '0');
     this.onHiddenChange();
     if (say && this.count) this.toast(on ? 'Notes hidden. Shift N shows them' : 'Notes shown');
   }
