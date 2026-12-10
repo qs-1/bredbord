@@ -194,12 +194,13 @@ Community. Pages, each its own Vite page so none of them loads the simulator (on
 | ------------ | ---------------------------------------------------- | --------------- |
 | `/community` | `community/index.html`, `src/site/community-page.ts` | public circuits |
 | `/c/<code>`  | `c/index.html`, `src/shared/shared.ts`               | one circuit     |
+| `/mine`      | `mine/index.html`, `src/site/mine-page.ts`           | your circuits   |
 | `/u/<name>`  | `u/index.html`, `src/site/profile-page.ts`           | a person's page |
-| `/account`   | `account/index.html`, `src/site/account-page.ts`     | your account    |
+| `/account`   | `account/index.html`, `src/site/account-page.ts`     | moderation      |
 | `/privacy`   | `privacy/index.html`, `src/privacy/privacy.ts`       | what's kept     |
 
 Vercel serves them by rewrites in `vercel.json`; the dev server does the same in `vite.config.ts`.
-`src/site/site.ts` is what they share: the top bar (logo, the account button, Open the simulator),
+`src/site/site.ts` is what they share: the top bar (logo, the account button, Open simulator),
 the desk's menus, dropdowns and tooltips (`menus.ts`), short messages, circuit cards, and a small
 dialog. `src/site/site.css` uses the desk's `styles.css` for those controls and `shared.css` for the
 page's type, and makes the page scroll. The queries are in `src/community/community.ts`, the same as
@@ -233,21 +234,30 @@ the phone's `mobile/src/community.ts`.
     circuit doesn't show first, and the code comes off the address so a reload doesn't open it again.
 - **A person's page**: picture, name, when they joined, counts of public circuits, likes and remixes,
   and their public circuits. On your own page a gear leads to Account.
-- **Account**: change name and picture, sign out, delete the account (the `delete-account`
-  function). The desk's own settings stay in the desk's menu. For the admin it also lists open
-  reports (one row per circuit, with its reasons; Dismiss or Hide) and hidden circuits (Unhide).
+- **Your profile** (`/u/<you>`) is your page as others see it: your public circuits only, so nothing
+  is listed twice. Your picture and name open Edit profile (name and picture, `profile-edit.ts`);
+  Delete account (the `delete-account` function) is a quiet link at the bottom. `/account` sends you
+  there with Edit profile open; for the admin it is Moderation: open reports (one row per circuit,
+  with its reasons; Dismiss or Hide) and hidden circuits (Unhide).
 - **My circuits.** The site keeps a list of circuits in the browser (`src/app/circuits.ts`, the same
   shape and rules as the phone's `mobile/src/circuits.ts`), and the desk works on one of them at a
   time. The store's autosave works as before; the list follows it (`keepDesk` in `ui.ts`). New
   circuit, Open file, the examples and shared links each open as a new circuit in the list, so
-  nothing on the desk is lost and they no longer ask to save first. "My circuits" in the menu lists
-  them, to open, share or delete. Circuits kept aside by the first version of shared links join the
+  nothing on the desk is lost and they no longer ask to save first. My circuits (`/mine`) lists
+  them all, private ones too, to open, edit, share or delete, signed in or not. Each card shows the circuit's
+  picture: the desk takes one from straight above a few seconds after the circuit settles (and when
+  it's switched away from or the tab is left), kept in IndexedDB (`src/app/pictures.ts`) and sent up
+  to the account, private circuits too, as the phone does. A circuit never yet open on the desk shows
+  the account's picture, or else its biggest part. Circuits kept aside by the first version of shared links join the
   list once.
 - **Kept in the account** when signed in (`src/community/sync.ts`, the same rules as the phone's
   `mobile/src/sync.ts`): every circuit of the account is kept there, private ones as `private`.
   Changes go up 6 seconds after the last one; the account's copies come down on sign-in and when the
   tab comes back to the front. The newest edit wins: a circuit changed here and not yet saved keeps
-  this browser's version. Deleting in one place deletes everywhere (deletions made offline wait in a
+  this browser's version; if the account's copy was changed on another device meanwhile (told by a
+  fingerprint of the circuit as it last matched, `docHash`, since likes move `updated_at` too), that
+  version is kept as a private copy first. Failed saves try again every half minute and when the
+  browser is back online. Deleting in one place deletes everywhere (deletions made offline wait in a
   queue). Signing in, circuits made while signed out join the account; signing out, the account's
   circuits stay in the browser, out of sight, until it signs in again, and the desk moves to one of
   the browser's own (the sign-out box says so first). That's checked from the first load too, so a
@@ -259,7 +269,8 @@ the phone's `mobile/src/community.ts`.
 - **Signing in** is Google only (no email). `src/ui/account-ui.ts` puts a "Sign in" button in the
   top bar of the desk and of every page (once signed in, the person's part picture is the button
   itself) and a dialog with Google's button and, the first time, a name to pick. Signed in,
-  the picture opens a menu with Profile (in a new tab from the desk) and Sign out.
+  the picture opens a menu with My circuits, Profile (both in a new tab from the desk) and Sign
+  out; signed out it's a plain person picture with My circuits and Sign in.
   `src/community/account.ts` has the same rules as the app's `mobile/src/account.ts`. Sign-in uses
   Google's own button and popup (Google Identity Services); Google's ID token is traded for a Supabase
   session with `signInWithIdToken`, so nobody sees a Supabase address and no redirect URL is needed.

@@ -38,7 +38,6 @@ $('examples').append(
       { className: 'ccard ex', href: `/app/?example=${i}` },
       h('div', { className: 'cpic' }, img),
       h('h3', {}, x.title),
-      h('p', { className: 'cdesc' }, x.description),
     );
     return a;
   }),

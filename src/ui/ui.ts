@@ -17,18 +17,21 @@ import {
   readCircuit,
   saveCircuit,
   setCurrent,
+  setLocalPicture,
   startCircuits,
   type CircuitInfo,
 } from '../app/circuits';
 import {
   followDesk,
-  picturesFrom,
+  setPicture,
   startSync,
   syncNow,
   whenDeskUpdated,
+  whenKeptAsCopy,
   whenOwnerChanges,
   whenSyncFails,
 } from '../community/sync';
+import { SaveNote } from './save-note';
 import { CircuitsUI } from './circuits-ui';
 import type { SceneSync } from '../app/scene-sync';
 import type { Simulation } from '../app/simulation';
@@ -199,18 +202,19 @@ export class UI {
       codeFromSearch(location.search, 'edit') ??
       codeFromSearch(location.search, 'remix') ??
       codeFromSearch(location.search, 'c');
-    // From the My circuits page: one of them (with Edit up, for framing its picture), or a new one.
+    // From the My circuits page: one of them (straight into framing its picture, or with Edit up), or a new one.
     const params = new URLSearchParams(location.search);
     const asked = params.get('open');
     const fresh = params.has('new');
     if (asked !== null || fresh) {
       const url = new URL(location.href);
-      for (const key of ['open', 'details', 'new']) url.searchParams.delete(key);
+      for (const key of ['open', 'details', 'frame', 'new']) url.searchParams.delete(key);
       history.replaceState(null, '', url);
     }
     if (asked && getCircuit(asked)) {
       if (asked !== currentId()) this.switchTo(asked);
-      if (params.has('details')) this.circuits.openEdit(asked);
+      if (params.has('frame')) this.frameForPage(asked);
+      else if (params.has('details')) this.circuits.openEdit(asked);
     } else if (fresh) this.newCircuit();
     // One of the built-in examples, from Community's From Bredbord row.
     const askedExample = EXAMPLES[Number(new URLSearchParams(location.search).get('example') ?? NaN)];
@@ -232,6 +236,7 @@ export class UI {
   /** The desk's document as last kept in the list, to tell real changes from redraws. */
   private keptJson = '';
   private keepTimer = 0;
+  private saveNote: SaveNote | null = null;
 
   private startCircuits(): void {
     const id = startCircuits(this.store.doc);
@@ -245,11 +250,14 @@ export class UI {
       this.keepTimer = window.setTimeout(() => this.keepDesk(), 600);
     });
     window.addEventListener('pagehide', () => this.keepDesk());
+    // Leaving the tab: the picture is taken now, while the page can still keep it.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'hidden') return;
+      this.keepDesk();
+      this.takePicture();
+    });
     followDesk(() => currentId());
-    // Always from straight above with the boards framed, never whatever the view happens to be.
-    picturesFrom((id) =>
-      id === currentId() && this.hasSomething() ? this.view.pictureAbove(this.sync.boardsBox()) : null,
-    );
+    this.pictureSoon(2500);
     whenDeskUpdated((id) => {
       const doc = readCircuit(id);
       if (!doc) return;
@@ -267,6 +275,9 @@ export class UI {
       else void this.placeNew(emptyDoc());
     });
     whenSyncFails((text) => this.toast(text, 9000));
+    whenKeptAsCopy((name) => this.toast(`Also changed on another device. That version is kept as “${name}”`, 9000));
+    const note = document.getElementById('saved');
+    if (note) this.saveNote = new SaveNote(note, () => this.hasSomething());
     startSync();
   }
 
@@ -320,18 +331,64 @@ export class UI {
     use.addEventListener('click', () => end(this.view.picture()));
   }
 
+  /**
+   * Framing a picture for the My circuits page, as the phone does from Edit: only the desk shows, and
+   * once the picture is kept (or framing is called off) it's back to the page with Edit up again.
+   */
+  private frameForPage(id: string): void {
+    const app = $('#app');
+    app.classList.add('framing-only');
+    const back = (): void => location.replace(`/mine?edit=${encodeURIComponent(id)}`);
+    this.frame(id, (jpeg) => {
+      if (!jpeg) return back();
+      this.toast('Saving the picture…', 60_000);
+      void accountReady()
+        .then(() => setPicture(id, jpeg))
+        .then(back, (e: unknown) => {
+          app.classList.remove('framing-only');
+          this.toast(e instanceof Error ? e.message : 'The picture wasn’t saved. Try again', 9000);
+        });
+    });
+  }
+
   /** Keeps the desk's circuit in the list if it changed since it was last kept. */
   private keepDesk(): void {
     window.clearTimeout(this.keepTimer);
     const id = currentId();
     const json = JSON.stringify(this.store.doc);
     if (!id || json === this.keptJson) return;
-    if (saveCircuit(id, this.store.doc)) this.keptJson = json;
+    if (saveCircuit(id, this.store.doc)) {
+      this.keptJson = json;
+      this.saveNote?.kept();
+      this.pictureSoon();
+    }
+  }
+
+  private pictureTimer = 0;
+  /** The desk's circuit gets its picture once it has settled for a moment. */
+  private pictureSoon(wait = 3000): void {
+    window.clearTimeout(this.pictureTimer);
+    this.pictureTimer = window.setTimeout(() => this.takePicture(), wait);
+  }
+
+  /**
+   * The picture of the desk's circuit for My circuits (and the account), if it changed since the last
+   * one: always from straight above with the boards framed, never whatever the view happens to be. One
+   * framed by hand stays until it's reset.
+   */
+  private takePicture(): void {
+    window.clearTimeout(this.pictureTimer);
+    const id = currentId();
+    const c = id ? getCircuit(id) : null;
+    if (!id || !c || c.pictureCustom || this.tools.playOnly || !this.hasSomething()) return;
+    if (c.picture && c.picture >= c.changed) return;
+    void setLocalPicture(id, this.view.pictureAbove(this.sync.boardsBox()));
   }
 
   /** Puts one of My circuits on the desk. */
   private switchTo(id: string): void {
     this.keepDesk();
+    this.takePicture();
     const doc = readCircuit(id);
     if (!doc) return this.toast('Couldn’t open that circuit');
     setCurrent(id);
@@ -345,6 +402,7 @@ export class UI {
    */
   private placeNew(doc: CircuitDoc): Promise<void> {
     this.keepDesk();
+    this.takePicture();
     const cur = currentId();
     if (cur && getCircuit(cur) && !this.hasSomething()) {
       if (!saveCircuit(cur, doc)) {
@@ -884,7 +942,7 @@ export class UI {
       this.store.replace(doc);
       // A phone starts from straight above, as the app does.
       this.view.fit(this.sync.boardsBox(), false, PHONE || undefined);
-    });
+    }).then(() => this.pictureSoon(2500));
   }
 
   private openExample(example: (typeof EXAMPLES)[number]): Promise<void> {

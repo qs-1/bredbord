@@ -34,6 +34,17 @@ body {
 .top .sim {
   margin-left: 4px;
 }
+.top .sim .short {
+  display: none;
+}
+@media (max-width: 420px) {
+  .top .sim .long {
+    display: none;
+  }
+  .top .sim .short {
+    display: inline;
+  }
+}
 
 /* A heading in the logo's pixel capitals (pixel-text.ts), two screen pixels per art pixel and more on
    wide screens. */
@@ -120,6 +131,142 @@ body {
 }
 .who h1 {
   margin: 10px 0 0;
+}
+/* The top bar's link to the page you're on. */
+.top a[aria-current='page'] {
+  color: var(--ink);
+  background: var(--raised);
+}
+
+/* On your own page, the picture and name open Edit profile: one small pen shows over the picture on
+   hover of either; on touch screens it stays, small, in the picture's corner. Delete account is last
+   on the page, out of the way. */
+/* Your own page: My circuits under the counts. */
+.who .who-in {
+  margin-top: 14px;
+}
+/* Only as wide as the picture and the name, so hovering beside them doesn't count. */
+.who-me {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+.who-pic {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.who-pic svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.who-pic .pen-o {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 20, 20, 0.6);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.12s var(--ease);
+}
+.who-pic .pen-o .ic,
+.who-pic .pen-o svg {
+  width: calc(9 * var(--us));
+  height: calc(9 * var(--us));
+}
+.who-name {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.who-me:hover .pen-o,
+.who-me:has(:focus-visible) .pen-o {
+  opacity: 1;
+}
+@media (hover: none) {
+  .who-pic .pen-o {
+    inset: auto 3px 3px auto;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    opacity: 1;
+  }
+}
+/* Delete account sits at the bottom of the window when the page is shorter than it, and after the
+   circuits, with room above, when it's longer. */
+body.yours {
+  display: flex;
+  flex-direction: column;
+}
+body.yours > main {
+  flex: 1 0 auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 24px;
+}
+body.yours #grid {
+  margin-bottom: 48px;
+}
+.who-delete {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+.linkb {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.linkb.bad {
+  color: #b4271d;
+}
+.linkb:hover {
+  text-decoration: underline;
+}
+
+/* Edit profile: the picture as chosen beside the name, then the choices with room between them. */
+.dlg.pe {
+  width: 480px;
+  padding: 22px 24px;
+}
+.pe h3 {
+  margin-bottom: 18px;
+}
+.pe-top {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.pe-top .me {
+  flex: none;
+  width: 72px;
+  height: 54px;
+  border-radius: 6px;
+  background: var(--desk);
+  overflow: hidden;
+}
+.pe-top .me svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pe-top label {
+  flex: 1;
+  min-width: 0;
+}
+.pe .acct-pics {
+  gap: 10px;
+}
+.pe .flabel {
+  display: block;
+  margin: 0 0 6px;
+}
+.pe .dlg-b {
+  margin-top: 24px;
 }
 .who .who-sub {
   margin: 0;
@@ -286,8 +433,24 @@ body {
 }
 
 /* ---------- My circuits (/mine) ---------- */
-.mine-h {
+/* My circuits: the heading, and signed out, where they're kept, on its right. */
+.mine-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 24px;
+}
+.mine-head h1 {
+  margin: 0;
+}
+.mine-in {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--ink-3);
 }
 .mine-tools {
   display: flex;
@@ -348,8 +511,8 @@ body {
   transition: opacity 0.12s var(--ease);
 }
 .cmore svg {
-  width: 14px;
-  height: 14px;
+  width: calc(9 * var(--us));
+  height: calc(9 * var(--us));
 }
 .ccard-w:hover .cmore,
 .cmore[aria-expanded='true'],
@@ -382,9 +545,13 @@ body {
   background: none;
   color: var(--ink-2);
 }
+.cnew .cpic .ic {
+  width: auto;
+  height: auto;
+}
 .cnew .cpic .ic svg {
-  width: 20px;
-  height: 20px;
+  width: calc(9 * var(--u));
+  height: calc(9 * var(--u));
 }
 .cnew:hover .cpic {
   color: var(--ink);

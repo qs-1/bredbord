@@ -1,184 +1,19 @@
-// /account: your name and picture, signing out and deleting the account (the app's You screen, without
-// its desk settings, which on the site stay in the desk's menu).
+// /account: once Settings, now only the admin's moderation (open reports and hidden circuits). Name,
+// picture and deleting the account are Edit profile, on your own page: anyone else coming here (an old
+// link, a bookmark) goes there with it open. Signed out, it goes to /mine.
 
-import { startSite, button, dialog, h, pic, toast } from './site';
+import { startSite, button, h, toast } from './site';
 import { handleReports, hiddenCircuits, openReports, setHidden, type Report } from '../community/community';
-import {
-  PICTURES,
-  changeName,
-  cleanName,
-  deleteAccount,
-  getAccount,
-  nameProblem,
-  onAccountChange,
-  setPicture,
-  type Account,
-} from '../community/account';
+import { onAccountChange } from '../community/account';
 
-const account = startSite();
-const box = document.getElementById('rows')!;
-const note = document.getElementById('note')!;
-let editing: 'name' | 'picture' | null = null;
-let problem = '';
-let busy = false;
+startSite();
 
-function row(label: string, value: Node | null, action: HTMLButtonElement, bad = false): HTMLDivElement {
-  return h(
-    'div',
-    { className: `arow${bad ? ' bad' : ''}` },
-    h('span', { className: 'grow' }, label),
-    ...(value ? [value] : []),
-    action,
-  );
-}
-
-function render(a: Account): void {
+onAccountChange((a) => {
   if (!a.ready) return;
-  if (!a.session || !a.profile) {
-    note.hidden = false;
-    box.replaceChildren(button('Sign in', 'primary', () => account.open()));
-    document.body.classList.add('ready');
-    return;
-  }
-  note.hidden = true;
-  const p = a.profile;
-  const kids: Node[] = [];
-
-  kids.push(
-    row(
-      'Name',
-      h('span', { className: 'val' }, p.username),
-      button(editing === 'name' ? 'Cancel' : 'Change', 'btn', () => toggle('name')),
-    ),
-  );
-  if (editing === 'name') {
-    const input = h('input', {
-      className: 'inp',
-      value: p.username,
-      maxLength: 20,
-      autocomplete: 'off',
-      spellcheck: false,
-    });
-    input.setAttribute('aria-label', 'Name');
-    const err = h('p', { className: 'acct-err', hidden: !problem }, problem);
-    err.setAttribute('role', 'alert');
-    const save = (): void => {
-      const name = cleanName(input.value);
-      const bad = nameProblem(name);
-      if (bad) return fail(bad);
-      if (name === p.username) return toggle('name');
-      busy = true;
-      changeName(name).then(
-        () => {
-          busy = false;
-          editing = null;
-          problem = '';
-          render(getAccount());
-        },
-        (e: unknown) => fail(e instanceof Error ? e.message : 'That didn’t work. Try again'),
-      );
-    };
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') save();
-      if (e.key === 'Escape') toggle('name');
-    });
-    const ok = button(busy ? 'Saving…' : 'Save', 'primary', save);
-    ok.disabled = busy;
-    kids.push(h('div', { className: 'aedit' }, h('div', { className: 'acct-name' }, input, ok), err));
-    queueMicrotask(() => input.focus());
-  }
-
-  kids.push(
-    row(
-      'Picture',
-      h('span', { className: 'me', innerHTML: pic(p.picture) }),
-      button(editing === 'picture' ? 'Done' : 'Change', 'btn', () => toggle('picture')),
-    ),
-  );
-  if (editing === 'picture') {
-    const grid = h('div', { className: 'acct-pics' });
-    for (const id of PICTURES) {
-      const c = h('button', {
-        className: `choice${id === p.picture ? ' on' : ''}`,
-        type: 'button',
-        innerHTML: pic(id),
-      });
-      c.setAttribute('aria-pressed', String(id === p.picture));
-      c.setAttribute('aria-label', id);
-      c.addEventListener(
-        'click',
-        () => void setPicture(id).catch(() => fail('Couldn’t change the picture. Try again')),
-      );
-      grid.append(c);
-    }
-    kids.push(h('div', { className: 'aedit' }, grid));
-  }
-
-  kids.push(
-    row(
-      'Sign out',
-      null,
-      button('Sign out', 'btn', () => account.askSignOut()),
-    ),
-    row('Delete account', null, button('Delete', 'btn bad', confirmDelete), true),
-  );
-  box.replaceChildren(...kids);
+  if (!a.session || !a.profile) return location.replace('/mine');
+  if (!a.profile.is_admin) return location.replace(`/u/${encodeURIComponent(a.profile.username)}?settings`);
   document.body.classList.add('ready');
-}
-
-function toggle(what: 'name' | 'picture'): void {
-  editing = editing === what ? null : what;
-  problem = '';
-  busy = false;
-  render(getAccount());
-}
-
-function fail(text: string): void {
-  problem = text;
-  busy = false;
-  render(getAccount());
-}
-
-function confirmDelete(): void {
-  let working = false;
-  dialog(
-    (close) => {
-      const err = h('p', { className: 'acct-err', hidden: true });
-      err.setAttribute('role', 'alert');
-      const go = button('Delete account', 'primary bad', () => {
-        working = true;
-        go.disabled = true;
-        go.textContent = 'Deleting…';
-        deleteAccount().then(
-          () => {
-            close();
-            location.href = '/community';
-          },
-          (e: unknown) => {
-            working = false;
-            go.disabled = false;
-            go.textContent = 'Delete account';
-            err.textContent = e instanceof Error ? e.message : 'The account wasn’t deleted. Try again';
-            err.hidden = false;
-          },
-        );
-      });
-      return [
-        h('h3', {}, 'Delete your account?'),
-        h(
-          'p',
-          {},
-          'Your name, picture, likes and every circuit kept in your account, private ones too, are deleted straight away. This can’t be undone. Circuits in this browser stay here.',
-        ),
-        err,
-        h('div', { className: 'dlg-b' }, h('span', { className: 'grow' }), button('Cancel', 'btn', close), go),
-      ];
-    },
-    () => working,
-  );
-}
-
-onAccountChange(render);
+});
 
 // ---- moderation, for the admin: open reports and hidden circuits ----
 

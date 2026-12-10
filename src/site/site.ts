@@ -1,5 +1,5 @@
 // What every page of the website shares (Community, a circuit, a person, Account, Privacy): the top
-// bar with the logo, the account button and Open the simulator; the page's own menus, dropdowns
+// bar with the logo, the account button and Open simulator; the page's own menus, dropdowns
 // and tooltips; short messages; cards for circuits; and a plain dialog. The simulator isn't loaded on
 // these pages, only at /app/.
 
@@ -38,15 +38,26 @@ export function startSite(): AccountUI {
   const bar = document.getElementById('top')!;
   installMenus();
   paintIcons();
-  return new AccountUI(bar, toast);
+  const account = new AccountUI(bar, toast);
+  // Community, from every page: beside the account picture, marked on Community itself.
+  const community = h('a', { className: 'btn quiet', href: '/community' }, 'Community');
+  if (location.pathname.replace(/\/$/, '') === '/community') community.setAttribute('aria-current', 'page');
+  bar.querySelector('.acct-w')?.before(community);
+  // On a phone there's room for only one word.
+  const sim = bar.querySelector<HTMLAnchorElement>('.sim');
+  if (sim) {
+    sim.innerHTML = '<span class="long">Open simulator</span><span class="short">Simulator</span>';
+    sim.setAttribute('aria-label', 'Open simulator');
+  }
+  return account;
 }
 
 /**
  * A small dialog in the desk's style. `body` builds its contents and gets `close`. Esc and a click
- * outside close it, except while `busy()` says something is being done.
+ * outside close it, except while `busy()` says something is being done. `cls` is added to the box.
  */
-export function dialog(build: (close: () => void) => Node[], busy: () => boolean = () => false): () => void {
-  const dlg = h('div', { className: 'dlg' });
+export function dialog(build: (close: () => void) => Node[], busy: () => boolean = () => false, cls = ''): () => void {
+  const dlg = h('div', { className: `dlg ${cls}`.trim() });
   dlg.setAttribute('role', 'dialog');
   dlg.setAttribute('aria-modal', 'true');
   const modal = h('div', { className: 'modal' }, dlg);

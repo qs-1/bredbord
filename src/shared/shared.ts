@@ -155,7 +155,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
     name.textContent = partName(id);
     const n = document.createElement('span');
     n.className = 'n';
-    n.textContent = `× ${count}`;
+    n.textContent = `×\u00a0${count}`;
     li.append(name, n);
     ul.append(li);
   }

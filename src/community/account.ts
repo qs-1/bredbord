@@ -60,8 +60,29 @@ let current: Account = { ready: false, session: null, profile: null };
 const listeners = new Set<(a: Account) => void>();
 const tell = (a: Account): void => {
   current = a;
+  if (a.ready) keepProfile(a.session ? a.profile : null);
   listeners.forEach((fn) => fn(a));
 };
+
+// The profile as last seen, kept in this browser so the next page shows the person's picture at once
+// instead of a blank (or "Sign in") while the saved sign-in and the profile are read again.
+const PROFILE_KEY = 'bredbord-profile';
+function keepProfile(p: Profile | null): void {
+  try {
+    if (p) localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
+    else localStorage.removeItem(PROFILE_KEY);
+  } catch {
+    // Storage blocked: the picture just comes a moment later.
+  }
+}
+function keptProfile(): Profile | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null') as Profile | null;
+    return p && typeof p.id === 'string' && typeof p.username === 'string' ? p : null;
+  } catch {
+    return null;
+  }
+}
 
 export const getAccount = (): Account => current;
 
@@ -78,12 +99,17 @@ let client: Promise<import('@supabase/supabase-js').SupabaseClient> | null = nul
 export function need(): Promise<import('@supabase/supabase-js').SupabaseClient> {
   client ??= import('./supabase').then(({ supabase }) => {
     if (!supabase) throw new Error('Accounts aren’t available here');
-    void supabase.auth.getSession().then(async ({ data }) => {
-      tell({ ready: true, session: data.session, profile: await loadProfile(data.session) });
-    });
+    // Each change of the sign-in reads the profile again; only the newest answer is told, so a slow
+    // read that started earlier can't put back an older state.
+    let asked = 0;
+    const follow = (session: Session | null): void => {
+      const n = ++asked;
+      void loadProfile(session).then((profile) => n === asked && tell({ ready: true, session, profile }));
+    };
+    void supabase.auth.getSession().then(({ data }) => follow(data.session));
     supabase.auth.onAuthStateChange((_event, session) => {
       // Outside the callback: Supabase asks that nothing else is awaited inside it.
-      setTimeout(() => void loadProfile(session).then((profile) => tell({ ready: true, session, profile })), 0);
+      setTimeout(() => follow(session), 0);
     });
     return supabase;
   });
@@ -92,13 +118,22 @@ export function need(): Promise<import('@supabase/supabase-js').SupabaseClient> 
 
 async function loadProfile(session: Session | null): Promise<Profile | null> {
   if (!session) return null;
-  const sb = await need();
-  const { data } = await sb
-    .from('profiles')
-    .select('id, username, picture, is_admin, created_at')
-    .eq('id', session.user.id)
-    .maybeSingle();
-  return (data as Profile | null) ?? null;
+  const uid = session.user.id;
+  // What's known already, for when the read fails (offline, the token being renewed): a failed read
+  // isn't "no name yet", and taking it as that would sign the person out of everything for a moment.
+  const known = current.profile?.id === uid ? current.profile : keptProfile()?.id === uid ? keptProfile() : null;
+  try {
+    const sb = await need();
+    const { data, error } = await sb
+      .from('profiles')
+      .select('id, username, picture, is_admin, created_at')
+      .eq('id', uid)
+      .maybeSingle();
+    if (error) return known;
+    return (data as Profile | null) ?? null;
+  } catch {
+    return known;
+  }
 }
 
 /**
@@ -113,8 +148,12 @@ export function startAccount(): void {
   } catch {
     // Storage blocked: nobody can stay signed in here anyway.
   }
-  if (saved) void need().catch(() => tell({ ready: true, session: null, profile: null }));
-  else tell({ ready: true, session: null, profile: null });
+  if (saved) {
+    // Shown at once from what this browser kept; `ready` stays false until the sign-in is read.
+    const kept = keptProfile();
+    if (kept) tell({ ready: false, session: null, profile: kept });
+    void need().catch(() => tell({ ready: true, session: null, profile: null }));
+  } else tell({ ready: true, session: null, profile: null });
 }
 
 export async function refreshProfile(): Promise<void> {
