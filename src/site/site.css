@@ -655,7 +655,7 @@ header.top {
   align-items: center;
   gap: 4px;
   height: 28px;
-  padding: 0 9px 0 6px;
+  padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: rgba(251, 250, 247, 0.92);

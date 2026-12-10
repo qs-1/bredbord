@@ -265,7 +265,7 @@ function card(c: CircuitInfo): HTMLElement {
   const meta = h('p', {});
   const sub = h('p', { className: 'cmeta' });
   const link = h('a', { className: 'ccard' }, picture(c), title, meta, sub);
-  const open = h('a', { className: 'copen', innerHTML: iconHTML('launch', true) }, 'Open');
+  const open = h('a', { className: 'copen' }, 'Open');
   open.href = at(c.id);
 
   const name = `c-${c.id}`;
