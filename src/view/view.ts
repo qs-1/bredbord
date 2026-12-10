@@ -654,8 +654,33 @@ export class View {
     };
   }
 
+  /** Set from start-up until the shaders are compiled (warmUp): nothing is drawn till then. */
+  private held = false;
+
+  /** Nothing is drawn until warmUp: start-up builds the desk under the loader. */
+  hold(): void {
+    this.held = true;
+  }
+
+  /**
+   * Compiles every shader the scene needs, off the page's own thread where the browser can (as the
+   * landing page does), then lets the desk be drawn. Compiling them on the first frame instead stalls
+   * the whole browser, the loader's animation included.
+   */
+  async warmUp(): Promise<void> {
+    try {
+      await this.renderer.compileAsync(this.scene, this.camera);
+    } catch {
+      // They're compiled on the first frame instead.
+    } finally {
+      this.held = false;
+      this.invalidate();
+    }
+  }
+
   private readonly frame = (now: number): void => {
     requestAnimationFrame(this.frame);
+    if (this.held) return;
     let moving = false;
     if (this.tween) {
       const tw = this.tween;

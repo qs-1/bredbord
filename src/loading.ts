@@ -1,6 +1,6 @@
 // The loading screen: a spark runs along the logo's red rail one way and the blue rail the other,
-// throwing off pixel sparks. Nothing shows if the desk is ready within a third of a second, so fast
-// computers never see a flash; the words only show after two seconds. If the desk can't start, one of
+// throwing off pixel sparks, with what's happening under it. Nothing shows if the desk is ready within
+// a third of a second, so fast computers never see a flash. If the desk can't start, one of
 // two plain messages takes its place.
 //
 // Building the desk keeps the page busy in one long stretch, so nothing here may need JavaScript once
@@ -118,6 +118,23 @@ function drawSparks(svg: SVGSVGElement): void {
   svg.after(layer);
 }
 
+/**
+ * Takes a loader away: faded out over the desk that's now ready under it, or at once if it never
+ * showed (it only shows after a third of a second).
+ */
+function fadeAway(el: HTMLElement): void {
+  if (getComputedStyle(el).opacity === '0' || matchMedia('(prefers-reduced-motion: reduce)').matches)
+    return el.remove();
+  el.style.animation = 'none';
+  el.style.opacity = '1';
+  void el.offsetWidth;
+  el.classList.add('leaving');
+  el.style.opacity = '0';
+  el.addEventListener('transitionend', () => el.remove(), { once: true });
+  // In case the transition never runs (a hidden tab).
+  setTimeout(() => el.remove(), 600);
+}
+
 /** Two frames: long enough for what was just put on the page to reach the screen. */
 export function nextPaint(): Promise<void> {
   return new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(() => go())));
@@ -144,7 +161,8 @@ export async function whileBusy(over: HTMLElement, words: string, work: () => vo
   try {
     work();
   } finally {
-    busy.remove();
+    // The new circuit is drawn first, then the loader fades off it.
+    void nextPaint().then(() => fadeAway(busy));
   }
 }
 
@@ -172,8 +190,11 @@ export function startLoading(): Loading {
 
   return {
     done() {
-      stop();
-      boot.remove();
+      // The desk is drawn under it first, then it fades away; the sparks run on while it does.
+      void nextPaint().then(() => {
+        fadeAway(boot);
+        setTimeout(stop, 400);
+      });
     },
     fail(why) {
       stop();

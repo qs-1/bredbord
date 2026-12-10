@@ -219,6 +219,9 @@ the phone's `mobile/src/community.ts`.
   circuit or Remix on someone else's, a like (signed out, it asks to sign in; the count changes at
   once and goes back if saving fails) and Copy link. The ⋯ menu has Report (spam or offensive; needs
   an account) and, for the admin, Hide; on your own circuit it has who can see it and Delete instead.
+  One of your own that isn't shared has the same page at `/c/?mine=<id>`, drawn from this browser:
+  Edit, and ⋯ with Edit details, Share and Delete (no like or link to copy). My circuits' cards open
+  a circuit's page; their ⋯ has Open (the simulator), Edit details, Share and Delete.
 - **Play, Edit and Remix** follow one model, written out in `docs/COMMUNITY.md` (as Tinkercad does
   it): the simulator only ever shows your own circuits.
   - **Play** (over the picture) runs the circuit right on its page, in the desk on its own
@@ -230,8 +233,10 @@ the phone's `mobile/src/community.ts`.
     (`remixOf`, saved as `remix_of` and `is_remix`, as the phone does). Remixing works signed out;
     the remix joins the account on sign-in like any other circuit. The older `/app/?c=<code>` edits
     or remixes, whichever fits.
-  - Opening either way, the loader stays up until the circuit is in (`boot.ready`), so the last
-    circuit doesn't show first, and the code comes off the address so a reload doesn't open it again.
+  - Opening either way (or from My circuits, `/app/?open=<id>`), the loader stays up until the
+    circuit is in and its shaders are compiled in the background (`boot.ready`, `view.warmUp`), so
+    the last circuit doesn't show first and the loader doesn't stall; then it fades away. The code
+    comes off the address so a reload doesn't open it again.
 - **A person's page**: picture, name, when they joined, counts of public circuits, likes and remixes,
   and their public circuits. On your own page a gear leads to Account.
 - **Your profile** (`/u/<you>`) is your page as others see it: your public circuits only, so nothing
@@ -244,7 +249,8 @@ the phone's `mobile/src/community.ts`.
   time. The store's autosave works as before; the list follows it (`keepDesk` in `ui.ts`). New
   circuit, Open file, the examples and shared links each open as a new circuit in the list, so
   nothing on the desk is lost and they no longer ask to save first. My circuits (`/mine`) lists
-  them all, private ones too, to open, edit, share or delete, signed in or not. Each card shows the circuit's
+  them all, private ones too, to open, edit, share or delete, signed in or not. Each tab has its own
+  circuit on the desk, and the list is read again when another tab changes it. Each card shows the circuit's
   picture: the desk takes one from straight above a few seconds after the circuit settles (and when
   it's switched away from or the tab is left), kept in IndexedDB (`src/app/pictures.ts`) and sent up
   to the account, private circuits too, as the phone does. A circuit never yet open on the desk shows

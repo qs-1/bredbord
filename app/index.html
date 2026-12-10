@@ -82,7 +82,7 @@
               <span class="time" id="time">0.000 s</span><span class="speed" id="speed-l">1×</span
               ><span class="ic sm" data-ic="chev"></span>
             </button>
-            <div class="menu" id="menu-speed" style="min-width: 200px">
+            <div class="menu" id="menu-speed">
               <div class="mlabel">Speed</div>
               <div class="mnote" id="behind" hidden></div>
               <button class="mi chk" role="menuitemradio" aria-checked="true" data-speed="1" data-short="1×">
@@ -474,7 +474,7 @@
     <input type="file" id="rom-file" accept=".bin,.rom,.hex,application/octet-stream" hidden />
 
     <!-- Loading: moved over the desk at start (see loading.ts); nothing shows if the desk is ready within a
-         third of a second, the words only after two -->
+         third of a second -->
     <div class="boot" id="boot" aria-live="polite">
       <svg id="boot-sparks" shape-rendering="crispEdges" aria-label="Loading"></svg>
       <span class="words" id="boot-words">Getting the desk ready</span>

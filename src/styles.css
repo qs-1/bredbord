@@ -387,7 +387,8 @@ kbd {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  min-width: 220px;
+  /* As wide as its items, so short menus aren't padded out; a floor so a tiny one isn't a sliver. */
+  min-width: 140px;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--r-card);
@@ -2534,8 +2535,8 @@ a.primary {
   place-items: center;
   align-content: center;
   gap: 14px;
-  /* Shows after a third of a second, the words after two: CSS delays, so they still happen while the
-     page is busy building the desk. */
+  /* Shows, words and all, after a third of a second: a CSS delay, so it still happens while the page
+     is busy building the desk. */
   opacity: 0;
   animation: boot-show 0s linear 0.333s forwards;
 }
@@ -2567,8 +2568,6 @@ a.primary {
   grid-area: 2 / 1;
   color: var(--ink-3);
   font-size: 13px;
-  opacity: 0;
-  animation: boot-show 0s linear 2s forwards;
 }
 .boot .sparks {
   position: relative;
@@ -2609,6 +2608,10 @@ a.primary {
   animation-duration: 1.8s;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
+}
+.boot.leaving {
+  transition: opacity 0.3s var(--ease);
+  pointer-events: none;
 }
 .boot.stopped .sparks {
   display: none;
@@ -3028,9 +3031,6 @@ a.primary {
 }
 .acct-b.waiting {
   visibility: hidden;
-}
-.acct-menu {
-  min-width: 160px;
 }
 /* Signed in, the picture is the button: no wider slot round it. */
 .acct-b.pic {

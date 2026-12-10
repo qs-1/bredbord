@@ -60,7 +60,9 @@ async function jpegBlob(dataUrl: string): Promise<Blob> {
  * Saves one circuit to the account, and its picture if this browser has a newer one. Throws with the
  * database's reason (a limit, say) when it can't.
  */
-export async function push(id: string): Promise<void> {
+export const push = (id: string): Promise<void> => oneTabAtATime(() => pushOne(id));
+
+async function pushOne(id: string): Promise<void> {
   const me = signedIn();
   if (!me) throw new Error('Sign in first');
   const sb = await need();
@@ -176,18 +178,21 @@ function keepTheirs(title: string, raw: unknown): void {
  * A circuit's picture, framed by hand on the desk (`jpeg`), kept in the account until it's set again;
  * or, with null, back to the automatic one from above, taken the next time it's saved.
  */
-export async function setPicture(id: string, jpeg: string | null): Promise<void> {
+export const setPicture = (id: string, jpeg: string | null): Promise<void> =>
+  oneTabAtATime(() => setPictureNow(id, jpeg));
+
+async function setPictureNow(id: string, jpeg: string | null): Promise<void> {
   const me = signedIn();
   if (!me) throw new Error('Sign in first');
   if (!jpeg) {
     // Back to the automatic picture: the desk takes it the next time the circuit is open there.
     dropPicture(id);
     changeCircuit(id, { pictureCustom: false, picture: undefined, pictureUp: undefined });
-    return push(id);
+    return pushOne(id);
   }
   let info = getCircuit(id);
   if (!info?.remote || info.remote.owner !== me.uid) {
-    await push(id);
+    await pushOne(id);
     info = getCircuit(id);
   }
   const remote = info?.remote;
@@ -314,7 +319,7 @@ async function pushChanged(uid: string): Promise<void> {
     // A circuit with nothing on it yet waits until it has something.
     if (!doc || (!doc.boards.length && !doc.parts.length && !doc.wires.length)) continue;
     try {
-      await push(c.id);
+      await pushOne(c.id);
     } catch (e) {
       const text = e instanceof Error ? e.message : '';
       if (/Too many|most circuits|limit/i.test(text)) {
@@ -333,6 +338,16 @@ async function pushChanged(uid: string): Promise<void> {
 let running: Promise<void> | null = null;
 let again = false;
 
+/**
+ * Runs `work` while no other tab of this site is syncing: two tabs saving the same new circuit at once
+ * would each make it in the account, and it would come back down twice. The list is read afresh by
+ * circuits.ts, so the second tab sees what the first saved.
+ */
+function oneTabAtATime(work: () => Promise<void>): Promise<void> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  return locks ? locks.request('bredbord-sync', work) : work();
+}
+
 /** Everything in step now: deletions, then the account's copies down, then this browser's changes up. */
 export function syncNow(): Promise<void> {
   if (running) {
@@ -345,9 +360,11 @@ export function syncNow(): Promise<void> {
       const me = signedIn();
       if (!me) break;
       try {
-        await flushGone(me.uid);
-        await pull(me.uid);
-        await pushChanged(me.uid);
+        await oneTabAtATime(async () => {
+          await flushGone(me.uid);
+          await pull(me.uid);
+          await pushChanged(me.uid);
+        });
       } catch {
         // Offline: it catches up when it's back, or at the next try.
         setTrouble('offline');
@@ -365,7 +382,7 @@ function pushSoon(wait = 6000): void {
   clearTimeout(timer);
   timer = setTimeout(() => {
     const me = signedIn();
-    if (me && !running) void pushChanged(me.uid).catch(() => undefined);
+    if (me && !running) void oneTabAtATime(() => pushChanged(me.uid)).catch(() => undefined);
   }, wait);
 }
 

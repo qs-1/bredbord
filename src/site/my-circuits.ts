@@ -1,7 +1,7 @@
-// My circuits as cards: every one you have, kept in this browser or in your account. Shown on your
-// own page (/u/<you>) when signed in, and at /mine when signed out. A card opens its circuit on the
-// desk; its ⋯ menu has Open, Edit details, Share and Delete. Edit and Share are the desk's own dialogs
-// (circuits-ui.ts). Signed in, the account's circuits come down as on the desk.
+// My circuits as cards (/mine): every one you have, kept in this browser or in your account. A card
+// opens the circuit's page; its ⋯ menu has Open (in the simulator), Edit details, Share and Delete. Edit and
+// Share are the desk's own dialogs (circuits-ui.ts). Signed in, the account's circuits come down as on
+// the desk.
 
 import { button, dialog, h, iconHTML } from './site';
 import {
@@ -115,6 +115,10 @@ function picture(c: CircuitInfo): HTMLElement {
   return pic.box;
 }
 
+/** A card opens the circuit's page: a shared one's link page, or your own drawn from this browser. */
+const pageOf = (c: CircuitInfo): string =>
+  c.remote && c.visibility !== 'me' ? `/c/${c.remote.code}` : `/c/?mine=${encodeURIComponent(c.id)}`;
+
 function askDelete(c: CircuitInfo): void {
   let cancel: HTMLButtonElement | null = null;
   dialog((close) => [
@@ -166,7 +170,7 @@ function card(c: CircuitInfo): HTMLElement {
   const menu = h(
     'div',
     { className: 'menu right card-menu', id: `menu-${name}` },
-    item('open', 'Open', () => location.assign(at(cur.id))),
+    item('launch', 'Open', () => location.assign(at(cur.id))),
     item('edit', 'Edit details', () => circuits.openEdit(cur.id)),
     item('share', 'Share', () => circuits.openShare(cur.id)),
     item('trash', 'Delete', () => askDelete(cur), true),
@@ -180,10 +184,10 @@ function card(c: CircuitInfo): HTMLElement {
     picture(next);
     const [icon, word] = VIS[next.visibility];
     const when = changed(next.changed);
-    const now = [next.name, next.visibility, when].join('\n');
+    const now = [next.name, next.visibility, when, next.remote?.code ?? ''].join('\n');
     if (now === shown) return;
     shown = now;
-    link.href = at(next.id);
+    link.href = pageOf(next);
     title.textContent = next.name;
     meta.className = `cmeta vis-${next.visibility}`;
     meta.innerHTML = `<span class="vis">${iconHTML(icon, true)}${word}</span>`;

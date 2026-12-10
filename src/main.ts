@@ -37,7 +37,8 @@ else begin();
 
 function begin(): void {
   // Opening a circuit from its page: the last one's name mustn't show while it comes in.
-  if (/[?&](edit|remix|c|example)=/.test(location.search)) document.documentElement.classList.add('opening');
+  if (/[?&](edit|remix|c|example|open)=|[?&]new\b/.test(location.search))
+    document.documentElement.classList.add('opening');
   paintChrome();
 
   let touchOk = false;
