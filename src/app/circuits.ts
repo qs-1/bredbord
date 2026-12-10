@@ -1,4 +1,4 @@
-// The circuits kept in this browser ("My circuits"). Each belongs to an account (kept there too, by
+// The circuits kept in this browser (My circuits). Each belongs to an account (kept there too, by
 // community/sync.ts) or, when made while signed out, to this browser only. My circuits shows the
 // signed-in account's, or the browser's own when signed out; the others stay here, out of sight,
 // until their account signs in again. The same rules as the phone's mobile/src/circuits.ts.
@@ -38,6 +38,11 @@ export interface CircuitInfo {
   rev: number;
   /** The account's copy's updated_at when the two last matched. */
   synced: string | null;
+  /**
+   * docHash of the circuit as it was when this browser and the account last matched. updated_at moves
+   * for likes and remixes too, so this is what tells a real change made on another device.
+   */
+  base?: string;
 }
 
 const LIST = 'breadboard-sim/circuits';
@@ -106,6 +111,27 @@ export const isEmpty = (doc: CircuitDoc): boolean =>
   !doc.supplies?.length &&
   !doc.meters?.length &&
   !doc.scopes?.length;
+
+/**
+ * A short fingerprint of a circuit's document, the same however its keys are ordered (the database
+ * hands JSON back with its keys reordered).
+ */
+export function docHash(doc: unknown): string {
+  const canon = (v: unknown): string =>
+    Array.isArray(v)
+      ? `[${v.map(canon).join(',')}]`
+      : v && typeof v === 'object'
+        ? `{${Object.keys(v)
+            .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+            .sort()
+            .map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`)
+            .join(',')}}`
+        : (JSON.stringify(v) ?? 'null');
+  const text = canon(doc);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return `${(h >>> 0).toString(36)}.${text.length}`;
+}
 
 const listeners = new Set<() => void>();
 export function onCircuitsChange(fn: () => void): () => void {

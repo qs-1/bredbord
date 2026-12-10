@@ -1,8 +1,10 @@
 // Keeps the signed-in account's circuits and this browser's in step, by the same rules as the phone's
 // mobile/src/sync.ts: every circuit of the account is kept there (private ones as 'private', seen by
 // nobody else); changes go up a few seconds after they're made; the account's copies come down on
-// sign-in and when the page comes back to the front. The newest edit wins (a circuit changed here and
-// not yet saved keeps this browser's version); deleting in one place deletes everywhere.
+// sign-in, when the page comes back to the front and when the browser is back online. A circuit
+// changed here and not yet saved keeps this browser's version; if the account's copy was changed on
+// another device meanwhile, that version is kept as a private copy first, so neither is lost.
+// Deleting in one place deletes everywhere.
 //
 // Signing in: circuits made while signed out join the account. Signing out: they stay in this
 // browser, out of sight, until that account signs in again.
@@ -12,8 +14,10 @@
 
 import { readDoc } from '../engine/document';
 import {
+  addCircuit,
   adopt,
   allCircuits,
+  docHash,
   autoTags,
   changeCircuit,
   dropDeletedElsewhere,
@@ -76,11 +80,31 @@ export async function push(id: string): Promise<void> {
   let remote = info.remote?.owner === me.uid ? info.remote : null;
   let stamp = '';
   if (remote) {
-    const { data, error } = await sb.from('circuits').update(fields).eq('id', remote.id).select('updated_at');
+    // Only over the copy this browser last saw. Anything else changed it since (another device, or
+    // just a like): look before writing over it.
+    let mine = sb.from('circuits').update(fields).eq('id', remote.id);
+    if (info.synced) mine = mine.eq('updated_at', info.synced);
+    const { data, error } = await mine.select('updated_at');
     if (error) throw new Error(error.message);
-    // Deleted from the account elsewhere while it was changed here: it goes back up as new.
     if (data?.length) stamp = data[0].updated_at as string;
-    else remote = null;
+    else {
+      const { data: there, error: lookError } = await sb
+        .from('circuits')
+        .select('title, doc')
+        .eq('id', remote.id)
+        .maybeSingle();
+      if (lookError) throw new Error(lookError.message);
+      // Deleted from the account elsewhere while it was changed here: it goes back up as new.
+      if (!there) remote = null;
+      else {
+        // Changed on another device too: that version is kept as a copy, then this one goes up.
+        if (info.base && docHash(there.doc) !== info.base) keepTheirs(there.title as string, there.doc);
+        const again = await sb.from('circuits').update(fields).eq('id', remote.id).select('updated_at');
+        if (again.error) throw new Error(again.error.message);
+        if (again.data?.length) stamp = again.data[0].updated_at as string;
+        else remote = null;
+      }
+    }
   }
   if (!remote) {
     const { data, error } = await sb
@@ -120,7 +144,21 @@ export async function push(id: string): Promise<void> {
       }
     }
   }
-  markSynced(id, rev, { remote, synced: stamp });
+  markSynced(id, rev, { remote, synced: stamp, base: docHash(doc) });
+}
+
+/** Called with the copy's name when another device's version was kept as a copy. */
+let onKeptTheirs: (name: string) => void = () => undefined;
+export const whenKeptAsCopy = (fn: (name: string) => void): void => void (onKeptTheirs = fn);
+
+/** Another device's version of a circuit, kept beside it as a private copy before this one goes up. */
+function keepTheirs(title: string, raw: unknown): void {
+  const read = readDoc(raw);
+  if ('error' in read) return;
+  const taken = new Set(allCircuits().map((c) => c.name));
+  let name = `${title} (other device)`;
+  for (let n = 2; taken.has(name); n++) name = `${title} (other device ${n})`;
+  if (addCircuit({ ...read.doc, name }, { name })) onKeptTheirs(name);
 }
 
 /**
@@ -224,6 +262,7 @@ async function pull(uid: string): Promise<void> {
         remixOf: (r.remix_of as string | null) ?? null,
         parts: (r.parts as Record<string, number>) ?? {},
         synced: r.updated_at as string,
+        base: docHash(full?.doc),
         owner: uid,
         created: new Date(r.created_at as string).getTime(),
         changed: new Date(r.updated_at as string).getTime(),
@@ -238,6 +277,23 @@ async function pull(uid: string): Promise<void> {
 let onProblem: (text: string) => void = () => undefined;
 export const whenSyncFails = (fn: (text: string) => void): void => void (onProblem = fn);
 
+/**
+ * Why changes aren't reaching the account, or null: 'offline' (it couldn't be reached; it tries again
+ * when the browser is back online, and every half minute), or 'refused' (a limit said no).
+ */
+export type SyncTrouble = 'offline' | 'refused' | null;
+let trouble: SyncTrouble = null;
+const troubleListeners = new Set<() => void>();
+export const syncTrouble = (): SyncTrouble => trouble;
+export function whenSyncTroubleChanges(fn: () => void): void {
+  troubleListeners.add(fn);
+}
+function setTrouble(next: SyncTrouble): void {
+  if (next === trouble) return;
+  trouble = next;
+  troubleListeners.forEach((fn) => fn());
+}
+
 async function pushChanged(uid: string): Promise<void> {
   for (const c of allCircuits()) {
     if (c.owner !== uid || !c.dirty) continue;
@@ -248,10 +304,17 @@ async function pushChanged(uid: string): Promise<void> {
       await push(c.id);
     } catch (e) {
       const text = e instanceof Error ? e.message : '';
-      if (/Too many|most circuits|limit/i.test(text)) onProblem(text);
+      if (/Too many|most circuits|limit/i.test(text)) {
+        if (trouble !== 'refused') onProblem(text);
+        setTrouble('refused');
+      } else {
+        setTrouble('offline');
+        pushSoon(30000);
+      }
       return;
     }
   }
+  setTrouble(null);
 }
 
 let running: Promise<void> | null = null;
@@ -273,7 +336,9 @@ export function syncNow(): Promise<void> {
         await pull(me.uid);
         await pushChanged(me.uid);
       } catch {
-        // Offline: it catches up next time.
+        // Offline: it catches up when it's back, or at the next try.
+        setTrouble('offline');
+        pushSoon(30000);
       }
     } while (again);
   })().finally(() => {
@@ -283,12 +348,12 @@ export function syncNow(): Promise<void> {
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-function pushSoon(): void {
+function pushSoon(wait = 6000): void {
   clearTimeout(timer);
   timer = setTimeout(() => {
     const me = signedIn();
     if (me && !running) void pushChanged(me.uid).catch(() => undefined);
-  }, 6000);
+  }, wait);
 }
 
 let shownFor: string | null | undefined;
@@ -318,6 +383,7 @@ export function startSync(): void {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void syncNow();
   });
+  window.addEventListener('online', () => void syncNow());
   onCircuitsChange(() => {
     if (signedIn()) pushSoon();
   });

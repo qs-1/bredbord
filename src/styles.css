@@ -193,6 +193,27 @@ kbd {
   border-color: var(--ink);
   background: var(--card);
 }
+/* After the name: Saving…, Saved, Offline. Quiet, and it fades when done; the tooltip says where. */
+.saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  transition: opacity 0.4s var(--ease);
+}
+.saved.gone {
+  opacity: 0;
+}
+.saved .ic {
+  width: calc(9 * var(--us));
+  height: calc(9 * var(--us));
+}
+.saved .ic svg {
+  width: 100%;
+  height: 100%;
+}
 .grow {
   flex: 1;
 }
@@ -2672,6 +2693,9 @@ a.primary {
   text-overflow: ellipsis;
 }
 .phone .bar1 .grow {
+  display: none;
+}
+.phone .saved {
   display: none;
 }
 .phone .bar1 .acct-w {

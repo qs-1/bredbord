@@ -27,9 +27,11 @@ import {
   startSync,
   syncNow,
   whenDeskUpdated,
+  whenKeptAsCopy,
   whenOwnerChanges,
   whenSyncFails,
 } from '../community/sync';
+import { SaveNote } from './save-note';
 import { CircuitsUI } from './circuits-ui';
 import type { SceneSync } from '../app/scene-sync';
 import type { Simulation } from '../app/simulation';
@@ -234,6 +236,7 @@ export class UI {
   /** The desk's document as last kept in the list, to tell real changes from redraws. */
   private keptJson = '';
   private keepTimer = 0;
+  private saveNote: SaveNote | null = null;
 
   private startCircuits(): void {
     const id = startCircuits(this.store.doc);
@@ -269,6 +272,9 @@ export class UI {
       else void this.placeNew(emptyDoc());
     });
     whenSyncFails((text) => this.toast(text, 9000));
+    whenKeptAsCopy((name) => this.toast(`Also changed on another device. That version is kept as “${name}”`, 9000));
+    const note = document.getElementById('saved');
+    if (note) this.saveNote = new SaveNote(note, () => this.hasSomething());
     startSync();
   }
 
@@ -348,7 +354,10 @@ export class UI {
     const id = currentId();
     const json = JSON.stringify(this.store.doc);
     if (!id || json === this.keptJson) return;
-    if (saveCircuit(id, this.store.doc)) this.keptJson = json;
+    if (saveCircuit(id, this.store.doc)) {
+      this.keptJson = json;
+      this.saveNote?.kept();
+    }
   }
 
   /** Puts one of My circuits on the desk. */

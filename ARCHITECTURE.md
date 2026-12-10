@@ -250,7 +250,10 @@ the phone's `mobile/src/community.ts`.
   `mobile/src/sync.ts`): every circuit of the account is kept there, private ones as `private`.
   Changes go up 6 seconds after the last one; the account's copies come down on sign-in and when the
   tab comes back to the front. The newest edit wins: a circuit changed here and not yet saved keeps
-  this browser's version. Deleting in one place deletes everywhere (deletions made offline wait in a
+  this browser's version; if the account's copy was changed on another device meanwhile (told by a
+  fingerprint of the circuit as it last matched, `docHash`, since likes move `updated_at` too), that
+  version is kept as a private copy first. Failed saves try again every half minute and when the
+  browser is back online. Deleting in one place deletes everywhere (deletions made offline wait in a
   queue). Signing in, circuits made while signed out join the account; signing out, the account's
   circuits stay in the browser, out of sight, until it signs in again, and the desk moves to one of
   the browser's own (the sign-out box says so first). That's checked from the first load too, so a
