@@ -5,6 +5,10 @@
 //
 // The desk works on one of them at a time (`current`); the store's autosave keeps working as before,
 // and this list follows it. The list is one small entry; each document is an entry of its own.
+//
+// Several tabs can be open at once, all on this one store: the list is read afresh whenever another
+// tab has changed it, so no tab writes back an old copy over another's changes, and each tab's desk
+// has its own current circuit, so one tab never saves into the circuit another tab has open.
 
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
@@ -144,12 +148,16 @@ export function onCircuitsChange(fn: () => void): () => void {
   return () => void listeners.delete(fn);
 }
 
+/** The list as last read, and the stored text it was read from: read again once that text changes. */
 let cache: CircuitInfo[] | null = null;
+let cacheRaw: string | null = null;
 function all(): CircuitInfo[] {
-  if (!cache) {
+  const raw = get(LIST);
+  if (!cache || raw !== cacheRaw) {
+    cacheRaw = raw;
     try {
-      const raw = JSON.parse(get(LIST) ?? '[]') as CircuitInfo[];
-      cache = Array.isArray(raw) ? raw.filter((c) => c && typeof c.id === 'string') : [];
+      const list = JSON.parse(raw ?? '[]') as CircuitInfo[];
+      cache = Array.isArray(list) ? list.filter((c) => c && typeof c.id === 'string') : [];
     } catch {
       cache = [];
     }
@@ -157,10 +165,24 @@ function all(): CircuitInfo[] {
   return cache;
 }
 function writeList(list: CircuitInfo[]): void {
+  const raw = JSON.stringify(list);
   cache = list;
-  set(LIST, JSON.stringify(list));
+  cacheRaw = set(LIST, raw) ? raw : null;
   listeners.forEach((fn) => fn());
 }
+
+/** Called with its id when another tab keeps a circuit's document (the desk's, say). */
+const docListeners = new Set<(id: string) => void>();
+export function onCircuitDocChange(fn: (id: string) => void): () => void {
+  docListeners.add(fn);
+  return () => void docListeners.delete(fn);
+}
+// Another tab changed the list or a circuit: this tab's pages and desk follow.
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (e) => {
+    if (e.key === LIST || e.key === null) listeners.forEach((fn) => fn());
+    else if (e.key.startsWith(docKey(''))) docListeners.forEach((fn) => fn(e.key!.slice(docKey('').length)));
+  });
 
 // Whose circuits show: the signed-in account's, or this browser's own (null).
 let owner: string | null = null;
@@ -190,8 +212,35 @@ export function readCircuit(id: string): CircuitDoc | null {
   }
 }
 
-export const currentId = (): string | null => get(CURRENT);
-export const setCurrent = (id: string): void => void set(CURRENT, id);
+/**
+ * The circuit on this tab's desk. Each tab has its own (kept for a reload of that tab); the one last
+ * put on any desk is what a newly opened tab starts with.
+ */
+const TAB_CURRENT = 'breadboard-sim/tab-current';
+let tabCurrent: string | null | undefined;
+export const currentId = (): string | null => {
+  if (tabCurrent === undefined) {
+    try {
+      tabCurrent = sessionStorage.getItem(TAB_CURRENT);
+      if (tabCurrent === null) {
+        tabCurrent = get(CURRENT);
+        if (tabCurrent !== null) sessionStorage.setItem(TAB_CURRENT, tabCurrent);
+      }
+    } catch {
+      tabCurrent = get(CURRENT);
+    }
+  }
+  return tabCurrent;
+};
+export function setCurrent(id: string): void {
+  tabCurrent = id;
+  set(CURRENT, id);
+  try {
+    sessionStorage.setItem(TAB_CURRENT, id);
+  } catch {
+    // This tab just won't remember it over a reload.
+  }
+}
 
 /** The desk's own autosave of what's on it (app/store.ts). */
 const DESK = 'breadboard-sim/doc';
@@ -201,15 +250,21 @@ const DESK = 'breadboard-sim/doc';
  * the newest one left, or to an empty desk, so its autosave doesn't bring the deleted one back.
  */
 export function moveDeskOff(id: string): void {
-  if (currentId() !== id) return;
+  if (currentId() !== id && get(CURRENT) !== id) return;
   const next = listCircuits()[0];
   const doc = next ? get(docKey(next.id)) : null;
   if (next && doc) {
     setCurrent(next.id);
     set(DESK, doc);
   } else {
+    tabCurrent = null;
     remove(CURRENT);
     remove(DESK);
+    try {
+      sessionStorage.removeItem(TAB_CURRENT);
+    } catch {
+      // Nothing to do.
+    }
   }
 }
 
@@ -351,6 +406,12 @@ export function startCircuits(desk: CircuitDoc): string {
   const list = all();
   const cur = currentId();
   if (cur && list.some((c) => c.id === cur)) return cur;
+  // This tab's circuit was deleted meanwhile: the one last on any desk.
+  const last = get(CURRENT);
+  if (last && list.some((c) => c.id === last)) {
+    setCurrent(last);
+    return last;
+  }
   try {
     const kept = JSON.parse(get(KEPT) ?? '[]') as { doc?: unknown }[];
     for (const k of Array.isArray(kept) ? kept : []) {

@@ -20,6 +20,11 @@ export class Store {
   /** Whether changes are autosaved to this browser. */
   private persist: boolean;
   /** Set while a shared circuit is being played: nothing is saved until it's let go. */
+  /**
+   * Set while an example is only being looked at: changes aren't autosaved, so this browser keeps the
+   * circuit that was there before until the example is changed and becomes one of My circuits.
+   */
+  private held = false;
   /** Set while autosave is failing, so the warning is given once rather than on every change. */
   private saveFailing = false;
 
@@ -48,6 +53,15 @@ export class Store {
     if (saved.problem) {
       this.loadProblem = saved.problem;
       this.persist = false;
+    }
+  }
+
+  /** Pauses autosave (see `held`); letting go saves what's on the desk now when asked to. */
+  hold(on: boolean, saveNow = false): void {
+    this.held = on;
+    if (!on && saveNow && this.persist) {
+      window.clearTimeout(this.saveTimer);
+      this.save();
     }
   }
 
@@ -135,7 +149,7 @@ export class Store {
 
   private emit(): void {
     for (const fn of this.listeners) fn();
-    if (!this.persist) return;
+    if (!this.persist || this.held) return;
     window.clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => this.save(), 400);
   }

@@ -63,15 +63,9 @@ export class AccountUI {
     this.button.dataset.menu = 'acct';
     this.button.setAttribute('aria-haspopup', 'menu');
     this.button.setAttribute('aria-expanded', 'false');
-    const here = (path: string): string => (location.pathname.replace(/\/$/, '') === path ? ' cur' : '');
-    this.circuits = h('a', { className: `mi${here('/mine')}`, href: '/mine' }, icon('list', true), 'My circuits');
+    this.circuits = h('a', { className: 'mi', href: '/mine' }, icon('list', true), 'My circuits');
     this.profile = h('a', { className: 'mi', href: '/mine', hidden: true }, icon('person', true), 'Profile');
-    this.moderation = h(
-      'a',
-      { className: `mi${here('/account')}`, href: '/account', hidden: true },
-      icon('warn', true),
-      'Moderation',
-    );
+    this.moderation = h('a', { className: 'mi', href: '/account', hidden: true }, icon('warn', true), 'Moderation');
     for (const a of [this.circuits, this.profile, this.moderation])
       if (newTab) Object.assign(a, { target: '_blank', rel: 'noopener' });
     this.signIn = h('button', { className: 'mi', hidden: !canSignIn }, icon('signin', true), 'Sign in');
@@ -135,7 +129,6 @@ export class AccountUI {
     const page = me ? `/u/${encodeURIComponent(me.username)}` : '';
     this.profile.hidden = !me;
     this.profile.href = page || '/mine';
-    this.profile.classList.toggle('cur', !!me && location.pathname.replace(/\/$/, '') === page);
     this.moderation.hidden = !me?.is_admin;
     this.signIn.hidden = !!me || !canSignIn;
     this.signOut.hidden = !me;

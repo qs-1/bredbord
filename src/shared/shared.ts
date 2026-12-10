@@ -7,6 +7,10 @@
 // address. Opened from a list (Community, someone's page), ‹ and ›, the arrow keys and a sideways swipe
 // step through it, drawing each circuit in place from the list's own rows (browse.ts). How it all fits
 // together: docs/COMMUNITY.md.
+//
+// One of your own circuits that isn't shared (private, or kept only in this browser) has its page at
+// /c/?mine=<id>, drawn from this browser: its picture, name, description, parts and Play, with Open in
+// simulator. My circuits' cards open it; a shared one goes to its own link's page instead.
 
 import { startSite, button, dialog, fillPicture, h, iconHTML, ago, toast } from '../site/site';
 import { circuitByLink, codeFromPath, linkFor, type LinkResult } from '../community/links';
@@ -16,7 +20,11 @@ import { getAccount, onAccountChange, type Account } from '../community/account'
 import type { RemoteCircuit } from '../community/supabase';
 import { partName, partPictureBody, partsInOrder } from '../ui/part-picture';
 import { closeMenus } from '../ui/menus';
-import { paintIcons } from '../ui/px';
+import { paintIcons, type PixelIcon } from '../ui/px';
+import { deleteCircuit, getCircuit, moveDeskOff, onCircuitsChange, readCircuit, renameCircuit } from '../app/circuits';
+import { startSync, syncNow } from '../community/sync';
+import { CircuitsUI } from '../ui/circuits-ui';
+import { readPicture } from '../app/pictures';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const account = startSite();
@@ -25,6 +33,8 @@ const account = startSite();
 let current: RemoteCircuit;
 let gen = 0;
 let trail: Trail | null = readTrail();
+/** One of your own drawn from this browser (/c/?mine=<id>), not fetched by its link. */
+let local = false;
 
 /** Each circuit asked for once: the neighbours are fetched ahead, so Play has their document ready. */
 const fetched = new Map<string, Promise<LinkResult>>();
@@ -65,7 +75,120 @@ function done(): void {
   document.body.classList.add('ready');
 }
 
+/** Your own circuit from this browser: the same page, with Open in simulator and nothing to share. */
+function startMine(id: string): void {
+  const c = getCircuit(id);
+  const doc = c ? readCircuit(id) : null;
+  if (!c || !doc) {
+    gone('This circuit isn’t here', 'It may have been deleted, or kept in another browser.');
+    return;
+  }
+  // Shared: its own link's page, with likes and everything.
+  if (c.remote && c.visibility !== 'me') return location.replace(`/c/${c.remote.code}`);
+  local = true;
+  trail = null;
+  draw({
+    id: c.remote?.id ?? c.id,
+    owner: c.owner ?? '',
+    link_code: '',
+    title: c.name,
+    description: c.description,
+    tags: c.tags ?? [],
+    parts: c.parts,
+    doc,
+    picture_path: c.picturePath,
+    visibility: 'private',
+    remix_of: null,
+    is_remix: !!c.remixOf,
+    like_count: 0,
+    remix_count: 0,
+    created_at: new Date(c.created).toISOString(),
+    updated_at: c.synced ?? new Date(c.changed).toISOString(),
+    maker: null,
+  });
+  $('maker').textContent =
+    `${c.owner ? 'Only you can see it' : 'Kept in this browser'}, changed ${ago(new Date(c.changed).toISOString())}`;
+  // The picture this browser took, newer than the account's.
+  if (c.picture)
+    void readPicture(id).then((jpeg) => {
+      if (!jpeg) return;
+      const pic = $('pic');
+      pic.querySelectorAll(':scope > img, :scope > svg.part').forEach((n) => n.remove());
+      const img = h('img', { alt: '' });
+      img.onload = () => img.classList.add('in');
+      img.src = jpeg;
+      pic.prepend(img);
+    });
+  // As on your shared circuits' pages: Edit, and ⋯ with what My circuits' cards have. Nobody else can
+  // see it, so there's no like or link to copy.
+  const go = $<HTMLAnchorElement>('go');
+  go.href = `/app/?open=${encodeURIComponent(id)}`;
+  go.innerHTML = `${iconHTML('edit')}Edit`;
+  for (const hide of ['like', 'copy']) $(hide).hidden = true;
+  const dialogs = new CircuitsUI({
+    signIn: () => account.open(),
+    toast: () => undefined,
+    rename: (to, name) => renameCircuit(to, name),
+    frame: (to) => location.assign(`/app/?open=${encodeURIComponent(to)}&frame`),
+  });
+  const item = (icon: PixelIcon, label: string, fn: () => void, bad = false): HTMLButtonElement => {
+    const b = button(label, `mi${bad ? ' bad' : ''}`, () => {
+      closeMenus();
+      fn();
+    });
+    b.insertAdjacentHTML('afterbegin', iconHTML(icon, true));
+    b.setAttribute('role', 'menuitem');
+    return b;
+  };
+  $('menu-more').replaceChildren(
+    item('edit', 'Edit details', () => dialogs.openEdit(id)),
+    item('share', 'Share', () => dialogs.openShare(id)),
+    item('trash', 'Delete', () => askDeleteMine(id), true),
+  );
+  $('more-w').hidden = false;
+  $('acts').hidden = false;
+  $('play').addEventListener('click', play);
+  // Renamed, or shared from here: the page follows.
+  onCircuitsChange(() => {
+    const now = getCircuit(id);
+    if (!now) return;
+    if (now.remote && now.visibility !== 'me') return location.replace(`/c/${now.remote.code}`);
+    const title = now.name.trim() || 'Untitled circuit';
+    $('title').textContent = title;
+    document.title = `${title} – Bredbord`;
+    $('desc').textContent = now.description.trim();
+    $('desc').hidden = !now.description.trim();
+  });
+  startSync();
+  paintIcons();
+  done();
+}
+
+function askDeleteMine(id: string): void {
+  const c = getCircuit(id);
+  if (!c) return;
+  let cancel: HTMLButtonElement | null = null;
+  dialog((close) => [
+    h('h3', {}, `Delete “${c.name}”?`),
+    h(
+      'div',
+      { className: 'dlg-b' },
+      h('span', { className: 'grow' }),
+      (cancel = button('Cancel', 'btn', close)),
+      button('Delete', 'primary bad', () => {
+        close();
+        deleteCircuit(id);
+        moveDeskOff(id);
+        void syncNow().finally(() => location.replace('/mine'));
+      }),
+    ),
+  ]);
+  requestAnimationFrame(() => requestAnimationFrame(() => cancel?.focus()));
+}
+
 async function start(): Promise<void> {
+  const mine = new URLSearchParams(location.search).get('mine');
+  if (mine) return startMine(mine);
   const code = codeFromPath(location.pathname);
   if (!code) {
     gone('This isn’t a circuit link', 'Check that the whole link was copied, then try again.');
@@ -124,7 +247,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   $('shared').hidden = false;
   $('gone').hidden = true;
   const code = c.link_code;
-  if (location.pathname !== `/c/${code}`) history.replaceState(null, '', `/c/${code}`);
+  if (code && location.pathname !== `/c/${code}`) history.replaceState(null, '', `/c/${code}`);
 
   const title = c.title.trim() || 'Untitled circuit';
   document.title = `${title} – Bredbord`;
@@ -166,7 +289,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   likeFor = '';
   paintLike();
   const a = getAccount();
-  if (a.ready) forAccount(a);
+  if (a.ready && !local) forAccount(a);
 
   const shared = $('shared');
   shared.classList.remove('from-l', 'from-r');
@@ -174,6 +297,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
     void shared.offsetWidth; // so the animation starts again on a second step the same way
     shared.classList.add(from < 0 ? 'from-l' : 'from-r');
   }
+  if (local) return;
   paintSteps();
   ahead();
 }
@@ -362,7 +486,8 @@ function play(): void {
     } catch {
       return;
     }
-    if (m.type === 'ready')
+    if (m.type === 'ready' && local) send({ type: 'load', doc: c.doc });
+    else if (m.type === 'ready')
       void fetchCircuit(c.link_code).then((r) => {
         if (g !== gen) return;
         if (r.kind === 'found') send({ type: 'load', doc: r.circuit.doc });
