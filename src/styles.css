@@ -1666,9 +1666,6 @@ a.primary {
   align-items: center;
   text-decoration: none;
 }
-.primary:active {
-  transform: scale(0.98);
-}
 
 /* ---------- hint: what's in progress, and Esc to cancel it ---------- */
 .hint {
@@ -3032,6 +3029,28 @@ a.primary {
 .acct-b.waiting {
   visibility: hidden;
 }
+/* The account menu's head: your picture and name, opening your page. */
+.mi.me-mi {
+  gap: 10px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  height: auto;
+}
+.mi.me-mi svg {
+  display: block;
+  width: 32px;
+  height: 24px;
+  border-radius: 4px;
+  background: var(--desk);
+  outline: 1px solid var(--line-2);
+  outline-offset: -1px;
+}
+.me-mi .who-n {
+  font-weight: 500;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Signed in, the picture is the button: no wider slot round it. */
 .acct-b.pic {
   width: auto;
@@ -3368,4 +3387,54 @@ a.primary {
   line-height: 1;
   padding-top: 1px;
   border-top: 1px solid currentColor;
+}
+
+/* Going between the simulator and the website's pages: a quick cross-fade instead of a blank flash,
+   where the browser can. Both sides have to ask for it, so it's here, which both load. */
+@view-transition {
+  navigation: auto;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.16s;
+}
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+}
+
+/* Buttons give a little when pressed. (`scale`, not `transform`, so it adds to any transform of their
+   own, and their own transitions are left as they are.) */
+:is(.btn, .primary, .ib, .chip):active:not(:disabled) {
+  scale: 0.96;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.btn, .primary, .ib, .chip):active:not(:disabled) {
+    scale: none;
+  }
+}
+
+/* A number that rolls to its next value (motion.ts's roll): the old one slides out over the new. */
+.rolling {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+.rolling > span {
+  display: inline-block;
+}
+.rolling > .roll-old {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+/* What's inside a button while it turns to something else (motion.ts's copied). */
+.swap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
 }

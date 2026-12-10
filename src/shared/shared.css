@@ -85,9 +85,6 @@ a {
 .primary:hover {
   background: #3a3631;
 }
-.primary:active {
-  transform: scale(0.98);
-}
 :is(.btn, .primary):focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;

@@ -12,10 +12,11 @@
 // /c/?mine=<id>, drawn from this browser: its picture, name, description, parts and Play, with Open in
 // simulator. My circuits' cards open it; a shared one goes to its own link's page instead.
 
-import { startSite, button, dialog, fillPicture, h, iconHTML, ago, toast } from '../site/site';
+import { startSite, button, dialog, fillPicture, h, iconHTML, ago, showWhenLoaded, toast } from '../site/site';
 import { circuitByLink, codeFromPath, linkFor, type LinkResult } from '../community/links';
 import { moreOfTrail, readTrail, saveTrail, type Trail } from '../site/browse';
 import { deleteShared, liked, report, setHidden, setLiked, setVisibility } from '../community/community';
+import { copied, pop, roll } from '../ui/motion';
 import { getAccount, onAccountChange, type Account } from '../community/account';
 import type { RemoteCircuit } from '../community/supabase';
 import { partName, partPictureBody, partsInOrder } from '../ui/part-picture';
@@ -115,7 +116,7 @@ function startMine(id: string): void {
       const pic = $('pic');
       pic.querySelectorAll(':scope > img, :scope > svg.part').forEach((n) => n.remove());
       const img = h('img', { alt: '' });
-      img.onload = () => img.classList.add('in');
+      showWhenLoaded(img);
       img.src = jpeg;
       pic.prepend(img);
     });
@@ -308,7 +309,7 @@ function wire(): void {
     'click',
     () =>
       void navigator.clipboard.writeText(linkFor(current.link_code)).then(
-        () => toast('Link copied'),
+        () => copied($('copy')),
         () => toast('Couldn’t copy. The link is in the address bar'),
       ),
   );
@@ -543,9 +544,16 @@ let likeN = 0;
 /** Whose like was last looked up, for which circuit. */
 let likeFor = '';
 
-function paintLike(): void {
+/** The heart and its count; after a click (`from`, the count before) the heart pops and the count rolls. */
+function paintLike(from?: number): void {
   const b = $<HTMLButtonElement>('like');
-  b.innerHTML = `${iconHTML(likeOn ? 'heartf' : 'heart')}<span>${likeN}</span>`;
+  b.innerHTML = `${iconHTML(likeOn ? 'heartf' : 'heart')}<span class="n"></span>`;
+  const n = b.querySelector<HTMLElement>('.n')!;
+  if (from === undefined) n.textContent = String(likeN);
+  else {
+    roll(n, from, likeN);
+    if (likeOn) pop(b.firstElementChild);
+  }
   b.setAttribute('aria-pressed', String(likeOn));
   b.setAttribute('aria-label', `${likeOn ? 'Liked' : 'Like'}, ${likeN} ${likeN === 1 ? 'like' : 'likes'}`);
 }
@@ -573,10 +581,11 @@ function like(): void {
   const c = current;
   const g = gen;
   const on = !likeOn;
+  const from = likeN;
   likeOn = on;
   likeN += on ? 1 : -1;
   c.like_count += on ? 1 : -1;
-  paintLike();
+  paintLike(from);
   setLiked(c.id, on).catch(() => {
     c.like_count -= on ? 1 : -1;
     if (g === gen) {

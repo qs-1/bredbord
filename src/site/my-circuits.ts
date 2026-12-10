@@ -3,7 +3,8 @@
 // Share are the desk's own dialogs (circuits-ui.ts). Signed in, the account's circuits come down as on
 // the desk.
 
-import { button, dialog, h, iconHTML } from './site';
+import { button, dialog, h, iconHTML, showWhenLoaded } from './site';
+import { moveCards } from '../ui/motion';
 import {
   deleteCircuit,
   listCircuits,
@@ -90,7 +91,7 @@ function picture(c: CircuitInfo): HTMLElement {
       return;
     }
     const img = h('img', { alt: '', decoding: 'async', loading: 'lazy' });
-    img.onload = () => img.classList.add('in');
+    showWhenLoaded(img);
     img.onerror = () => {
       if (pic.shows !== shows) return;
       pic.shows = '';
@@ -220,10 +221,17 @@ function render(): void {
   // rise and reloads nothing, but taking them all out and back would make every one flash.
   const grid = $('grid');
   const want = [...(filtered ? [] : [newCard()]), ...list.map(card)];
-  want.forEach((el, i) => {
-    if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] ?? null);
-  });
-  while (grid.children.length > want.length) grid.lastElementChild!.remove();
+  // After the first time, cards move to their new places rather than rising in again (motion.ts).
+  const first = !grid.children.length;
+  const put = (): void => {
+    want.forEach((el, i) => {
+      if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] ?? null);
+    });
+    while (grid.children.length > want.length) grid.lastElementChild!.remove();
+  };
+  if (first) put();
+  else moveCards(grid, put, (el) => el.getAttribute('href'));
+  if (!first) grid.classList.add('still');
   $('empty').hidden = !filtered || list.length > 0;
   $('show')
     .querySelectorAll<HTMLButtonElement>('.chip')

@@ -1,6 +1,6 @@
-// Edit profile, from the button under your name on your own page: your name and your picture, kept
-// together on Save. Deleting the account is at the bottom of that page (confirmDelete). These are the
-// website's only settings: the desk's own are in its menu.
+// Edit profile, from your picture and name on your own page: your name and your picture, kept together
+// on Save, and Delete account, quietly at the foot of it (confirmDelete). These are the website's only
+// settings: the desk's own are in its menu.
 
 import { button, dialog, h, pic } from './site';
 import {
@@ -90,7 +90,17 @@ export function editProfile(): void {
         h('div', { className: 'flabel' }, 'Picture'),
         grid,
         err,
-        h('div', { className: 'dlg-b' }, h('span', { className: 'grow' }), button('Cancel', 'btn', close), save),
+        h(
+          'div',
+          { className: 'dlg-b' },
+          button('Delete account', 'linkb bad', () => {
+            close();
+            confirmDelete();
+          }),
+          h('span', { className: 'grow' }),
+          button('Cancel', 'btn', close),
+          save,
+        ),
       ];
     },
     () => working,

@@ -9,6 +9,7 @@ import { linkFor } from '../community/links';
 import { push, setPicture } from '../community/sync';
 import { h } from './account-ui';
 import { partPictureBody, partsInOrder } from './part-picture';
+import { copied } from './motion';
 import { icon } from './px';
 
 const VIS: Record<Visibility, string> = { me: 'Only me', link: 'Anyone with the link', public: 'Public' };
@@ -337,18 +338,11 @@ export class CircuitsUI {
     const parts: Node[] = [title, h('div', { className: 'flabel' }, 'Who can open it'), choices];
     if (c.visibility !== 'me') {
       const link = c.remote ? linkFor(c.remote.code) : 'Saving…';
+      const copyB: HTMLButtonElement = button('Copy link', 'btn', () => void this.copy(id, copyB), this.share.busy);
       const input = h('input', { className: 'inp', value: link, readOnly: true });
       input.setAttribute('aria-label', 'Link');
       input.addEventListener('focus', () => input.select());
-      parts.push(
-        h('div', { className: 'flabel' }, 'Link'),
-        h(
-          'div',
-          { className: 'acct-name' },
-          input,
-          button('Copy link', 'btn', () => void this.copy(id), this.share.busy),
-        ),
-      );
+      parts.push(h('div', { className: 'flabel' }, 'Link'), h('div', { className: 'acct-name' }, input, copyB));
     }
     if (this.shareProblem)
       parts.push(h('p', { className: 'acct-err', role: 'alert' } as Partial<HTMLParagraphElement>, this.shareProblem));
@@ -374,7 +368,7 @@ export class CircuitsUI {
     this.renderShare();
   }
 
-  private async copy(id: string): Promise<void> {
+  private async copy(id: string, b: HTMLButtonElement): Promise<void> {
     let c = getCircuit(id);
     if (!c) return;
     if (!c.remote || c.dirty) {
@@ -389,7 +383,9 @@ export class CircuitsUI {
     if (!c?.remote) return;
     try {
       await navigator.clipboard.writeText(linkFor(c.remote.code));
-      this.host.toast(c.visibility === 'public' ? 'Public link copied' : 'Link copied');
+      // The button says so, with a tick, when it's still there (a push can redraw the dialog).
+      if (b.isConnected) copied(b);
+      else this.host.toast(c.visibility === 'public' ? 'Public link copied' : 'Link copied');
     } catch {
       this.shareProblem = 'Couldn’t copy. Select the link and copy it yourself.';
       this.renderShare();

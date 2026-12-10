@@ -1,8 +1,9 @@
 // The account button at the top right (the desk's bar and the website's pages): the person's part
-// picture, opening a small menu with My circuits (/mine, every one), Profile (your public page, with
-// Edit profile), Moderation for the admin, and Sign out. Signed out it's a plain picture whose menu has
-// My circuits (this browser's) and Sign in, which opens a dialog with Google's button and, the first
-// time, a name to pick. Sign in is left out when this copy of the site can't sign anyone in.
+// picture, opening a small menu headed by your picture and name (your public page), then My circuits
+// (/mine, every one), Edit profile, Moderation for the admin, and Sign out. Signed out it's a plain
+// picture whose menu has My circuits (this browser's) and Sign in, which opens a dialog with Google's
+// button and, the first time, a name to pick (the website's pages show a Sign in button instead).
+// Sign in is left out when this copy of the site can't sign anyone in.
 
 import {
   canSignIn,
@@ -41,6 +42,7 @@ export class AccountUI {
   /** Your public page, with Edit profile. */
   private readonly circuits: HTMLAnchorElement;
   private readonly profile: HTMLAnchorElement;
+  private readonly profileSep: HTMLDivElement;
   private readonly moderation: HTMLAnchorElement;
   private readonly signIn: HTMLButtonElement;
   private readonly signOut: HTMLButtonElement;
@@ -64,7 +66,9 @@ export class AccountUI {
     this.button.setAttribute('aria-haspopup', 'menu');
     this.button.setAttribute('aria-expanded', 'false');
     this.circuits = h('a', { className: 'mi', href: '/mine' }, icon('list', true), 'My circuits');
-    this.profile = h('a', { className: 'mi', href: '/mine', hidden: true }, icon('person', true), 'Profile');
+    // Your picture and name head the menu, opening your page.
+    this.profile = h('a', { className: 'mi me-mi', href: '/mine', hidden: true });
+    this.profileSep = h('div', { className: 'msep', hidden: true });
     this.moderation = h('a', { className: 'mi', href: '/account', hidden: true }, icon('warn', true), 'Moderation');
     for (const a of [this.circuits, this.profile, this.moderation])
       if (newTab) Object.assign(a, { target: '_blank', rel: 'noopener' });
@@ -72,9 +76,19 @@ export class AccountUI {
     this.signIn.addEventListener('click', () => this.open());
     this.signOut = h('button', { className: 'mi', hidden: true }, icon('signout', true), 'Sign out');
     this.signOut.addEventListener('click', () => this.askSignOut());
-    const items = [this.circuits, this.profile, this.moderation, this.signIn, this.signOut];
+    const items = [this.profile, this.circuits, this.moderation, this.signIn, this.signOut];
     for (const item of items) item.setAttribute('role', 'menuitem');
-    const menu = h('div', { className: 'menu right acct-menu', id: 'menu-acct' }, ...items);
+    const menu = h(
+      'div',
+      { className: 'menu right acct-menu', id: 'menu-acct' },
+      this.profile,
+      this.profileSep,
+      this.circuits,
+      this.moderation,
+      h('div', { className: 'msep' }),
+      this.signIn,
+      this.signOut,
+    );
     menu.setAttribute('role', 'menu');
     const wrap = h('div', { className: 'mw acct-w' }, this.button, menu);
     const before = bar.querySelector('[data-menu="main"]')?.closest('.mw') ?? bar.querySelector('.after-acct');
@@ -127,8 +141,12 @@ export class AccountUI {
     this.button.dataset.tip = me ? me.username : 'Account';
     this.button.setAttribute('aria-label', me ? `Account: ${me.username}` : 'Account');
     const page = me ? `/u/${encodeURIComponent(me.username)}` : '';
-    this.profile.hidden = !me;
+    this.profile.hidden = this.profileSep.hidden = !me;
     this.profile.href = page || '/mine';
+    if (me) {
+      this.profile.innerHTML = pic(me.picture);
+      this.profile.append(h('span', { className: 'who-n' }, me.username));
+    }
     this.moderation.hidden = !me?.is_admin;
     this.signIn.hidden = !!me || !canSignIn;
     this.signOut.hidden = !me;

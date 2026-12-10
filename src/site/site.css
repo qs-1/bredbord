@@ -27,22 +27,155 @@ body {
   }
 }
 
-/* ---------- the top bar ---------- */
+/* ---------- going from page to page ----------
+   The top bar is held still through the cross-fade (styles.css). */
+header.top {
+  view-transition-name: top;
+}
+
+/* ---------- the top bar ----------
+   The logo, the places as plain links (the page you're on darker and underlined), then search, + New
+   and you. Search grows out of its icon over the links. On a phone the places go under ☰. */
 .top {
-  gap: 8px;
+  position: relative;
+  gap: 6px;
 }
-.top .sim {
-  margin-left: 4px;
+.top .pages {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 20px;
+  height: 100%;
 }
-.top .sim .short {
+.top .pages a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 10px;
+  color: var(--ink-2);
+  text-decoration: none;
+  transition: color 0.12s var(--ease);
+}
+.top .pages a:hover {
+  color: var(--ink);
+}
+.top .pages a[aria-current='page'] {
+  color: var(--ink);
+  font-weight: 500;
+}
+/* The underline, on the bar's bottom line. Named, so going to the other page it slides across rather
+   than one fading out and the other in. */
+.top .pages .line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--ink);
+  view-transition-name: page-line;
+}
+::view-transition-group(page-line) {
+  animation-duration: 0.28s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+.top .burger-w {
   display: none;
 }
-@media (max-width: 420px) {
-  .top .sim .long {
+.top .add {
+  gap: 6px;
+  padding: 0 12px 0 9px;
+  border-radius: 999px;
+}
+.top .add .ic {
+  color: var(--ink-2);
+}
+.top .sign-in {
+  margin-left: 2px;
+}
+/* Signed out, Sign in stands where the picture would be. */
+.top.out .acct-w {
+  display: none;
+}
+.top .acct-w {
+  margin-left: 4px;
+}
+
+/* Search: a rounded field grown out of the icon (site.ts places it, from just after the logo to the
+   icon's right edge), its ✕ exactly where the icon is. The icon hides under it. */
+.top .tsearch {
+  position: absolute;
+  top: 50%;
+  height: 36px;
+  margin-top: -18px;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 0 12px;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    0 0 0 6px var(--bar);
+}
+.top.searching .tsearch {
+  display: flex;
+}
+.top.searching .find {
+  visibility: hidden;
+}
+/* The links under it fade away, underline and all. */
+.top .pages,
+.top .burger-w {
+  transition: opacity 0.18s var(--ease);
+}
+.top.searching .pages,
+.top.searching .burger-w {
+  opacity: 0;
+}
+.top .tsearch:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--ink-3),
+    0 0 0 6px var(--bar);
+}
+.top .tsearch > span {
+  display: flex;
+  color: var(--ink-3);
+}
+.top .tsearch .ib {
+  border-radius: 999px;
+}
+.top .tsearch input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  color: var(--ink);
+}
+.top .tsearch input::-webkit-search-cancel-button {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .top .pages {
     display: none;
   }
-  .top .sim .short {
-    display: inline;
+  .top .burger-w {
+    display: block;
+    margin-left: -6px;
+  }
+  .top .add {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .top .add .word {
+    display: none;
   }
 }
 
@@ -93,6 +226,19 @@ body {
 /* ---------- Community ---------- */
 .wide {
   max-width: 1100px;
+  /* The heading well below the bar, not pressed up against it. */
+  padding-top: 64px;
+}
+.wide .pxh {
+  margin-bottom: 28px;
+}
+@media (max-width: 560px) {
+  .wide {
+    padding-top: 36px;
+  }
+  .wide .pxh {
+    margin-bottom: 20px;
+  }
 }
 .tools {
   display: flex;
@@ -132,19 +278,9 @@ body {
 .who h1 {
   margin: 10px 0 0;
 }
-/* The top bar's link to the page you're on. */
-.top a[aria-current='page'] {
-  color: var(--ink);
-  background: var(--raised);
-}
 
 /* On your own page, the picture and name open Edit profile: one small pen shows over the picture on
-   hover of either; on touch screens it stays, small, in the picture's corner. Delete account is last
-   on the page, out of the way. */
-/* Your own page: My circuits under the counts. */
-.who .who-in {
-  margin-top: 14px;
-}
+   hover of either; on touch screens it stays, small, in the picture's corner. */
 /* Only as wide as the picture and the name, so hovering beside them doesn't count. */
 .who-me {
   display: inline-flex;
@@ -193,28 +329,6 @@ body {
     border-radius: 4px;
     opacity: 1;
   }
-}
-/* Delete account sits at the bottom of the window when the page is shorter than it, and after the
-   circuits, with room above, when it's longer. */
-body.yours {
-  display: flex;
-  flex-direction: column;
-}
-body.yours > main {
-  flex: 1 0 auto;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  padding-bottom: 24px;
-}
-body.yours #grid {
-  margin-bottom: 48px;
-}
-.who-delete {
-  margin-top: auto;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-  text-align: center;
 }
 .linkb {
   font-size: 13px;
@@ -556,15 +670,6 @@ body.yours #grid {
 .cnew:hover .cpic {
   color: var(--ink);
   border-color: var(--ink-2);
-}
-/* Two to a row on a phone, as in the app. */
-.cgrid.mine-grid {
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-}
-@media (min-width: 760px) {
-  .cgrid.mine-grid {
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  }
 }
 @media (max-width: 560px) {
   .mine-tools {
