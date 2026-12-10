@@ -16,6 +16,7 @@ import { startSync, syncNow } from '../community/sync';
 import { CircuitsUI } from '../ui/circuits-ui';
 import type { AccountUI } from '../ui/account-ui';
 import { partPictureBody, partsInOrder } from '../ui/part-picture';
+import { readPicture } from '../app/pictures';
 import { pxSVG, type PixelIcon } from '../ui/px';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
@@ -58,6 +59,10 @@ interface Pic {
 }
 const pics = new Map<string, Pic>();
 
+/**
+ * A card's picture: the one this browser took of it, else the account's, else its biggest part drawn
+ * (a circuit never yet open on this desk, or on any).
+ */
 function picture(c: CircuitInfo): HTMLElement {
   let p = pics.get(c.id);
   if (!p) {
@@ -73,33 +78,40 @@ function picture(c: CircuitInfo): HTMLElement {
     const body = first ? partPictureBody(first.id) : '';
     pic.box.innerHTML = body ? `<svg class="part" viewBox="0 0 64 48" aria-hidden="true">${body}</svg>` : '';
   };
-  if (!c.picturePath) {
-    drawing();
-    return pic.box;
-  }
-  void import('../community/supabase').then(({ pictureUrl }) => {
-    const src = pictureUrl(c.picturePath, c.synced ?? undefined);
-    if (!src) return drawing();
-    if (pic.shows === src) return;
-    pic.shows = src;
+  const show = (src: string, shows: string, otherwise: () => void): void => {
+    if (pic.shows === shows) return;
+    pic.shows = shows;
     const old = pic.box.querySelector('img');
     if (old) {
       // One is showing: the new one is loaded first, then takes its place with no fade.
       const next = new Image();
-      next.onload = () => void (pic.shows === src && (old.src = src));
+      next.onload = () => void (pic.shows === shows && (old.src = src));
       next.src = src;
       return;
     }
     const img = h('img', { alt: '', decoding: 'async', loading: 'lazy' });
     img.onload = () => img.classList.add('in');
     img.onerror = () => {
-      if (pic.shows !== src) return;
+      if (pic.shows !== shows) return;
       pic.shows = '';
-      drawing();
+      otherwise();
     };
     img.src = src;
     pic.box.replaceChildren(img);
-  });
+  };
+  const fromAccount = (): void => {
+    if (!c.picturePath) return drawing();
+    void import('../community/supabase').then(({ pictureUrl }) => {
+      const src = pictureUrl(c.picturePath, c.synced ?? undefined);
+      if (src) show(src, src, drawing);
+      else drawing();
+    });
+  };
+  if (c.picture) {
+    const shows = `here:${c.picture}`;
+    if (pic.shows !== shows)
+      void readPicture(c.id).then((jpeg) => (jpeg ? show(jpeg, shows, fromAccount) : fromAccount()));
+  } else fromAccount();
   return pic.box;
 }
 

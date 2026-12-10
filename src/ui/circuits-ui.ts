@@ -3,6 +3,7 @@
 // title, description, tags and preview picture, like the app's Edit screen.
 
 import { autoTags, changeCircuit, getCircuit, onCircuitsChange, readCircuit, type Visibility } from '../app/circuits';
+import { readPicture } from '../app/pictures';
 import { canSignIn, getAccount, onAccountChange } from '../community/account';
 import { linkFor } from '../community/links';
 import { push, setPicture } from '../community/sync';
@@ -191,19 +192,26 @@ export class CircuitsUI {
       const body = first ? partPictureBody(first.id) : '';
       if (body) box.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 64 48" aria-hidden="true">${body}</svg>`);
     };
-    if (c?.picturePath)
+    const show = (src: string, otherwise: () => void): void => {
+      const img = h('img', { alt: '' });
+      img.onerror = () => {
+        img.remove();
+        otherwise();
+      };
+      img.src = src;
+      box.prepend(img);
+    };
+    // This browser's picture of it, else the account's, else its biggest part.
+    const fromAccount = (): void => {
+      if (!c?.picturePath) return drawing();
       void import('../community/supabase').then(({ pictureUrl }) => {
         const src = pictureUrl(c.picturePath, c.synced ?? undefined);
-        if (!src) return drawing();
-        const img = h('img', { alt: '' });
-        img.onerror = () => {
-          img.remove();
-          drawing();
-        };
-        img.src = src;
-        box.prepend(img);
+        if (src) show(src, drawing);
+        else drawing();
       });
-    else drawing();
+    };
+    if (c?.picture) void readPicture(id).then((jpeg) => (jpeg ? show(jpeg, fromAccount) : fromAccount()));
+    else fromAccount();
 
     const a = getAccount();
     const signedOut = a.ready && !a.profile;

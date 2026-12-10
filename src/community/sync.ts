@@ -28,9 +28,12 @@ import {
   readCircuit,
   readGone,
   setGone,
+  setLocalPicture,
   setOwner,
+  type CircuitInfo,
   type Visibility,
 } from '../app/circuits';
+import { dropPicture, readPicture } from '../app/pictures';
 import { getAccount, need, onAccountChange, type Account } from './account';
 
 type Online = 'private' | 'link' | 'public';
@@ -46,19 +49,17 @@ function signedIn(): { uid: string } | null {
   return session && profile ? { uid: session.user.id } : null;
 }
 
-let takePicture: ((id: string) => string | null) | null = null;
-/** The desk says how to take a picture of a circuit: a JPEG data URL, or null when it isn't the one open. */
-export function picturesFrom(fn: (id: string) => string | null): void {
-  takePicture = fn;
-}
-/** Which change of each circuit the picture in the account shows. */
-const pictured = new Map<string, number>();
+/** This browser has a picture of it the account hasn't got yet (one framed by hand goes up as it's set). */
+const pictureToSend = (c: CircuitInfo): boolean => !c.pictureCustom && !!c.picture && c.picture !== c.pictureUp;
 
 async function jpegBlob(dataUrl: string): Promise<Blob> {
   return (await fetch(dataUrl)).blob();
 }
 
-/** Saves one circuit to the account. Throws with the database's reason (a limit, say) when it can't. */
+/**
+ * Saves one circuit to the account, and its picture if this browser has a newer one. Throws with the
+ * database's reason (a limit, say) when it can't.
+ */
 export async function push(id: string): Promise<void> {
   const me = signedIn();
   if (!me) throw new Error('Sign in first');
@@ -78,7 +79,13 @@ export async function push(id: string): Promise<void> {
   };
 
   let remote = info.remote?.owner === me.uid ? info.remote : null;
-  let stamp = '';
+  let stamp = info.synced ?? '';
+  // Only the picture is new: the circuit itself isn't sent, so a newer one from another device is
+  // never written over (it comes down instead).
+  if (remote && !info.dirty) {
+    if (pictureToSend(info)) await sendPicture(id, info, remote.id, me.uid, stamp);
+    return;
+  }
   if (remote) {
     // Only over the copy this browser last saw. Anything else changed it since (another device, or
     // just a like): look before writing over it.
@@ -116,35 +123,39 @@ export async function push(id: string): Promise<void> {
     remote = { id: data.id as string, code: data.link_code as string, owner: me.uid };
     stamp = data.updated_at as string;
   }
-  if (info.visibility !== 'me' && !info.pictureCustom && pictured.get(id) !== rev) {
-    const jpeg = takePicture?.(id);
-    if (jpeg) {
-      const path = `${me.uid}/${remote.id}.jpg`;
-      const up = await sb.storage
-        .from('pictures')
-        .upload(path, await jpegBlob(jpeg), { contentType: 'image/jpeg', upsert: true });
-      if (!up.error) {
-        let { data, error } = await sb
-          .from('circuits')
-          .update({ picture_path: path, picture_custom: false })
-          .eq('id', remote.id)
-          .select('updated_at')
-          .single();
-        if (missingPictureCustomColumn(error)) {
-          ({ data, error } = await sb
-            .from('circuits')
-            .update({ picture_path: path })
-            .eq('id', remote.id)
-            .select('updated_at')
-            .single());
-        }
-        if (error) throw new Error(error.message);
-        if (data) stamp = data.updated_at as string;
-        pictured.set(id, rev);
-      }
-    }
-  }
   markSynced(id, rev, { remote, synced: stamp, base: docHash(doc) });
+  if (pictureToSend(info)) await sendPicture(id, info, remote.id, me.uid, stamp);
+}
+
+/**
+ * This browser's picture of a circuit up to the account, private ones too (as the phone does), over the
+ * row as it was at `synced`: if that changed meanwhile, the newer circuit comes down first and its
+ * picture with it.
+ */
+async function sendPicture(
+  id: string,
+  info: CircuitInfo,
+  remoteId: string,
+  uid: string,
+  synced: string,
+): Promise<void> {
+  const jpeg = await readPicture(id);
+  if (!jpeg || !info.picture) return;
+  const sb = await need();
+  const path = `${uid}/${remoteId}.jpg`;
+  const up = await sb.storage
+    .from('pictures')
+    .upload(path, await jpegBlob(jpeg), { contentType: 'image/jpeg', upsert: true });
+  if (up.error) return;
+  const write = (fields: Record<string, unknown>) => {
+    const q = sb.from('circuits').update(fields).eq('id', remoteId);
+    return (synced ? q.eq('updated_at', synced) : q).select('updated_at');
+  };
+  let { data, error } = await write({ picture_path: path, picture_custom: false });
+  if (missingPictureCustomColumn(error)) ({ data, error } = await write({ picture_path: path }));
+  if (error) throw new Error(error.message);
+  if (!data?.length) return;
+  changeCircuit(id, { picturePath: path, pictureUp: info.picture, synced: data[0].updated_at as string }, false);
 }
 
 /** Called with the copy's name when another device's version was kept as a copy. */
@@ -169,8 +180,9 @@ export async function setPicture(id: string, jpeg: string | null): Promise<void>
   const me = signedIn();
   if (!me) throw new Error('Sign in first');
   if (!jpeg) {
-    pictured.delete(id);
-    changeCircuit(id, { pictureCustom: false });
+    // Back to the automatic picture: the desk takes it the next time the circuit is open there.
+    dropPicture(id);
+    changeCircuit(id, { pictureCustom: false, picture: undefined, pictureUp: undefined });
     return push(id);
   }
   let info = getCircuit(id);
@@ -198,6 +210,7 @@ export async function setPicture(id: string, jpeg: string | null): Promise<void>
     { picturePath: path, pictureCustom: true, synced: (data?.updated_at as string) ?? info?.synced },
     false,
   );
+  await setLocalPicture(id, jpeg, true, true);
 }
 
 async function flushGone(uid: string): Promise<void> {
@@ -296,7 +309,7 @@ function setTrouble(next: SyncTrouble): void {
 
 async function pushChanged(uid: string): Promise<void> {
   for (const c of allCircuits()) {
-    if (c.owner !== uid || !c.dirty) continue;
+    if (c.owner !== uid || !(c.dirty || pictureToSend(c))) continue;
     const doc = readCircuit(c.id);
     // A circuit with nothing on it yet waits until it has something.
     if (!doc || (!doc.boards.length && !doc.parts.length && !doc.wires.length)) continue;

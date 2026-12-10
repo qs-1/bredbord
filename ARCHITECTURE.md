@@ -244,7 +244,11 @@ the phone's `mobile/src/community.ts`.
   time. The store's autosave works as before; the list follows it (`keepDesk` in `ui.ts`). New
   circuit, Open file, the examples and shared links each open as a new circuit in the list, so
   nothing on the desk is lost and they no longer ask to save first. My circuits (`/mine`) lists
-  them all, private ones too, to open, edit, share or delete, signed in or not. Circuits kept aside by the first version of shared links join the
+  them all, private ones too, to open, edit, share or delete, signed in or not. Each card shows the circuit's
+  picture: the desk takes one from straight above a few seconds after the circuit settles (and when
+  it's switched away from or the tab is left), kept in IndexedDB (`src/app/pictures.ts`) and sent up
+  to the account, private circuits too, as the phone does. A circuit never yet open on the desk shows
+  the account's picture, or else its biggest part. Circuits kept aside by the first version of shared links join the
   list once.
 - **Kept in the account** when signed in (`src/community/sync.ts`, the same rules as the phone's
   `mobile/src/sync.ts`): every circuit of the account is kept there, private ones as `private`.

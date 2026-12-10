@@ -165,13 +165,3 @@
 .crow .ccard {
   scroll-snap-align: start;
 }
-.ccard .cdesc {
-  margin: 2px 0 0;
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--ink-3);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}

@@ -17,12 +17,12 @@ import {
   readCircuit,
   saveCircuit,
   setCurrent,
+  setLocalPicture,
   startCircuits,
   type CircuitInfo,
 } from '../app/circuits';
 import {
   followDesk,
-  picturesFrom,
   setPicture,
   startSync,
   syncNow,
@@ -250,11 +250,14 @@ export class UI {
       this.keepTimer = window.setTimeout(() => this.keepDesk(), 600);
     });
     window.addEventListener('pagehide', () => this.keepDesk());
+    // Leaving the tab: the picture is taken now, while the page can still keep it.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'hidden') return;
+      this.keepDesk();
+      this.takePicture();
+    });
     followDesk(() => currentId());
-    // Always from straight above with the boards framed, never whatever the view happens to be.
-    picturesFrom((id) =>
-      id === currentId() && this.hasSomething() ? this.view.pictureAbove(this.sync.boardsBox()) : null,
-    );
+    this.pictureSoon(2500);
     whenDeskUpdated((id) => {
       const doc = readCircuit(id);
       if (!doc) return;
@@ -357,12 +360,35 @@ export class UI {
     if (saveCircuit(id, this.store.doc)) {
       this.keptJson = json;
       this.saveNote?.kept();
+      this.pictureSoon();
     }
+  }
+
+  private pictureTimer = 0;
+  /** The desk's circuit gets its picture once it has settled for a moment. */
+  private pictureSoon(wait = 3000): void {
+    window.clearTimeout(this.pictureTimer);
+    this.pictureTimer = window.setTimeout(() => this.takePicture(), wait);
+  }
+
+  /**
+   * The picture of the desk's circuit for My circuits (and the account), if it changed since the last
+   * one: always from straight above with the boards framed, never whatever the view happens to be. One
+   * framed by hand stays until it's reset.
+   */
+  private takePicture(): void {
+    window.clearTimeout(this.pictureTimer);
+    const id = currentId();
+    const c = id ? getCircuit(id) : null;
+    if (!id || !c || c.pictureCustom || this.tools.playOnly || !this.hasSomething()) return;
+    if (c.picture && c.picture >= c.changed) return;
+    void setLocalPicture(id, this.view.pictureAbove(this.sync.boardsBox()));
   }
 
   /** Puts one of My circuits on the desk. */
   private switchTo(id: string): void {
     this.keepDesk();
+    this.takePicture();
     const doc = readCircuit(id);
     if (!doc) return this.toast('Couldn’t open that circuit');
     setCurrent(id);
@@ -376,6 +402,7 @@ export class UI {
    */
   private placeNew(doc: CircuitDoc): Promise<void> {
     this.keepDesk();
+    this.takePicture();
     const cur = currentId();
     if (cur && getCircuit(cur) && !this.hasSomething()) {
       if (!saveCircuit(cur, doc)) {
@@ -915,7 +942,7 @@ export class UI {
       this.store.replace(doc);
       // A phone starts from straight above, as the app does.
       this.view.fit(this.sync.boardsBox(), false, PHONE || undefined);
-    });
+    }).then(() => this.pictureSoon(2500));
   }
 
   private openExample(example: (typeof EXAMPLES)[number]): Promise<void> {

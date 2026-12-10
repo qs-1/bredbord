@@ -8,6 +8,7 @@
 
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
+import { dropPicture, keepPicture } from './pictures';
 
 /** Who can open a circuit: its owner only, anyone with its link, or everyone (in Community). */
 export type Visibility = 'me' | 'link' | 'public';
@@ -25,6 +26,10 @@ export interface CircuitInfo {
   picturePath: string | null;
   /** The picture was framed by hand (in the app), so the automatic one from above mustn't replace it. */
   pictureCustom?: boolean;
+  /** When this browser's picture of it was taken (pictures.ts), or none kept here yet. */
+  picture?: number;
+  /** The `picture` last sent up to the account. */
+  pictureUp?: number;
   /** Remixed from someone's shared circuit: its id in the account, so the maker is credited. */
   remixOf?: string | null;
   parts: Record<string, number>;
@@ -281,7 +286,22 @@ export function deleteCircuit(id: string): void {
   if (!info) return;
   if (info.remote && info.owner) set(GONE, JSON.stringify([...readGone(), { id: info.remote.id, owner: info.owner }]));
   remove(docKey(id));
+  dropPicture(id);
   writeList(all().filter((c) => c.id !== id));
+}
+
+/**
+ * Its picture, kept in this browser: taken from above by the desk, or framed by hand (`custom`, kept
+ * until it's framed again or reset). `sent`: the account has it already.
+ */
+export async function setLocalPicture(id: string, jpeg: string, custom = false, sent = false): Promise<void> {
+  if (!(await keepPicture(id, jpeg)) || !getCircuit(id)) return;
+  const at = Date.now();
+  changeCircuit(
+    id,
+    { picture: at, ...(custom ? { pictureCustom: true } : {}), ...(sent ? { pictureUp: at } : {}) },
+    false,
+  );
 }
 
 export function readGone(): { id: string; owner: string }[] {
@@ -297,6 +317,7 @@ export const setGone = (list: { id: string; owner: string }[]): void => void set
 /** Deleted in the account from elsewhere: gone here too, without being queued for deletion. */
 export function dropDeletedElsewhere(id: string): void {
   remove(docKey(id));
+  dropPicture(id);
   writeList(all().filter((c) => c.id !== id));
 }
 
@@ -308,6 +329,8 @@ export function fromAccount(
 ): string {
   const local = id ?? newId();
   set(docKey(local), JSON.stringify(doc));
+  // Newer than this browser's picture of it: the account's shows until the desk takes another.
+  if (id) dropPicture(id);
   const entry: CircuitInfo = { ...info, id: local, dirty: false, rev: 0 };
   writeList(id ? all().map((c) => (c.id === id ? { ...entry, rev: c.rev } : c)) : [...all(), entry]);
   return local;
