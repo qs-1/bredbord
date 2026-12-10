@@ -26,8 +26,9 @@
   --font-label: 'Barlow Semi Condensed', sans-serif;
   --font-mono: 'Sometype Mono', monospace;
   /* Pixel art is drawn at a whole number of screen pixels per art pixel at every browser zoom.
-     --u is one art pixel at roughly 2x, --u1 at roughly 1x; px.ts sets both. */
+     --u is one art pixel at roughly 2x, --us at roughly 1.5x, --u1 at roughly 1x; px.ts sets them. */
   --u: 2px;
+  --us: 1px;
   --u1: 1px;
   color-scheme: light;
 }
@@ -3160,36 +3161,64 @@ a.primary {
   font-size: 14px;
 }
 .edit-pic {
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: var(--card);
+}
+.edit-pic-v {
   position: relative;
   aspect-ratio: 4 / 3;
   max-height: 220px;
-  border-radius: var(--r);
-  overflow: hidden;
+  width: 100%;
   background: var(--desk);
-  border: 1px solid var(--line);
 }
-.edit-pic img {
+.edit-pic-v img,
+.edit-pic-v svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+}
+.edit-pic-v img {
   object-fit: cover;
 }
+.edit-pic-v svg {
+  padding: 18% 22%;
+}
+/* Change under the picture, as on the phone; Reset beside it once a picture was framed by hand. */
 .edit-pic-b {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
   display: flex;
-  gap: 6px;
+  border-top: 1px solid var(--line);
+}
+.edit-pic-change,
+.edit-pic-reset {
+  height: 40px;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  transition: background-color 0.12s var(--ease);
 }
-.edit-pic-b .note {
-  font-size: 12px;
+.edit-pic-change {
+  flex: 1;
+}
+.edit-pic-reset {
+  padding: 0 16px;
+  border-left: 1px solid var(--line);
   color: var(--ink-2);
-  background: var(--card);
-  padding: 4px 8px;
-  border-radius: var(--r);
 }
-.edit-pic-b .btn {
-  background: var(--card);
+.edit-pic-change:hover:not(:disabled),
+.edit-pic-reset:hover:not(:disabled) {
+  background: var(--raised);
+}
+.edit-pic-change:disabled,
+.edit-pic-reset:disabled {
+  color: var(--ink-3);
+  cursor: default;
 }
 .tag-edit {
   display: flex;
@@ -3264,6 +3293,20 @@ a.primary {
   background: var(--card);
   box-shadow: var(--shadow);
 }
+/* Framing a picture for My circuits: only the desk and the frame's bar, as on the phone. */
+.app.framing-only,
+.phone .app.framing-only {
+  grid-template-rows: minmax(0, 1fr);
+}
+.framing-only .bar1,
+.framing-only .bar2,
+.framing-only .parts,
+.framing-only .codep,
+.framing-only .dock,
+.framing-only .hint {
+  display: none !important;
+}
+
 /* Opening a circuit from its page: the last circuit's name stays hidden until the new one is in. */
 .opening #name {
   visibility: hidden;

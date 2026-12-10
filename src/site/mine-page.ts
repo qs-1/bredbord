@@ -24,8 +24,8 @@ const circuits = new CircuitsUI({
   signIn: () => account.open(),
   toast: () => undefined,
   rename: (id, name) => renameCircuit(id, name),
-  // Framing the picture needs the desk: it opens there with Edit up again.
-  frame: (id) => location.assign(at(id, '&details')),
+  // Framing the picture needs the desk: it opens there for just that, and comes back here with Edit up.
+  frame: (id) => location.assign(at(id, '&frame')),
 });
 
 type Show = 'all' | 'shared' | 'remixes';
@@ -52,31 +52,60 @@ function changed(t: number): string {
   return `Changed ${new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`;
 }
 
+/**
+ * A card's picture. Kept from one drawing of the list to the next, so a change elsewhere (sharing it,
+ * say) doesn't make it load and fade in again; a new picture is loaded first and then swapped in.
+ */
+interface Pic {
+  box: HTMLElement;
+  /** What it shows: the picture's address, or the drawing's part. */
+  shows: string;
+}
+const pics = new Map<string, Pic>();
+
 function picture(c: CircuitInfo): HTMLElement {
-  const box = h('div', { className: 'cpic' });
+  let p = pics.get(c.id);
+  if (!p) {
+    p = { box: h('div', { className: 'cpic' }), shows: '' };
+    pics.set(c.id, p);
+  }
+  const pic = p;
   const drawing = (): void => {
     const first = partsInOrder(c.parts)[0];
+    const shows = `part:${first?.id ?? ''}`;
+    if (pic.shows === shows) return;
+    pic.shows = shows;
     const body = first ? partPictureBody(first.id) : '';
-    if (body)
-      box.insertAdjacentHTML('afterbegin', `<svg class="part" viewBox="0 0 64 48" aria-hidden="true">${body}</svg>`);
+    pic.box.innerHTML = body ? `<svg class="part" viewBox="0 0 64 48" aria-hidden="true">${body}</svg>` : '';
   };
   if (!c.picturePath) {
     drawing();
-    return box;
+    return pic.box;
   }
   void import('../community/supabase').then(({ pictureUrl }) => {
     const src = pictureUrl(c.picturePath, c.synced ?? undefined);
     if (!src) return drawing();
+    if (pic.shows === src) return;
+    pic.shows = src;
+    const old = pic.box.querySelector('img');
+    if (old) {
+      // One is showing: the new one is loaded first, then takes its place with no fade.
+      const next = new Image();
+      next.onload = () => void (pic.shows === src && (old.src = src));
+      next.src = src;
+      return;
+    }
     const img = h('img', { alt: '', decoding: 'async', loading: 'lazy' });
     img.onload = () => img.classList.add('in');
     img.onerror = () => {
-      img.remove();
+      if (pic.shows !== src) return;
+      pic.shows = '';
       drawing();
     };
     img.src = src;
-    box.append(img);
+    pic.box.replaceChildren(img);
   });
-  return box;
+  return pic.box;
 }
 
 function askDelete(c: CircuitInfo): void {
@@ -100,17 +129,24 @@ function askDelete(c: CircuitInfo): void {
   requestAnimationFrame(() => requestAnimationFrame(() => cancel?.focus()));
 }
 
+/** Cards kept from one drawing of the list to the next, changed in place, so none of them flashes. */
+const cards = new Map<string, { el: HTMLElement; update: (c: CircuitInfo) => void }>();
+
 function card(c: CircuitInfo): HTMLElement {
-  const [icon, word] = VIS[c.visibility];
-  const meta = h('p', { className: `cmeta vis-${c.visibility}` });
-  meta.innerHTML = `<span class="vis">${iconHTML(icon, true)}${word}</span>`;
-  const sub = h('p', { className: 'cmeta' }, changed(c.changed));
-  const link = h('a', { className: 'ccard', href: at(c.id) }, picture(c), h('h3', {}, c.name), meta, sub);
+  const kept = cards.get(c.id);
+  if (kept) {
+    kept.update(c);
+    return kept.el;
+  }
+  let cur = c;
+  const title = h('h3', {});
+  const meta = h('p', {});
+  const sub = h('p', { className: 'cmeta' });
+  const link = h('a', { className: 'ccard' }, picture(c), title, meta, sub);
 
   const name = `c-${c.id}`;
   const more = h('button', { className: 'cmore', type: 'button', innerHTML: pxSVG('more') });
   more.dataset.menu = name;
-  more.setAttribute('aria-label', `More for ${c.name}`);
   more.setAttribute('aria-haspopup', 'menu');
   more.setAttribute('aria-expanded', 'false');
   const item = (icon: PixelIcon, text: string, fn: () => void, bad = false): HTMLButtonElement => {
@@ -123,18 +159,40 @@ function card(c: CircuitInfo): HTMLElement {
   const menu = h(
     'div',
     { className: 'menu right card-menu', id: `menu-${name}` },
-    item('open', 'Open', () => location.assign(at(c.id))),
-    item('edit', 'Edit details', () => circuits.openEdit(c.id)),
-    item('share', 'Share', () => circuits.openShare(c.id)),
-    item('trash', 'Delete', () => askDelete(c), true),
+    item('open', 'Open', () => location.assign(at(cur.id))),
+    item('edit', 'Edit details', () => circuits.openEdit(cur.id)),
+    item('share', 'Share', () => circuits.openShare(cur.id)),
+    item('trash', 'Delete', () => askDelete(cur), true),
   );
   menu.setAttribute('role', 'menu');
-  return h('div', { className: 'ccard-w mw' }, link, more, menu);
+  const el = h('div', { className: 'ccard-w mw' }, link, more, menu);
+
+  let shown = '';
+  const update = (next: CircuitInfo): void => {
+    cur = next;
+    picture(next);
+    const [icon, word] = VIS[next.visibility];
+    const when = changed(next.changed);
+    const now = [next.name, next.visibility, when].join('\n');
+    if (now === shown) return;
+    shown = now;
+    link.href = at(next.id);
+    title.textContent = next.name;
+    meta.className = `cmeta vis-${next.visibility}`;
+    meta.innerHTML = `<span class="vis">${iconHTML(icon, true)}${word}</span>`;
+    sub.textContent = when;
+    more.setAttribute('aria-label', `More for ${next.name}`);
+  };
+  update(c);
+  cards.set(c.id, { el, update });
+  return el;
 }
 
+let fresh: HTMLElement | null = null;
 function newCard(): HTMLElement {
+  if (fresh) return fresh;
   const box = h('div', { className: 'cpic', innerHTML: iconHTML('plus') });
-  return h('a', { className: 'ccard cnew', href: '/app/?new' }, box, h('h3', {}, 'New circuit'));
+  return (fresh = h('a', { className: 'ccard cnew', href: '/app/?new' }, box, h('h3', {}, 'New circuit')));
 }
 
 function render(): void {
@@ -145,7 +203,16 @@ function render(): void {
       (!q || c.name.toLowerCase().includes(q)),
   );
   const filtered = show !== 'all' || !!q;
-  $('grid').replaceChildren(...(filtered ? [] : [newCard()]), ...list.map(card));
+  const all = new Set(listCircuits().map((c) => c.id));
+  for (const id of [...cards.keys()]) if (!all.has(id)) (cards.delete(id), pics.delete(id));
+  // Put in order without taking out the cards already there in that order: moving one replays its
+  // rise and reloads nothing, but taking them all out and back would make every one flash.
+  const grid = $('grid');
+  const want = [...(filtered ? [] : [newCard()]), ...list.map(card)];
+  want.forEach((el, i) => {
+    if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] ?? null);
+  });
+  while (grid.children.length > want.length) grid.lastElementChild!.remove();
   $('empty').hidden = !filtered || list.length > 0;
   $('show')
     .querySelectorAll<HTMLButtonElement>('.chip')
@@ -175,3 +242,10 @@ onCircuitsChange(render);
 startSync();
 render();
 document.body.classList.add('ready');
+
+// Back from framing a picture on the desk: Edit up again, as it was.
+const editing = new URLSearchParams(location.search).get('edit');
+if (editing) {
+  history.replaceState(null, '', location.pathname);
+  circuits.openEdit(editing);
+}

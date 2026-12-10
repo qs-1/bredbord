@@ -115,7 +115,8 @@ export class AccountUI {
   }
 
   private paintButton(a: Account): void {
-    if (a.session && a.profile) {
+    // Before the saved sign-in is read, the profile this browser kept stands in for it.
+    if (a.profile && (a.session || !a.ready)) {
       this.button.className = 'acct-b pic';
       this.button.innerHTML = pic(a.profile.picture);
       this.button.dataset.tip = a.profile.username;

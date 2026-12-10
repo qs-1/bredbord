@@ -609,13 +609,16 @@ export function logoSVG(svg: SVGSVGElement): void {
 
 /**
  * Pixel art jaggies at browser zooms like 110 % because an art pixel lands on 2.5 screen pixels. --u is
- * an art pixel at about 2× and --u1 at about 1×, both rounded to whole device pixels; every pixel-art
- * size is a multiple of one of them. Runs again whenever the zoom changes.
+ * an art pixel at about 2×, --us at about 1.5× (small icons beside small text) and --u1 at about 1×,
+ * all rounded to whole device pixels; every pixel-art size is a multiple of one of them. Runs again
+ * whenever the zoom changes.
  */
 export function snapPixels(): void {
   const d = window.devicePixelRatio || 1;
   const root = document.documentElement.style;
   root.setProperty('--u', `${Math.max(1, Math.round(2 * d)) / d}px`);
+  // 1.5 rounds down at 1× (9 px icons rather than 18).
+  root.setProperty('--us', `${Math.max(1, Math.ceil(1.5 * d - 0.5)) / d}px`);
   root.setProperty('--u1', `${Math.max(1, Math.round(d)) / d}px`);
   matchMedia(`(resolution: ${d}dppx)`).addEventListener('change', snapPixels, { once: true });
 }

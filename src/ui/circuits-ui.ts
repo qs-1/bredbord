@@ -3,10 +3,12 @@
 // title, description, tags and preview picture, like the app's Edit screen.
 
 import { autoTags, changeCircuit, getCircuit, onCircuitsChange, readCircuit, type Visibility } from '../app/circuits';
-import { canSignIn, getAccount } from '../community/account';
+import { canSignIn, getAccount, onAccountChange } from '../community/account';
 import { linkFor } from '../community/links';
 import { push, setPicture } from '../community/sync';
 import { h } from './account-ui';
+import { partPictureBody, partsInOrder } from './part-picture';
+import { icon } from './px';
 
 const VIS: Record<Visibility, string> = { me: 'Only me', link: 'Anyone with the link', public: 'Public' };
 
@@ -15,9 +17,22 @@ export interface CircuitsHost {
   toast(message: string, ms?: number): void;
   /** Gives a circuit a new name (on the desk too, if it's the one there). */
   rename(id: string, name: string): void;
-  /** Puts the circuit on the desk to frame its picture; `done` gets the picture, or null if called off. */
+  /**
+   * Frames the circuit's picture on the desk; `done` gets the picture, or null if called off. Away
+   * from the desk (My circuits), it goes to the desk to do it and doesn't call `done`.
+   */
   frame(id: string, done: (jpeg: string | null) => void): void;
 }
+
+/** Resolves once the saved sign-in has been read (at once, usually). */
+const accountRead = (): Promise<void> =>
+  new Promise((done) => {
+    const off = onAccountChange((a) => {
+      if (!a.ready) return;
+      queueMicrotask(() => off());
+      done();
+    });
+  });
 
 const sameTags = (a: string[], b: string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i]);
 
@@ -72,6 +87,11 @@ export class CircuitsUI {
     onCircuitsChange(() => {
       if (this.share.isOpen && !this.share.busy) this.renderShare();
     });
+    // Edit can be up before the sign-in is read (the desk opened from My circuits with it up).
+    onAccountChange(() => {
+      if (this.edit.isOpen && !this.edit.busy) this.renderEdit(true);
+      if (this.share.isOpen && !this.share.busy) this.renderShare();
+    });
   }
 
   openEdit(id: string): void {
@@ -82,10 +102,16 @@ export class CircuitsUI {
     this.edit.show();
   }
 
-  private renderEdit(): void {
+  /** `keepFocus`: drawn again under the person's typing, so the field they're in keeps the caret. */
+  private renderEdit(keepFocus = false): void {
     const e = this.editing;
     const c = e ? getCircuit(e.id) : null;
     if (!e || !c) return this.edit.close();
+    if (keepFocus && this.edit.dlg.contains(document.activeElement)) {
+      // Only the picture depends on the account: swap it and leave the fields alone.
+      this.edit.dlg.querySelector('.edit-pic')?.replaceWith(this.editPicture(e.id));
+      return;
+    }
     const name = h('input', { className: 'inp', value: e.name, maxLength: 60 });
     name.setAttribute('aria-label', 'Title');
     name.addEventListener('input', () => (e.name = name.value));
@@ -122,26 +148,7 @@ export class CircuitsUI {
     add.addEventListener('blur', () => add.value.trim() && addTag());
     tags.append(add);
 
-    // The picture lives in the account: signed out, there's none to set.
-    const signed = !!getAccount().profile;
-    const pic = h('div', { className: 'edit-pic' });
-    if (c.picturePath)
-      void import('../community/supabase').then(({ pictureUrl }) => {
-        const src = pictureUrl(c.picturePath, c.synced ?? undefined);
-        if (src) pic.prepend(h('img', { src, alt: '' }));
-      });
-    const picButtons = h('div', { className: 'edit-pic-b' });
-    if (signed) {
-      picButtons.append(
-        button('Change', 'btn', () => {
-          this.edit.close();
-          this.host.frame(e.id, (jpeg) => void this.savePicture(jpeg));
-        }),
-      );
-      if (c.pictureCustom)
-        picButtons.append(button('Reset', 'btn quiet', () => void this.savePicture(null, true), this.edit.busy));
-    } else picButtons.append(h('span', { className: 'note' }, 'Sign in to choose the picture.'));
-    pic.append(picButtons);
+    const pic = this.editPicture(e.id);
 
     const parts: Node[] = [
       h('h3', { id: 'edit-t' }, 'Edit'),
@@ -171,6 +178,59 @@ export class CircuitsUI {
     this.edit.dlg.replaceChildren(...parts);
   }
 
+  /**
+   * The preview, as on the phone: the picture (or, without one yet, a drawing of the circuit's biggest
+   * part) with Change under it, which frames a new one on the desk. The picture is kept in the
+   * account, so signed out, Change asks to sign in first.
+   */
+  private editPicture(id: string): HTMLElement {
+    const c = getCircuit(id);
+    const box = h('div', { className: 'edit-pic-v' });
+    const drawing = (): void => {
+      const first = c ? partsInOrder(c.parts)[0] : undefined;
+      const body = first ? partPictureBody(first.id) : '';
+      if (body) box.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 64 48" aria-hidden="true">${body}</svg>`);
+    };
+    if (c?.picturePath)
+      void import('../community/supabase').then(({ pictureUrl }) => {
+        const src = pictureUrl(c.picturePath, c.synced ?? undefined);
+        if (!src) return drawing();
+        const img = h('img', { alt: '' });
+        img.onerror = () => {
+          img.remove();
+          drawing();
+        };
+        img.src = src;
+        box.prepend(img);
+      });
+    else drawing();
+
+    const a = getAccount();
+    const signedOut = a.ready && !a.profile;
+    // Until the sign-in is read (and nothing kept says who it is), Change waits rather than asking to sign in.
+    const unknown = !a.ready && !a.profile;
+    const change = h('button', {
+      className: 'edit-pic-change',
+      type: 'button',
+      disabled: this.edit.busy || unknown,
+    });
+    change.append(icon('marquee', true), this.edit.busy ? 'Saving…' : 'Change');
+    change.setAttribute('aria-label', 'Change the preview picture');
+    change.addEventListener('click', () => {
+      if (signedOut) {
+        this.edit.close();
+        if (canSignIn) this.host.signIn();
+        return;
+      }
+      this.edit.close();
+      this.host.frame(id, (jpeg) => void this.savePicture(jpeg));
+    });
+    const bar = h('div', { className: 'edit-pic-b' }, change);
+    if (c?.pictureCustom && !signedOut)
+      bar.append(button('Reset', 'edit-pic-reset', () => void this.savePicture(null, true), this.edit.busy));
+    return h('div', { className: 'edit-pic' }, box, bar);
+  }
+
   private saveEdit(): void {
     const e = this.editing;
     const c = e ? getCircuit(e.id) : null;
@@ -197,6 +257,7 @@ export class CircuitsUI {
     this.renderEdit();
     this.edit.show();
     try {
+      await accountRead();
       await setPicture(e.id, jpeg);
     } catch (err) {
       e.problem = err instanceof Error ? err.message : 'That didn’t work. Try again';

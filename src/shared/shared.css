@@ -316,9 +316,15 @@ h1 {
   background: var(--card);
   border: 1px solid var(--line);
 }
+.plist li > span:not(.n) {
+  min-width: 0;
+}
+/* "× 5" stays on one line however long the name beside it. */
 .plist .n {
+  flex: none;
   margin-left: auto;
   color: var(--ink-3);
+  white-space: nowrap;
 }
 
 /* Wide screens: the picture on the left, what it is and the button beside it, parts below both. */

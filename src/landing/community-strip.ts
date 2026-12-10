@@ -10,6 +10,7 @@
 // the time anyone scrolls down, even while the board is still loading.
 
 import { pixelText } from '../ui/pixel-text';
+import { snapPixels } from '../ui/px';
 
 const section = document.getElementById('community');
 const HAS_SUPABASE = !!(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY);
@@ -22,6 +23,7 @@ async function start(section: HTMLElement): Promise<void> {
   const grid = section.querySelector<HTMLElement>('.cgrid')!;
   const note = section.querySelector<HTMLElement>('.note')!;
   const { card, placeholders } = await import('../site/cards');
+  snapPixels();
   grid.replaceChildren(...placeholders(8));
 
   void fill(grid, note, card);

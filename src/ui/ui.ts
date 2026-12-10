@@ -23,6 +23,7 @@ import {
 import {
   followDesk,
   picturesFrom,
+  setPicture,
   startSync,
   syncNow,
   whenDeskUpdated,
@@ -199,18 +200,19 @@ export class UI {
       codeFromSearch(location.search, 'edit') ??
       codeFromSearch(location.search, 'remix') ??
       codeFromSearch(location.search, 'c');
-    // From the My circuits page: one of them (with Edit up, for framing its picture), or a new one.
+    // From the My circuits page: one of them (straight into framing its picture, or with Edit up), or a new one.
     const params = new URLSearchParams(location.search);
     const asked = params.get('open');
     const fresh = params.has('new');
     if (asked !== null || fresh) {
       const url = new URL(location.href);
-      for (const key of ['open', 'details', 'new']) url.searchParams.delete(key);
+      for (const key of ['open', 'details', 'frame', 'new']) url.searchParams.delete(key);
       history.replaceState(null, '', url);
     }
     if (asked && getCircuit(asked)) {
       if (asked !== currentId()) this.switchTo(asked);
-      if (params.has('details')) this.circuits.openEdit(asked);
+      if (params.has('frame')) this.frameForPage(asked);
+      else if (params.has('details')) this.circuits.openEdit(asked);
     } else if (fresh) this.newCircuit();
     // One of the built-in examples, from Community's From Bredbord row.
     const askedExample = EXAMPLES[Number(new URLSearchParams(location.search).get('example') ?? NaN)];
@@ -318,6 +320,26 @@ export class UI {
     window.addEventListener('keydown', esc, true);
     cancel.addEventListener('click', () => end(null));
     use.addEventListener('click', () => end(this.view.picture()));
+  }
+
+  /**
+   * Framing a picture for the My circuits page, as the phone does from Edit: only the desk shows, and
+   * once the picture is kept (or framing is called off) it's back to the page with Edit up again.
+   */
+  private frameForPage(id: string): void {
+    const app = $('#app');
+    app.classList.add('framing-only');
+    const back = (): void => location.replace(`/mine?edit=${encodeURIComponent(id)}`);
+    this.frame(id, (jpeg) => {
+      if (!jpeg) return back();
+      this.toast('Saving the picture…', 60_000);
+      void accountReady()
+        .then(() => setPicture(id, jpeg))
+        .then(back, (e: unknown) => {
+          app.classList.remove('framing-only');
+          this.toast(e instanceof Error ? e.message : 'The picture wasn’t saved. Try again', 9000);
+        });
+    });
   }
 
   /** Keeps the desk's circuit in the list if it changed since it was last kept. */

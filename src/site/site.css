@@ -348,8 +348,8 @@ body {
   transition: opacity 0.12s var(--ease);
 }
 .cmore svg {
-  width: 14px;
-  height: 14px;
+  width: calc(9 * var(--us));
+  height: calc(9 * var(--us));
 }
 .ccard-w:hover .cmore,
 .cmore[aria-expanded='true'],
@@ -382,9 +382,13 @@ body {
   background: none;
   color: var(--ink-2);
 }
+.cnew .cpic .ic {
+  width: auto;
+  height: auto;
+}
 .cnew .cpic .ic svg {
-  width: 20px;
-  height: 20px;
+  width: calc(9 * var(--u));
+  height: calc(9 * var(--u));
 }
 .cnew:hover .cpic {
   color: var(--ink);

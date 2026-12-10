@@ -94,15 +94,16 @@
   margin-top: 28px;
 }
 
-.cgrid .ic {
+.ccard .ic {
   display: inline-grid;
   place-items: center;
   width: 18px;
   height: 18px;
 }
-.cgrid .ic svg {
-  width: 14px;
-  height: 14px;
+/* Whole screen pixels per art pixel (px.ts), or the 9 × 9 icons smear. */
+.ccard .ic svg {
+  width: calc(9 * var(--us, 1px));
+  height: calc(9 * var(--us, 1px));
 }
 .cgrid .ph {
   display: inline-block;
