@@ -22,7 +22,16 @@ import type { RemoteCircuit } from '../community/supabase';
 import { partName, partPictureBody, partsInOrder } from '../ui/part-picture';
 import { closeMenus } from '../ui/menus';
 import { paintIcons, type PixelIcon } from '../ui/px';
-import { deleteCircuit, getCircuit, moveDeskOff, onCircuitsChange, readCircuit, renameCircuit } from '../app/circuits';
+import {
+  allCircuits,
+  deleteCircuit,
+  getCircuit,
+  moveDeskOff,
+  onCircuitsChange,
+  readCircuit,
+  renameCircuit,
+} from '../app/circuits';
+import { deleteNote } from '../site/my-circuits';
 import { startSync, syncNow } from '../community/sync';
 import { CircuitsUI } from '../ui/circuits-ui';
 import { readPicture } from '../app/pictures';
@@ -174,6 +183,7 @@ function askDeleteMine(id: string): void {
   let cancel: HTMLButtonElement | null = null;
   dialog((close) => [
     h('h3', {}, `Delete “${c.name}”?`),
+    h('p', {}, deleteNote(c)),
     h(
       'div',
       { className: 'dlg-b' },
@@ -302,7 +312,11 @@ function paintParts(c: RemoteCircuit): void {
   const boards = c.doc ? boardsOf(c.doc as CircuitDoc) : [];
   const list = [
     ...boards,
-    ...partsInOrder(c.parts ?? {}).map(({ id, count }) => ({ name: partName(id), picture: partPictureBody(id), count })),
+    ...partsInOrder(c.parts ?? {}).map(({ id, count }) => ({
+      name: partName(id),
+      picture: partPictureBody(id),
+      count,
+    })),
   ];
   const ul = $('parts');
   const rows = list.map(({ name, picture, count }) => {
@@ -755,7 +769,34 @@ function hide(c: RemoteCircuit): void {
   );
 }
 
+/**
+ * Delete on your own shared circuit's page. Kept in this browser's list (as it is once signed in here),
+ * it goes to Deleted like any other; otherwise it's deleted in the account straight away.
+ */
 function confirmDelete(c: RemoteCircuit): void {
+  const uid = getAccount().session?.user.id;
+  const here = uid ? allCircuits().find((x) => x.remote?.id === c.id && x.owner === uid) : undefined;
+  if (here) {
+    let cancel: HTMLButtonElement | null = null;
+    dialog((close) => [
+      h('h3', {}, `Delete “${c.title.trim() || 'Untitled circuit'}”?`),
+      h('p', {}, deleteNote(here)),
+      h(
+        'div',
+        { className: 'dlg-b' },
+        h('span', { className: 'grow' }),
+        (cancel = button('Cancel', 'btn', close)),
+        button('Delete', 'primary bad', () => {
+          close();
+          deleteCircuit(here.id);
+          moveDeskOff(here.id);
+          void syncNow().finally(() => location.replace('/mine'));
+        }),
+      ),
+    ]);
+    requestAnimationFrame(() => requestAnimationFrame(() => cancel?.focus()));
+    return;
+  }
   let working = false;
   dialog(
     (close) => {

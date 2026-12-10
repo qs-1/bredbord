@@ -577,6 +577,9 @@ header.top {
   min-width: 0;
   height: 32px;
 }
+.mine-tools.binview .sel.dd {
+  visibility: hidden;
+}
 .mine-tools .sel.dd,
 .mine-tools select.sel {
   width: auto;
@@ -674,6 +677,19 @@ header.top {
   .copen {
     display: none;
   }
+}
+/* Deleted: what it's about, above the cards. */
+.binnote {
+  margin: -8px 0 16px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+/* A deleted circuit's card isn't a link: its picture is dimmed a little. */
+.ccard.binned {
+  cursor: default;
+}
+.ccard.binned .cpic {
+  opacity: 0.7;
 }
 .ccard-w .menu.card-menu {
   top: 38px;
