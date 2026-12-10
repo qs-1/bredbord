@@ -1,8 +1,8 @@
-// The account button at the top right (the desk's bar and the website's pages): "Sign in" when signed
-// out, opening a dialog with Google's button and, the first time, a name to pick; the person's part
-// picture once signed in, opening a small menu with Profile and Sign out. Changing name and picture
-// and deleting the account are on the Account page (src/site/account.ts). Hidden when this copy of the
-// site can't sign anyone in; everything else works the same either way.
+// The account button at the top right (the desk's bar and the website's pages): the person's part
+// picture, opening a small menu with My circuits (/mine, every one), Profile (your public page, with
+// Edit profile), Moderation for the admin, and Sign out. Signed out it's a plain picture whose menu has
+// My circuits (this browser's) and Sign in, which opens a dialog with Google's button and, the first
+// time, a name to pick. Sign in is left out when this copy of the site can't sign anyone in.
 
 import {
   canSignIn,
@@ -17,9 +17,12 @@ import {
   type Account,
 } from '../community/account';
 import { partPictureBody } from './part-picture';
-import { icon } from './px';
+import { icon, pxSVG } from './px';
 
 export const pic = (id: string): string => `<svg viewBox="0 0 64 48" aria-hidden="true">${partPictureBody(id)}</svg>`;
+
+/** The picture of someone not signed in: the plain person icon, on whole pixels, in the pictures' frame. */
+const ANON = `<span class="anon">${pxSVG('person')}</span>`;
 
 export const h = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -35,46 +38,51 @@ export class AccountUI {
   private readonly button: HTMLButtonElement;
   private readonly modal: HTMLDivElement;
   private readonly dlg: HTMLDivElement;
-  private readonly profileLink: HTMLAnchorElement;
+  /** Your public page, with Edit profile. */
+  private readonly circuits: HTMLAnchorElement;
+  private readonly profile: HTMLAnchorElement;
+  private readonly moderation: HTMLAnchorElement;
+  private readonly signIn: HTMLButtonElement;
+  private readonly signOut: HTMLButtonElement;
   private busy = false;
   private problem = '';
   private lastFocus: HTMLElement | null = null;
 
   /**
-   * `bar` gets the button, before its main menu or its `.after-acct` if it has one. `newTab`: Profile opens in a new tab
-   * (from the desk, so the circuit stays open).
+   * `bar` gets the button, before its main menu or its `.after-acct` if it has one. `newTab`: Profile and Moderation
+   * open in a new tab (from the desk, so the circuit stays open).
    */
   constructor(
     bar: HTMLElement,
     private readonly toast: (message: string, ms?: number) => void,
     newTab = false,
   ) {
-    // One width whether it says Sign in or shows a picture, and its place held while the sign-in is
-    // read, so nothing in the bar moves.
-    this.button = h('button', { className: 'acct-b waiting', id: 'account' }, 'Sign in');
-    this.button.addEventListener('click', () => {
-      // Signed in with a name, the button opens its menu (menus.ts, through data-menu) instead.
-      if (!this.button.dataset.menu) this.open();
-    });
+    // Its place held while the sign-in is read, so nothing in the bar moves. It opens its menu through
+    // data-menu (menus.ts).
+    this.button = h('button', { className: 'acct-b pic waiting', id: 'account', innerHTML: ANON });
+    this.button.dataset.menu = 'acct';
+    this.button.setAttribute('aria-haspopup', 'menu');
+    this.button.setAttribute('aria-expanded', 'false');
     const here = (path: string): string => (location.pathname.replace(/\/$/, '') === path ? ' cur' : '');
-    const mine = h('a', { className: `mi${here('/mine')}`, href: '/mine' }, icon('list', true), 'My circuits');
-    this.profileLink = h('a', { className: 'mi' }, icon('person', true), 'Profile');
-    const settings = h('a', { className: `mi${here('/account')}`, href: '/account' }, icon('gear', true), 'Settings');
-    for (const a of [this.profileLink, settings]) if (newTab) Object.assign(a, { target: '_blank', rel: 'noopener' });
-    const out = h('button', { className: 'mi' }, icon('signout', true), 'Sign out');
-    out.addEventListener('click', () => this.askSignOut());
-    for (const item of [mine, this.profileLink, settings, out]) item.setAttribute('role', 'menuitem');
-    const menu = h(
-      'div',
-      { className: 'menu right acct-menu', id: 'menu-acct' },
-      mine,
-      this.profileLink,
-      settings,
-      out,
+    this.circuits = h('a', { className: `mi${here('/mine')}`, href: '/mine' }, icon('list', true), 'My circuits');
+    this.profile = h('a', { className: 'mi', href: '/mine', hidden: true }, icon('person', true), 'Profile');
+    this.moderation = h(
+      'a',
+      { className: `mi${here('/account')}`, href: '/account', hidden: true },
+      icon('warn', true),
+      'Moderation',
     );
+    for (const a of [this.circuits, this.profile, this.moderation])
+      if (newTab) Object.assign(a, { target: '_blank', rel: 'noopener' });
+    this.signIn = h('button', { className: 'mi', hidden: !canSignIn }, icon('signin', true), 'Sign in');
+    this.signIn.addEventListener('click', () => this.open());
+    this.signOut = h('button', { className: 'mi', hidden: true }, icon('signout', true), 'Sign out');
+    this.signOut.addEventListener('click', () => this.askSignOut());
+    const items = [this.circuits, this.profile, this.moderation, this.signIn, this.signOut];
+    for (const item of items) item.setAttribute('role', 'menuitem');
+    const menu = h('div', { className: 'menu right acct-menu', id: 'menu-acct' }, ...items);
     menu.setAttribute('role', 'menu');
     const wrap = h('div', { className: 'mw acct-w' }, this.button, menu);
-    wrap.hidden = !canSignIn;
     const before = bar.querySelector('[data-menu="main"]')?.closest('.mw') ?? bar.querySelector('.after-acct');
     bar.insertBefore(wrap, before ?? null);
 
@@ -95,7 +103,10 @@ export class AccountUI {
     });
     document.body.append(this.modal);
 
-    if (!canSignIn) return;
+    if (!canSignIn) {
+      this.paintButton({ ready: true, session: null, profile: null });
+      return;
+    }
     let wasSignedIn = false;
     onAccountChange((a) => {
       this.paintButton(a);
@@ -116,24 +127,18 @@ export class AccountUI {
 
   private paintButton(a: Account): void {
     // Before the saved sign-in is read, the profile this browser kept stands in for it.
-    if (a.profile && (a.session || !a.ready)) {
-      this.button.className = 'acct-b pic';
-      this.button.innerHTML = pic(a.profile.picture);
-      this.button.dataset.tip = a.profile.username;
-      this.button.dataset.menu = 'acct';
-      this.button.setAttribute('aria-haspopup', 'menu');
-      this.button.setAttribute('aria-expanded', 'false');
-      this.button.setAttribute('aria-label', `Account: ${a.profile.username}`);
-      this.profileLink.href = `/u/${encodeURIComponent(a.profile.username)}`;
-    } else {
-      this.button.className = `acct-b${a.ready ? '' : ' waiting'}`;
-      this.button.textContent = 'Sign in';
-      delete this.button.dataset.tip;
-      delete this.button.dataset.menu;
-      this.button.setAttribute('aria-haspopup', 'dialog');
-      this.button.removeAttribute('aria-expanded');
-      this.button.removeAttribute('aria-label');
-    }
+    const me = a.profile && (a.session || !a.ready) ? a.profile : null;
+    this.button.className = `acct-b pic${!me && !a.ready ? ' waiting' : ''}`;
+    this.button.innerHTML = me ? pic(me.picture) : ANON;
+    this.button.dataset.tip = me ? me.username : 'Account';
+    this.button.setAttribute('aria-label', me ? `Account: ${me.username}` : 'Account');
+    const page = me ? `/u/${encodeURIComponent(me.username)}` : '';
+    this.profile.hidden = !me;
+    this.profile.href = page || '/mine';
+    this.profile.classList.toggle('cur', !!me && location.pathname.replace(/\/$/, '') === page);
+    this.moderation.hidden = !me?.is_admin;
+    this.signIn.hidden = !!me || !canSignIn;
+    this.signOut.hidden = !me;
   }
 
   /** Opens the sign-in dialog (or, signed in without a name yet, the name step). */
@@ -156,7 +161,7 @@ export class AccountUI {
     };
     this.dlg.replaceChildren(
       h('h3', { id: 'acct-t' }, 'Sign out?'),
-      h('p', {}, 'Your circuits stay in your account. They leave this browser until you sign in again.'),
+      h('p', {}, 'My circuits stay in your account. They leave this browser until you sign in again.'),
       h(
         'div',
         { className: 'dlg-b' },

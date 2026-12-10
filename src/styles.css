@@ -3035,6 +3035,32 @@ a.primary {
   border-radius: 6px;
   background: var(--desk);
 }
+/* Signed out: a plain person in the picture's place, its pixels whole. */
+.anon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 27px;
+  border-radius: 6px;
+  background: var(--desk);
+  color: var(--ink-3);
+}
+.acct-b.pic .anon {
+  outline: 1px solid var(--line-2);
+  outline-offset: -1px;
+}
+.acct-b.pic:hover .anon,
+.acct-b.pic[aria-expanded='true'] .anon {
+  outline: 1.5px solid var(--ink-2);
+  outline-offset: -1.5px;
+}
+.acct-b.pic .anon svg {
+  width: calc(9 * var(--us));
+  height: calc(9 * var(--us));
+  outline: 0;
+  border-radius: 0;
+  background: none;
+}
 .acct-head {
   display: flex;
   align-items: center;
