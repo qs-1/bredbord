@@ -15,7 +15,7 @@
 import { startSite, button, dialog, fillPicture, h, iconHTML, ago, showWhenLoaded, toast } from '../site/site';
 import { circuitByLink, codeFromPath, linkFor, type LinkResult } from '../community/links';
 import { moreOfTrail, readTrail, saveTrail, type Trail } from '../site/browse';
-import { deleteShared, liked, report, setHidden, setLiked, setVisibility } from '../community/community';
+import { deleteShared, liked, report, setHidden, setLiked } from '../community/community';
 import { copied, pop, roll } from '../ui/motion';
 import { getAccount, onAccountChange, type Account } from '../community/account';
 import type { RemoteCircuit } from '../community/supabase';
@@ -37,6 +37,7 @@ import { CircuitsUI } from '../ui/circuits-ui';
 import { readPicture } from '../app/pictures';
 import { boardsOf, downloadPartsCsv } from './bom';
 import type { CircuitDoc } from '../engine/circuit';
+import { SchematicView } from '../ui/schematic-view';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const account = startSite();
@@ -62,6 +63,7 @@ function fetchCircuit(code: string): Promise<LinkResult> {
 
 function gone(title: string, text: string): void {
   stopPlayer();
+  closeSchematic();
   $('shared').hidden = true;
   $('page').classList.remove('stepping');
   $('gone-t').textContent = title;
@@ -85,6 +87,26 @@ function goneFor(kind: Exclude<LinkResult['kind'], 'found'>): void {
 function done(): void {
   $('page').removeAttribute('aria-busy');
   document.body.classList.add('ready');
+}
+
+let dialogs: CircuitsUI | null = null;
+function getDialogs(): CircuitsUI {
+  return (dialogs ??= new CircuitsUI({
+    signIn: () => account.open(),
+    toast,
+    rename: (to, name) => renameCircuit(to, name),
+    frame: (to) => location.assign(`/app/?open=${encodeURIComponent(to)}&frame`),
+  }));
+}
+
+function menuItem(label: string, fn: () => void, iconName?: PixelIcon, bad = false): HTMLButtonElement {
+  const b = button(label, `mi${bad ? ' bad' : ''}`, () => {
+    closeMenus();
+    fn();
+  });
+  if (iconName) b.insertAdjacentHTML('afterbegin', iconHTML(iconName, true));
+  b.setAttribute('role', 'menuitem');
+  return b;
 }
 
 /** Your own circuit from this browser: the same page, with Open in simulator and nothing to share. */
@@ -137,29 +159,16 @@ function startMine(id: string): void {
   go.href = `/app/?open=${encodeURIComponent(id)}`;
   go.innerHTML = `${iconHTML('edit')}Edit`;
   for (const hide of ['like', 'copy']) $(hide).hidden = true;
-  const dialogs = new CircuitsUI({
-    signIn: () => account.open(),
-    toast: () => undefined,
-    rename: (to, name) => renameCircuit(to, name),
-    frame: (to) => location.assign(`/app/?open=${encodeURIComponent(to)}&frame`),
-  });
-  const item = (icon: PixelIcon, label: string, fn: () => void, bad = false): HTMLButtonElement => {
-    const b = button(label, `mi${bad ? ' bad' : ''}`, () => {
-      closeMenus();
-      fn();
-    });
-    b.insertAdjacentHTML('afterbegin', iconHTML(icon, true));
-    b.setAttribute('role', 'menuitem');
-    return b;
-  };
+  const ui = getDialogs();
   $('menu-more').replaceChildren(
-    item('edit', 'Edit details', () => dialogs.openEdit(id)),
-    item('share', 'Share', () => dialogs.openShare(id)),
-    item('trash', 'Delete', () => askDeleteMine(id), true),
+    menuItem('Edit details', () => ui.openEdit(id), 'edit'),
+    menuItem('Share', () => ui.openShare(id), 'share'),
+    menuItem('Delete', () => askDeleteMine(id), 'trash', true),
   );
   $('more-w').hidden = false;
   $('acts').hidden = false;
   $('play').addEventListener('click', play);
+  $('schem-btn').addEventListener('click', () => void openSchematic());
   $('csv').addEventListener('click', partsFile);
   // Renamed, or shared from here: the page follows.
   onCircuitsChange(() => {
@@ -259,6 +268,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   gen++;
   current = c;
   stopPlayer();
+  closeSchematic();
   $('shared').hidden = false;
   $('gone').hidden = true;
   const code = c.link_code;
@@ -346,8 +356,24 @@ function wire(): void {
   );
   $('like').addEventListener('click', like);
   $('play').addEventListener('click', play);
+  $('schem-btn').addEventListener('click', () => void openSchematic());
   $('csv').addEventListener('click', partsFile);
   onAccountChange((a) => a.ready && forAccount(a));
+  onCircuitsChange(() => {
+    if (local || !current) return;
+    const uid = getAccount().session?.user.id;
+    const here = uid ? allCircuits().find((x) => x.remote?.id === current.id && x.owner === uid) : undefined;
+    if (!here) return;
+    const title = here.name.trim() || 'Untitled circuit';
+    current.title = here.name;
+    current.description = here.description;
+    current.visibility = here.visibility === 'me' ? 'private' : here.visibility;
+    $('title').textContent = title;
+    document.title = `${title} – Bredbord`;
+    $('desc').textContent = here.description.trim();
+    $('desc').hidden = !here.description.trim();
+    paintSeen(true);
+  });
   document
     .querySelectorAll<HTMLButtonElement>('[data-step]')
     .forEach((b) => b.addEventListener('click', () => void step(Number(b.dataset.step) as -1 | 1)));
@@ -357,6 +383,7 @@ function wire(): void {
 
 /** Edit or Remix, the ⋯ menu and the heart: they depend on who's signed in. */
 function forAccount(a: Account): void {
+  if (a.session) startSync();
   // Your own: Edit, the circuit itself. Someone else's: Remix, a copy of your own.
   const mine = a.session?.user.id === current.owner;
   const go = $<HTMLAnchorElement>('go');
@@ -468,6 +495,7 @@ function keysAndSwipes(): void {
   const still = (): boolean =>
     !$('page').classList.contains('stepping') ||
     $('pic').classList.contains('full') ||
+    !!document.getElementById('schem') ||
     !!document.querySelector('.modal.open');
   document.addEventListener('keydown', (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || still()) return;
@@ -602,6 +630,46 @@ function fullScreen(box: HTMLElement): void {
   window.addEventListener('keydown', esc);
 }
 
+// ---------- Schematic ----------
+
+let schematic: SchematicView | null = null;
+
+function closeSchematic(): void {
+  schematic?.close();
+  schematic = null;
+}
+
+async function openSchematic(): Promise<void> {
+  const c = current;
+  const g = gen;
+  let doc = c.doc as CircuitDoc | undefined;
+  if (!doc && c.link_code) {
+    const r = await fetchCircuit(c.link_code);
+    if (g !== gen) return;
+    if (r.kind === 'found') {
+      doc = r.circuit.doc as CircuitDoc;
+      c.doc = doc;
+    }
+  }
+  if (!doc) {
+    toast('Couldn’t get the schematic. Try again');
+    return;
+  }
+  closeSchematic();
+  const title = c.title.trim() || 'Untitled circuit';
+  schematic = new SchematicView(
+    document.body,
+    { doc },
+    () => title,
+    (open) => {
+      document.body.classList.toggle('noscroll', open);
+      if (!open) schematic = null;
+    },
+    0,
+  );
+  schematic.open();
+}
+
 // ---------- the heart ----------
 
 let likeOn = false;
@@ -662,67 +730,34 @@ function like(): void {
   });
 }
 
-/** The ⋯ menu: who can see it and Delete on your own circuit; Report (and Hide for the admin) on others. */
+/** The ⋯ menu: My circuits' actions (Edit details, Share, Delete) on your own circuit; Report (and Hide for the admin) on others. */
 function moreMenu(c: RemoteCircuit, a: Account): void {
   const menu = $('menu-more');
   const wrap = $('more-w');
   if (!a.ready) return;
   const mine = a.session?.user.id === c.owner;
-  const item = (label: string, fn: () => void, cls = 'mi'): HTMLButtonElement => {
-    const b = button(label, cls, () => {
-      closeMenus();
-      fn();
-    });
-    b.setAttribute('role', 'menuitem');
-    return b;
-  };
   const kids: Node[] = [];
   if (mine) {
-    kids.push(h('div', { className: 'mlabel' }, 'Who can see it'));
-    const choices: [RemoteCircuit['visibility'], string][] = [
-      ['private', 'Only me'],
-      ['link', 'Anyone with the link'],
-      ['public', 'Public, in Community'],
-    ];
-    for (const [v, label] of choices) {
-      const b = item(
-        label,
-        () => {
-          const was = c.visibility;
-          c.visibility = v;
-          moreMenu(c, getAccount());
-          if (c === current) paintSeen(true);
-          setVisibility(c.id, v).then(
-            () =>
-              toast(
-                v === 'private'
-                  ? 'Only you can see it now'
-                  : v === 'link'
-                    ? 'Anyone with the link can see it'
-                    : 'It’s in Community now',
-              ),
-            () => {
-              c.visibility = was;
-              moreMenu(c, getAccount());
-              if (c === current) paintSeen(true);
-              toast('That didn’t change. Try again');
-            },
-          );
-        },
-        'mi chk',
-      );
-      b.setAttribute('role', 'menuitemradio');
-      b.setAttribute('aria-checked', String(c.visibility === v));
-      b.insertAdjacentHTML('afterbegin', '<span class="ic sm" data-ic="check"></span>');
-      kids.push(b);
-    }
+    const openMineDialog = (fn: (localId: string) => void): void => {
+      const uid = getAccount().session?.user.id;
+      const find = () => (uid ? allCircuits().find((x) => x.remote?.id === c.id && x.owner === uid) : undefined);
+      const here = find();
+      if (here) return fn(here.id);
+      void syncNow().then(() => {
+        const synced = find();
+        if (synced) fn(synced.id);
+        else toast('Couldn’t load this circuit’s details. Try again');
+      });
+    };
+    const ui = getDialogs();
     kids.push(
-      h('div', { className: 'msep' }),
-      item('Delete', () => confirmDelete(c), 'mi bad'),
+      menuItem('Edit details', () => openMineDialog((id) => ui.openEdit(id)), 'edit'),
+      menuItem('Share', () => openMineDialog((id) => ui.openShare(id)), 'share'),
+      menuItem('Delete', () => confirmDelete(c), 'trash', true),
     );
   } else {
-    kids.push(item('Report', () => (getAccount().profile ? askReport(c) : account.open())));
-    if (a.profile?.is_admin) kids.push(item('Hide', () => hide(c)));
+    kids.push(menuItem('Report', () => (getAccount().profile ? askReport(c) : account.open())));
+    if (a.profile?.is_admin) kids.push(menuItem('Hide', () => hide(c)));
   }
   menu.replaceChildren(...kids);
   paintIcons(menu);
