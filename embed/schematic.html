@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Bredbord schematic</title>
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#e9e7e1" />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #e9e7e1;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="schem-page" id="page">
+      <div class="schem-sheet" id="sheet"></div>
+    </div>
+    <p class="schem-empty" id="empty" hidden>
+      Nothing to draw yet. Put a part on a breadboard and its schematic shows here.
+    </p>
+    <div class="schem-tip" id="tip" hidden></div>
+    <script type="module" src="/src/embed-schematic.ts"></script>
+  </body>
+</html>

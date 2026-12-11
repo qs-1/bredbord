@@ -1,6 +1,6 @@
-// Builds the desk-only page (embed/index.html) into ONE self-contained file for the phone app:
-// mobile/assets/desk.html, with its script, styles and fonts all inside it. The app opens it from its
-// own storage, where a page can't fetch other files, so nothing may be left outside.
+// Builds the desk-only and schematic-only pages (embed/*.html) into self-contained files for the phone app:
+// mobile/assets/desk.html and mobile/assets/schematic.html, with their scripts, styles and fonts inside.
+// The app opens them from its own storage, where a page can't fetch other files, so nothing may be left outside.
 //
 //   node scripts/build-embed.mjs
 import { readFile, writeFile, rm, mkdir } from 'node:fs/promises';
@@ -10,50 +10,55 @@ import { build, createServer } from 'vite';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, '.cache', 'embed-build');
-const target = join(root, 'mobile', 'assets', 'desk.html');
 
-await rm(out, { recursive: true, force: true });
-const result = await build({
-  root,
-  configFile: false,
-  logLevel: 'warn',
-  define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
-  build: {
-    outDir: out,
-    emptyOutDir: true,
-    // Fonts and anything else a stylesheet points at go into it as data.
-    assetsInlineLimit: Number.MAX_SAFE_INTEGER,
-    cssCodeSplit: false,
-    modulePreload: false,
-    chunkSizeWarningLimit: 4000,
-    rollupOptions: { input: join(root, 'embed', 'index.html'), output: { codeSplitting: false } },
-  },
-});
+async function buildPage(entry, targetRel) {
+  const target = join(root, targetRel);
+  await rm(out, { recursive: true, force: true });
+  const result = await build({
+    root,
+    configFile: false,
+    logLevel: 'warn',
+    define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
+    build: {
+      outDir: out,
+      emptyOutDir: true,
+      // Fonts and anything else a stylesheet points at go into it as data.
+      assetsInlineLimit: Number.MAX_SAFE_INTEGER,
+      cssCodeSplit: false,
+      modulePreload: false,
+      chunkSizeWarningLimit: 4000,
+      rollupOptions: { input: join(root, entry), output: { codeSplitting: false } },
+    },
+  });
 
-const files = (Array.isArray(result) ? result : [result]).flatMap((r) => r.output ?? []);
-const page = files.find((f) => f.fileName.endsWith('.html'));
-if (!page) throw new Error('The build made no page');
-let html = String(page.source);
+  const files = (Array.isArray(result) ? result : [result]).flatMap((r) => r.output ?? []);
+  const page = files.find((f) => f.fileName.endsWith('.html'));
+  if (!page) throw new Error('The build made no page');
+  let html = String(page.source);
 
-const fileFor = (ref) => files.find((f) => ref.endsWith(f.fileName));
-html = html.replace(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g, (_, href) => {
-  const css = fileFor(href);
-  if (!css) throw new Error(`No stylesheet for ${href}`);
-  return `<style>${String(css.source)}</style>`;
-});
-html = html.replace(/<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/g, (_, src) => {
-  const js = fileFor(src);
-  if (!js) throw new Error(`No script for ${src}`);
-  // A closing script tag inside the code would end the element early.
-  return `<script type="module">${js.code.replaceAll('</script', '<\\/script')}</script>`;
-});
-if (/(src|href)="\/assets\//.test(html)) throw new Error('Something is still outside the page');
+  const fileFor = (ref) => files.find((f) => ref.endsWith(f.fileName));
+  html = html.replace(/<link rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g, (_, href) => {
+    const css = fileFor(href);
+    if (!css) throw new Error(`No stylesheet for ${href}`);
+    return `<style>${String(css.source)}</style>`;
+  });
+  html = html.replace(/<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/g, (_, src) => {
+    const js = fileFor(src);
+    if (!js) throw new Error(`No script for ${src}`);
+    // A closing script tag inside the code would end the element early.
+    return `<script type="module">${js.code.replaceAll('</script', '<\\/script')}</script>`;
+  });
+  if (/(src|href)="\/assets\//.test(html)) throw new Error('Something is still outside the page');
 
-await mkdir(dirname(target), { recursive: true });
-await writeFile(target, html);
-await rm(out, { recursive: true, force: true });
-const kb = Math.round((await readFile(target)).length / 1024);
-console.log(`mobile/assets/desk.html written (${kb} KB)`);
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, html);
+  await rm(out, { recursive: true, force: true });
+  const kb = Math.round((await readFile(target)).length / 1024);
+  console.log(`${targetRel} written (${kb} KB)`);
+}
+
+await buildPage('embed/index.html', 'mobile/assets/desk.html');
+await buildPage('embed/schematic.html', 'mobile/assets/schematic.html');
 
 // The pixel icons are drawn once, in src/ui/px.ts; the app gets a copy of the drawings.
 const px = await readFile(join(root, 'src', 'ui', 'px.ts'), 'utf8');
@@ -89,6 +94,7 @@ const parts = Object.fromEntries(
     {
       kind: d.kind,
       title: d.title,
+      subtitle: d.subtitle,
       // The app loads the mono font under its own name.
       svg: `<svg viewBox="0 0 64 48">${partPictureBody(d.id)}</svg>`.replaceAll(
         'Atkinson Hyperlegible Mono,monospace',
@@ -109,7 +115,7 @@ const tiles = Object.fromEntries(
 await writeFile(
   join(root, 'mobile', 'src', 'generated', 'parts.ts'),
   `// Made by scripts/build-embed.mjs from src/engine/parts.ts and src/ui/pictures.ts. Don't edit.\n` +
-    `export const PARTS: Record<string, { kind: string; title: string; svg: string }> = ${JSON.stringify(parts, null, 2)};\n\n` +
+    `export const PARTS: Record<string, { kind: string; title: string; subtitle: string; svg: string }> = ${JSON.stringify(parts, null, 2)};\n\n` +
     `/** Tile pictures for boards and instruments. */\n` +
     `export const TILES: Record<string, string> = ${JSON.stringify(tiles, null, 2)};\n`,
 );

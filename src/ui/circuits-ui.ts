@@ -122,7 +122,7 @@ export class CircuitsUI {
     const name = h('input', { className: 'inp', value: e.name, maxLength: 60 });
     name.setAttribute('aria-label', 'Title');
     name.addEventListener('input', () => (e.name = name.value));
-    const description = h('textarea', { className: 'inp area', value: e.description, maxLength: 500, rows: 4 });
+    const description = h('textarea', { className: 'inp area', value: e.description, maxLength: 500, rows: 2 });
     description.setAttribute('aria-label', 'Description');
     description.addEventListener('input', () => (e.description = description.value));
 

@@ -308,8 +308,8 @@ h1 {
 }
 .plist ul {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 4px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -317,16 +317,17 @@ h1 {
 .plist li {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
+  gap: 8px;
+  min-height: 42px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
 }
 .plist svg {
   flex: none;
-  width: 48px;
-  height: 36px;
-  border-radius: 4px;
-  background: var(--card);
-  border: 1px solid var(--line);
+  width: 44px;
+  height: 33px;
 }
 .plist li > span:not(.n) {
   min-width: 0;

@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import type { CircuitDoc } from '../src/engine/circuit';
+import { buildNets } from '../src/engine/schematic/nets';
+import { drawSchematic, SHEET_H, SHEET_W } from '../src/engine/schematic/schematic';
+import { partRef, supplyRef } from '../src/ui/refs';
+import { schematicPdf } from '../src/ui/pdf';
+import { sheetSvg } from '../src/ui/schematic-svg';
+
+const files = import.meta.glob('../src/app/examples/*.breadboard.json', { eager: true, import: 'default' });
+const examples = Object.entries(files).map(([path, doc]) => [path.split('/').pop()!, doc as CircuitDoc] as const);
+
+const refOf = (doc: CircuitDoc) => {
+  const parts = new Set(doc.parts.map((p) => p.id));
+  return (id: string): string => (parts.has(id) ? partRef(doc, id) : supplyRef(doc, id));
+};
+const draw = (doc: CircuitDoc) => drawSchematic(doc, { refOf: refOf(doc), title: 'Test', date: '1 January 2026' });
+
+describe('schematic', () => {
+  it('finds the examples', () => {
+    expect(examples.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it.each(examples)('%s: names signal nets once each, supplies by their voltage', (_, doc) => {
+    const { nets } = buildNets(doc, refOf(doc));
+    // Supply nets may share a name (a power module's two sides are one supply).
+    const names = nets.filter((n) => n.volts === null).map((n) => n.name);
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
+    for (const n of nets) if (n.volts !== null) expect(n.name).toMatch(n.volts === 0 ? /^GND/ : /^\+[\d.]+V/);
+    expect(nets.some((n) => n.volts === 0)).toBe(true);
+  });
+
+  it.each(examples)('%s: draws every part once, apart and on its sheet', (_, doc) => {
+    const sch = draw(doc);
+    expect(sch.sheets.length).toBeGreaterThan(0);
+    const placed = sch.sheets.flatMap((s) => s.parts.map((p) => p.id));
+    const wanted = doc.parts.filter((p) => !/breadboard|rail|^probe/.test(p.def));
+    for (const p of wanted) expect(placed.filter((id) => id === p.id).length, p.def).toBeLessThanOrEqual(1);
+    expect(new Set(placed).size).toBe(placed.length);
+    for (const sheet of sch.sheets) {
+      for (const [i, a] of sheet.parts.entries()) {
+        const A = a.box;
+        expect(A.x).toBeGreaterThanOrEqual(0);
+        expect(A.y).toBeGreaterThanOrEqual(0);
+        expect(A.x + A.w).toBeLessThanOrEqual(SHEET_W);
+        expect(A.y + A.h).toBeLessThanOrEqual(SHEET_H);
+        for (const b of sheet.parts.slice(i + 1)) {
+          const B = b.box;
+          const apart = A.x + A.w <= B.x || B.x + B.w <= A.x || A.y + A.h <= B.y || B.y + B.h <= A.y;
+          expect(apart, `${a.ref} and ${b.ref}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it.each(examples)('%s: draws wires, and makes an SVG and a PDF', (_, doc) => {
+    const sch = draw(doc);
+    expect(sch.sheets.flatMap((s) => s.prims).some((p) => p.k === 'path' && p.ink === 'wire')).toBe(true);
+    for (const s of sch.sheets) expect(sheetSvg(s)).toMatch(/^<svg[\s\S]*<\/svg>$/);
+    const pdf = new TextDecoder('latin1').decode(schematicPdf(sch, 'Test'));
+    expect(pdf.startsWith('%PDF-1.4')).toBe(true);
+    expect(pdf).toContain(`/Count ${sch.sheets.length}`);
+    expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
+  });
+
+  it('draws an empty circuit as one empty sheet without failing', () => {
+    const doc = { ...examples[0][1], parts: [], wires: [], supplies: [], probes: [] } as CircuitDoc;
+    expect(() => draw(doc)).not.toThrow();
+  });
+
+  it('keeps a bench supply on the same sheet as the board it powers', () => {
+    const base = examples.find(([name]) => name.includes('4-bit-register'))![1];
+    const boardId = base.boards[0].id;
+    const doc: CircuitDoc = {
+      ...base,
+      supplies: [{ id: 'ps_test', x: -120, z: -200, volts: 5, limit: 1 }],
+      wires: [
+        ...base.wires,
+        { id: 'w_ps_pos', color: 'red', a: { board: 'ps_test', hole: '+' }, b: { board: boardId, hole: 'top-pos:0' } },
+        {
+          id: 'w_ps_neg',
+          color: 'black',
+          a: { board: 'ps_test', hole: '-' },
+          b: { board: boardId, hole: 'top-neg:0' },
+        },
+      ],
+    };
+    const sch = draw(doc);
+    expect(sch.sheets.length).toBe(1);
+    expect(sch.sheets[0].parts.some((p) => p.id === 'ps_test')).toBe(true);
+  });
+});

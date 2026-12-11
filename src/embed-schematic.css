@@ -1,0 +1,84 @@
+/* The schematic on its own (embed/schematic.html), for the phone app's Schematic overlay. */
+@import './fonts.css';
+
+:root {
+  --ink: #1f1d1a;
+  --ink-3: #7b756b;
+  --desk: #e9e7e1;
+  --r: 6px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+  color-scheme: light;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--desk);
+  font: 400 14px/1.45 var(--font);
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+[hidden] {
+  display: none !important;
+}
+.schem-page {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+.schem-sheet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  border-radius: 10px;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.05),
+    0 8px 24px rgba(0, 0, 0, 0.07);
+}
+.schem-sheet svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+}
+.schem-sheet svg [data-net] {
+  transition: opacity 0.12s var(--ease);
+}
+.schem-sheet svg.dim [data-net]:not(.lit) {
+  opacity: 0.3;
+}
+.schem-sheet svg path.lit.m-wire {
+  stroke-width: 2;
+}
+.schem-empty {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+  color: var(--ink-3);
+}
+.schem-tip {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  padding: 6px 12px;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: #fff;
+  font-size: 13px;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

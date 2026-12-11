@@ -3225,7 +3225,7 @@ a.primary {
 }
 .edit .flabel {
   display: block;
-  margin: 14px 0 6px;
+  margin: 10px 0 4px;
 }
 .edit .inp {
   width: 100%;
@@ -3234,7 +3234,7 @@ a.primary {
 }
 .edit textarea.inp {
   height: auto;
-  min-height: 84px;
+  min-height: 58px;
   padding: 7px 8px;
   resize: vertical;
   font: inherit;
@@ -3249,7 +3249,7 @@ a.primary {
 .edit-pic-v {
   position: relative;
   aspect-ratio: 4 / 3;
-  max-height: 220px;
+  max-height: 140px;
   width: 100%;
   background: var(--desk);
 }
@@ -3273,7 +3273,7 @@ a.primary {
 }
 .edit-pic-change,
 .edit-pic-reset {
-  height: 40px;
+  height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3340,8 +3340,14 @@ a.primary {
   border-style: solid;
   border-color: var(--ink);
 }
+.edit .share-choices {
+  gap: 4px;
+}
+.edit .share-choices .choice {
+  padding: 6px 10px;
+}
 .edit .dlg-b {
-  margin-top: 18px;
+  margin-top: 14px;
 }
 /* Edit's Who can open it: the Share dialog's choices and link, under the tags. */
 .edit .edit-share .acct-name .inp {
@@ -3469,4 +3475,109 @@ a.primary {
   align-items: center;
   justify-content: center;
   gap: inherit;
+}
+
+/* the Schematic view: over the desk, under its camera buttons */
+.schem {
+  position: absolute;
+  inset: 0 var(--pw) var(--dh, 0px) 0;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  background: var(--desk);
+}
+.schem.schem-full {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+.schem-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 0 64px;
+  pointer-events: none;
+}
+.schem.schem-full .schem-bar {
+  padding-left: 12px;
+}
+.schem-bar > * {
+  pointer-events: auto;
+}
+.schem-tabs {
+  display: flex;
+  gap: 4px;
+}
+.schem-tab {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r);
+  color: var(--ink-2);
+}
+.schem-tab:hover {
+  background: var(--raised);
+}
+.schem-tab[aria-selected='true'] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.schem-sp {
+  flex: 1;
+}
+.schem-x {
+  background: var(--card);
+  border: 1px solid var(--line-2);
+}
+.schem-page {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.schem-page:active {
+  cursor: grabbing;
+}
+.schem-sheet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  border-radius: 10px;
+  -webkit-user-drag: none;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.05),
+    0 8px 24px rgba(0, 0, 0, 0.07);
+}
+.schem-sheet svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+}
+.schem-sheet svg [data-net] {
+  transition: opacity 0.12s var(--ease);
+}
+.schem-sheet svg.dim [data-net]:not(.lit) {
+  opacity: 0.3;
+}
+.schem-sheet svg path.lit.m-wire {
+  stroke-width: 2;
+}
+.schem-empty {
+  margin: auto;
+  color: var(--ink-3);
+}
+.schem-tip {
+  position: absolute;
+  padding: 4px 8px;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
 }
