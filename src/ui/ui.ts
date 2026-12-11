@@ -59,6 +59,7 @@ const accountReady = (): Promise<Account> =>
     });
   });
 import { CodePanel } from './codepanel';
+import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
 import { whileBusy } from '../loading';
 import { $, capitalise, download, el, safeFileName, setText } from './dom';
@@ -96,6 +97,7 @@ export class UI {
   private readonly selectionBar: SelectionBar;
   private readonly dock: Dock;
   private readonly code: CodePanel;
+  private readonly schematic: SchematicView;
   private toastTimer = 0;
   private wiresHidden = false;
   /** The circuit can't keep up with the speed asked for. */
@@ -132,6 +134,22 @@ export class UI {
       () => this.refresh(),
     );
     this.dock = new Dock(store, sync, sim, tools);
+    let wasPlayOnly = false;
+    this.schematic = new SchematicView(
+      $('#desk'),
+      store,
+      () => $<HTMLInputElement>('#name').value.trim() || 'Untitled circuit',
+      (open) => {
+        // While it's open the desk underneath only plays: no building in a view you can't see.
+        if (open) {
+          closeMenus();
+          this.tools.cancel();
+          wasPlayOnly = this.tools.playOnly;
+          this.tools.playOnly = true;
+        } else this.tools.playOnly = wasPlayOnly;
+        this.syncViewButtons();
+      },
+    );
     this.inspector = new Inspector(
       {
         store,
@@ -659,12 +677,18 @@ export class UI {
   // ---- the desk ----
 
   private bindDesk(): void {
-    $('#fit').addEventListener('click', () => this.view.fit(this.sync.boardsBox()));
-    $('#zoom-in').addEventListener('click', () => this.view.zoom(0.7));
-    $('#zoom-out').addEventListener('click', () => this.view.zoom(1 / 0.7));
-    document
-      .querySelectorAll<HTMLButtonElement>('[data-view]')
-      .forEach((b) => b.addEventListener('click', () => this.view.setTopView(b.dataset.view === 'top')));
+    // Fit and zoom act on the schematic while it's open.
+    const sch = this.schematic;
+    $('#fit').addEventListener('click', () => (sch.isOpen ? sch.fit() : this.view.fit(this.sync.boardsBox())));
+    $('#zoom-in').addEventListener('click', () => (sch.isOpen ? sch.zoom(0.7) : this.view.zoom(0.7)));
+    $('#zoom-out').addEventListener('click', () => (sch.isOpen ? sch.zoom(1 / 0.7) : this.view.zoom(1 / 0.7)));
+    document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) =>
+      b.addEventListener('click', () => {
+        sch.close();
+        this.view.setTopView(b.dataset.view === 'top');
+      }),
+    );
+    $('#schematic').addEventListener('click', () => sch.toggle());
     $('#hint-x').addEventListener('click', (e) => {
       e.stopPropagation();
       this.tools.cancel();
@@ -850,6 +874,11 @@ export class UI {
         return;
       }
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (k === 's' && !e.shiftKey) {
+        e.preventDefault();
+        this.schematic.toggle();
+        return;
+      }
       if (e.key === '/') {
         e.preventDefault();
         if (this.code.isOpen) this.code.close();
@@ -1340,8 +1369,12 @@ export class UI {
 
   private syncViewButtons(): void {
     const top = this.view.isTopView();
+    const sch = this.schematic?.isOpen ?? false;
+    const s = $('#schematic');
+    s.classList.toggle('on', sch);
+    s.setAttribute('aria-pressed', String(sch));
     document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => {
-      const on = (b.dataset.view === 'top') === top;
+      const on = !sch && (b.dataset.view === 'top') === top;
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
     });
