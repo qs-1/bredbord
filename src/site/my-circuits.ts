@@ -284,7 +284,7 @@ function card(c: CircuitInfo): HTMLElement {
     'div',
     { className: 'menu right card-menu', id: `menu-${name}` },
     item('launch', 'Open', () => location.assign(at(cur.id))),
-    item('edit', 'Edit details', () => circuits.openEdit(cur.id)),
+    item('edit', 'Details', () => circuits.openEdit(cur.id)),
     item('share', 'Share', () => circuits.openShare(cur.id)),
     item('trash', 'Delete', () => askDelete(cur), true),
   );

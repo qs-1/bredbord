@@ -161,7 +161,7 @@ function startMine(id: string): void {
   for (const hide of ['like', 'copy']) $(hide).hidden = true;
   const ui = getDialogs();
   $('menu-more').replaceChildren(
-    menuItem('Edit details', () => ui.openEdit(id), 'edit'),
+    menuItem('Details', () => ui.openEdit(id), 'edit'),
     menuItem('Share', () => ui.openShare(id), 'share'),
     menuItem('Delete', () => askDeleteMine(id), 'trash', true),
   );
@@ -730,7 +730,7 @@ function like(): void {
   });
 }
 
-/** The ⋯ menu: My circuits' actions (Edit details, Share, Delete) on your own circuit; Report (and Hide for the admin) on others. */
+/** The ⋯ menu: My circuits' actions (Details, Share, Delete) on your own circuit; Report (and Hide for the admin) on others. */
 function moreMenu(c: RemoteCircuit, a: Account): void {
   const menu = $('menu-more');
   const wrap = $('more-w');
@@ -751,7 +751,7 @@ function moreMenu(c: RemoteCircuit, a: Account): void {
     };
     const ui = getDialogs();
     kids.push(
-      menuItem('Edit details', () => openMineDialog((id) => ui.openEdit(id)), 'edit'),
+      menuItem('Details', () => openMineDialog((id) => ui.openEdit(id)), 'edit'),
       menuItem('Share', () => openMineDialog((id) => ui.openShare(id)), 'share'),
       menuItem('Delete', () => confirmDelete(c), 'trash', true),
     );

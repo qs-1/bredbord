@@ -473,7 +473,8 @@ header.top {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.mi.bad {
+.mi.bad,
+.mi.bad .ic {
   color: #b4271d;
 }
 .page > .note {

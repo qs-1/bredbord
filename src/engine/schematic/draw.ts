@@ -2,7 +2,8 @@
 // hundredth of an inch, y down). The screen draws them as SVG and the download writes them as PDF.
 
 /** One step of a path: move, line, cubic curve or close. Absolute coordinates. */
-export type PathCmd = ['M', number, number] | ['L', number, number] | ['C', number, number, number, number, number, number] | ['Z'];
+export type PathCmd =
+  ['M', number, number] | ['L', number, number] | ['C', number, number, number, number, number, number] | ['Z'];
 
 /** What a mark is, which picks its colour and weight. */
 export type Ink =

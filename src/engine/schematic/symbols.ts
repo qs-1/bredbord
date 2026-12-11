@@ -246,7 +246,14 @@ function dipSwitch(part: PartDoc, positions: number): Sym {
     pins.push({ pins: [k], x: 0, y, dir: 2 }, { pins: [2 * positions - 1 - k], x: 60, y, dir: 0 });
   }
   prims.unshift({ k: 'path', ink: 'sym', d: pen.d });
-  return { prims, pins, labels: 'chip', body: { x: 10, y: -10, w: 40, h: PITCH * (positions - 1) + 20 }, turns: false, value: '' };
+  return {
+    prims,
+    pins,
+    labels: 'chip',
+    body: { x: 10, y: -10, w: 40, h: PITCH * (positions - 1) + 20 },
+    turns: false,
+    value: '',
+  };
 }
 
 function network(value: string, pinsN: number): Sym {
@@ -375,7 +382,9 @@ function shift(p: Prim, dx: number, dy: number): Prim {
   if (p.k !== 'path') return { ...p, x: p.x + dx, y: p.y + dy };
   return {
     ...p,
-    d: p.d.map((c) => (c[0] === 'Z' ? c : (c.map((v, i) => (i === 0 ? v : (v as number) + (i % 2 ? dx : dy))) as typeof c))),
+    d: p.d.map((c) =>
+      c[0] === 'Z' ? c : (c.map((v, i) => (i === 0 ? v : (v as number) + (i % 2 ? dx : dy))) as typeof c),
+    ),
   };
 }
 
@@ -513,12 +522,23 @@ function gateGlyph(
   if (triangle) {
     const th = 9;
     tip = bx + 22;
-    pen.M(bx, cy - th).L(bx, cy + th).L(tip, cy).Z();
+    pen
+      .M(bx, cy - th)
+      .L(bx, cy + th)
+      .L(tip, cy)
+      .Z();
     for (const y of ins) pen.line(0, y, bx, y);
     if (schmitt) {
       // The hysteresis mark: a small loop inside the triangle.
-      pen.M(bx + 3, cy + 2).L(bx + 8, cy + 2).L(bx + 9, cy - 2).L(bx + 12, cy - 2);
-      pen.M(bx + 6, cy + 2).L(bx + 7, cy - 2).L(bx + 12, cy - 2);
+      pen
+        .M(bx + 3, cy + 2)
+        .L(bx + 8, cy + 2)
+        .L(bx + 9, cy - 2)
+        .L(bx + 12, cy - 2);
+      pen
+        .M(bx + 6, cy + 2)
+        .L(bx + 7, cy - 2)
+        .L(bx + 12, cy - 2);
     }
   } else if (kind === 'and' || kind === 'nand') {
     const a = 12;
@@ -608,8 +628,24 @@ function bargraph(def: PartDef & { kind: 'bargraph' }): Sym {
           const y = PITCH * (s + 1);
           const c = w / 2;
           return [
-            { k: 'path', ink: 'sym', d: new Pen().line(0, y, c - 5, y).line(c + 5, y - 5, c + 5, y + 5).line(c + 5, y, w, y).d },
-            { k: 'path', ink: 'fill', fill: true, d: new Pen().M(c - 5, y - 5).L(c - 5, y + 5).L(c + 5, y).Z().d },
+            {
+              k: 'path',
+              ink: 'sym',
+              d: new Pen()
+                .line(0, y, c - 5, y)
+                .line(c + 5, y - 5, c + 5, y + 5)
+                .line(c + 5, y, w, y).d,
+            },
+            {
+              k: 'path',
+              ink: 'fill',
+              fill: true,
+              d: new Pen()
+                .M(c - 5, y - 5)
+                .L(c - 5, y + 5)
+                .L(c + 5, y)
+                .Z().d,
+            },
           ] satisfies Prim[];
         }),
     },

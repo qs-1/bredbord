@@ -25,7 +25,11 @@ function pathOps(d: readonly PathCmd[]): string {
     .map((c) => {
       if (c[0] === 'M') return `${num(c[1])} ${num(c[2])} m`;
       if (c[0] === 'L') return `${num(c[1])} ${num(c[2])} l`;
-      if (c[0] === 'C') return `${c.slice(1).map((v) => num(v as number)).join(' ')} c`;
+      if (c[0] === 'C')
+        return `${c
+          .slice(1)
+          .map((v) => num(v as number))
+          .join(' ')} c`;
       return 'h';
     })
     .join('\n');

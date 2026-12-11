@@ -158,7 +158,12 @@ export class Router {
    * Wires `start` to the net's wiring so far (or to `target` when there is none yet). Returns the
    * wire, or null when no wire within `maxSteps` steps reaches.
    */
-  connect(start: PinEnd, net: number, box: { x0: number; y0: number; x1: number; y1: number }, maxSteps: number): Polyline | null {
+  connect(
+    start: PinEnd,
+    net: number,
+    box: { x0: number; y0: number; x1: number; y1: number },
+    maxSteps: number,
+  ): Polyline | null {
     const c = this.cols;
     const s = this.at(start.x, start.y);
     if (s < 0) return null;
@@ -266,7 +271,8 @@ export class Router {
   junctions(net: number): [number, number][] {
     const out: [number, number][] = [];
     for (let i = 0; i < this.net.length; i++) {
-      if (this.net[i] === net && this.degree(i, net) >= 3) out.push([(i % this.cols) * G, Math.floor(i / this.cols) * G]);
+      if (this.net[i] === net && this.degree(i, net) >= 3)
+        out.push([(i % this.cols) * G, Math.floor(i / this.cols) * G]);
     }
     return out;
   }

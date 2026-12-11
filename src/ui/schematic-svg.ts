@@ -30,7 +30,15 @@ const n = (v: number): string => String(Math.round(v * 100) / 100);
 
 export function pathData(d: readonly PathCmd[]): string {
   return d
-    .map((c) => (c[0] === 'Z' ? 'Z' : c[0] + c.slice(1).map((v) => n(v as number)).join(' ')))
+    .map((c) =>
+      c[0] === 'Z'
+        ? 'Z'
+        : c[0] +
+          c
+            .slice(1)
+            .map((v) => n(v as number))
+            .join(' '),
+    )
     .join('');
 }
 
