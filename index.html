@@ -286,7 +286,8 @@
         outline-offset: 10px;
         border-radius: 2px;
       }
-      .landed .try {
+      /* Up once the board first lands (src/landing/landing.ts), and up from then on. */
+      .tried .try {
         opacity: 1;
         translate: -50% 0;
         pointer-events: auto;
@@ -696,7 +697,7 @@
     </main>
     <footer class="foot">
       <a class="mark" href="#flip" aria-label="Bredbord, back to the top"
-        ><svg data-px="Bredbord" aria-hidden="true"></svg
+        ><svg data-px="Bredbord" viewBox="0 0 45 5" style="--w: 45" aria-hidden="true"></svg
       ></a>
       <nav aria-label="More">
         <a href="/community">Community</a>
@@ -706,8 +707,9 @@
       </nav>
       <span class="lic">MIT licence</span>
     </footer>
+    <!-- The footer's logo and the phone menu first: they're small, and the 3D board keeps the page busy. -->
+    <script type="module" src="/src/landing/end.ts"></script>
     <script type="module" src="/src/landing/landing.ts"></script>
     <script type="module" src="/src/landing/community-strip.ts"></script>
-    <script type="module" src="/src/landing/end.ts"></script>
   </body>
 </html>

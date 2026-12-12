@@ -951,7 +951,7 @@ kbd {
   overflow: auto;
   min-height: 0;
 }
-.card .note {
+.card .cnote {
   color: var(--ink-3);
   font-size: 12px;
   margin-top: -2px;

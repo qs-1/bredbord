@@ -329,11 +329,12 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
 }
 
 /**
- * The parts list: the breadboards first (from the circuit's document, once it's here: a list's row
- * comes without it), then the parts, chips first.
+ * The parts list: the breadboards first (a list's row carries them; otherwise they're read from the
+ * circuit's document), then the parts, chips first.
  */
 function paintParts(c: RemoteCircuit): void {
-  const boards = c.doc ? boardsOf(c.doc as CircuitDoc) : [];
+  const from = (c.doc as CircuitDoc | undefined)?.boards ?? c.boards;
+  const boards = Array.isArray(from) ? boardsOf(from as CircuitDoc['boards']) : [];
   const list = [
     ...boards,
     ...partsInOrder(c.parts ?? {}).map(({ id, count }) => ({

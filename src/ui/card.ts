@@ -47,7 +47,7 @@ export class Card {
   }
 
   note(text: string, into: HTMLElement = this.body): HTMLElement {
-    const n = el('div', 'note', text);
+    const n = el('div', 'cnote', text);
     into.append(n);
     return n;
   }

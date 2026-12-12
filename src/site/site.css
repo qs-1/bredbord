@@ -11,6 +11,9 @@ body {
 }
 html {
   overscroll-behavior: auto;
+  /* The scrollbar's room is kept when a page is too short to scroll (a search with few results), so
+     the page doesn't change width as it comes and goes. */
+  scrollbar-gutter: stable;
 }
 body {
   display: block;

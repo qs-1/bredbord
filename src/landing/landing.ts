@@ -637,9 +637,12 @@ async function main(): Promise<void> {
     dirty = false;
     const p = progress();
     const angle = Math.PI * (1 - p);
-    // The Try it button comes up as the board lands.
+    // The Try it button comes up as the board lands, and stays from then on (scrolled back up too).
     const landed = p > 0.9;
-    if (landed && !document.body.classList.contains('landed')) tryIt.show();
+    if (landed && !document.body.classList.contains('tried')) {
+      tryIt.show();
+      document.body.classList.add('tried');
+    }
     // With the Try it button, the loose parts burst out from behind the board, and stay out.
     if (landed && !strays.started) strays.burst(view());
     follow();

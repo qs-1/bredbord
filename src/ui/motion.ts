@@ -140,10 +140,20 @@ async function turn(b: HTMLElement, html: string): Promise<void> {
 /**
  * Changes `grid`'s cards with `update`, moving each card that stays from where it was to where it is
  * now, fading new ones in and shrinking away the ones that went. Cards are matched by `key` (their link,
- * say), so a card drawn afresh for the same circuit still moves rather than flashing.
+ * say), so a card drawn afresh for the same circuit still moves rather than flashing. Into an empty
+ * grid the cards fade in only with `enter` (not when a page first draws them). Returns how long the
+ * cards that went take to go, in milliseconds, so what takes their place can wait for them.
  */
-export function moveCards(grid: HTMLElement, update: () => void, key: (el: Element) => string | null): void {
-  if (still() || !grid.children.length) return update();
+export function moveCards(
+  grid: HTMLElement,
+  update: () => void,
+  key: (el: Element) => string | null,
+  enter = false,
+): number {
+  if (still() || (!grid.children.length && !enter)) {
+    update();
+    return 0;
+  }
   const before = new Map<string, { el: Element; at: DOMRect }>();
   for (const el of grid.children) {
     const k = key(el);
@@ -170,7 +180,7 @@ export function moveCards(grid: HTMLElement, update: () => void, key: (el: Eleme
   // The ones that went: a copy where each was, shrinking away, on a layer of its own over the page (so
   // the grid's own children stay just its cards) that has the grid's class, for its colours.
   const gone = [...before].filter(([k, { el }]) => !kept.has(k) && !grid.contains(el));
-  if (!gone.length) return;
+  if (!gone.length) return 0;
   const layer = document.createElement('div');
   layer.className = grid.className;
   layer.setAttribute('aria-hidden', 'true');
@@ -194,4 +204,5 @@ export function moveCards(grid: HTMLElement, update: () => void, key: (el: Eleme
   }
   document.body.append(layer);
   window.setTimeout(() => layer.remove(), 220);
+  return 200;
 }

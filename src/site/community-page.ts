@@ -157,17 +157,30 @@ async function load(fresh: boolean): Promise<void> {
 
 const cardKey = (el: Element): string | null => (el.classList.contains('cph') ? null : el.getAttribute('href'));
 
+let emptyLater = 0;
+
 /** Shows `rows` as the whole list (the first page). */
 function draw(rows: RemoteCircuit[]): void {
   grid.classList.remove('busy');
   shown = [...rows];
-  // Cards already showing move to their new places; new ones fade in, gone ones shrink away.
-  moveCards(grid, () => grid.replaceChildren(...rows.map((r) => card(r))), cardKey);
+  // Cards already showing move to their new places; new ones fade in, gone ones shrink away. Coming
+  // back from no results, they fade in too (but not when the page first draws them).
+  const going = moveCards(grid, () => grid.replaceChildren(...rows.map((r) => card(r))), cardKey, !first);
   more.hidden = rows.length < PAGE;
-  empty.hidden = rows.length > 0;
-  if (!rows.length)
-    empty.textContent =
-      search.value.trim() || chosen.size ? 'No circuits match. Try other words or tags.' : 'Nothing shared yet.';
+  window.clearTimeout(emptyLater);
+  if (rows.length) {
+    empty.hidden = true;
+    return;
+  }
+  const words =
+    search.value.trim() || chosen.size ? 'No circuits match. Try other words or tags.' : 'Nothing shared yet.';
+  // Said once the cards that were there have gone.
+  const say = (): void => {
+    empty.textContent = words;
+    empty.hidden = false;
+  };
+  if (going && empty.hidden) emptyLater = window.setTimeout(say, going);
+  else say();
 }
 
 let typing = 0;

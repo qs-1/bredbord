@@ -7,7 +7,7 @@ import type { Profile, RemoteCircuit } from './supabase';
 import { keepFeed } from './feed-cache';
 
 export const LIST_COLUMNS =
-  'id, owner, link_code, title, description, tags, parts, picture_path, visibility, remix_of, is_remix, like_count, remix_count, created_at, updated_at, maker:profiles!circuits_owner_fkey(username, picture)';
+  'id, owner, link_code, title, description, tags, parts, boards:doc->boards, picture_path, visibility, remix_of, is_remix, like_count, remix_count, created_at, updated_at, maker:profiles!circuits_owner_fkey(username, picture)';
 
 /** The tags the feed can be filtered by (the ones worked out from parts, as in the app). */
 export const TAGS = ['Logic', 'Timers', 'CPU', 'Memory', 'Arduino', 'Displays', 'Sound'] as const;

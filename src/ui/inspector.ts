@@ -44,22 +44,12 @@ import {
 } from './gates';
 import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText } from './dom';
 import { syncSelect } from './menus';
-import { icon, paintIcons } from './px';
+import { icon, paintIcons, WIRE_CSS } from './px';
 import { meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
 import { aboutPart } from './about';
 
-/** The colours in the wire swatches, as the chrome draws them (the 3D wires are lit and shaded). */
-export const WIRE_CSS: Record<(typeof WIRE_COLORS)[number], string> = {
-  red: '#e2362a',
-  black: '#262422',
-  blue: '#2a62d8',
-  yellow: '#f0c419',
-  green: '#2fa84f',
-  white: '#f2f1ee',
-  orange: '#f07a1a',
-  purple: '#8a4fd8',
-};
+export { WIRE_CSS };
 
 const LED_COLORS: readonly LedColor[] = ['red', 'green', 'yellow', 'blue', 'white'];
 
@@ -156,8 +146,9 @@ function partTitle(def: PartDef): string {
 
 const BOARD_TITLE: Partial<Record<BoardType, string>> = {
   bb830: 'Breadboard',
-  'core-bb830': 'Breadboard',
+  'core-bb830': 'Breadboard without rails',
   bb400: 'Half breadboard',
+  'core-bb400': 'Half breadboard',
   mini: 'Mini breadboard',
 };
 
@@ -401,7 +392,7 @@ export class Inspector {
         ),
       );
     }
-    if (type === 'core-bb830') card.note('630 holes, with no power rails');
+    if (type === 'core-bb830') card.note('630 holes');
     else if (!strip) {
       const off = doc.boards.filter((b) => b.on === id).length;
       if (piece?.piece === 'core' && off < 2)

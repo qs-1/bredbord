@@ -307,18 +307,20 @@ h1 {
   border: 0;
 }
 .phead .csv-btn {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  margin-right: -6px;
   color: var(--ink-3);
 }
 .phead .csv-btn:hover,
 .phead .csv-btn:focus-visible {
-  color: var(--ink-3);
+  color: var(--ink);
 }
+/* Two screen pixels an art pixel, as the page's other icons (not the size of the tiles' pictures). */
 .plist .csv-btn .ic svg {
-  width: calc(9 * var(--us));
-  height: calc(9 * var(--us));
+  width: calc(9 * var(--u));
+  height: calc(9 * var(--u));
 }
 .plist,
 .plist ul {
