@@ -30,6 +30,7 @@ import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
 import { NoteLayer } from './ui/notes';
+import { aboutPart } from './ui/about';
 
 export type ToDesk =
   | { type: 'load'; doc: unknown }
@@ -126,6 +127,8 @@ export type FromDesk =
       options: DeskOption[];
       /** The one selected part's pins, for a diagram; null for anything else. */
       pins: DeskPins | null;
+      /** What the one selected part is for, in a few sentences, and its datasheet; null for anything else. */
+      about: { text: string; datasheet?: string } | null;
       /** What's wrong with the one selected thing, while the power's on ('' when nothing is). */
       warning: string;
       /** Everything wrong while the power's on: what, and whose it is ("U2, 74LS173"). */
@@ -276,6 +279,7 @@ async function start(): Promise<void> {
       knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
       options: many === 1 ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id))) : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
+      about: many === 1 && part && PARTS[part.def] ? aboutPart(PARTS[part.def]) : null,
       warning:
         many === 1 && sel
           ? problems
