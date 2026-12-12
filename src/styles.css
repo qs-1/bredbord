@@ -956,6 +956,29 @@ kbd {
   font-size: 12px;
   margin-top: -2px;
 }
+.card .about {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.card .datasheet {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-2);
+}
+.card .datasheet:hover {
+  text-decoration-color: var(--ink);
+}
+.card .datasheet .ic {
+  color: var(--ink-3);
+}
 .card .warn {
   display: flex;
   gap: 6px;

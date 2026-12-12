@@ -47,6 +47,7 @@ import { syncSelect } from './menus';
 import { icon, paintIcons } from './px';
 import { meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
+import { aboutPart } from './about';
 
 /** The colours in the wire swatches, as the chrome draws them (the 3D wires are lit and shaded). */
 export const WIRE_CSS: Record<(typeof WIRE_COLORS)[number], string> = {
@@ -288,6 +289,7 @@ export class Inspector {
       const def = t.placing;
       this.header(partTitle(def), nextRef(doc, def), { rotate: turns(def), del: false });
       size = this.partBody(def, null, card);
+      aboutFold(def, card);
     } else {
       const sel = t.selection!;
       switch (sel.kind) {
@@ -328,6 +330,7 @@ export class Inspector {
           size = this.partBody(def, part, card);
           for (const p of this.deps.sim.result.live ? this.deps.sim.result.problems : [])
             if (p.partId === part.id) card.warn(p.message);
+          aboutFold(def, card);
           break;
         }
       }
@@ -1075,6 +1078,27 @@ function swatches<C extends keyof typeof WIRE_CSS>(
 }
 
 /** Whether a part turns or flips with R. */
+/** What the part is for, folded under About, with a link to its datasheet when it has one. */
+function aboutFold(def: PartDef, card: Card): void {
+  const about = aboutPart(def);
+  if (!about) return;
+  card.fold(
+    'About',
+    (into) => {
+      into.append(el('p', 'about', about.text));
+      if (about.datasheet) {
+        const a = el('a', 'datasheet');
+        a.href = about.datasheet;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.append(icon('book', true), document.createTextNode('Datasheet'), icon('launch', true));
+        into.append(a);
+      }
+    },
+    true,
+  );
+}
+
 function turns(def: PartDef): boolean {
   return def.kind !== 'power';
 }
