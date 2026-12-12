@@ -767,8 +767,27 @@ export class View {
 
   private draw(): void {
     this.desk?.prepare(this.scene);
+    this.uploadScreens();
     if (this.loupe?.at) this.drawLoupe(this.loupe.canvas, this.loupe.at);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /**
+   * Screens painted on canvases (an LCD's text, a meter's or a scope's display) change while a circuit
+   * runs. Sent to the graphics card in the middle of a frame, on some phones (seen on an Android WebView)
+   * that frame draws everything else a shade different from the next, so wires flicker as an LCD
+   * types. Sent on their own just before the frame, every frame comes out the same.
+   */
+  private uploadScreens(): void {
+    this.scene.traverseVisible((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (!m || Array.isArray(m)) return;
+      for (const t of [m.map, m.emissiveMap]) {
+        if (!t || !(t as THREE.CanvasTexture).isCanvasTexture) continue;
+        const sent = this.renderer.properties.get(t) as { __version?: number };
+        if (sent.__version !== t.version) this.renderer.initTexture(t);
+      }
+    });
   }
 
   /**

@@ -343,16 +343,19 @@ async function start(): Promise<void> {
     if (tracesOn && sim.isOn && !sim.isPaused) sendTraces();
   }, 150);
 
-  let clock = '';
   window.setInterval(() => {
     // Readings (a meter's, a supply's, an LED's current) and problems change as it runs; only a change is sent.
     if (tools.selection || sim.isOn) state();
-    if (!sim.isOn) return;
+  }, 200);
+  // The clock's last digits tick by quickly, so it's sent more often: twenty times a second, only when it changed.
+  let clock = '';
+  window.setInterval(() => {
+    if (!sim.isOn || document.hidden) return;
     const text = formatClock(sim.sincePowerOn);
     if (text === clock) return;
     clock = text;
     post({ type: 'clock', text });
-  }, 200);
+  }, 50);
   view.onCameraChange(state);
 
   // The app saves what it's sent: the whole circuit, a moment after it last changed.
