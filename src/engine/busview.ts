@@ -56,21 +56,124 @@ export interface BusRow {
   write: boolean;
 }
 
-/** The same rows as formatBus, as table cells, newest last. */
-export function busRows(log: readonly BusRecord[], mode: BusViewMode, since = -1, maxRows = 300): BusRow[] {
-  const rows = log.filter((r) => r.t > since);
-  const out: BusRow[] = [];
-  rows.forEach((r, i) => {
-    if (mode === 'instructions' && !r.sync) return;
-    const d = r.sync ? decode(rows, i) : null;
-    out.push({
-      cycle: String(r.n ?? i + 1),
+/** The first row of a log (oldest first) whose time is after `since`. */
+function firstAfter(log: readonly BusRecord[], since: number): number {
+  let lo = 0;
+  let hi = log.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (log[mid].t > since) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/**
+ * A view of a CPU's bus log for a table that draws only the rows on screen. Each update reads only the
+ * cycles logged since the last one (to find the opcode fetches, for Instructions), and a row is decoded
+ * only when it's asked for, so the cost doesn't grow with the log.
+ */
+export class BusTrace {
+  private log: readonly BusRecord[] | null = null;
+  private mode: BusViewMode = 'cycles';
+  private since = -1;
+  /** The cycle number of every opcode fetch kept, oldest first, from `head` on. */
+  private syncs: number[] = [];
+  private head = 0;
+  /** The last cycle number read into `syncs`. */
+  private scanned = 0;
+  /** The cycle number of the first row shown. */
+  private first = 0;
+  /** How many rows there are after `since`. */
+  length = 0;
+
+  /** A record's cycle number: its own count, or its place in the log (counting from 1) without one. */
+  private static cycleOf(log: readonly BusRecord[], i: number): number {
+    return log[i].n ?? i + 1;
+  }
+
+  /** The log's place for a cycle number, or -1 if it's gone. */
+  private indexOf(cycle: number): number {
+    const log = this.log!;
+    if (!log.length) return -1;
+    const i = cycle - BusTrace.cycleOf(log, 0);
+    return i >= 0 && i < log.length ? i : -1;
+  }
+
+  /**
+   * Brings the view up to date with the log. Returns how many rows went from the front since last time
+   * (the log drops its oldest half when it fills up), so a table scrolled back can stay on the same rows.
+   */
+  update(log: readonly BusRecord[], mode: BusViewMode, since = -1): number {
+    const n = log.length;
+    const lastCycle = n ? BusTrace.cycleOf(log, n - 1) : 0;
+    // A different log, or one that started over (the power went off and on): read it from the top.
+    const restart = log !== this.log || lastCycle < this.scanned || mode !== this.mode || since !== this.since;
+    const before = { first: this.first, length: this.length };
+    let dropped = 0;
+    if (restart) {
+      this.log = log;
+      this.mode = mode;
+      this.since = since;
+      this.syncs = [];
+      this.head = 0;
+      this.scanned = 0;
+    }
+    if (!n) {
+      this.first = 0;
+      this.length = 0;
+      return 0;
+    }
+    const base = BusTrace.cycleOf(log, 0);
+    if (mode === 'instructions') {
+      for (let i = Math.max(0, this.scanned + 1 - base); i < n; i++) if (log[i].sync) this.syncs.push(base + i);
+      // Fetches whose cycles have left the log, or that came before `since`.
+      let h = this.head;
+      while (h < this.syncs.length && (this.syncs[h] < base || log[this.syncs[h] - base].t <= since)) h++;
+      dropped = h - this.head;
+      if (h > 1024 && h > this.syncs.length / 2) {
+        this.syncs = this.syncs.slice(h);
+        h = 0;
+      }
+      this.head = h;
+      this.length = this.syncs.length - h;
+      this.first = this.length ? this.syncs[h] : 0;
+    } else {
+      const i = firstAfter(log, since);
+      this.length = n - i;
+      this.first = i < n ? base + i : 0;
+    }
+    this.scanned = lastCycle;
+    if (restart || !before.length) return 0;
+    if (mode === 'cycles') dropped = this.first - before.first;
+    return Math.max(0, Math.min(before.length, dropped));
+  }
+
+  /** Row `k` of the view (0 the oldest), or null if it's left the log. */
+  row(k: number): BusRow | null {
+    const log = this.log;
+    if (!log || k < 0 || k >= this.length) return null;
+    const cycle = this.mode === 'instructions' ? this.syncs[this.head + k] : this.first + k;
+    const i = this.indexOf(cycle);
+    if (i < 0) return null;
+    const r = log[i];
+    const d = r.sync ? decode(log, i) : null;
+    return {
+      cycle: String(cycle),
       addr: hex(r.addr, 4),
-      data: mode === 'instructions' && d ? d.bytes.map((b) => hex(b, 2)).join(' ') : hex(r.data, 2),
+      data: this.mode === 'instructions' && d ? d.bytes.map((b) => hex(b, 2)).join(' ') : hex(r.data, 2),
       rw: r.read ? 'R' : 'W',
       text: r.sync ? (d ? d.text : `${OPS[r.data].mnemonic} …`) : '',
       write: !r.read,
-    });
-  });
-  return out.slice(-maxRows);
+    };
+  }
+}
+
+/** The same rows as formatBus, as table cells, newest last. */
+export function busRows(log: readonly BusRecord[], mode: BusViewMode, since = -1, maxRows = 300): BusRow[] {
+  const view = new BusTrace();
+  view.update(log, mode, since);
+  const out: BusRow[] = [];
+  for (let k = Math.max(0, view.length - maxRows); k < view.length; k++) out.push(view.row(k)!);
+  return out;
 }

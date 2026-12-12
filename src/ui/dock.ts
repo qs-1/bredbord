@@ -11,9 +11,9 @@ import type { SceneSync } from '../app/scene-sync';
 import type { Simulation, Trace } from '../app/simulation';
 import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
-import { busRows, type BusViewMode } from '../engine/busview';
+import { BusTrace, type BusViewMode } from '../engine/busview';
 import { holeKey, type Id, type ProbeDoc } from '../engine/circuit';
-import { CHIP_MODELS } from '../engine/sim/chips';
+import { CHIP_MODELS, type BusRecord } from '../engine/sim/chips';
 import { PROBE_COLORS } from '../view/markers';
 import { $, el, setText } from './dom';
 import { levelOf } from './hover';
@@ -31,6 +31,10 @@ const MAX_SPAN = 10;
 const DRAG_START = 3;
 const MIN_HEIGHT = 96;
 const HEADER = 41;
+/** The bus trace's live view redraws at most this often (ms): faster than that only costs frames. */
+const BUS_EVERY = 100;
+/** Rows drawn past the edges of the bus trace's window, so a small scroll never shows a gap. */
+const BUS_SPARE = 4;
 
 /** A stretch of circuit time, short, in whatever unit suits it. */
 export function formatSpan(t: number): string {
@@ -95,6 +99,22 @@ export class Dock {
   private busCleared = -1;
   private busKey = '';
   private readonly table = el('table', 'bus');
+  private readonly thead = el('thead');
+  private readonly tbody = el('tbody');
+  /** Spacers above and below the rows drawn, so the scrollbar covers every row kept. */
+  private readonly padTop = el('tr', 'pad');
+  private readonly padEnd = el('tr', 'pad');
+  /** The rows drawn: a pool about the panel's height, refilled as it scrolls. */
+  private readonly pool: { tr: HTMLTableRowElement; text: Text[] }[] = [];
+  private readonly busView = new BusTrace();
+  /** The log as it was when Freeze went on. */
+  private frozenLog: readonly BusRecord[] | null = null;
+  private rowH = 0;
+  private busAt = 0;
+  private busTimer = 0;
+  private headMode: BusViewMode | null = null;
+  /** Cycles, Instructions or Clear was picked: the next draw goes to the newest rows. */
+  private busJump = false;
 
   constructor(
     private readonly store: Store,
@@ -126,9 +146,16 @@ export class Dock {
       if (!b) return;
       const k = b.dataset.dact;
       if (k === 'unmark') this.marker = null;
-      else if (k === 'cycles' || k === 'instructions') this.busMode = k;
-      else if (k === 'freeze') this.busFrozen = !this.busFrozen;
-      else if (k === 'clear') this.busCleared = this.sim.time;
+      else if (k === 'cycles' || k === 'instructions') {
+        this.busMode = k;
+        this.busJump = true;
+      } else if (k === 'freeze') {
+        this.busFrozen = !this.busFrozen;
+        this.frozenLog = null;
+      } else if (k === 'clear') {
+        this.busCleared = this.sim.time;
+        this.busJump = true;
+      }
       this.busKey = '';
       this.draw();
     });
@@ -151,7 +178,16 @@ export class Dock {
       grip.addEventListener('pointerup', up, { once: true });
     });
     this.listenLanes();
-    new ResizeObserver(() => this.draw()).observe(this.body);
+    this.table.append(this.thead, this.tbody);
+    this.tbody.append(this.padTop, this.padEnd);
+    this.body.addEventListener('scroll', () => {
+      if (this.tab === 'bus' && this.body.firstChild === this.table) this.drawBusRows();
+    });
+    document.addEventListener('visibilitychange', () => this.draw());
+    new ResizeObserver(() => {
+      this.draw();
+      if (this.tab === 'bus' && this.body.firstChild === this.table) this.drawBusRows();
+    }).observe(this.body);
     store.subscribe(() => this.draw());
     sim.onChange(() => this.draw());
     sim.onFrame(() => this.draw());
@@ -239,35 +275,132 @@ export class Dock {
     if (!this.sim.result.live) {
       this.setBody(this.empty);
       setText(this.empty, 'Turn the power on to see every bus cycle');
+      this.busKey = '';
+      this.frozenLog = null;
       return;
     }
-    if (this.busFrozen && this.busKey) return;
-    const log = this.sim.busOf(part) ?? [];
+    if (document.hidden) return;
+    let log = this.sim.busOf(part) ?? [];
+    if (this.busFrozen) log = this.frozenLog ??= log.slice();
     const last = log[log.length - 1];
-    const key = `${log.length}|${last?.t ?? 0}|${this.busMode}|${this.busCleared}`;
-    if (key === this.busKey && this.body.firstChild === this.table) return;
+    const key = `${log.length}|${last?.n ?? 0}|${last?.t ?? 0}|${this.busMode}|${this.busCleared}`;
+    const shown = this.body.firstChild === this.table || this.body.firstChild === this.empty;
+    if (key === this.busKey && shown) return;
+    // The log grows every clock cycle: the live view catches up a few times a second, not every frame.
+    // A change of mode, Clear or Freeze (which reset the key) shows at once.
+    const now = performance.now();
+    if (this.busKey && shown && now - this.busAt < BUS_EVERY) {
+      if (!this.busTimer)
+        this.busTimer = window.setTimeout(
+          () => {
+            this.busTimer = 0;
+            this.draw();
+          },
+          BUS_EVERY - (now - this.busAt),
+        );
+      return;
+    }
     this.busKey = key;
-    const rows = busRows(log, this.busMode, this.busCleared, 200);
+    this.busAt = now;
+    const wasLength = this.busView.length;
     const stick = this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 4;
-    const cycles = this.busMode === 'cycles';
-    const head = cycles
-      ? '<tr><th>Cycle</th><th>Address</th><th>Data</th><th>R/W</th><th>Instruction</th></tr>'
-      : '<tr><th>Cycle</th><th>Address</th><th>Bytes</th><th>Instruction</th></tr>';
-    this.table.innerHTML =
-      `<thead>${head}</thead><tbody>` +
-      rows
-        .map((r) =>
-          cycles
-            ? `<tr class="${r.write ? 'w' : ''}"><td class="n">${r.cycle}</td><td>${r.addr}</td><td>${r.data}</td><td class="rw">${r.rw}</td><td>${r.text}</td></tr>`
-            : `<tr><td class="n">${r.cycle}</td><td>${r.addr}</td><td>${r.data}</td><td>${r.text}</td></tr>`,
-        )
-        .join('') +
-      '</tbody>';
-    this.setBody(this.table);
-    if (!rows.length) {
+    const dropped = this.busView.update(log, this.busMode, this.busCleared);
+    if (!this.busView.length) {
       this.setBody(this.empty);
       setText(this.empty, 'No cycles yet');
-    } else if (stick || !this.busFrozen) this.body.scrollTop = this.body.scrollHeight;
+      return;
+    }
+    const fresh = this.body.firstChild !== this.table;
+    this.setBody(this.table);
+    this.drawBusHead();
+    this.measureRow();
+    if (fresh || stick || !wasLength || this.busJump) {
+      this.busJump = false;
+      this.drawBusRows(true);
+      this.body.scrollTop = this.body.scrollHeight;
+    } else {
+      if (dropped) this.body.scrollTop -= dropped * this.rowH;
+      this.drawBusRows();
+    }
+  }
+
+  private drawBusHead(): void {
+    if (this.headMode === this.busMode) return;
+    this.headMode = this.busMode;
+    const names =
+      this.busMode === 'cycles'
+        ? ['Cycle', 'Address', 'Data', 'R/W', 'Instruction']
+        : ['Cycle', 'Address', 'Bytes', 'Instruction'];
+    const tr = el('tr');
+    for (const n of names) tr.append(el('th', '', n));
+    this.thead.replaceChildren(tr);
+    for (const pad of [this.padTop, this.padEnd]) {
+      const td = el('td');
+      td.colSpan = names.length;
+      pad.replaceChildren(td);
+    }
+    for (const p of this.pool) p.tr.remove();
+    this.pool.length = 0;
+  }
+
+  /** A row's height, from one drawn: what the spacers and the scroll position count in. */
+  private measureRow(): void {
+    if (this.rowH) return;
+    this.ensurePool(1);
+    const p = this.pool[0];
+    p.text.forEach((t) => (t.data = '0'));
+    p.tr.hidden = false;
+    this.rowH = p.tr.getBoundingClientRect().height || 23;
+  }
+
+  private ensurePool(n: number): void {
+    const cols = this.busMode === 'cycles' ? 5 : 4;
+    while (this.pool.length < n) {
+      const tr = el('tr');
+      // Each cell keeps one text node, changed in place: cheaper than setting textContent.
+      const text: Text[] = [];
+      const td: HTMLTableCellElement[] = [];
+      for (let c = 0; c < cols; c++) {
+        const cell = el('td', c === 0 ? 'n' : c === 3 && cols === 5 ? 'rw' : '');
+        text.push(cell.appendChild(document.createTextNode('')));
+        td.push(cell);
+      }
+      tr.append(...td);
+      this.tbody.insertBefore(tr, this.padEnd);
+      this.pool.push({ tr, text });
+    }
+  }
+
+  /** Fills the pool with the rows in view (or the last rows), reading them from the log, and sizes the spacers round them. */
+  private drawBusRows(toEnd = false): void {
+    const total = this.busView.length;
+    const h = this.rowH || 23;
+    const view = Math.max(1, Math.ceil(this.body.clientHeight / h));
+    const count = Math.min(total, view + 2 * BUS_SPARE);
+    const first = Math.max(
+      0,
+      toEnd ? total - count : Math.min(total - count, Math.floor(this.body.scrollTop / h) - BUS_SPARE),
+    );
+    this.ensurePool(count);
+    const cycles = this.busMode === 'cycles';
+    this.pool.forEach((p, j) => {
+      const r = j < count ? this.busView.row(first + j) : null;
+      if (p.tr.hidden !== j >= count) p.tr.hidden = j >= count;
+      if (j >= count) return;
+      const cells = r
+        ? cycles
+          ? [r.cycle, r.addr, r.data, r.rw, r.text]
+          : [r.cycle, r.addr, r.data, r.text]
+        : p.text.map(() => '');
+      p.text.forEach((t, c) => {
+        if (t.data !== cells[c]) t.data = cells[c];
+      });
+      p.tr.classList.toggle('w', !!r?.write && cycles);
+    });
+    const top = `${first * h}px`;
+    const end = `${(total - first - count) * h}px`;
+    if (this.padTop.style.height !== top) this.padTop.style.height = top;
+    if (this.padEnd.style.height !== end) this.padEnd.style.height = end;
   }
 
   private setBody(node: HTMLElement): void {

@@ -2299,6 +2299,11 @@ a.primary {
 .bus tr.w td.rw {
   font-weight: 500;
 }
+/* the spacers above and below the rows drawn */
+.bus tr.pad td {
+  padding: 0;
+  border: 0;
+}
 
 /* ---------- code panel, in place of the parts panel ---------- */
 .codep {

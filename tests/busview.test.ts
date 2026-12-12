@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBus } from '../src/engine/busview';
+import { BusTrace, busRows, formatBus } from '../src/engine/busview';
 import type { BusRecord } from '../src/engine/sim/chips';
 import { buildRom } from '../src/engine/roms6502';
 
@@ -41,6 +41,41 @@ describe('bus trace formatting', () => {
   it('hides rows up to a cleared time and caps the line count', () => {
     expect(formatBus(LOG, 'instructions', 0.004)).toHaveLength(2);
     expect(formatBus(LOG, 'cycles', -1, 3)).toHaveLength(3);
+  });
+});
+
+describe('the bus trace view', () => {
+  const counted = (): BusRecord[] => LOG.map((r, i) => ({ ...r, n: i + 1 }));
+  it('gives the same rows as the whole log, read as it grows', () => {
+    const view = new BusTrace();
+    const log: BusRecord[] = [];
+    for (const r of counted()) {
+      log.push(r);
+      view.update(log, 'instructions');
+    }
+    const rows = Array.from({ length: view.length }, (_, k) => view.row(k)!);
+    expect(rows).toEqual(busRows(counted(), 'instructions'));
+    expect(rows.map((r) => r.text)).toEqual(['LDA #$01', 'STA $6000', 'BNE $8001', 'LDA …']);
+  });
+  it('counts the rows that leave the front when the log drops its oldest cycles', () => {
+    const log = counted();
+    const cycles = new BusTrace();
+    const instructions = new BusTrace();
+    cycles.update(log, 'cycles');
+    instructions.update(log, 'instructions');
+    log.splice(0, 3);
+    log.push({ ...LOG[0], n: 10, t: 0.01 });
+    expect(cycles.update(log, 'cycles')).toBe(3);
+    expect(cycles.length).toBe(7);
+    expect(cycles.row(0)!.cycle).toBe('4');
+    expect(instructions.update(log, 'instructions')).toBe(2);
+    expect(instructions.row(instructions.length - 1)!.addr).toBe('8000');
+  });
+  it('starts after a cleared time', () => {
+    const view = new BusTrace();
+    view.update(counted(), 'cycles', 0.004);
+    expect(view.length).toBe(5);
+    expect(view.row(0)!.cycle).toBe('5');
   });
 });
 
