@@ -103,15 +103,19 @@ export class BusTrace {
   /**
    * Brings the view up to date with the log. Returns how many rows went from the front since last time
    * (the log drops its oldest half when it fills up), so a table scrolled back can stay on the same rows.
+   * A different copy of the same log (Freeze keeps one) counts the same way.
    */
   update(log: readonly BusRecord[], mode: BusViewMode, since = -1): number {
     const n = log.length;
     const lastCycle = n ? BusTrace.cycleOf(log, n - 1) : 0;
-    // A different log, or one that started over (the power went off and on): read it from the top.
-    const restart = log !== this.log || lastCycle < this.scanned || mode !== this.mode || since !== this.since;
+    // A different mode or cleared time, or a log that started over (the power went off and on): no rows
+    // carry over. Another copy of the log, carrying on from this one: read it from the top, and count.
+    const restart = lastCycle < this.scanned || mode !== this.mode || since !== this.since;
+    const swap = !restart && log !== this.log;
     const before = { first: this.first, length: this.length };
+    const oldSyncs = swap && mode === 'instructions' ? this.syncs.slice(this.head) : null;
     let dropped = 0;
-    if (restart) {
+    if (restart || swap) {
       this.log = log;
       this.mode = mode;
       this.since = since;
@@ -146,6 +150,11 @@ export class BusTrace {
     this.scanned = lastCycle;
     if (restart || !before.length) return 0;
     if (mode === 'cycles') dropped = this.first - before.first;
+    else if (oldSyncs) {
+      // The rows of the old copy that come before this one's first.
+      dropped = 0;
+      while (dropped < oldSyncs.length && oldSyncs[dropped] < this.first) dropped++;
+    }
     return Math.max(0, Math.min(before.length, dropped));
   }
 

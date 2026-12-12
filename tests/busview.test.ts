@@ -71,6 +71,18 @@ describe('the bus trace view', () => {
     expect(instructions.update(log, 'instructions')).toBe(2);
     expect(instructions.row(instructions.length - 1)!.addr).toBe('8000');
   });
+  it('counts the rows gone when it moves to another copy of the log, as Freeze ends', () => {
+    const frozen = counted();
+    const live = counted().slice(3);
+    live.push({ ...LOG[0], n: 10, t: 0.01 });
+    const cycles = new BusTrace();
+    cycles.update(frozen, 'cycles');
+    expect(cycles.update(live, 'cycles')).toBe(3);
+    const instructions = new BusTrace();
+    instructions.update(frozen, 'instructions');
+    expect(instructions.update(live, 'instructions')).toBe(2);
+    expect(instructions.length).toBe(3);
+  });
   it('starts after a cleared time', () => {
     const view = new BusTrace();
     view.update(counted(), 'cycles', 0.004);

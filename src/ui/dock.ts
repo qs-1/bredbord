@@ -15,6 +15,7 @@ import { BusTrace, type BusViewMode } from '../engine/busview';
 import { holeKey, type Id, type ProbeDoc } from '../engine/circuit';
 import { CHIP_MODELS, type BusRecord } from '../engine/sim/chips';
 import { PROBE_COLORS } from '../view/markers';
+import { arrived, FOLLOWING, scrolled, type Follow } from './busfollow';
 import { $, el, setText } from './dom';
 import { levelOf } from './hover';
 import { icon, paintIcons } from './px';
@@ -113,8 +114,14 @@ export class Dock {
   private busAt = 0;
   private busTimer = 0;
   private headMode: BusViewMode | null = null;
-  /** Cycles, Instructions or Clear was picked: the next draw goes to the newest rows. */
-  private busJump = false;
+  /** Following the newest row, or scrolled back by the person. */
+  private follow: Follow = FOLLOWING;
+  /** Where the code last scrolled the table to, until its scroll event comes: that one isn't the person's. */
+  private codeScroll: number | null = null;
+  /** The table's scroll position, kept while another tab has the dock. */
+  private busTop = 0;
+  /** Shows while scrolled back: back to following the newest row. */
+  private readonly jump = el('button', 'txt djump');
 
   constructor(
     private readonly store: Store,
@@ -148,13 +155,13 @@ export class Dock {
       if (k === 'unmark') this.marker = null;
       else if (k === 'cycles' || k === 'instructions') {
         this.busMode = k;
-        this.busJump = true;
+        this.follow = FOLLOWING;
       } else if (k === 'freeze') {
         this.busFrozen = !this.busFrozen;
         this.frozenLog = null;
       } else if (k === 'clear') {
         this.busCleared = this.sim.time;
-        this.busJump = true;
+        this.follow = FOLLOWING;
       }
       this.busKey = '';
       this.draw();
@@ -180,8 +187,21 @@ export class Dock {
     this.listenLanes();
     this.table.append(this.thead, this.tbody);
     this.tbody.append(this.padTop, this.padEnd);
+    this.jump.hidden = true;
+    this.root.append(this.jump);
+    this.jump.addEventListener('click', () => {
+      this.follow = FOLLOWING;
+      this.busKey = '';
+      this.draw();
+    });
     this.body.addEventListener('scroll', () => {
-      if (this.tab === 'bus' && this.body.firstChild === this.table) this.drawBusRows();
+      if (this.tab !== 'bus' || this.body.firstChild !== this.table) return;
+      const top = this.body.scrollTop;
+      if (this.codeScroll !== null && Math.abs(top - this.codeScroll) < 1) {
+        this.codeScroll = null;
+        this.busTop = top;
+      } else this.personScrolled();
+      this.drawBusRows();
     });
     document.addEventListener('visibilitychange', () => this.draw());
     new ResizeObserver(() => {
@@ -243,6 +263,7 @@ export class Dock {
     this.layout();
     if (!this.open) return;
     this.syncTools();
+    this.syncJump();
     if (this.collapsed) return;
     if (this.tab === 'bus') this.drawBus();
     else this.drawProbes();
@@ -277,6 +298,8 @@ export class Dock {
       setText(this.empty, 'Turn the power on to see every bus cycle');
       this.busKey = '';
       this.frozenLog = null;
+      this.follow = FOLLOWING;
+      this.syncJump();
       return;
     }
     if (document.hidden) return;
@@ -303,25 +326,65 @@ export class Dock {
     this.busKey = key;
     this.busAt = now;
     const wasLength = this.busView.length;
-    const stick = this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 4;
     const dropped = this.busView.update(log, this.busMode, this.busCleared);
     if (!this.busView.length) {
       this.setBody(this.empty);
       setText(this.empty, 'No cycles yet');
+      this.follow = FOLLOWING;
+      this.syncJump();
       return;
     }
     const fresh = this.body.firstChild !== this.table;
+    // Scrolled by the person since the code last placed it, its scroll event not here yet: count it first.
+    if (!fresh && Math.abs(this.body.scrollTop - this.busTop) >= 1) this.personScrolled();
     this.setBody(this.table);
     this.drawBusHead();
     this.measureRow();
-    if (fresh || stick || !wasLength || this.busJump) {
-      this.busJump = false;
+    const next = arrived(this.follow, {
+      added: this.busView.length - wasLength + dropped,
+      dropped,
+      // Back from another tab, the table starts where it was left.
+      scrollTop: fresh ? this.busTop : this.body.scrollTop,
+      rowHeight: this.rowH,
+    });
+    this.follow = next.follow;
+    if (next.scrollTop === 'end') {
       this.drawBusRows(true);
-      this.body.scrollTop = this.body.scrollHeight;
+      this.scrollBus(this.body.scrollHeight);
     } else {
-      if (dropped) this.body.scrollTop -= dropped * this.rowH;
+      // Spacers first, so the position isn't cut short by the old height.
+      this.drawBusRows();
+      this.scrollBus(next.scrollTop);
       this.drawBusRows();
     }
+    this.syncJump();
+  }
+
+  /** The person scrolled the table: following only at the bottom. */
+  private personScrolled(): void {
+    const top = this.body.scrollTop;
+    this.codeScroll = null;
+    this.busTop = top;
+    this.follow = scrolled(this.follow, this.body.scrollHeight - this.body.clientHeight - top, this.rowH || 23);
+    this.syncJump();
+  }
+
+  /** Scrolls the table from the code, so its scroll event isn't taken for the person scrolling. */
+  private scrollBus(top: number): void {
+    const was = this.body.scrollTop;
+    this.body.scrollTop = top;
+    const now = this.body.scrollTop;
+    if (Math.abs(now - was) >= 1) this.codeScroll = now;
+    this.busTop = now;
+  }
+
+  private syncJump(): void {
+    const show = !this.follow.following && this.tab === 'bus' && !this.collapsed && this.body.firstChild === this.table;
+    if (this.jump.hidden === show) this.jump.hidden = !show;
+    if (!show) return;
+    const n = this.follow.unseen;
+    const text = n ? `Jump to latest · ${n.toLocaleString()} new` : 'Jump to latest';
+    if (this.jump.textContent !== text) this.jump.textContent = text;
   }
 
   private drawBusHead(): void {
@@ -331,8 +394,10 @@ export class Dock {
       this.busMode === 'cycles'
         ? ['Cycle', 'Address', 'Data', 'R/W', 'Instruction']
         : ['Cycle', 'Address', 'Bytes', 'Instruction'];
+    // Fixed column widths (set by these classes): sized from the few rows drawn, they'd shift as rows change.
+    const cls = this.busMode === 'cycles' ? ['cn', 'ca', 'cd', 'cr', 'ct'] : ['cn', 'ca', 'cd', 'ct'];
     const tr = el('tr');
-    for (const n of names) tr.append(el('th', '', n));
+    names.forEach((n, i) => tr.append(el('th', cls[i], n)));
     this.thead.replaceChildren(tr);
     for (const pad of [this.padTop, this.padEnd]) {
       const td = el('td');
