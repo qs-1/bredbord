@@ -112,9 +112,14 @@
   background: #f0eee9;
   color: #1f1d1a;
 }
-.note:hover .note-x,
 .note.editing .note-x {
   display: block;
+}
+/* Pointed at with a mouse: on a touch screen a tap leaves the label "pointed at" until the next one. */
+@media (hover: hover) {
+  .note:hover .note-x {
+    display: block;
+  }
 }
 .notes.read .note-x {
   display: none;

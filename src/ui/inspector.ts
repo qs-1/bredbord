@@ -30,7 +30,7 @@ import { CUSTOM_IMAGE, IMAGES, parseFirmwareHex, SKETCHES, sketchOf } from '../e
 import { encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
 import { describeSwitching } from '../app/tools/describe';
-import { Card, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
+import { Card, READING_MS, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
 import {
   BLOCK_LAYOUTS,
   blockDrawing,
@@ -158,6 +158,9 @@ export class Inspector {
   private key = '';
   /** Readings on the card that change while the circuit runs, updated in place. */
   private live: (() => void)[] = [];
+  /** Readings that change all the time, and when they were last brought up to date. */
+  private slow: (() => void)[] = [];
+  private slowAt = 0;
   /** Stops the card copying a scope's screen, once the card goes. */
   private stopScope: (() => void) | null = null;
   private filePick: { kind: 'rom' | 'firmware'; id: Id } | null = null;
@@ -200,6 +203,12 @@ export class Inspector {
       this.build();
     }
     for (const update of this.live) update();
+    const { sim } = this.deps;
+    const now = performance.now();
+    if (!sim.isOn || sim.isPaused || now - this.slowAt >= READING_MS) {
+      this.slowAt = now;
+      for (const update of this.slow) update();
+    }
   }
 
   pickFile(kind: 'rom' | 'firmware', id: Id): void {
@@ -262,6 +271,7 @@ export class Inspector {
 
   private build(): void {
     this.live = [];
+    this.slow = [];
     // The pin rows go with the old card, and with them whatever leg was lit by pointing at one.
     this.deps.tools.pointCardPins(null);
     this.stopScope?.();
@@ -271,7 +281,11 @@ export class Inspector {
     box.className = 'card';
     if (!this.key) return;
     const body = el('div', 'bd');
-    const card = new Card(body, (update) => this.live.push(update));
+    const card = new Card(
+      body,
+      (update) => this.live.push(update),
+      (update) => this.slow.push(update),
+    );
     const { tools: t, store } = this.deps;
     const doc = store.doc;
     let size = '';
@@ -454,7 +468,7 @@ export class Inspector {
       setText(unit, d ? `${d.unit}${d.flags?.beep ? ', connected' : ''}` : '');
     };
     update();
-    card.live(update);
+    card.slow(update);
     card.body.append(reading);
     card.row(
       'Mode',
@@ -835,7 +849,7 @@ export class Inspector {
       hex.innerHTML = html;
     };
     draw();
-    card.live(draw);
+    card.slow(draw);
     if (!rom) {
       const none = card.note('Turn the power on to see what it holds');
       card.live(() => (none.hidden = !!sim.memoryOf(part)));
@@ -934,7 +948,7 @@ export class Inspector {
       state.hidden = !state.textContent;
     };
     update();
-    card.live(update);
+    card.slow(update);
     const bus = el('button', 'wbtn');
     bus.append(icon('trace', true), document.createTextNode('Show the bus trace'));
     bus.addEventListener('click', () => this.deps.showBus());
