@@ -703,8 +703,11 @@ function drawSheet(
         left.sort((a, b) => dist(a) - dist(b));
         const e = left.shift()!;
         const d = dist(e) / G;
-        // A wire may wander a little past the straight way, but not across the sheet.
-        const line = d > 50 ? null : router.connect(e, n, box, Math.round(d * 1.8 + 18));
+        // A wire may wander a little past the straight way; failing that (an output looping back round
+        // its own chip, as in a latch), it may go the long way round, but not across the whole sheet.
+        const line =
+          (d <= 50 ? router.connect(e, n, box, Math.round(d * 1.8 + 18)) : null) ??
+          (d <= 75 ? router.connect(e, n, box, Math.round(d * 2.5 + 60)) : null);
         if (!line) {
           addFlag(n, e);
           continue;
