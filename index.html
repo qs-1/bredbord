@@ -103,9 +103,10 @@
           border-color 0.15s var(--ease);
       }
       /* Community and My circuits: plain words over the board, the buttons stay the actions. */
+      /* A faint button all the time, so the words read over whatever passes under them; pointed at, the full one. */
       .top a.pg {
         border-color: transparent;
-        background: none;
+        background: rgba(251, 250, 247, 0.38);
         box-shadow: none;
         color: var(--ink-2);
       }
@@ -114,14 +115,90 @@
         background: rgba(251, 250, 247, 0.7);
         border-color: transparent;
       }
-      /* On a phone the words stay and GitHub goes, for room. */
+      /* On a computer the two words sit in the bar; on a phone they fold into a menu at the top left. */
+      .top .menu {
+        display: none;
+      }
+      .top .pgs {
+        display: contents;
+      }
+      @media (max-width: 600px) {
+        .top .menu {
+          pointer-events: auto;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 34px;
+          height: 34px;
+          padding: 0;
+          border: 1px solid rgba(31, 29, 26, 0.14);
+          border-radius: 6px;
+          background: rgba(251, 250, 247, 0.92);
+          box-shadow: 0 1px 2px rgba(31, 29, 26, 0.08);
+          color: var(--ink);
+          cursor: pointer;
+          -webkit-tap-highlight-color: transparent;
+        }
+        .top .menu svg {
+          width: 18px;
+          height: 18px;
+          fill: currentColor;
+        }
+        .top.open .menu {
+          background: #f0eee9;
+        }
+        /* The app's own menu: a white card, 32 px rows, rising 6 px into place. */
+        .top .pgs {
+          position: absolute;
+          top: calc(100% - 12px);
+          left: 20px;
+          display: flex;
+          flex-direction: column;
+          padding: 4px;
+          border: 1px solid rgba(31, 29, 26, 0.1);
+          border-radius: 10px;
+          background: #fff;
+          box-shadow:
+            0 1px 2px rgba(0, 0, 0, 0.05),
+            0 8px 24px rgba(0, 0, 0, 0.07);
+          font-size: 13px;
+          visibility: hidden;
+          opacity: 0;
+          transform: translateY(-6px);
+          transition:
+            opacity 0.16s var(--ease),
+            transform 0.16s var(--ease),
+            visibility 0s 0.16s;
+        }
+        .top.open .pgs {
+          pointer-events: auto;
+          visibility: visible;
+          opacity: 1;
+          transform: none;
+          transition:
+            opacity 0.16s var(--ease),
+            transform 0.16s var(--ease);
+        }
+        .top .pgs a.pg {
+          height: 32px;
+          padding: 0 10px;
+          border: 0;
+          border-radius: 6px;
+          background: none;
+          color: var(--ink);
+        }
+        .top .pgs a.pg:hover {
+          background: #f0eee9;
+        }
+      }
+      /* On a phone GitHub goes, for room. */
       @media (max-width: 420px) {
         .top {
           padding: 12px 12px;
           gap: 4px;
         }
-        .top a.pg {
-          padding: 0 8px;
+        .top .pgs {
+          left: 12px;
         }
         .top a.gh {
           display: none;
@@ -150,7 +227,13 @@
         /* On a phone, the screen less the browser's bars at their biggest: it doesn't jump as they hide. */
         height: 100svh;
       }
+      /* The whole window, behind the page, so the loose parts round the board can be taken anywhere down it;
+         landing.ts moves the scene up with the page once the board's turn is done. */
       #board {
+        position: fixed;
+        top: 0;
+        left: 0;
+        z-index: 0;
         display: block;
         /* Upright swipes scroll the page; sideways ones turn the knob. No flash or menu on a tap. */
         touch-action: pan-y;
@@ -159,7 +242,8 @@
         user-select: none;
         -webkit-user-select: none;
         width: 100%;
-        height: 100%;
+        height: 100vh;
+        height: 100svh;
         opacity: 0;
         transform: translateY(10px) scale(0.985);
         transition:
@@ -294,6 +378,17 @@
         }
       }
       /* Below the board: Community (src/landing/community-strip.ts). */
+      /* Over the loose parts, but only the circuits and links take the pointer: elsewhere it reaches the parts. */
+      .community,
+      .foot {
+        position: relative;
+        z-index: 1;
+        pointer-events: none;
+      }
+      .community a,
+      .foot a {
+        pointer-events: auto;
+      }
       .community {
         max-width: 1100px;
         margin: 0 auto;
@@ -351,6 +446,67 @@
         color: var(--ink);
         text-underline-offset: 4px;
       }
+      /* Along the bottom (src/landing/end.ts): the logo in small, red rail above and blue below, as on the
+         board's back, and the links. */
+      .foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 28px;
+        max-width: 1100px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 20px 24px max(24px, calc(env(safe-area-inset-bottom) + 16px));
+        font-size: 14px;
+        color: var(--ink-2);
+      }
+      .foot .mark {
+        display: block;
+        padding: 6px 0;
+        border-top: 3px solid #e2362a;
+        border-bottom: 3px solid #2a62d8;
+      }
+      .foot .mark svg {
+        display: block;
+        width: calc(var(--w) * 3px);
+        height: 15px;
+        color: var(--ink);
+      }
+      .foot nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 20px;
+      }
+      .foot a {
+        color: inherit;
+        text-decoration: none;
+        text-underline-offset: 4px;
+      }
+      .foot nav a:hover {
+        color: var(--ink);
+        text-decoration: underline;
+      }
+      .foot .lic {
+        margin-left: auto;
+      }
+      /* On a phone: one centred column, the logo, the links on a line, the licence small under them. */
+      @media (max-width: 560px) {
+        .foot {
+          flex-direction: column;
+          gap: 14px;
+          padding-top: 32px;
+          text-align: center;
+        }
+        .foot nav {
+          justify-content: center;
+          gap: 4px 16px;
+        }
+        .foot .lic {
+          margin-left: 0;
+          font-size: 12px;
+          opacity: 0.8;
+        }
+      }
       /* Going to and from the website's pages: a quick cross-fade instead of a blank flash. */
       @view-transition {
         navigation: auto;
@@ -371,8 +527,17 @@
   </head>
   <body>
     <nav class="top" aria-label="Links">
-      <a class="pg" href="/community">Community</a>
-      <a class="pg" href="/mine">My circuits</a>
+      <button class="menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="pgs">
+        <svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true">
+          <rect x="1" y="1" width="7" height="1" />
+          <rect x="1" y="4" width="7" height="1" />
+          <rect x="1" y="7" width="7" height="1" />
+        </svg>
+      </button>
+      <div class="pgs" id="pgs">
+        <a class="pg" href="/community">Community</a>
+        <a class="pg" href="/mine">My circuits</a>
+      </div>
       <a class="gh" href="https://github.com/qs-1/bredbord" aria-label="Bredbord on GitHub" title="Source on GitHub"
         ><svg viewBox="0 0 16 16" aria-hidden="true">
           <path
@@ -529,7 +694,20 @@
         <a class="all" href="/community">See all of Community</a>
       </section>
     </main>
+    <footer class="foot">
+      <a class="mark" href="#flip" aria-label="Bredbord, back to the top"
+        ><svg data-px="Bredbord" aria-hidden="true"></svg
+      ></a>
+      <nav aria-label="More">
+        <a href="/community">Community</a>
+        <a href="/mine">My circuits</a>
+        <a href="/privacy">Privacy</a>
+        <a href="https://github.com/qs-1/bredbord">GitHub</a>
+      </nav>
+      <span class="lic">MIT licence</span>
+    </footer>
     <script type="module" src="/src/landing/landing.ts"></script>
     <script type="module" src="/src/landing/community-strip.ts"></script>
+    <script type="module" src="/src/landing/end.ts"></script>
   </body>
 </html>
