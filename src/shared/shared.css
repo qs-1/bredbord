@@ -248,6 +248,12 @@ h1 {
   margin: 0;
   color: var(--ink-2);
 }
+.maker.mine-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0;
+}
 .desc {
   margin: 12px 0 0;
   white-space: pre-line;
@@ -288,23 +294,44 @@ h1 {
 .plist {
   margin-top: 28px;
 }
-/* Who can see your own circuit, under its buttons. */
-.seen {
-  margin: 8px 0 0;
-}
 /* "Parts", with Download CSV quietly at the other end of the line. */
 .phead {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 8px;
 }
+.plist .phead {
+  padding: 0;
+  border: 0;
+}
+.phead .csv-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  color: var(--ink-3);
+}
+.phead .csv-btn:hover,
+.phead .csv-btn:focus-visible {
+  color: var(--ink-3);
+}
+.plist .csv-btn .ic svg {
+  width: calc(9 * var(--us));
+  height: calc(9 * var(--us));
+}
+.plist,
+.plist ul {
+  border: 0;
+  box-shadow: none;
+}
 .plist h2 {
   margin: 0;
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 28px;
   font-weight: 500;
   color: var(--ink-3);
+  transform: translateY(1px);
 }
 .plist ul {
   display: grid;
@@ -410,6 +437,11 @@ h1 {
 .byline .maker {
   flex: 1;
   min-width: 0;
+}
+.maker:not(.mine-meta) > .cmeta {
+  display: inline-flex;
+  margin-right: 4px;
+  vertical-align: middle;
 }
 .step {
   display: flex;

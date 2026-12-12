@@ -195,6 +195,13 @@ function loadGoogle(): Promise<GoogleId> {
   return gis;
 }
 
+/** Warm the sign-in dependencies on hover or keyboard focus, before the dialog is opened. */
+export function prepareSignIn(): void {
+  if (!canSignIn) return;
+  void loadGoogle().catch(() => undefined);
+  void need().catch(() => undefined);
+}
+
 async function sha256Hex(text: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -231,6 +238,13 @@ export async function showGoogleButton(parent: HTMLElement, done: (problem: stri
     logo_alignment: 'left',
     width: Math.min(360, parent.clientWidth || 360),
   });
+  // Google's button is a frame that fills in a moment later: done once it has (or after 1.5 s).
+  const frame = parent.querySelector('iframe');
+  if (frame)
+    await new Promise<void>((resolve) => {
+      frame.addEventListener('load', () => resolve(), { once: true });
+      setTimeout(resolve, 1500);
+    });
 }
 
 // ---- the profile ----

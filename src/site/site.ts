@@ -11,7 +11,7 @@ import './site.css';
 import { AccountUI, h, pic } from '../ui/account-ui';
 import { closeMenus, installMenus } from '../ui/menus';
 import { icon, logoSVG, paintIcons, snapPixels, type PixelIcon } from '../ui/px';
-import { canSignIn, getAccount, onAccountChange, type Account } from '../community/account';
+import { canSignIn, getAccount, onAccountChange, prepareSignIn, type Account } from '../community/account';
 import { EXAMPLE_LIST } from '../app/example-list';
 import { iconHTML } from './cards';
 import { pixelText } from '../ui/pixel-text';
@@ -49,6 +49,8 @@ export function startSite(): AccountUI {
   // The account picture goes last in the bar.
   const account = new AccountUI(bar, toast);
   const signIn = h('button', { className: 'btn sign-in', type: 'button', hidden: true }, 'Sign in');
+  signIn.addEventListener('pointerenter', prepareSignIn);
+  signIn.addEventListener('focus', prepareSignIn);
   signIn.addEventListener('click', () => account.open());
   bar.append(signIn);
   // Signed out, Sign in takes the picture's place: its menu would only repeat My circuits.
@@ -249,7 +251,8 @@ function buildBar(bar: HTMLElement): void {
   const add = h('button', {
     className: 'btn add',
     type: 'button',
-    innerHTML: `${iconHTML('plus')}<span class="word">New</span>`,
+    innerHTML:
+      '<span class="ic add-mark" aria-hidden="true"><span class="add-v"></span><span class="add-h"></span></span><span class="word">New</span>',
   });
   add.setAttribute('aria-label', 'New');
   const examples = EXAMPLE_LIST.map((ex, i) => linkItem('book', ex.title, `/app/?example=${i}`));

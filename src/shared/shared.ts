@@ -140,8 +140,11 @@ function startMine(id: string): void {
     updated_at: c.synced ?? new Date(c.changed).toISOString(),
     maker: null,
   });
-  $('maker').textContent =
-    `${c.owner ? 'Only you can see it' : 'Kept in this browser'}, changed ${ago(new Date(c.changed).toISOString())}`;
+  paintMineMeta(c, getAccount().profile?.username);
+  onAccountChange((a) => {
+    const now = getCircuit(id);
+    if (a.ready && now) paintMineMeta(now, a.profile?.username);
+  });
   // The picture this browser took, newer than the account's.
   if (c.picture)
     void readPicture(id).then((jpeg) => {
@@ -180,10 +183,26 @@ function startMine(id: string): void {
     document.title = `${title} – Bredbord`;
     $('desc').textContent = now.description.trim();
     $('desc').hidden = !now.description.trim();
+    paintMineMeta(now, getAccount().profile?.username);
   });
   startSync();
   paintIcons();
   done();
+}
+
+/** Your own circuit that isn't shared: Only me once it's in your account, Kept in this browser until then. */
+function paintMineMeta(c: { changed: number; owner?: string | null }, username?: string): void {
+  const changed = c.changed;
+  const maker = $('maker');
+  maker.classList.add('mine-meta');
+  const where = c.owner ? `${iconHTML('lock', true)}Only me` : `${iconHTML('browser', true)}Kept in this browser`;
+  const details = h(
+    'span',
+    {},
+    `, changed ${ago(new Date(changed).toISOString())}${username ? ' by ' : ''}`,
+    ...(username ? [h('a', { href: `/u/${encodeURIComponent(username)}` }, username)] : []),
+  );
+  maker.replaceChildren(h('span', { className: 'vis', innerHTML: where }), details);
 }
 
 function askDeleteMine(id: string): void {
@@ -278,11 +297,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   document.title = `${title} – Bredbord`;
   $('title').textContent = title;
 
-  const maker = $('maker');
-  maker.replaceChildren();
-  if (c.maker) maker.append(h('a', { href: `/u/${encodeURIComponent(c.maker.username)}` }, c.maker.username));
-  else maker.append('Someone on Bredbord');
-  maker.append(`${c.is_remix ? ', a remix' : ''}, shared ${ago(c.created_at)}`);
+  paintMaker(c, false);
 
   const desc = $('desc');
   desc.textContent = c.description.trim();
@@ -295,7 +310,6 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
 
   paintParts(c);
 
-  $('seen').hidden = true;
   likeOn = false;
   likeN = c.like_count;
   likeFor = '';
@@ -396,15 +410,34 @@ function forAccount(a: Account): void {
 }
 
 /** On your own circuit, who can see it, in words (the ⋯ menu changes it). */
-const SEEN: Record<RemoteCircuit['visibility'], string> = {
-  private: 'Only you can see it',
-  link: 'Anyone with the link can see it',
-  public: 'Anyone can see it, in Community',
+const SEEN: Record<RemoteCircuit['visibility'], [PixelIcon, string]> = {
+  private: ['lock', 'Only me'],
+  link: ['link', 'Anyone with the link'],
+  public: ['globe', 'Public'],
 };
 function paintSeen(mine: boolean): void {
-  const el = $('seen');
-  el.hidden = !mine;
-  el.textContent = mine ? SEEN[current.visibility] : '';
+  paintMaker(current, mine);
+}
+
+function paintMaker(c: RemoteCircuit, mine: boolean): void {
+  const maker = $('maker');
+  const author = c.maker
+    ? h('a', { href: `/u/${encodeURIComponent(c.maker.username)}` }, c.maker.username)
+    : 'Someone on Bredbord';
+  const remix = c.is_remix ? ', a remix' : '';
+  if (mine) {
+    const [icon, word] = SEEN[c.visibility];
+    maker.replaceChildren(
+      h(
+        'span',
+        { className: `cmeta vis-${c.visibility}` },
+        h('span', { className: 'vis', innerHTML: `${iconHTML(icon, true)}${word}` }),
+      ),
+      // A private circuit isn't shared with anyone: say when it last changed.
+      `${remix}, ${c.visibility === 'private' ? `changed ${ago(c.updated_at)}` : `shared ${ago(c.created_at)}`} by `,
+      author,
+    );
+  } else maker.replaceChildren(author, `${remix}, shared ${ago(c.created_at)}`);
 }
 
 /** The parts list as a file, from the circuit's document (fetched first if a list's row came without it). */
