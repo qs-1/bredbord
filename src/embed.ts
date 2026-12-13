@@ -80,6 +80,8 @@ export type ToDesk =
   | { type: 'option'; id: DeskOption['id']; value: string }
   /** A pin of the selected part tapped in the app's diagram (its index, pin 1 is 0): its hole lights up. null lets go. */
   | { type: 'pin'; index: number | null }
+  /** A card over the desk is moving (on) or at rest again: the desk isn't drawn while one moves. */
+  | { type: 'hush'; on: boolean }
   /** The app's settings that the desk carries out. */
   | {
       type: 'settings';
@@ -232,11 +234,21 @@ async function start(): Promise<void> {
   };
 
   let last = '';
+  /** A card is moving over the desk in the app (its message hush): nothing is sent till it rests. */
+  let hushed = false;
+  let hushEnds = 0;
+  const hush = (on: boolean): void => {
+    hushed = on;
+    view.hush(on);
+    sim.setHeld(on);
+    if (!on) state();
+  };
   // Numbers that change all the time (a reading, a chip's bytes, a CPU's registers) change a few times a
   // second while it runs, as on the site's card: sent with every state, they flicker too fast to read.
   let readings: { key: string; at: number; reading: string; memory: DeskMemory | null; cpu: DeskCpu | null } | null =
     null;
   const state = (): void => {
+    if (hushed) return;
     const many = tools.selectionCount;
     const sel = tools.selection;
     const part = sel?.kind === 'part' ? store.doc.parts.find((p) => p.id === sel.id) : undefined;
@@ -356,7 +368,7 @@ async function start(): Promise<void> {
     post({ type: 'traces', span: traceSpan, lanes });
   };
   window.setInterval(() => {
-    if (tracesOn && sim.isOn && !sim.isPaused) sendTraces();
+    if (tracesOn && sim.isOn && !sim.isPaused && !hushed) sendTraces();
   }, 150);
 
   window.setInterval(() => {
@@ -366,7 +378,7 @@ async function start(): Promise<void> {
   // The clock's last digits tick by quickly, so it's sent more often: twenty times a second, only when it changed.
   let clock = '';
   window.setInterval(() => {
-    if (!sim.isOn || document.hidden) return;
+    if (!sim.isOn || document.hidden || hushed) return;
     const text = formatClock(sim.sincePowerOn);
     if (text === clock) return;
     clock = text;
@@ -568,6 +580,14 @@ async function start(): Promise<void> {
         tools.playOnly = m.on || playing;
         if (m.on) tools.deselect();
         return state();
+      case 'hush':
+        // While a card moves over the desk, nothing is drawn, worked out or sent (see View.hush,
+        // Simulation.setHeld): each took the phone away from moving the card. It all carries on after.
+        // Let go by itself after a few seconds, should the app not say the card has come to rest.
+        clearTimeout(hushEnds);
+        if (m.on) hushEnds = window.setTimeout(() => hush(false), 3000);
+        hush(!!m.on);
+        return;
       case 'settings':
         tools.magnifier = m.magnifier;
         tools.pinNames = m.pinNames;

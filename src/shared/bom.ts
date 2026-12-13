@@ -2,7 +2,7 @@
 // reference names the desk gives them (R1, U2), how many, what it is and a few words on it. Resistors,
 // capacitors and potentiometers are split by value, as a shop sells them. Breadboards are in it, as
 // BB1, BB2: a body and two rails of its size are one breadboard, clipped together or not; what's left
-// over is a breadboard without rails or a power rail on its own. The
+// over is a breadboard with no rails or a power rail on its own. The
 // bench instruments aren't: you own those, you don't buy them for a circuit.
 
 import { pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
@@ -33,7 +33,7 @@ function partLabel(p: PartDoc): string | null {
 /**
  * The boards on the desk, as the list names them. Boards whose rails clip on and off are counted by
  * size, from their pieces wherever they are: a body and two rails of its size make one breadboard,
- * whether the rails are clipped on or lying loose. What's left over is a breadboard without rails, or a
+ * whether the rails are clipped on or lying loose. What's left over is a breadboard with no rails, or a
  * power rail on its own.
  */
 interface BoardItem {
@@ -45,15 +45,22 @@ interface BoardItem {
 type Boardish = Pick<BoardDoc, 'type'>;
 
 const KINDS = {
-  bb830: { part: 'Breadboard', holes: 830, rail: 100, pic: 'bb', core: 'core', railPart: 'Power rail' },
-  'bb830-split': { part: 'Breadboard', holes: 830, rail: 100, pic: 'bb', core: 'core', railPart: 'Power rail' },
+  bb830: { part: 'Full breadboard', holes: 830, rail: 100, pic: 'bb', core: 'core', railPart: 'Full power rail' },
+  'bb830-split': {
+    part: 'Full breadboard',
+    holes: 830,
+    rail: 100,
+    pic: 'bb',
+    core: 'core',
+    railPart: 'Full power rail',
+  },
   bb400: {
     part: 'Half breadboard',
     holes: 400,
     rail: 50,
     pic: 'half',
     core: 'halfCore',
-    railPart: 'Half breadboard power rail',
+    railPart: 'Half power rail',
   },
 } as const;
 type Kind = keyof typeof KINDS;
@@ -88,7 +95,7 @@ function boardItems(boards: readonly Boardish[]): BoardItem[] {
     if (full) out.push({ part: kind.part, about: `${kind.holes} holes`, pic: kind.pic, count: full });
     if (c)
       out.push({
-        part: `${kind.part} without rails`,
+        part: `${kind.part}, no rails`,
         about: `${kind.holes - 2 * kind.rail} holes`,
         pic: kind.core,
         count: c,

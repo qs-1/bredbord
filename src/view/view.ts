@@ -657,6 +657,18 @@ export class View {
   /** Set from start-up until the shaders are compiled (warmUp): nothing is drawn till then. */
   private held = false;
 
+  /** Set while something over the desk is moving (the app's cards): nothing is drawn till it rests. */
+  private hushed = false;
+
+  /**
+   * Stops drawing (the circuit still runs) while the app moves a card over the desk: drawn every frame
+   * while a circuit runs, the desk left the phone too little to move the card smoothly.
+   */
+  hush(on: boolean): void {
+    this.hushed = on;
+    if (!on) this.invalidate();
+  }
+
   /** Nothing is drawn until warmUp: start-up builds the desk under the loader. */
   hold(): void {
     this.held = true;
@@ -680,7 +692,7 @@ export class View {
 
   private readonly frame = (now: number): void => {
     requestAnimationFrame(this.frame);
-    if (this.held) return;
+    if (this.held || this.hushed) return;
     let moving = false;
     if (this.tween) {
       const tw = this.tween;

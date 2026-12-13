@@ -38,9 +38,10 @@ export interface BenchCard {
 }
 
 const BOARD_TITLE: Record<string, string> = {
-  bb830: 'Breadboard',
-  'core-bb830': 'Breadboard',
+  bb830: 'Full breadboard',
+  'core-bb830': 'Full breadboard, no rails',
   bb400: 'Half breadboard',
+  'core-bb400': 'Half breadboard, no rails',
   mini: 'Mini breadboard',
 };
 

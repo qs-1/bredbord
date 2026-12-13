@@ -8,7 +8,7 @@ const list = (types: [string, string?][]) =>
 describe('the boards in the parts list', () => {
   it('counts a body and two rails of its size as one breadboard, clipped on or loose', () => {
     expect(list([['bb830'], ['core-bb830'], ['strip-bb830-top', 'b1'], ['strip-bb830-bottom']])).toEqual([
-      'Breadboard × 2',
+      'Full breadboard × 2',
     ]);
     expect(list([['core-bb400'], ['strip-bb400-top'], ['strip-bb400-bottom', 'b0']])).toEqual(['Half breadboard × 1']);
   });
@@ -17,11 +17,11 @@ describe('the boards in the parts list', () => {
     expect(
       list([['strip-bb830-top'], ['core-bb830'], ['mini'], ['bb400'], ['core-bb400'], ['strip-bb400-bottom', 'b4']]),
     ).toEqual([
-      'Breadboard without rails × 1',
-      'Power rail × 1',
+      'Full breadboard, no rails × 1',
+      'Full power rail × 1',
       'Half breadboard × 1',
-      'Half breadboard without rails × 1',
-      'Half breadboard power rail × 1',
+      'Half breadboard, no rails × 1',
+      'Half power rail × 1',
       'Mini breadboard × 1',
     ]);
   });
@@ -33,7 +33,7 @@ describe('the boards in the parts list', () => {
       { id: 'b2', type: 'core-bb830', x: 0, z: 60 },
     ];
     const csv = partsCsv(doc);
-    expect(csv).toContain('BB1,1,Breadboard,830 holes');
-    expect(csv).toContain('BB2,1,Breadboard without rails,630 holes');
+    expect(csv).toContain('BB1,1,Full breadboard,830 holes');
+    expect(csv).toContain('BB2,1,"Full breadboard, no rails",630 holes');
   });
 });

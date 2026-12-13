@@ -143,6 +143,8 @@ export class Simulation {
   private readonly listeners = new Set<() => void>();
   private frame = 0;
   private last = 0;
+  /** Held for a moment by the app (a card moving over the desk): time stands still till it's let go. */
+  private stillHeld = false;
   private lastReadout = 0;
   private glowKey = '';
   private saveTimer = 0;
@@ -191,6 +193,19 @@ export class Simulation {
     this.speed = 1;
     this.refresh(true);
     if (!paused && !this.frame && this.clockRuns) {
+      this.last = performance.now();
+      this.frame = requestAnimationFrame((now) => this.tick(now));
+    }
+  }
+
+  /**
+   * Holds time still while the app moves a card over the desk, and lets it go on from where it was
+   * after, as a hidden tab does: working out a running circuit frame by frame left the phone too little
+   * to move the card smoothly. Unlike a pause, nothing about it shows.
+   */
+  setHeld(held: boolean): void {
+    this.stillHeld = held;
+    if (!held && !this.frame && this.clockRuns) {
       this.last = performance.now();
       this.frame = requestAnimationFrame((now) => this.tick(now));
     }
@@ -413,7 +428,7 @@ export class Simulation {
 
   private tick(now: number): void {
     this.frame = 0;
-    if (!this.clockRuns) return;
+    if (!this.clockRuns || this.stillHeld) return;
     // A hidden tab pauses; coming back carries on rather than racing to catch up.
     // A frame's timestamp is when the frame began, which can be earlier than the performance.now() taken
     // when the power went on; time never runs backwards.
