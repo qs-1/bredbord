@@ -8,3 +8,6 @@ package-lock.json
 mockups/
 # The phone app: its own repo, with its own formatting check.
 mobile/
+
+# The phone app built for the web (npm run build:phone)
+public/m

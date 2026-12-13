@@ -64,7 +64,9 @@ describe('schematic', () => {
 
   it.each(['sr-latch', 'nand-gate', '4-bit-register'])('%s: wires every pin, loops round a chip included', (name) => {
     const doc = examples.find(([file]) => file.startsWith(name))![1];
-    const tags = draw(doc).sheets.flatMap((s) => s.prims).filter((p) => p.k === 'path' && p.ink === 'flag');
+    const tags = draw(doc)
+      .sheets.flatMap((s) => s.prims)
+      .filter((p) => p.k === 'path' && p.ink === 'flag');
     expect(tags.length).toBe(0);
   });
 
