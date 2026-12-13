@@ -80,6 +80,8 @@ export type ToDesk =
   | { type: 'option'; id: DeskOption['id']; value: string }
   /** A pin of the selected part tapped in the app's diagram (its index, pin 1 is 0): its hole lights up. null lets go. */
   | { type: 'pin'; index: number | null }
+  /** A card over the desk is moving (on) or at rest again: the desk isn't drawn while one moves. */
+  | { type: 'hush'; on: boolean }
   /** The app's settings that the desk carries out. */
   | {
       type: 'settings';
@@ -568,6 +570,9 @@ async function start(): Promise<void> {
         tools.playOnly = m.on || playing;
         if (m.on) tools.deselect();
         return state();
+      case 'hush':
+        view.hush(!!m.on);
+        return;
       case 'settings':
         tools.magnifier = m.magnifier;
         tools.pinNames = m.pinNames;
