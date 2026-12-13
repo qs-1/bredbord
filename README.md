@@ -12,6 +12,8 @@ There's also an Android app, with the same simulator and Community: [bredbord-ap
 
 <img src="media/app/simulator.jpg" width="240" alt="The simulator"> <img src="media/app/community.jpg" width="240" alt="Community"> <img src="media/app/profile.jpg" width="240" alt="A person's page">
 
+On a phone, the site opens the app's own screens in the browser.
+
 ## Parts
 
 - Breadboards, power rails, a power module (5 V / 3.3 V)
@@ -20,6 +22,8 @@ There's also an Android app, with the same simulator and Community: [bredbord-ap
 - 74LS00, 02, 04, 08, 10, 11, 14, 27, 32, 47, 74, 76, 86, 107, 125, 138, 139, 157, 161, 173, 189, 193, 245, 273, 283, 74HC153, 165, 595, NE555
 - 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU
 - Arduino Nano (runs ATmega328P `.hex` files)
+
+![The 6502 Hello world example: a W65C02S, an EEPROM holding its program and an LCD that types Hello, world!](media/6502.gif)
 
 ## Accuracy
 

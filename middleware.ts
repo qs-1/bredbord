@@ -5,18 +5,7 @@
 // Run by Vercel before anything is served; vite.config.ts does the same while developing.
 
 export const config = {
-  matcher: [
-    '/community',
-    '/mine',
-    '/c',
-    '/c/:path*',
-    '/u/:path*',
-    '/account',
-    '/app',
-    '/app/',
-    '/about',
-    '/edit',
-  ],
+  matcher: ['/community', '/mine', '/c', '/c/:path*', '/u/:path*', '/account', '/app', '/app/', '/about', '/edit'],
 };
 
 /** A phone (not a tablet, which gets the full site), and not a crawler or a link preview. */
