@@ -16,6 +16,8 @@ On a phone, the site opens the app's own screens in the browser.
 
 ## Parts
 
+![Every part](media/parts.png)
+
 - Breadboards, power rails, a power module (5 V / 3.3 V)
 - Resistors, capacitors, LEDs, diodes, transistors, potentiometers
 - Push buttons, slide switches, DIP switches, 7-segment displays, LED bar graph, 16×2 LCD
