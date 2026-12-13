@@ -62,6 +62,14 @@ describe('schematic', () => {
     expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
   });
 
+  it.each(['sr-latch', 'nand-gate', '4-bit-register'])('%s: wires every pin, loops round a chip included', (name) => {
+    const doc = examples.find(([file]) => file.startsWith(name))![1];
+    const tags = draw(doc)
+      .sheets.flatMap((s) => s.prims)
+      .filter((p) => p.k === 'path' && p.ink === 'flag');
+    expect(tags.length).toBe(0);
+  });
+
   it('draws an empty circuit as one empty sheet without failing', () => {
     const doc = { ...examples[0][1], parts: [], wires: [], supplies: [], probes: [] } as CircuitDoc;
     expect(() => draw(doc)).not.toThrow();

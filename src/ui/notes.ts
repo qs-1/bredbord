@@ -100,6 +100,14 @@ function clear(r: Box, dotY: number, laid: readonly Box[]): Box {
 export class NoteLayer {
   private readonly box: HTMLDivElement;
   private readonly lines: SVGSVGElement;
+  private readonly sizes = new ResizeObserver((all) => {
+    for (const e of all)
+      for (const s of this.shown.values())
+        if (s.el === e.target) {
+          s.w = 0;
+          s.key = '';
+        }
+  });
   private readonly shown = new Map<Id, Shown>();
   /** The note being typed into: one in the circuit, or a new one (id '') not in it yet. */
   private editing: { id: Id; at: HoleRef; was: string } | null = null;
@@ -187,6 +195,7 @@ export class NoteLayer {
     const keep = new Set(list.map((n) => n.id));
     for (const [id, s] of this.shown)
       if (!keep.has(id)) {
+        this.sizes.unobserve(s.el);
         s.el.remove();
         s.dot.remove();
         s.line.remove();
@@ -226,6 +235,8 @@ export class NoteLayer {
     this.box.append(dot, el);
     const s: Shown = { el, text, dot, line, w: 0, h: 0, at: null, box: null, key: '' };
     this.shown.set(id, s);
+    // Measured again whenever its size changes (its × showing or going), so the line meets its edge.
+    this.sizes.observe(el);
     if (!this.readOnly) this.wire(id, s, x);
     return s;
   }

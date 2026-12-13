@@ -11,6 +11,9 @@ body {
 }
 html {
   overscroll-behavior: auto;
+  /* The scrollbar's room is kept when a page is too short to scroll (a search with few results), so
+     the page doesn't change width as it comes and goes. */
+  scrollbar-gutter: stable;
 }
 body {
   display: block;
@@ -86,9 +89,53 @@ header.top {
   gap: 6px;
   padding: 0 12px 0 9px;
   border-radius: 999px;
+  background: var(--card);
+  transition:
+    background-color 0.16s var(--ease),
+    border-color 0.16s var(--ease),
+    box-shadow 0.2s var(--ease);
 }
-.top .add .ic {
-  color: var(--ink-2);
+.top .add:hover,
+.top .add:focus-visible {
+  background: var(--raised);
+  box-shadow:
+    0 -2px 7px -3px rgba(217, 71, 63, 0.48),
+    0 2px 7px -3px rgba(60, 110, 214, 0.48);
+}
+.top .add-mark {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  transition: transform 0.24s var(--ease);
+}
+.top .add-v,
+.top .add-h {
+  position: absolute;
+  display: block;
+}
+.top .add-v {
+  width: var(--u);
+  height: calc(7 * var(--u));
+  background: currentColor;
+  transition: background-color 0.16s var(--ease);
+}
+.top .add-h {
+  width: calc(7 * var(--u));
+  height: var(--u);
+  background: currentColor;
+  transition: background-color 0.16s var(--ease);
+}
+.top .add:hover .add-v,
+.top .add:focus-visible .add-v {
+  background: #3c6ed6;
+}
+.top .add:hover .add-h,
+.top .add:focus-visible .add-h {
+  background: #d9473f;
+}
+.top .add:hover .add-mark,
+.top .add:focus-visible .add-mark {
+  transform: rotate(90deg);
 }
 .top .sign-in {
   margin-left: 2px;
@@ -176,6 +223,17 @@ header.top {
   }
   .top .add .word {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top .add,
+  .top .add-mark {
+    transition: none;
+  }
+  .top .add:hover .add-mark,
+  .top .add:focus-visible .add-mark {
+    transform: none;
   }
 }
 

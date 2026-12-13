@@ -12,6 +12,7 @@ import {
   getAccount,
   nameProblem,
   onAccountChange,
+  prepareSignIn,
   showGoogleButton,
   signOut,
   startAccount,
@@ -73,6 +74,8 @@ export class AccountUI {
     for (const a of [this.circuits, this.profile, this.moderation])
       if (newTab) Object.assign(a, { target: '_blank', rel: 'noopener' });
     this.signIn = h('button', { className: 'mi', hidden: !canSignIn }, icon('signin', true), 'Sign in');
+    this.signIn.addEventListener('pointerenter', prepareSignIn);
+    this.signIn.addEventListener('focus', prepareSignIn);
     this.signIn.addEventListener('click', () => this.open());
     this.signOut = h('button', { className: 'mi', hidden: true }, icon('signout', true), 'Sign out');
     this.signOut.addEventListener('click', () => this.askSignOut());
@@ -157,10 +160,20 @@ export class AccountUI {
     if (getAccount().profile) return;
     this.problem = '';
     this.lastFocus = document.activeElement as HTMLElement | null;
-    this.render();
-    this.modal.classList.add('open');
-    queueMicrotask(() => this.dlg.querySelector<HTMLElement>('input, .primary, button')?.focus());
+    const ready = this.render();
+    const show = (): void => {
+      if (this.modal.classList.contains('open') || this.shown !== ready) return;
+      this.modal.classList.add('open');
+      queueMicrotask(() => this.dlg.querySelector<HTMLElement>('input, .primary, button')?.focus());
+    };
+    this.shown = ready;
+    // Sign in waits for Google's button, so the dialog doesn't open empty and fill in after.
+    if (ready) void ready.then(show);
+    else show();
   }
+
+  /** What open() is waiting on before it shows the dialog. */
+  private shown: Promise<void> | undefined;
 
   /** "Sign out?" in the same dialog, so it isn't one tap away by mistake. */
   askSignOut(): void {
@@ -191,6 +204,7 @@ export class AccountUI {
   }
 
   private close(): void {
+    this.shown = undefined;
     this.modal.classList.remove('open');
     this.lastFocus?.focus?.();
   }
@@ -201,7 +215,7 @@ export class AccountUI {
     this.render();
   }
 
-  private render(): void {
+  private render(): Promise<void> | undefined {
     const a = getAccount();
     const problem = h('p', { className: 'acct-err', hidden: !this.problem }, this.problem);
     problem.setAttribute('role', 'alert');
@@ -214,11 +228,10 @@ export class AccountUI {
     const grow = (): HTMLSpanElement => h('span', { className: 'grow' });
 
     if (!a.session) {
-      const slot = h('div', { className: 'acct-g' }, 'Loading Google sign-in…');
+      const slot = h('div', { className: 'acct-g' });
+      slot.setAttribute('aria-busy', 'true');
       this.dlg.replaceChildren(
         h('h3', { id: 'acct-t' }, 'Sign in'),
-        slot,
-        problem,
         h(
           'p',
           { className: 'acct-small' },
@@ -226,19 +239,25 @@ export class AccountUI {
           h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy'),
           '.',
         ),
+        slot,
+        problem,
         row(
           grow(),
           btn('Cancel', 'btn', () => this.close()),
         ),
       );
-      void showGoogleButton(slot, (p) => {
+      // Never waits more than 2 s, so a slow Google still lets the dialog open (and fill in after).
+      const drawn = showGoogleButton(slot, (p) => {
         if (p) this.fail(new Error(p));
-      }).catch((e: unknown) => {
-        slot.textContent = '';
-        problem.textContent = e instanceof Error ? e.message : 'Google sign-in isn’t available';
-        problem.hidden = false;
-      });
-      return;
+      })
+        .then(() => slot.setAttribute('aria-busy', 'false'))
+        .catch((e: unknown) => {
+          slot.textContent = '';
+          slot.setAttribute('aria-busy', 'false');
+          problem.textContent = e instanceof Error ? e.message : 'Google sign-in isn’t available';
+          problem.hidden = false;
+        });
+      return Promise.race([drawn, new Promise<void>((r) => setTimeout(r, 2000))]);
     }
 
     const input = h('input', { className: 'inp', maxLength: 20, autocomplete: 'off', spellcheck: false });

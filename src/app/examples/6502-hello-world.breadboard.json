@@ -1,0 +1,2099 @@
+{
+  "version": 1,
+  "name": "Example: 6502 Hello world",
+  "boards": [
+    {
+      "id": "b1",
+      "type": "bb830",
+      "x": 0,
+      "z": 0
+    },
+    {
+      "id": "b2",
+      "type": "bb830",
+      "x": 0,
+      "z": -56.1
+    }
+  ],
+  "wires": [
+    {
+      "id": "w13",
+      "a": {
+        "board": "b1",
+        "hole": "a7"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "c36"
+      },
+      "color": "green",
+      "points": [
+        {
+          "x": -63.5,
+          "z": -64.99
+        }
+      ]
+    },
+    {
+      "id": "w14",
+      "a": {
+        "board": "b1",
+        "hole": "i6"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i51"
+      },
+      "color": "green"
+    },
+    {
+      "id": "w15",
+      "a": {
+        "board": "b1",
+        "hole": "j26"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "c39"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 25.4,
+          "z": 13.97
+        },
+        {
+          "x": 25.4,
+          "z": -64.99
+        }
+      ]
+    },
+    {
+      "id": "w16",
+      "a": {
+        "board": "b1",
+        "hole": "j25"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "b38"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -40.64,
+          "z": 13.97
+        },
+        {
+          "x": -40.64,
+          "z": -67.53
+        }
+      ]
+    },
+    {
+      "id": "w17",
+      "a": {
+        "board": "b1",
+        "hole": "j28"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "b41"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -10.16,
+          "z": 18.83
+        },
+        {
+          "x": 20.32,
+          "z": 18.83
+        },
+        {
+          "x": 20.32,
+          "z": 6.35
+        },
+        {
+          "x": 27.94,
+          "z": 6.35
+        },
+        {
+          "x": 27.94,
+          "z": -67.53
+        }
+      ]
+    },
+    {
+      "id": "w18",
+      "a": {
+        "board": "b1",
+        "hole": "j27"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a40"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -12.7,
+          "z": 21.59
+        },
+        {
+          "x": 22.86,
+          "z": 21.59
+        },
+        {
+          "x": 22.86,
+          "z": 8.89
+        },
+        {
+          "x": 30.48,
+          "z": 8.89
+        },
+        {
+          "x": 30.48,
+          "z": -70.07
+        }
+      ]
+    },
+    {
+      "id": "w19",
+      "a": {
+        "board": "b1",
+        "hole": "j24"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a37"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -20.32,
+          "z": 18.83
+        },
+        {
+          "x": -43.18,
+          "z": 18.83
+        },
+        {
+          "x": -43.18,
+          "z": -72.61
+        },
+        {
+          "x": 12.7,
+          "z": -72.61
+        }
+      ]
+    },
+    {
+      "id": "w20",
+      "a": {
+        "board": "b2",
+        "hole": "j17"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j38"
+      },
+      "color": "orange",
+      "points": [
+        {
+          "x": -38.1,
+          "z": 24.13
+        },
+        {
+          "x": 15.24,
+          "z": 24.13
+        }
+      ]
+    },
+    {
+      "id": "w21",
+      "a": {
+        "board": "b1",
+        "hole": "j21"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a30"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -27.94,
+          "z": 21.59
+        },
+        {
+          "x": -45.72,
+          "z": 21.59
+        },
+        {
+          "x": -45.72,
+          "z": -75.15
+        },
+        {
+          "x": -5.08,
+          "z": -75.15
+        }
+      ]
+    },
+    {
+      "id": "w22",
+      "a": {
+        "board": "b1",
+        "hole": "c4"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i35"
+      },
+      "color": "white",
+      "points": [
+        {
+          "x": 17.78,
+          "z": -8.89
+        },
+        {
+          "x": 17.78,
+          "z": 8.89
+        },
+        {
+          "x": 7.62,
+          "z": 8.89
+        }
+      ]
+    },
+    {
+      "id": "w23",
+      "a": {
+        "board": "b1",
+        "hole": "a20"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a35"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -30.48,
+          "z": -70.07
+        }
+      ]
+    },
+    {
+      "id": "w24",
+      "a": {
+        "board": "b1",
+        "hole": "f59"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "c37"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 68.58,
+          "z": -72.61
+        },
+        {
+          "x": 15.24,
+          "z": -72.61
+        },
+        {
+          "x": 15.24,
+          "z": -64.99
+        }
+      ]
+    },
+    {
+      "id": "w25",
+      "a": {
+        "board": "b1",
+        "hole": "b19"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a33"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -20.32,
+          "z": -11.43
+        },
+        {
+          "x": -20.32,
+          "z": -77.69
+        },
+        {
+          "x": 2.54,
+          "z": -77.69
+        }
+      ]
+    },
+    {
+      "id": "w26",
+      "a": {
+        "board": "b1",
+        "hole": "f58"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a38"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 66.04,
+          "z": -75.15
+        },
+        {
+          "x": 17.78,
+          "z": -75.15
+        },
+        {
+          "x": 17.78,
+          "z": -70.07
+        }
+      ]
+    },
+    {
+      "id": "w27",
+      "a": {
+        "board": "b1",
+        "hole": "i29"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j40"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -7.62,
+          "z": -29.43
+        },
+        {
+          "x": 20.32,
+          "z": -29.43
+        }
+      ]
+    },
+    {
+      "id": "w28",
+      "a": {
+        "board": "b1",
+        "hole": "a21"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a32"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -27.94,
+          "z": -80.23
+        },
+        {
+          "x": 0,
+          "z": -80.23
+        }
+      ]
+    },
+    {
+      "id": "w29",
+      "a": {
+        "board": "b1",
+        "hole": "g57"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "b39"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 71.12,
+          "z": 6.35
+        },
+        {
+          "x": 71.12,
+          "z": -77.69
+        },
+        {
+          "x": 20.32,
+          "z": -77.69
+        },
+        {
+          "x": 20.32,
+          "z": -67.53
+        }
+      ]
+    },
+    {
+      "id": "w30",
+      "a": {
+        "board": "b1",
+        "hole": "i20"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "i29"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -30.48,
+          "z": 8.89
+        },
+        {
+          "x": -35.56,
+          "z": 8.89
+        },
+        {
+          "x": -35.56,
+          "z": -44.67
+        }
+      ]
+    },
+    {
+      "id": "w31",
+      "a": {
+        "board": "b1",
+        "hole": "i30"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "i39"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -5.08,
+          "z": -34.51
+        },
+        {
+          "x": 7.62,
+          "z": -34.51
+        },
+        {
+          "x": 7.62,
+          "z": -42.13
+        },
+        {
+          "x": 10.16,
+          "z": -42.13
+        },
+        {
+          "x": 10.16,
+          "z": -44.67
+        }
+      ]
+    },
+    {
+      "id": "w32",
+      "a": {
+        "board": "b1",
+        "hole": "a22"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a31"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -25.4,
+          "z": -82.77
+        },
+        {
+          "x": -2.54,
+          "z": -82.77
+        }
+      ]
+    },
+    {
+      "id": "w33",
+      "a": {
+        "board": "b1",
+        "hole": "f56"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "c40"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 60.96,
+          "z": -62.45
+        },
+        {
+          "x": 20.32,
+          "z": -62.45
+        }
+      ]
+    },
+    {
+      "id": "w34",
+      "a": {
+        "board": "b1",
+        "hole": "i31"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j38"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -2.54,
+          "z": -16.73
+        },
+        {
+          "x": 15.24,
+          "z": -16.73
+        }
+      ]
+    },
+    {
+      "id": "w35",
+      "a": {
+        "board": "b2",
+        "hole": "j12"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "g4"
+      },
+      "color": "white",
+      "points": [
+        {
+          "x": -76.2,
+          "z": -42.13
+        },
+        {
+          "x": -76.2,
+          "z": 6.35
+        }
+      ]
+    },
+    {
+      "id": "w36",
+      "a": {
+        "board": "b1",
+        "hole": "i22"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j28"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -25.4,
+          "z": 6.35
+        },
+        {
+          "x": -48.26,
+          "z": 6.35
+        },
+        {
+          "x": -48.26,
+          "z": -39.59
+        },
+        {
+          "x": -10.16,
+          "z": -39.59
+        }
+      ]
+    },
+    {
+      "id": "w37",
+      "a": {
+        "board": "b1",
+        "hole": "h55"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "a41"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 76.2,
+          "z": 8.89
+        },
+        {
+          "x": 76.2,
+          "z": -82.77
+        },
+        {
+          "x": 22.86,
+          "z": -82.77
+        }
+      ]
+    },
+    {
+      "id": "w38",
+      "a": {
+        "board": "b1",
+        "hole": "f54"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "i40"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 55.88,
+          "z": -44.67
+        }
+      ]
+    },
+    {
+      "id": "w39",
+      "a": {
+        "board": "b1",
+        "hole": "f49"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b30"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": 43.18,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w40",
+      "a": {
+        "board": "b1",
+        "hole": "f53"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j39"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 53.34,
+          "z": -31.97
+        },
+        {
+          "x": 17.78,
+          "z": -31.97
+        }
+      ]
+    },
+    {
+      "id": "w41",
+      "a": {
+        "board": "b1",
+        "hole": "f52"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "i38"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 50.8,
+          "z": -42.13
+        },
+        {
+          "x": 15.24,
+          "z": -42.13
+        }
+      ]
+    },
+    {
+      "id": "w42",
+      "a": {
+        "board": "b1",
+        "hole": "a30"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j37"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": 12.7,
+          "z": -13.97
+        }
+      ]
+    },
+    {
+      "id": "w43",
+      "a": {
+        "board": "b1",
+        "hole": "a29"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j36"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -10.16,
+          "z": -13.97
+        },
+        {
+          "x": -10.16,
+          "z": -31.97
+        },
+        {
+          "x": 10.16,
+          "z": -31.97
+        }
+      ]
+    },
+    {
+      "id": "w44",
+      "a": {
+        "board": "b1",
+        "hole": "b28"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "i35"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -15.24,
+          "z": -11.43
+        },
+        {
+          "x": -15.24,
+          "z": -34.51
+        },
+        {
+          "x": -7.62,
+          "z": -34.51
+        },
+        {
+          "x": -7.62,
+          "z": -39.59
+        },
+        {
+          "x": 5.08,
+          "z": -39.59
+        },
+        {
+          "x": 5.08,
+          "z": -44.67
+        }
+      ]
+    },
+    {
+      "id": "w45",
+      "a": {
+        "board": "b1",
+        "hole": "b27"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j34"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -10.16,
+          "z": -11.43
+        },
+        {
+          "x": -10.16,
+          "z": -6.35
+        },
+        {
+          "x": 0,
+          "z": -6.35
+        },
+        {
+          "x": 0,
+          "z": -42.13
+        }
+      ]
+    },
+    {
+      "id": "w46",
+      "a": {
+        "board": "b1",
+        "hole": "b26"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j33"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -17.78,
+          "z": -11.43
+        },
+        {
+          "x": -17.78,
+          "z": -24.13
+        },
+        {
+          "x": 2.54,
+          "z": -24.13
+        }
+      ]
+    },
+    {
+      "id": "w47",
+      "a": {
+        "board": "b1",
+        "hole": "a25"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "i32"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -58.42,
+          "z": -13.97
+        },
+        {
+          "x": -58.42,
+          "z": -44.67
+        },
+        {
+          "x": -38.1,
+          "z": -44.67
+        },
+        {
+          "x": -38.1,
+          "z": -49.75
+        },
+        {
+          "x": -12.7,
+          "z": -49.75
+        },
+        {
+          "x": -12.7,
+          "z": -47.21
+        },
+        {
+          "x": -5.08,
+          "z": -47.21
+        },
+        {
+          "x": -5.08,
+          "z": -44.67
+        }
+      ]
+    },
+    {
+      "id": "w48",
+      "a": {
+        "board": "b1",
+        "hole": "a24"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "j31"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -12.7,
+          "z": -13.97
+        },
+        {
+          "x": -12.7,
+          "z": -37.05
+        },
+        {
+          "x": -2.54,
+          "z": -37.05
+        }
+      ]
+    },
+    {
+      "id": "w49",
+      "a": {
+        "board": "b1",
+        "hole": "a23"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "i30"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -22.86,
+          "z": -42.13
+        },
+        {
+          "x": -7.62,
+          "z": -42.13
+        },
+        {
+          "x": -7.62,
+          "z": -44.67
+        }
+      ]
+    },
+    {
+      "id": "w50",
+      "a": {
+        "board": "b1",
+        "hole": "T+1"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+1"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": -78.74,
+          "z": -24.13
+        },
+        {
+          "x": -78.74,
+          "z": 21.59
+        }
+      ]
+    },
+    {
+      "id": "w51",
+      "a": {
+        "board": "b1",
+        "hole": "T-1"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-1"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": -81.28,
+          "z": -21.59
+        },
+        {
+          "x": -81.28,
+          "z": 24.13
+        }
+      ]
+    },
+    {
+      "id": "w52",
+      "a": {
+        "board": "b2",
+        "hole": "B+1"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "T+1"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w53",
+      "a": {
+        "board": "b2",
+        "hole": "B-2"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "T-2"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w54",
+      "a": {
+        "board": "b1",
+        "hole": "i23"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "g8"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -22.86,
+          "z": 3.81
+        },
+        {
+          "x": -55.88,
+          "z": 3.81
+        },
+        {
+          "x": -55.88,
+          "z": 6.35
+        }
+      ]
+    },
+    {
+      "id": "w55",
+      "a": {
+        "board": "b1",
+        "hole": "f60"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+50"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": 73.66,
+          "z": 3.81
+        }
+      ]
+    },
+    {
+      "id": "w56",
+      "a": {
+        "board": "b1",
+        "hole": "i61"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-45"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 58.42,
+          "z": 11.43
+        }
+      ]
+    },
+    {
+      "id": "w57",
+      "a": {
+        "board": "b1",
+        "hole": "f46"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-37"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w58",
+      "a": {
+        "board": "b1",
+        "hole": "f47"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+38"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w59",
+      "a": {
+        "board": "b1",
+        "hole": "h3"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "d6"
+      },
+      "color": "white",
+      "points": [
+        {
+          "x": -53.34,
+          "z": 8.89
+        },
+        {
+          "x": -53.34,
+          "z": -6.35
+        }
+      ]
+    },
+    {
+      "id": "w60",
+      "a": {
+        "board": "b2",
+        "hole": "b12"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "b5"
+      },
+      "color": "white"
+    },
+    {
+      "id": "w61",
+      "a": {
+        "board": "b2",
+        "hole": "d12"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "g11"
+      },
+      "color": "white",
+      "points": [
+        {
+          "x": -58.42,
+          "z": -62.45
+        },
+        {
+          "x": -58.42,
+          "z": -49.75
+        }
+      ]
+    },
+    {
+      "id": "w62",
+      "a": {
+        "board": "b1",
+        "hole": "j8"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b9"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -50.8,
+          "z": 13.97
+        },
+        {
+          "x": -50.8,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w63",
+      "a": {
+        "board": "b2",
+        "hole": "B+3"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+3"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w64",
+      "a": {
+        "board": "b2",
+        "hole": "B-4"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-4"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w65",
+      "a": {
+        "board": "b2",
+        "hole": "j41"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "B-33"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w66",
+      "a": {
+        "board": "b2",
+        "hole": "j10"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "B-7"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w67",
+      "a": {
+        "board": "b2",
+        "hole": "h19"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "B-8"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": -53.34,
+          "z": -47.21
+        }
+      ]
+    },
+    {
+      "id": "w68",
+      "a": {
+        "board": "b1",
+        "hole": "a31"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+27"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": -2.54,
+          "z": -21.59
+        },
+        {
+          "x": 5.08,
+          "z": -21.59
+        }
+      ]
+    },
+    {
+      "id": "w69",
+      "a": {
+        "board": "b1",
+        "hole": "j19"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-15"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w70",
+      "a": {
+        "board": "b1",
+        "hole": "a37"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+31"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": 17.78,
+          "z": -13.97
+        }
+      ]
+    },
+    {
+      "id": "w71",
+      "a": {
+        "board": "b1",
+        "hole": "a35"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+28"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w72",
+      "a": {
+        "board": "b1",
+        "hole": "a33"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+26"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w73",
+      "a": {
+        "board": "b1",
+        "hole": "a3"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+2"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": -71.12,
+          "z": -13.97
+        }
+      ]
+    },
+    {
+      "id": "w74",
+      "a": {
+        "board": "b1",
+        "hole": "j9"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-6"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w75",
+      "a": {
+        "board": "b2",
+        "hole": "a28"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "T+22"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w76",
+      "a": {
+        "board": "b2",
+        "hole": "a29"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "T+23"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w77",
+      "a": {
+        "board": "b1",
+        "hole": "g50"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "g46"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w78",
+      "a": {
+        "board": "b1",
+        "hole": "j3"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j7"
+      },
+      "color": "white"
+    },
+    {
+      "id": "w79",
+      "a": {
+        "board": "b2",
+        "hole": "a10"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "T+7"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w80",
+      "a": {
+        "board": "b1",
+        "hole": "j34"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+27"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w81",
+      "a": {
+        "board": "b1",
+        "hole": "j36"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+29"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w82",
+      "a": {
+        "board": "b2",
+        "hole": "j13"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "B+9"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": -50.8,
+          "z": -42.13
+        }
+      ]
+    },
+    {
+      "id": "w83",
+      "a": {
+        "board": "b2",
+        "hole": "a34"
+      },
+      "b": {
+        "board": "b2",
+        "hole": "T-27"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w84",
+      "a": {
+        "board": "b1",
+        "hole": "i4"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i5"
+      },
+      "color": "white"
+    },
+    {
+      "id": "w85",
+      "a": {
+        "board": "b1",
+        "hole": "c9"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b8"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -58.42,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w86",
+      "a": {
+        "board": "b1",
+        "hole": "a6"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "a5"
+      },
+      "color": "white"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "def": "power",
+      "pins": [
+        {
+          "board": "b2",
+          "hole": "T+50"
+        },
+        {
+          "board": "b2",
+          "hole": "T-50"
+        },
+        {
+          "board": "b2",
+          "hole": "B+50"
+        },
+        {
+          "board": "b2",
+          "hole": "B-50"
+        }
+      ],
+      "state": 1
+    },
+    {
+      "id": "p2",
+      "def": "W65C02S",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "d38"
+        },
+        {
+          "board": "b1",
+          "hole": "d37"
+        },
+        {
+          "board": "b1",
+          "hole": "d36"
+        },
+        {
+          "board": "b1",
+          "hole": "d35"
+        },
+        {
+          "board": "b1",
+          "hole": "d34"
+        },
+        {
+          "board": "b1",
+          "hole": "d33"
+        },
+        {
+          "board": "b1",
+          "hole": "d32"
+        },
+        {
+          "board": "b1",
+          "hole": "d31"
+        },
+        {
+          "board": "b1",
+          "hole": "d30"
+        },
+        {
+          "board": "b1",
+          "hole": "d29"
+        },
+        {
+          "board": "b1",
+          "hole": "d28"
+        },
+        {
+          "board": "b1",
+          "hole": "d27"
+        },
+        {
+          "board": "b1",
+          "hole": "d26"
+        },
+        {
+          "board": "b1",
+          "hole": "d25"
+        },
+        {
+          "board": "b1",
+          "hole": "d24"
+        },
+        {
+          "board": "b1",
+          "hole": "d23"
+        },
+        {
+          "board": "b1",
+          "hole": "d22"
+        },
+        {
+          "board": "b1",
+          "hole": "d21"
+        },
+        {
+          "board": "b1",
+          "hole": "d20"
+        },
+        {
+          "board": "b1",
+          "hole": "d19"
+        },
+        {
+          "board": "b1",
+          "hole": "h19"
+        },
+        {
+          "board": "b1",
+          "hole": "h20"
+        },
+        {
+          "board": "b1",
+          "hole": "h21"
+        },
+        {
+          "board": "b1",
+          "hole": "h22"
+        },
+        {
+          "board": "b1",
+          "hole": "h23"
+        },
+        {
+          "board": "b1",
+          "hole": "h24"
+        },
+        {
+          "board": "b1",
+          "hole": "h25"
+        },
+        {
+          "board": "b1",
+          "hole": "h26"
+        },
+        {
+          "board": "b1",
+          "hole": "h27"
+        },
+        {
+          "board": "b1",
+          "hole": "h28"
+        },
+        {
+          "board": "b1",
+          "hole": "h29"
+        },
+        {
+          "board": "b1",
+          "hole": "h30"
+        },
+        {
+          "board": "b1",
+          "hole": "h31"
+        },
+        {
+          "board": "b1",
+          "hole": "h32"
+        },
+        {
+          "board": "b1",
+          "hole": "h33"
+        },
+        {
+          "board": "b1",
+          "hole": "h34"
+        },
+        {
+          "board": "b1",
+          "hole": "h35"
+        },
+        {
+          "board": "b1",
+          "hole": "h36"
+        },
+        {
+          "board": "b1",
+          "hole": "h37"
+        },
+        {
+          "board": "b1",
+          "hole": "h38"
+        }
+      ]
+    },
+    {
+      "id": "p3",
+      "def": "AT28C256",
+      "pins": [
+        {
+          "board": "b2",
+          "hole": "h28"
+        },
+        {
+          "board": "b2",
+          "hole": "h29"
+        },
+        {
+          "board": "b2",
+          "hole": "h30"
+        },
+        {
+          "board": "b2",
+          "hole": "h31"
+        },
+        {
+          "board": "b2",
+          "hole": "h32"
+        },
+        {
+          "board": "b2",
+          "hole": "h33"
+        },
+        {
+          "board": "b2",
+          "hole": "h34"
+        },
+        {
+          "board": "b2",
+          "hole": "h35"
+        },
+        {
+          "board": "b2",
+          "hole": "h36"
+        },
+        {
+          "board": "b2",
+          "hole": "h37"
+        },
+        {
+          "board": "b2",
+          "hole": "h38"
+        },
+        {
+          "board": "b2",
+          "hole": "h39"
+        },
+        {
+          "board": "b2",
+          "hole": "h40"
+        },
+        {
+          "board": "b2",
+          "hole": "h41"
+        },
+        {
+          "board": "b2",
+          "hole": "d41"
+        },
+        {
+          "board": "b2",
+          "hole": "d40"
+        },
+        {
+          "board": "b2",
+          "hole": "d39"
+        },
+        {
+          "board": "b2",
+          "hole": "d38"
+        },
+        {
+          "board": "b2",
+          "hole": "d37"
+        },
+        {
+          "board": "b2",
+          "hole": "d36"
+        },
+        {
+          "board": "b2",
+          "hole": "d35"
+        },
+        {
+          "board": "b2",
+          "hole": "d34"
+        },
+        {
+          "board": "b2",
+          "hole": "d33"
+        },
+        {
+          "board": "b2",
+          "hole": "d32"
+        },
+        {
+          "board": "b2",
+          "hole": "d31"
+        },
+        {
+          "board": "b2",
+          "hole": "d30"
+        },
+        {
+          "board": "b2",
+          "hole": "d29"
+        },
+        {
+          "board": "b2",
+          "hole": "d28"
+        }
+      ],
+      "data": "ogC9H4DwB40AYOhMAoCiAL0kgPAHjQFg6EwQgEwcgDgMBgEASGVsbG8sIHdvcmxkIQDq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uoAgACAAIA=",
+      "source": "; Hello, world on a 16x2 LCD, wired straight onto the 6502 bus.\n; The LCD answers anywhere in $0000-$7FFF (A15 low); A0 is its RS.\n; The clock is slow (about 150 Hz), so the LCD has always finished\n; before the next byte comes: no need to wait on its busy flag, and\n; its R/W is tied low.\nLCD_CMD  = $6000    ; instructions\nLCD_DATA = $6001    ; characters\n\n        .org $8000\nreset:  LDX #0\nsetup:  LDA init,X  ; send the LCD its setup, one byte at a time\n        BEQ print   ; a 0 ends the list\n        STA LCD_CMD\n        INX\n        JMP setup\nprint:  LDX #0\nnext:   LDA message,X\n        BEQ done\n        STA LCD_DATA\n        INX\n        JMP next\ndone:   JMP done\n\n; 8-bit bus, 2 lines; display on; move right; clear\ninit:   .byte $38, $0C, $06, $01, 0\nmessage: .ascii \"Hello, world!\"\n        .byte 0"
+    },
+    {
+      "id": "p4",
+      "def": "lcd-1602",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j46"
+        },
+        {
+          "board": "b1",
+          "hole": "j47"
+        },
+        {
+          "board": "b1",
+          "hole": "j48"
+        },
+        {
+          "board": "b1",
+          "hole": "j49"
+        },
+        {
+          "board": "b1",
+          "hole": "j50"
+        },
+        {
+          "board": "b1",
+          "hole": "j51"
+        },
+        {
+          "board": "b1",
+          "hole": "j52"
+        },
+        {
+          "board": "b1",
+          "hole": "j53"
+        },
+        {
+          "board": "b1",
+          "hole": "j54"
+        },
+        {
+          "board": "b1",
+          "hole": "j55"
+        },
+        {
+          "board": "b1",
+          "hole": "j56"
+        },
+        {
+          "board": "b1",
+          "hole": "j57"
+        },
+        {
+          "board": "b1",
+          "hole": "j58"
+        },
+        {
+          "board": "b1",
+          "hole": "j59"
+        },
+        {
+          "board": "b1",
+          "hole": "j60"
+        },
+        {
+          "board": "b1",
+          "hole": "j61"
+        }
+      ]
+    },
+    {
+      "id": "p5",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "h46"
+        },
+        {
+          "board": "b1",
+          "hole": "h48"
+        }
+      ],
+      "value": 1000
+    },
+    {
+      "id": "p6",
+      "def": "74LS02",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f3"
+        },
+        {
+          "board": "b1",
+          "hole": "f4"
+        },
+        {
+          "board": "b1",
+          "hole": "f5"
+        },
+        {
+          "board": "b1",
+          "hole": "f6"
+        },
+        {
+          "board": "b1",
+          "hole": "f7"
+        },
+        {
+          "board": "b1",
+          "hole": "f8"
+        },
+        {
+          "board": "b1",
+          "hole": "f9"
+        },
+        {
+          "board": "b1",
+          "hole": "e9"
+        },
+        {
+          "board": "b1",
+          "hole": "e8"
+        },
+        {
+          "board": "b1",
+          "hole": "e7"
+        },
+        {
+          "board": "b1",
+          "hole": "e6"
+        },
+        {
+          "board": "b1",
+          "hole": "e5"
+        },
+        {
+          "board": "b1",
+          "hole": "e4"
+        },
+        {
+          "board": "b1",
+          "hole": "e3"
+        }
+      ]
+    },
+    {
+      "id": "p7",
+      "def": "NE555",
+      "pins": [
+        {
+          "board": "b2",
+          "hole": "f10"
+        },
+        {
+          "board": "b2",
+          "hole": "f11"
+        },
+        {
+          "board": "b2",
+          "hole": "f12"
+        },
+        {
+          "board": "b2",
+          "hole": "f13"
+        },
+        {
+          "board": "b2",
+          "hole": "e13"
+        },
+        {
+          "board": "b2",
+          "hole": "e12"
+        },
+        {
+          "board": "b2",
+          "hole": "e11"
+        },
+        {
+          "board": "b2",
+          "hole": "e10"
+        }
+      ]
+    },
+    {
+      "id": "p8",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b2",
+          "hole": "T+8"
+        },
+        {
+          "board": "b2",
+          "hole": "a11"
+        }
+      ],
+      "value": 1000
+    },
+    {
+      "id": "p9",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b2",
+          "hole": "c11"
+        },
+        {
+          "board": "b2",
+          "hole": "c5"
+        }
+      ],
+      "value": 47000
+    },
+    {
+      "id": "p10",
+      "def": "cap-ceramic",
+      "pins": [
+        {
+          "board": "b2",
+          "hole": "a5"
+        },
+        {
+          "board": "b2",
+          "hole": "T-3"
+        }
+      ],
+      "value": 1e-7
+    },
+    {
+      "id": "p11",
+      "def": "button",
+      "pins": [
+        {
+          "board": "b2",
+          "hole": "e17"
+        },
+        {
+          "board": "b2",
+          "hole": "e19"
+        },
+        {
+          "board": "b2",
+          "hole": "f17"
+        },
+        {
+          "board": "b2",
+          "hole": "f19"
+        }
+      ]
+    },
+    {
+      "id": "p12",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b2",
+          "hole": "T+13"
+        },
+        {
+          "board": "b2",
+          "hole": "a17"
+        }
+      ],
+      "value": 10000
+    }
+  ],
+  "nextId": 87
+}

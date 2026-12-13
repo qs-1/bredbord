@@ -1,6 +1,7 @@
 // The parts panel: a section dropdown and a search box over tiles in sections, with Recent at the top.
 // Clicking a tile picks the part up (one per pick, then it's selected and you're back to normal);
-// dragging a tile out drops it where it's let go.
+// dragging a tile out drops it where it's let go. The panel is drawn before the desk is built (early.ts),
+// and its tiles start working once the desk's tools are attached.
 
 import type { Tools } from '../app/tools/tools';
 import type { BoardType } from '../engine/breadboard';
@@ -43,7 +44,10 @@ export class Library {
   /** A drag just ended on a tile: its click isn't a pick. */
   private dragged = false;
 
-  constructor(private readonly tools: Tools) {
+  /** The desk's tools, once it's built: until then the tiles show but don't pick anything up. */
+  private tools: Tools | null = null;
+
+  constructor() {
     this.buildEntries();
     this.recent = this.readRecent();
     this.renderSections();
@@ -75,6 +79,10 @@ export class Library {
       this.list.scrollTop = 0;
       closeMenus();
     });
+  }
+
+  attach(tools: Tools): void {
+    this.tools = tools;
   }
 
   /** Lights the tile of whatever is being placed or carried. */
@@ -111,6 +119,7 @@ export class Library {
 
   private isActive(e: Entry): boolean {
     const t = this.tools;
+    if (!t) return false;
     switch (e.pick.kind) {
       case 'part': {
         const def = e.pick.def();
@@ -135,6 +144,7 @@ export class Library {
   /** Picks a tile's part up (or puts it back, if it's already in hand). */
   private pick(e: Entry, again: boolean): void {
     const t = this.tools;
+    if (!t) return;
     if (!again) this.onPick();
     if (again) {
       t.cancel();
@@ -217,6 +227,7 @@ export class Library {
     const over = (ev: PointerEvent): boolean => document.elementFromPoint(ev.clientX, ev.clientY) === canvas;
     let dragging = false;
     const t = this.tools;
+    if (!t) return;
     const move = (ev: PointerEvent): void => {
       if (!dragging) {
         if (Math.hypot(ev.clientX - down.clientX, ev.clientY - down.clientY) < 6) return;

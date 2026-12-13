@@ -189,7 +189,7 @@ export function scopeCard(deps: InspectorDeps, scope: ScopeDoc, card: Card): (()
       }
       table.append(tr);
     }
-    const off = el('div', 'note', 'Turn the power on to measure');
+    const off = el('div', 'cnote', 'Turn the power on to measure');
     into.append(table, off);
     const update = (): void => {
       off.hidden = sim.isOn;

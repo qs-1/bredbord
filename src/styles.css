@@ -951,10 +951,33 @@ kbd {
   overflow: auto;
   min-height: 0;
 }
-.card .note {
+.card .cnote {
   color: var(--ink-3);
   font-size: 12px;
   margin-top: -2px;
+}
+.card .about {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.card .datasheet {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-2);
+}
+.card .datasheet:hover {
+  text-decoration-color: var(--ink);
+}
+.card .datasheet .ic {
+  color: var(--ink-3);
 }
 .card .warn {
   display: flex;
@@ -2160,6 +2183,8 @@ a.primary {
   min-height: 0;
   overflow: auto;
   position: relative;
+  /* the bus trace places its own rows: the browser mustn't move the view as the spacers change */
+  overflow-anchor: none;
 }
 .dock.min .dbody {
   display: none;
@@ -2251,6 +2276,8 @@ a.primary {
 .bus {
   width: 100%;
   border-collapse: collapse;
+  /* the columns keep their widths as rows scroll through */
+  table-layout: fixed;
   font: 400 12px/22px var(--mono);
 }
 .bus th {
@@ -2264,17 +2291,57 @@ a.primary {
   border-bottom: 1px solid var(--line);
   z-index: 1;
 }
+.bus th.cn {
+  width: 96px;
+}
+.bus th.ca {
+  width: 88px;
+}
+.bus th.cd {
+  width: 96px;
+}
+.bus th.cr {
+  width: 56px;
+}
 .bus td {
   padding: 0 12px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-bottom: 1px solid rgba(31, 29, 26, 0.05);
 }
 .bus td.n {
   color: var(--ink-3);
-  width: 96px;
 }
 .bus tr.w td.rw {
   font-weight: 500;
+}
+/* scrolled back in the bus trace: back to the newest row */
+.djump {
+  position: absolute;
+  right: 20px;
+  bottom: 12px;
+  z-index: 2;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r);
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.djump:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+.djump[hidden] {
+  display: none;
+}
+/* the spacers above and below the rows drawn */
+.bus tr.pad td {
+  padding: 0;
+  border: 0;
 }
 
 /* ---------- code panel, in place of the parts panel ---------- */

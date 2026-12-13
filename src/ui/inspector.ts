@@ -30,7 +30,7 @@ import { CUSTOM_IMAGE, IMAGES, parseFirmwareHex, SKETCHES, sketchOf } from '../e
 import { encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
 import { describeSwitching } from '../app/tools/describe';
-import { Card, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
+import { Card, READING_MS, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
 import {
   BLOCK_LAYOUTS,
   blockDrawing,
@@ -44,21 +44,12 @@ import {
 } from './gates';
 import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText } from './dom';
 import { syncSelect } from './menus';
-import { icon, paintIcons } from './px';
+import { icon, paintIcons, WIRE_CSS } from './px';
 import { meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
+import { aboutPart } from './about';
 
-/** The colours in the wire swatches, as the chrome draws them (the 3D wires are lit and shaded). */
-export const WIRE_CSS: Record<(typeof WIRE_COLORS)[number], string> = {
-  red: '#e2362a',
-  black: '#262422',
-  blue: '#2a62d8',
-  yellow: '#f0c419',
-  green: '#2fa84f',
-  white: '#f2f1ee',
-  orange: '#f07a1a',
-  purple: '#8a4fd8',
-};
+export { WIRE_CSS };
 
 const LED_COLORS: readonly LedColor[] = ['red', 'green', 'yellow', 'blue', 'white'];
 
@@ -155,8 +146,9 @@ function partTitle(def: PartDef): string {
 
 const BOARD_TITLE: Partial<Record<BoardType, string>> = {
   bb830: 'Breadboard',
-  'core-bb830': 'Breadboard',
+  'core-bb830': 'Breadboard without rails',
   bb400: 'Half breadboard',
+  'core-bb400': 'Half breadboard',
   mini: 'Mini breadboard',
 };
 
@@ -166,6 +158,9 @@ export class Inspector {
   private key = '';
   /** Readings on the card that change while the circuit runs, updated in place. */
   private live: (() => void)[] = [];
+  /** Readings that change all the time, and when they were last brought up to date. */
+  private slow: (() => void)[] = [];
+  private slowAt = 0;
   /** Stops the card copying a scope's screen, once the card goes. */
   private stopScope: (() => void) | null = null;
   private filePick: { kind: 'rom' | 'firmware'; id: Id } | null = null;
@@ -208,6 +203,12 @@ export class Inspector {
       this.build();
     }
     for (const update of this.live) update();
+    const { sim } = this.deps;
+    const now = performance.now();
+    if (!sim.isOn || sim.isPaused || now - this.slowAt >= READING_MS) {
+      this.slowAt = now;
+      for (const update of this.slow) update();
+    }
   }
 
   pickFile(kind: 'rom' | 'firmware', id: Id): void {
@@ -270,6 +271,7 @@ export class Inspector {
 
   private build(): void {
     this.live = [];
+    this.slow = [];
     // The pin rows go with the old card, and with them whatever leg was lit by pointing at one.
     this.deps.tools.pointCardPins(null);
     this.stopScope?.();
@@ -279,7 +281,11 @@ export class Inspector {
     box.className = 'card';
     if (!this.key) return;
     const body = el('div', 'bd');
-    const card = new Card(body, (update) => this.live.push(update));
+    const card = new Card(
+      body,
+      (update) => this.live.push(update),
+      (update) => this.slow.push(update),
+    );
     const { tools: t, store } = this.deps;
     const doc = store.doc;
     let size = '';
@@ -288,6 +294,7 @@ export class Inspector {
       const def = t.placing;
       this.header(partTitle(def), nextRef(doc, def), { rotate: turns(def), del: false });
       size = this.partBody(def, null, card);
+      aboutFold(def, card);
     } else {
       const sel = t.selection!;
       switch (sel.kind) {
@@ -328,6 +335,7 @@ export class Inspector {
           size = this.partBody(def, part, card);
           for (const p of this.deps.sim.result.live ? this.deps.sim.result.problems : [])
             if (p.partId === part.id) card.warn(p.message);
+          aboutFold(def, card);
           break;
         }
       }
@@ -398,7 +406,7 @@ export class Inspector {
         ),
       );
     }
-    if (type === 'core-bb830') card.note('630 holes, with no power rails');
+    if (type === 'core-bb830') card.note('630 holes');
     else if (!strip) {
       const off = doc.boards.filter((b) => b.on === id).length;
       if (piece?.piece === 'core' && off < 2)
@@ -460,7 +468,7 @@ export class Inspector {
       setText(unit, d ? `${d.unit}${d.flags?.beep ? ', connected' : ''}` : '');
     };
     update();
-    card.live(update);
+    card.slow(update);
     card.body.append(reading);
     card.row(
       'Mode',
@@ -841,7 +849,7 @@ export class Inspector {
       hex.innerHTML = html;
     };
     draw();
-    card.live(draw);
+    card.slow(draw);
     if (!rom) {
       const none = card.note('Turn the power on to see what it holds');
       card.live(() => (none.hidden = !!sim.memoryOf(part)));
@@ -940,7 +948,7 @@ export class Inspector {
       state.hidden = !state.textContent;
     };
     update();
-    card.live(update);
+    card.slow(update);
     const bus = el('button', 'wbtn');
     bus.append(icon('trace', true), document.createTextNode('Show the bus trace'));
     bus.addEventListener('click', () => this.deps.showBus());
@@ -1075,6 +1083,27 @@ function swatches<C extends keyof typeof WIRE_CSS>(
 }
 
 /** Whether a part turns or flips with R. */
+/** What the part is for, folded under About, with a link to its datasheet when it has one. */
+function aboutFold(def: PartDef, card: Card): void {
+  const about = aboutPart(def);
+  if (!about) return;
+  card.fold(
+    'About',
+    (into) => {
+      into.append(el('p', 'about', about.text));
+      if (about.datasheet) {
+        const a = el('a', 'datasheet');
+        a.href = about.datasheet;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.append(icon('book', true), document.createTextNode('Datasheet'), icon('launch', true));
+        into.append(a);
+      }
+    },
+    true,
+  );
+}
+
 function turns(def: PartDef): boolean {
   return def.kind !== 'power';
 }

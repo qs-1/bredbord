@@ -164,6 +164,21 @@ site's Library builds from it, and `build:desk` writes it into the app as
 `mobile/assets/parts/` (listed in `mobile/src/generated/images.ts`), so the phone shows images rather
 than building SVGs.
 
+### The phone site
+
+On a phone, the site's pages are the app itself, built for the browser with react-native-web.
+`npm run build:phone` exports `mobile/` into `public/m/` (committed, since Vercel only sees this
+repo), and `middleware.ts` serves `public/m/index.html` to phones at `/community`, `/mine`, `/c/…`,
+`/u/…`, `/account` and `/app`. The dev server does the same in `vite.config.ts`. The landing page,
+`/privacy` and the embeds stay the site's own. Tablets, crawlers and link previews get the site.
+
+In the browser the app's `.web.ts` files stand in for what only Android has. Circuits are kept in
+IndexedDB (`storage.web.ts`). The desk is a frame of the site's `/embed/` (`DeskPage.web.tsx`), not
+a copy of it. Each screen has an address (`links.ts`), and the browser's Back closes what's open
+before the screen, as Android's does (`back.web.ts`). Circuits the site saved in the same browser
+show up in My circuits (`siteImport.web.ts`). After changing the app's screens, rebuild and commit
+`public/m/`.
+
 ## Accounts and sharing
 
 [Supabase](https://supabase.com) keeps accounts, people's names and pictures, and circuits. Its setup

@@ -38,6 +38,8 @@ export interface RemoteCircuit {
   description: string;
   tags: string[];
   parts: Record<string, number>;
+  /** The document's boards, which a list's row carries so its parts list can show them at once. */
+  boards?: { id: string; type: string; on?: string }[] | null;
   doc?: unknown;
   picture_path: string | null;
   visibility: 'private' | 'link' | 'public';

@@ -30,6 +30,8 @@ import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
 import { NoteLayer } from './ui/notes';
+import { aboutPart } from './ui/about';
+import { READING_MS } from './ui/card';
 
 export type ToDesk =
   | { type: 'load'; doc: unknown }
@@ -126,6 +128,8 @@ export type FromDesk =
       options: DeskOption[];
       /** The one selected part's pins, for a diagram; null for anything else. */
       pins: DeskPins | null;
+      /** What the one selected part is for, in a few sentences, and its datasheet; null for anything else. */
+      about: { text: string; datasheet?: string } | null;
       /** What's wrong with the one selected thing, while the power's on ('' when nothing is). */
       warning: string;
       /** Everything wrong while the power's on: what, and whose it is ("U2, 74LS173"). */
@@ -228,6 +232,10 @@ async function start(): Promise<void> {
   };
 
   let last = '';
+  // Numbers that change all the time (a reading, a chip's bytes, a CPU's registers) change a few times a
+  // second while it runs, as on the site's card: sent with every state, they flicker too fast to read.
+  let readings: { key: string; at: number; reading: string; memory: DeskMemory | null; cpu: DeskCpu | null } | null =
+    null;
   const state = (): void => {
     const many = tools.selectionCount;
     const sel = tools.selection;
@@ -235,6 +243,17 @@ async function start(): Promise<void> {
     // A selected wire's own colour shows on the Colour tool, as on the site.
     const wire = many === 1 && sel?.kind === 'wire' ? store.doc.wires.find((w) => w.id === sel.id) : undefined;
     const other = many === 1 && sel && sel.kind !== 'part' ? benchOf(sel.kind, sel.id, bench) : null;
+    const readKey = `${many}|${sel?.kind}|${sel?.id}|${part ? (memFrom.get(part.id) ?? 0) : ''}|${sim.isOn}`;
+    const now = performance.now();
+    // Sent every 200 ms: a little under the gap, so it changes every other time rather than every third.
+    if (!readings || readings.key !== readKey || !sim.isOn || sim.isPaused || now - readings.at >= READING_MS - 30)
+      readings = {
+        key: readKey,
+        at: now,
+        reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : (other?.reading ?? ''),
+        memory: many === 1 && part ? memoryOf(sim, part, memFrom.get(part.id) ?? 0) : null,
+        cpu: many === 1 && part ? cpuOf(sim, part) : null,
+      };
     const problems = problemsNow();
     const title =
       many > 1
@@ -265,17 +284,18 @@ async function start(): Promise<void> {
       paused: sim.isOn && sim.isPaused,
       scale: sim.timeScale,
       behind: sim.isOn && !sim.isPaused && sim.speed < 0.8,
-      reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : (other?.reading ?? ''),
+      reading: readings.reading,
       probes: store.doc.probes?.length ?? 0,
       notes: notes.count,
       notesShown: !notes.isHidden,
       note: tools.mode === 'note',
-      memory: many === 1 && part ? memoryOf(sim, part, memFrom.get(part.id) ?? 0) : null,
-      cpu: many === 1 && part ? cpuOf(sim, part) : null,
+      memory: readings.memory,
+      cpu: readings.cpu,
       code: many === 1 && !!part && codeable(part),
       knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
       options: many === 1 ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id))) : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
+      about: many === 1 && part && PARTS[part.def] ? aboutPart(PARTS[part.def]) : null,
       warning:
         many === 1 && sel
           ? problems
@@ -339,16 +359,19 @@ async function start(): Promise<void> {
     if (tracesOn && sim.isOn && !sim.isPaused) sendTraces();
   }, 150);
 
-  let clock = '';
   window.setInterval(() => {
     // Readings (a meter's, a supply's, an LED's current) and problems change as it runs; only a change is sent.
     if (tools.selection || sim.isOn) state();
-    if (!sim.isOn) return;
+  }, 200);
+  // The clock's last digits tick by quickly, so it's sent more often: twenty times a second, only when it changed.
+  let clock = '';
+  window.setInterval(() => {
+    if (!sim.isOn || document.hidden) return;
     const text = formatClock(sim.sincePowerOn);
     if (text === clock) return;
     clock = text;
     post({ type: 'clock', text });
-  }, 200);
+  }, 50);
   view.onCameraChange(state);
 
   // The app saves what it's sent: the whole circuit, a moment after it last changed.

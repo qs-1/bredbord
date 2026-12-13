@@ -40,6 +40,8 @@ function begin(): void {
   if (/[?&](edit|remix|c|example|open)=|[?&]new\b/.test(location.search))
     document.documentElement.classList.add('opening');
   paintChrome();
+  // The parts panel, the wire colour and the account button don't need the desk: they show while it loads.
+  void import('./ui/early').then((m) => m.paintEarly());
 
   let touchOk = false;
   try {

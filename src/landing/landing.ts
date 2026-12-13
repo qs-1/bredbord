@@ -11,7 +11,7 @@ import { boardSpec, gridZ, RAIL_GRID_ROW, SEAM_Z } from '../engine/breadboard';
 import '../fonts.css';
 import { canvasFont, loadFonts } from '../fonts';
 import { Clock } from './clock';
-import { Strays } from './strays';
+import { outsideSoon, Strays, type View } from './strays';
 import { tryButton } from './try';
 
 const spec = boardSpec('bb400');
@@ -533,6 +533,28 @@ async function main(): Promise<void> {
   // Straight above, looking down at the board flat in front of you: the back to start, the front to finish.
   const cam = new THREE.PerspectiveCamera(20, 1, 20, 3000);
   cam.up.set(0, 0, -1);
+  // The canvas fills the window, behind the page, so the loose parts can be taken anywhere down it. While
+  // the board turns it stands still, as the board's screen did; past that, the scene goes up with the page.
+  const section = document.querySelector<HTMLElement>('#flip')!;
+  /** Where the top of the board's screen is on the page once the turn is done, CSS px. */
+  const stageTop = (): number => section.offsetTop + section.offsetHeight - canvas.clientHeight;
+  /** How far the page has gone up past it. */
+  const scrolled = (): number => Math.max(0, scrollY - stageTop());
+  const view = (): View => ({
+    cam,
+    w: canvas.clientWidth,
+    h: canvas.clientHeight,
+    lx: LX,
+    lz: LZ,
+    below: document.documentElement.scrollHeight - stageTop(),
+  });
+  let offset = NaN;
+  const follow = (): void => {
+    const s = scrolled();
+    if (s === offset && cam.view?.fullHeight === canvas.clientHeight) return;
+    offset = s;
+    cam.setViewOffset(canvas.clientWidth, canvas.clientHeight, 0, s, canvas.clientWidth, canvas.clientHeight);
+  };
   const fit = (): void => {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -573,10 +595,11 @@ async function main(): Promise<void> {
     cam.near = Math.max(20, dist - 100);
     cam.far = dist + LIFT + 200;
     cam.updateProjectionMatrix();
+    offset = NaN;
+    follow();
   };
 
   // How far the board has turned: straight from the scroll, so it moves exactly with your hand.
-  const section = document.querySelector<HTMLElement>('#flip')!;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const progress = (): number => {
     if (still) return 1;
@@ -594,16 +617,35 @@ async function main(): Promise<void> {
   });
   await breathe();
 
+  /**
+   * The points round the outside of the board and the circuit on it, in the board's own frame: worked
+   * out a bit at a time once the page is up, well before the loose parts are out long enough to need it.
+   */
+  let outline: { of: THREE.Group; points: THREE.Vector3[] | null } | null = null;
+  const boardRim = (): THREE.Vector3[] | null => {
+    if (outline?.of !== board) {
+      const of = board;
+      outline = { of, points: null };
+      void outsideSoon(of).then((points) => {
+        if (outline?.of === of) outline.points = points;
+      });
+    }
+    return outline.points;
+  };
   let shadowAngle = NaN;
   const draw = (): void => {
     dirty = false;
     const p = progress();
     const angle = Math.PI * (1 - p);
-    // The Try it button comes up as the board lands.
+    // The Try it button comes up as the board lands, and stays from then on (scrolled back up too).
     const landed = p > 0.9;
-    if (landed && !document.body.classList.contains('landed')) tryIt.show();
+    if (landed && !document.body.classList.contains('tried')) {
+      tryIt.show();
+      document.body.classList.add('tried');
+    }
     // With the Try it button, the loose parts burst out from behind the board, and stay out.
-    if (landed && !strays.started) strays.burst({ cam, w: canvas.clientWidth, h: canvas.clientHeight, lx: LX, lz: LZ });
+    if (landed && !strays.started) strays.burst(view());
+    follow();
     document.body.classList.toggle('landed', landed);
     document.body.classList.toggle('turning', p > 0.03);
     holder.rotation.x = angle;
@@ -628,6 +670,13 @@ async function main(): Promise<void> {
     // It rises a little towards you as it turns, and settles back down.
     const rise = Math.sin(angle) * 14;
     holder.position.y = LIFT + rise;
+    // The loose parts knock against it as you see it now, the circuit on it included, turned and lifted
+    // as it is.
+    if (strays.started) {
+      board.updateWorldMatrix(true, false);
+      const around = boardRim();
+      if (around) strays.boardAt(around.map((c) => c.clone().applyMatrix4(board.matrixWorld)));
+    }
     // Standing on edge mid-turn it reaches lower than when flat; the floor drops out of its way.
     // Face down, the parts on the front hang below it.
     const reach =
@@ -660,6 +709,7 @@ async function main(): Promise<void> {
   draw();
   await (window as { loader?: { finish(): Promise<void> } }).loader?.finish();
   document.body.classList.add('ready');
+  boardRim();
 
   // One loop for everything: the wheel glides, as a trackpad does, the clock runs on, and the board is
   // drawn once, in the same frame, only if either changed it.
@@ -679,8 +729,14 @@ async function main(): Promise<void> {
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
+  // The page grows as Community's circuits come in.
+  new ResizeObserver(() => {
+    strays.resize(view());
+    dirty = true;
+  }).observe(document.body);
   addEventListener('resize', () => {
     fit();
+    strays.resize(view());
     draw();
   });
   // The knob turns as you drag across it; the button is held while the mouse is down; the switch flips.
@@ -701,19 +757,41 @@ async function main(): Promise<void> {
     progress() > 0.5 ? clock.hit(rayAt(e), e.pointerType === 'touch' ? 3 : 0.8) : null;
   let drag: { x: number; from: number } | null = null;
   let holding = false;
+  // The loose parts round the board can be picked up and thrown.
+  const ray = (e: PointerEvent): THREE.Ray => {
+    const rect = canvas.getBoundingClientRect();
+    raycaster.setFromCamera(
+      new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      ),
+      cam,
+    );
+    return raycaster.ray;
+  };
   canvas.addEventListener('pointermove', (e) => {
-    if (drag) clock.knob = drag.from + (e.clientX - drag.x) * 4;
-    else canvas.style.cursor = target(e) ? 'pointer' : '';
+    if (strays.holding) strays.drag(ray(e));
+    else if (drag) clock.knob = drag.from + (e.clientX - drag.x) * 4;
+    else canvas.style.cursor = target(e) ? 'pointer' : strays.over(ray(e)) ? 'grab' : '';
   });
   canvas.addEventListener('pointerdown', (e) => {
     const what = target(e);
-    if (!what) return;
+    if (!what) {
+      if (!strays.grab(ray(e), e.pointerType === 'touch' ? 5 : 1.5)) return;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
     canvas.setPointerCapture(e.pointerId);
     if (what === 'knob') drag = { x: e.clientX, from: clock.knob };
     else if (what === 'button') clock.press((holding = true));
     else clock.toggle();
   });
   const up = (): void => {
+    if (strays.holding) {
+      strays.release();
+      canvas.style.cursor = 'grab';
+    }
     drag = null;
     if (holding) clock.press((holding = false));
   };

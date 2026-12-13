@@ -110,7 +110,10 @@ const svg = (body) =>
     'AtkinsonHyperlegibleMono_400Regular',
   );
 const tiles = Object.fromEntries(
-  ['bb', 'core', 'half', 'mini', 'rail', 'bench', 'probe', 'meter', 'scope'].map((k) => [k, svg(PICTURES[k])]),
+  ['bb', 'core', 'half', 'halfCore', 'mini', 'rail', 'bench', 'probe', 'meter', 'scope'].map((k) => [
+    k,
+    svg(PICTURES[k]),
+  ]),
 );
 await writeFile(
   join(root, 'mobile', 'src', 'generated', 'parts.ts'),

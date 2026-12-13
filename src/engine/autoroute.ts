@@ -22,6 +22,8 @@ const BEND = 20;
 const CROSS = 3;
 /** Extra cost per mm of running over a chip or a switch: a builder goes round them. */
 const OVER_BODY = 12;
+/** Extra cost per mm through a stretch the caller asked wires to keep out of (see `avoid`). */
+const AVOID = 400;
 /** Extra cost per mm over a small part's body, between its legs. */
 const OVER_LEADS = 3;
 /** How much the search trusts its distance estimate: a little over 1 finds near-best paths much faster. */
@@ -160,7 +162,11 @@ export class LaneRouter {
   /** The grid before any wire was laid, to start again from. */
   private base: { blocked: Uint8Array; taken: Set<number> } | null = null;
 
-  constructor(doc: CircuitDoc) {
+  /** What crossing another wire costs here (CROSS unless the caller asks for fewer crossings). */
+  private readonly cross: number;
+
+  constructor(doc: CircuitDoc, options: { cross?: number } = {}) {
+    this.cross = options.cross ?? CROSS;
     const xs: number[] = [];
     const zs: number[] = [];
     const holes: [HoleRef, number, number][] = [];
@@ -266,6 +272,14 @@ export class LaneRouter {
   taken(ref: HoleRef): boolean {
     const n = this.where.get(holeKey(ref));
     return n === undefined || this.holeTaken.has(n);
+  }
+
+  /**
+   * Keeps wires out of a stretch of the desk (mm, x0–x1 across, z0–z1 back to front) unless there's no
+   * other way: under a display that has to stay clear, or off the edge of the boards.
+   */
+  avoid(x0: number, x1: number, z0: number, z1: number): void {
+    this.overBox(x0, x1, z0, z1, AVOID);
   }
 
   /** Marks holes the caller has filled itself (parts placed after the router was made). */
@@ -457,7 +471,7 @@ export class LaneRouter {
         if (this.blocked[m] && !ends.has(m)) step += OVER_LEAD;
         // Running along another wire, through its bend, or right beside it means lying on it.
         if (this.lyingOn(m, e)) step += SQUEEZE;
-        else if (this.use[m]) step += CROSS;
+        else if (this.use[m]) step += this.cross;
         if (e !== d && !start) step += this.use[n] ? SQUEEZE : BEND; // never turn on top of another wire
         if (visit(m * 4 + e, g + step, state)) heap.push(m * 4 + e, g + step + h(m) * GREED);
       }

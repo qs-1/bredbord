@@ -45,7 +45,7 @@ import { readDoc } from '../engine/document';
 import { codeFromSearch } from '../community/links';
 import { PARTS } from '../engine/parts';
 import type { View } from '../view/view';
-import { AccountUI } from './account-ui';
+import { earlyAccount, earlyLibrary } from './early';
 import { getAccount, onAccountChange, type Account } from '../community/account';
 import type { RemoteCircuit } from '../community/supabase';
 
@@ -67,7 +67,7 @@ import { HoldChips } from './hold-chips';
 import { HoverCard } from './hover';
 import { Inspector, WIRE_CSS } from './inspector';
 import { Issues } from './issues';
-import { Library } from './library';
+import type { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
 import { icon, logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
 import { SelectionBar } from './selection-bar';
@@ -126,7 +126,8 @@ export class UI {
     tools.selectFirst = readFlag('selectFirst', false);
     this.tagLayer = new TagLayer($('#tags'), view);
     this.notes = new NoteLayer($('#tags').parentElement!, view, store, sync);
-    this.library = new Library(tools);
+    this.library = earlyLibrary();
+    this.library.attach(tools);
     this.code = new CodePanel(
       store,
       sim,
@@ -173,7 +174,7 @@ export class UI {
     this.bindDesk();
     this.bindKeys();
     this.bindAsk();
-    const account = new AccountUI($('.bar1'), (m, ms) => this.toast(m, ms), true);
+    const account = earlyAccount((m, ms) => this.toast(m, ms));
     this.circuits = new CircuitsUI({
       signIn: () => account.open(),
       toast: (m, ms) => this.toast(m, ms),

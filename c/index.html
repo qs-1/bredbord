@@ -69,12 +69,13 @@
             <div class="menu right" id="menu-more" role="menu"></div>
           </div>
         </div>
-        <p class="note seen" id="seen" hidden></p>
         <p class="desc" id="desc"></p>
         <section class="plist" id="parts-box" hidden>
           <div class="phead">
             <h2>Parts</h2>
-            <button class="linkb" id="csv" type="button">Download CSV</button>
+            <button class="ib csv-btn" id="csv" type="button" data-tip="Download CSV" aria-label="Download parts CSV">
+              <span class="ic sm" data-ic="save"></span>
+            </button>
           </div>
           <ul id="parts"></ul>
         </section>

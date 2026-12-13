@@ -1,6 +1,8 @@
 // Bredbord's own pixel art: 9 × 9 icons in one colour, the logo, and keeping both on whole screen
 // pixels at every browser zoom.
 
+import type { WireColor } from '../engine/circuit';
+
 /** The icons, 9 × 9 art pixels each, `#` = ink. Drawn for Bredbord; new ones go on the same grid. */
 export const PX = {
   plus: [
@@ -80,17 +82,17 @@ export const PX = {
     '#....##..',
     '######...',
   ],
-  // A NAND gate: two inputs, the D-shaped body, the bubble and the output.
+  // A drawing sheet with a folded corner and a small circuit on it.
   schematic: [
-    '.........',
-    '..###....',
-    '#.#..#...',
-    '..#...#..',
-    '..#...#.#',
-    '..#...#..',
-    '#.#..#...',
-    '..###....',
-    '.........',
+    '.######..',
+    '.#....##.',
+    '.#.....#.',
+    '.#.#.#.#.',
+    '.###.###.',
+    '.#.#.#.#.',
+    '.#.....#.',
+    '.#.....#.',
+    '.#######.',
   ],
   topview: [
     '.#..#..#.',
@@ -522,6 +524,18 @@ export const PX = {
     '#.......#',
     '##.....##',
   ],
+  // A browser window: the title bar with its dots, then the page.
+  browser: [
+    '.........',
+    '#########',
+    '#.#.#...#',
+    '#########',
+    '#.......#',
+    '#.......#',
+    '#.......#',
+    '#########',
+    '.........',
+  ],
   lock: [
     '...###...',
     '..#...#..',
@@ -628,6 +642,18 @@ export function shade(hex: string, k: number): string {
   const f = (v: number): number => Math.max(0, Math.min(255, Math.round(v * k)));
   return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
 }
+
+/** The colours in the wire swatches, as the chrome draws them (the 3D wires are lit and shaded). */
+export const WIRE_CSS: Record<WireColor, string> = {
+  red: '#e2362a',
+  black: '#262422',
+  blue: '#2a62d8',
+  yellow: '#f0c419',
+  green: '#2fa84f',
+  white: '#f2f1ee',
+  orange: '#f07a1a',
+  purple: '#8a4fd8',
+};
 
 /** The wire colour button's icon: a square of the current colour, drawn in pixels like the other icons. */
 export function wireIcon(color: string): string {

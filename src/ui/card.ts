@@ -27,6 +27,12 @@ export interface InspectorDeps {
 /** Registers something to run on every refresh while its card is up (readings that change as the circuit runs). */
 export type Live = (update: () => void) => void;
 
+/**
+ * How often numbers that change all the time (readings, a CPU's registers, a chip's bytes) change on the
+ * card while the circuit runs: every frame, they flicker too fast to read. Paused or stepped, they change at once.
+ */
+export const READING_MS = 400;
+
 /** A value and the text it's shown with. */
 export type Option<V> = readonly [value: V, label: string];
 
@@ -35,6 +41,8 @@ export class Card {
   constructor(
     readonly body: HTMLElement,
     readonly live: Live,
+    /** Like `live`, for numbers that change all the time: brought up to date a few times a second while it runs. */
+    readonly slow: Live = live,
   ) {}
 
   row(label: string | HTMLElement, control: HTMLElement | string, into: HTMLElement = this.body): HTMLElement {
@@ -47,7 +55,7 @@ export class Card {
   }
 
   note(text: string, into: HTMLElement = this.body): HTMLElement {
-    const n = el('div', 'note', text);
+    const n = el('div', 'cnote', text);
     into.append(n);
     return n;
   }
@@ -64,7 +72,7 @@ export class Card {
     const out = el('span', 'val');
     const update = (): void => setText(out, read());
     update();
-    this.live(update);
+    this.slow(update);
     this.row(label, out, into);
   }
 

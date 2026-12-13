@@ -53,6 +53,7 @@ export const PICTURES = {
   bb: board(2, 62, true),
   core: board(2, 62, false),
   half: board(13, 51, true),
+  halfCore: board(13, 51, false),
   mini: board(17, 47, false),
   rail:
     `<rect x="3" y="17" width="58" height="14" rx="2" fill="#f8f6f0" stroke="#d4cfc3" stroke-width=".8"/><line x1="5.5" x2="58.5" y1="19.5" y2="19.5" stroke="#e2362a" stroke-width=".8"/><line x1="5.5" x2="58.5" y1="28.5" y2="28.5" stroke="#2a62d8" stroke-width=".8"/>` +
