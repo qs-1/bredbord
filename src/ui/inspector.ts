@@ -145,10 +145,10 @@ function partTitle(def: PartDef): string {
 }
 
 const BOARD_TITLE: Partial<Record<BoardType, string>> = {
-  bb830: 'Breadboard',
-  'core-bb830': 'Breadboard without rails',
+  bb830: 'Full breadboard',
+  'core-bb830': 'Full breadboard, no rails',
   bb400: 'Half breadboard',
-  'core-bb400': 'Half breadboard',
+  'core-bb400': 'Half breadboard, no rails',
   mini: 'Mini breadboard',
 };
 

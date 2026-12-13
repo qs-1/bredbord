@@ -90,11 +90,11 @@ function build(): CatalogueEntry[] {
     keywords: string,
   ) => out.push({ id: what, name, sub, section, pic, keywords, pick: { kind: 'desk', what } });
 
-  board('bb', 'bb830', 'Breadboard', '830 holes', 'bb', 'bb830 full');
-  board('bb-bare', 'core-bb830', 'Breadboard without rails', '630 holes', 'core', 'bb830 630 bare core no rails');
+  board('bb', 'bb830', 'Full breadboard', '830 holes', 'bb', 'bb830 full');
+  board('bb-bare', 'core-bb830', 'Full breadboard, no rails', '630 holes', 'core', 'bb830 630 bare core no rails');
   board('half', 'bb400', 'Half breadboard', '400 holes', 'half', 'bb400');
   board('mini', 'mini', 'Mini breadboard', '170 holes', 'mini', 'small');
-  board('rail', 'strip-bb830-top', 'Power rail', '+ and −', 'rail', 'bus strip');
+  board('rail', 'strip-bb830-top', 'Full power rail', '+ and −', 'rail', 'bus strip');
   part('power', 'Power module', '5 V or 3.3 V', 'Boards and power', 'pmod', 'usb mb102');
   desk('supply', 'Bench supply', '0 to 30 V', 'Boards and power', 'bench', 'power psu');
   out.push({
