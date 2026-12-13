@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { isPhone } from './middleware';
 
 /**
  * Addresses Vercel handles itself (vercel.json), done the same way in development: /app without its
@@ -15,8 +16,16 @@ const appSlash: Plugin = {
     server.middlewares.use(redirect);
   },
 };
+/** The addresses middleware.ts sends phones from. */
+const PHONE_PAGES = /^\/(community|mine|account|about|edit|app)\/?$|^\/c(\/.*)?$|^\/u\/.+/;
+
 function redirect(req: IncomingMessage, res: ServerResponse, next: () => void): void {
   const [path, query] = (req.url ?? '').split(/(?=\?)/);
+  // Phones: the phone version of the site (public/m/), as middleware.ts does on Vercel.
+  if (PHONE_PAGES.test(path) && isPhone(req.headers['user-agent'] ?? null)) {
+    req.url = '/m/index.html';
+    return next();
+  }
   if (/^\/c\/[^/]+\/?$/.test(path)) {
     req.url = `/c/index.html${query ?? ''}`;
     return next();

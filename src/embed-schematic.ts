@@ -21,7 +21,12 @@ type FromSchematic =
   | { type: 'pdf'; base64: string; filename: string };
 
 const host = (window as unknown as { ReactNativeWebView?: { postMessage(data: string): void } }).ReactNativeWebView;
-const post = (message: FromSchematic): void => host?.postMessage(JSON.stringify(message));
+/** In a frame of the phone app's web version: the page around it is who it talks to, as the desk does. */
+const framed = !host && window.parent !== window;
+const post = (message: FromSchematic): void => {
+  if (host) host.postMessage(JSON.stringify(message));
+  else if (framed) window.parent.postMessage(JSON.stringify(message), location.origin);
+};
 
 const FACES = [
   '400 16px "Atkinson Hyperlegible Next"',
@@ -211,7 +216,7 @@ async function start(): Promise<void> {
 
   Object.assign(window, { bredbord: { send: handle } });
   post({ type: 'ready' });
-  if (!host) draw(await EXAMPLES[0].make(), EXAMPLES[0].title);
+  if (!host && !framed) draw(await EXAMPLES[0].make(), EXAMPLES[0].title);
 }
 
 void start();
