@@ -6,7 +6,7 @@
 //
 //   npm run build:phone
 import { spawnSync } from 'node:child_process';
-import { rm, readdir, stat } from 'node:fs/promises';
+import { rm, readdir, stat, rename, readFile, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +23,24 @@ const run = spawnSync(`npx expo export -p web --output-dir "${out}" --clear`, {
 if (run.status !== 0) process.exit(run.status ?? 1);
 // Only the app's own pages and their files: Expo's list of what it built isn't needed on the site.
 await rm(join(out, 'metadata.json'), { force: true });
+// Files from the app's libraries (fonts, navigation icons) come out under assets/node_modules/, a folder
+// name git ignores, so they'd never reach the site: they're moved to assets/lib/, and the script that
+// asks for them is told.
+await rename(join(out, 'assets', 'node_modules'), join(out, 'assets', 'lib'));
+for (const file of await files(out))
+  if (/\.(js|html|css)$/.test(file)) {
+    const text = await readFile(file, 'utf8');
+    if (text.includes('/assets/node_modules/'))
+      await writeFile(file, text.replaceAll('/assets/node_modules/', '/assets/lib/'));
+  }
+
+async function files(dir) {
+  const all = [];
+  for (const e of await readdir(dir, { withFileTypes: true }))
+    if (e.isDirectory()) all.push(...(await files(join(dir, e.name))));
+    else all.push(join(dir, e.name));
+  return all;
+}
 
 async function size(dir) {
   let n = 0;
