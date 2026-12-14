@@ -50,14 +50,16 @@ build_wasm() {
   local link="-Os -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web,worker,node -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=8MB"
   link+=" -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM -sEXPORTED_RUNTIME_METHODS=FS,callMain"
   export CFLAGS=-Os CXXFLAGS=-Os CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++ CFLAGS_FOR_BUILD=-O1 CXXFLAGS_FOR_BUILD=-O1
+  # Emscripten declares it without having it, so GNU's own one clashes. Nothing here calls it.
+  export ac_cv_func_psignal=yes
   mkdir -p "$work/w-binutils" "$work/w-gcc" "$work/wasm"
   (cd "$work/w-binutils" && emconfigure "$src"/binutils-*/configure "${common[@]}" --build="$build" --host=$host \
     --disable-gdb --disable-gprofng --disable-libctf --disable-plugins --without-zstd --without-system-zlib &&
-    emmake make -j"$jobs" MAKEINFO=true configure-host &&
-    emmake make -j"$jobs" MAKEINFO=true LDFLAGS="$link" all-gas all-ld) >"$work/wasm-binutils.log" 2>&1
+    emmake make -k -j"$jobs" MAKEINFO=true configure-host &&
+    emmake make -k -j"$jobs" MAKEINFO=true LDFLAGS="$link" all-gas all-ld) >"$work/wasm-binutils.log" 2>&1
   (cd "$work/w-gcc" && emconfigure "$src"/gcc-14.3.0/configure "${gcc_flags[@]}" --build="$build" --host=$host \
     --with-stage1-ldflags= --with-boot-ldflags= &&
-    emmake make -j"$jobs" MAKEINFO=true LDFLAGS="$link" TARGET-gcc=cc1plus all-gcc) >"$work/wasm-gcc.log" 2>&1
+    emmake make -k -j"$jobs" MAKEINFO=true LDFLAGS="$link" TARGET-gcc=cc1plus all-gcc) >"$work/wasm-gcc.log" 2>&1
   cp "$work/w-gcc/gcc/cc1plus" "$work/wasm/cc1plus.mjs"
   cp "$work/w-gcc/gcc/cc1plus.wasm" "$work/wasm/"
   cp "$work/w-binutils/gas/as-new" "$work/wasm/as.mjs"
