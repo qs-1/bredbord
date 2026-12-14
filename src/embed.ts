@@ -146,8 +146,11 @@ export type FromDesk =
       problems: { text: string; owner: string }[];
       /** Select several is on. */
       selecting: boolean;
-      /** The one selected part is a running Pico, or a screen one drives: keys sent to it (key) reach it. */
-      keys: boolean;
+      /**
+       * Set when the one selected part is a Pico that draws on a screen, or that screen, so there's something
+       * to show big (game): what its program is called, and the keys it says it takes, for `key`.
+       */
+      play: { name: string; keys: { code: string; does: string }[] } | null;
     }
   /** A circuit was opened: its document as it now stands (how the app learns an example's parts). */
   | { type: 'loaded'; doc: CircuitDoc }
@@ -205,6 +208,13 @@ async function start(): Promise<void> {
   tools.onToggleNotes = () => notes.toggle();
   notes.onHiddenChange = () => state();
 
+  const playOf = (id: string): { name: string; keys: { code: string; does: string }[] } | null => {
+    const pico = sim.picoOf(id);
+    if (!pico || sim.screenFault(id)) return null;
+    const program = sim.picoProgram(pico);
+    return { name: program?.name ?? '', keys: program?.keys ?? [] };
+  };
+
   /** The live line for a part: what the website's card shows as its reading. */
   const readingOf = (id: string, kind: string | undefined): string => {
     if (kind === 'pot') return `${Math.round((store.doc.parts.find((p) => p.id === id)?.state ?? 500) / 10)} %`;
@@ -214,9 +224,10 @@ async function start(): Promise<void> {
       return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
     }
     if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
-    if (kind === 'pico' || kind === 'tft') {
+    if (kind === 'pico') return sim.picoStatus(id) || 'Starting';
+    if (kind === 'tft' || kind === 'amp') {
       const pico = sim.picoOf(id);
-      return pico ? sim.picoStatus(pico) || 'Starting' : 'Not wired to a Pico';
+      return sim.moduleFaults(id).join('. ') || (pico ? sim.picoStatus(pico) : 'On');
     }
     if (kind === 'nano') {
       const mcu = sim.result.mcus.get(id);
@@ -332,7 +343,7 @@ async function start(): Promise<void> {
           : '',
       problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p.partId) })),
       selecting: tools.selecting,
-      keys: many === 1 && !!part && !!sim.picoOf(part.id),
+      play: many === 1 && part ? playOf(part.id) : null,
     };
     const json = JSON.stringify(message);
     if (json === last) return;
@@ -588,7 +599,7 @@ async function start(): Promise<void> {
       }
       case 'key': {
         const sel = tools.selection;
-        if (sel?.kind === 'part') sim.picoKey(sel.id, m.key, m.down);
+        if (sel?.kind === 'part') sim.picoKey(sel.id, m.key, m.down, true);
         return;
       }
       case 'knob': {

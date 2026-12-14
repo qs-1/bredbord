@@ -98,6 +98,8 @@ export function describePin(part: PartDoc, pin: number): string {
       return `Pico pin ${pin + 1} (${def.pinNames[pin]})`;
     case 'tft':
       return `TFT pin ${pin + 1} (${def.pinNames[pin]})`;
+    case 'amp':
+      return `Amplifier pin ${pin + 1} (${def.pinNames[pin]})`;
   }
 }
 
@@ -259,10 +261,9 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
       return ['LCD', `${def.cols} × ${def.rows} characters`];
     case 'pico':
       return ['Raspberry Pi Pico', ...(live && sim.picoStatus(p.id) ? [sim.picoStatus(p.id)] : [])];
-    case 'tft': {
-      const reading = live ? sim.result.tfts.get(p.id) : undefined;
-      return ['TFT screen', def.subtitle, ...(reading?.powered && !reading.pico ? ['Not wired to a Pico'] : [])];
-    }
+    case 'tft':
+    case 'amp':
+      return [def.title, def.subtitle, ...(live ? sim.moduleFaults(p.id).slice(0, 1) : [])];
   }
 }
 
@@ -272,8 +273,7 @@ export const polarised = (def: PartDef): boolean =>
 
 /** Short names for each pin, where a part has them. */
 function pinNamesOf(def: PartDef): readonly string[] | null {
-  if (def.kind === 'dip' || def.kind === 'nano' || def.kind === 'lcd' || def.kind === 'pico' || def.kind === 'tft')
-    return def.pinNames;
+  if ('pinNames' in def) return def.pinNames;
   if (def.kind === 'transistor') return ['E', 'B', 'C'];
   if (def.kind === 'display') {
     return Array.from({ length: 10 }, (_, i) => {
@@ -327,7 +327,7 @@ export function pinTags(def: PartDef, at: readonly THREE.Vector3[]): ScreenTag[]
   return at.map((w, i) => {
     const out = across.clone();
     // An LCD's one row of pins: away from the screen, which reaches out over the other side.
-    if (def.kind === 'lcd' || def.kind === 'tft') out.negate();
+    if (def.kind === 'lcd' || def.kind === 'tft' || def.kind === 'amp') out.negate();
     else if (at.length > 3) out.multiplyScalar(Math.sign(w.clone().sub(centre).dot(across)) || 1);
     else if (out.z < 0) out.negate();
     out.multiplyScalar(1.5);

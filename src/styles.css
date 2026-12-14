@@ -987,6 +987,13 @@ kbd {
   font-size: 12.5px;
   line-height: 18px;
 }
+.card .warns {
+  display: grid;
+  gap: 6px;
+}
+.card .warns[hidden] {
+  display: none;
+}
 .card .warn .ic {
   color: var(--ink-2);
   margin-top: -1px;
@@ -3656,10 +3663,67 @@ a.primary {
 }
 .pico-big {
   display: block;
-  width: min(calc(100vw - 80px), calc((100vh - 160px) * 1.25));
+  width: min(calc(100vw - 80px), calc((100vh - 200px) * 1.25));
   aspect-ratio: 5 / 4;
   margin-bottom: 14px;
   image-rendering: pixelated;
   background: #000;
   border-radius: 4px;
+}
+/* The keys the program says it takes, under its picture. */
+.pico-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  width: min(calc(100vw - 80px), calc((100vh - 200px) * 1.25));
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.pico-keys kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 5px;
+  padding: 3px 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  text-align: center;
+  color: var(--ink-2);
+}
+.modal:fullscreen .pico-dlg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  padding: 12px 16px;
+  border-radius: 0;
+  background: #000;
+  color: #d8d5ce;
+}
+.modal:fullscreen .pico-dlg .btn {
+  color: var(--ink);
+}
+.modal:fullscreen .pico-dlg h3 {
+  display: none;
+}
+.modal:fullscreen .pico-big {
+  flex: 1;
+  width: 100%;
+  height: 0;
+  min-height: 0;
+  margin: 0;
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+.modal:fullscreen .pico-keys {
+  width: auto;
+  justify-content: center;
+  margin: 0;
+}
+.modal:fullscreen .pico-keys kbd {
+  color: inherit;
 }

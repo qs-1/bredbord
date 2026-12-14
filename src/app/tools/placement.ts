@@ -56,7 +56,8 @@ export const flips = (def: PartDef): boolean =>
   def.kind === 'transistor' ||
   def.kind === 'network' ||
   def.kind === 'lcd' ||
-  def.kind === 'tft';
+  def.kind === 'tft' ||
+  def.kind === 'amp';
 
 /** Points in a row with gaps (legs off the board), the gaps filled in by carrying the row on; `step` along x if only one is known. */
 function inLine(points: readonly (THREE.Vector3 | undefined)[], step: number): THREE.Vector3[] {
@@ -135,9 +136,10 @@ export function placementFor(
         break;
       }
       case 'lcd':
-      case 'tft': {
+      case 'tft':
+      case 'amp': {
         // Its pins along the row, pin 1 where you click; flipped, pin 1 is at the right and the screen faces away.
-        const n = def.kind === 'lcd' ? 16 : 8;
+        const n = def.pinNames.length;
         const row = Array.from({ length: n }, (_, i) =>
           spec.holeAt(h.hole.col + (o.flipped ? n - 1 - i : i), h.hole.row),
         );

@@ -7,11 +7,11 @@ import type { CircuitDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
 import type { Connectivity } from '../netlist';
 import { SHUNT_A, SHUNT_MA } from '../meter';
 import {
+  AMP_PINS,
   buttonPairs,
   LED_VF,
   PARTS,
   PICO_POWER,
-  picoGpioPin,
   powerSideVolts,
   SEGMENT_PINS,
   TFT_PINS,
@@ -34,6 +34,7 @@ import {
   type FamilyTraits,
 } from './chips';
 import { Network } from './electrical';
+import type { PicoWiring, PinWire } from './pico/wiring';
 import { NANO_LED_HEADER, NANO_MODEL, NANO_POWER } from './nano';
 import { LCD_BACKLIGHT, LCD_MODEL, LCD_V0, lcdReading, type LcdReading } from './lcd';
 
@@ -314,26 +315,17 @@ export interface SimResult {
   mcus: Map<Id, McuReading>;
   /** Character LCDs whose controller is powered: what's on the screen. Their backlights are in `segments`. */
   lcds: Map<Id, LcdReading>;
-  /** TFT screens: whether the module is powered and which Pico drives it. Their backlights are in `segments`. */
-  tfts: Map<Id, TftReading>;
+  /** TFT screens and I2S amplifiers: power, and how they're wired to a Pico. Screens' backlights are in `segments`. */
+  modules: Map<Id, ModuleReading>;
   problems: Problem[];
   settled: boolean;
 }
 
-export interface TftReading {
+export interface ModuleReading {
   powered: boolean;
-  /** The Pico whose SPI pins (GP16–GP20, as the Doom firmware uses them) are wired to this module's. */
-  pico: Id | null;
+  wiring: PicoWiring;
 }
 
-/** The Pico pin each TFT pin must share a net with for that Pico to drive it (pin numbers 1-based). */
-const TFT_LINK: readonly [number, number][] = [
-  [TFT_PINS.dc, picoGpioPin(16)],
-  [TFT_PINS.cs, picoGpioPin(17)],
-  [TFT_PINS.sck, picoGpioPin(18)],
-  [TFT_PINS.sda, picoGpioPin(19)],
-  [TFT_PINS.reset, picoGpioPin(20)],
-];
 /** The TFT's backlight: white LEDs behind a small resistor on the module. */
 const TFT_BACKLIGHT = { vf: 2.8, ohms: 33 } as const;
 
@@ -461,7 +453,14 @@ export class Simulator {
   private dirty: ChipRun[] = [];
   private spare: ChipRun[] = [];
   private lights: Light[] = [];
-  private tfts: { id: Id; vcc: number; gnd: number; pico: Id | null }[] = [];
+  /** Modules a Pico drives: their nets by pin name, the Pico, and the GPIO on each net it shares with them. */
+  private modules: {
+    id: Id;
+    vcc: number;
+    nets: Record<string, number>;
+    pico: Id | null;
+    gpios: Map<number, number>;
+  }[] = [];
   private caps: { id: Id; index: number; polarised: boolean }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
@@ -610,7 +609,7 @@ export class Simulator {
     this.chips = [];
     this.clocked = [];
     this.lights = [];
-    this.tfts = [];
+    this.modules = [];
     this.caps = [];
     this.transistors = [];
     for (const id of this.nvram.keys()) if (!doc.parts.some((p) => p.id === id)) this.nvram.delete(id);
@@ -673,18 +672,12 @@ export class Simulator {
             diode: net.addDiode(nets[TFT_PINS.led - 1], nets[TFT_PINS.gnd - 1], vf, 1 / ohms),
             segment: 0,
           });
-          const pico = doc.parts.find((p, j) => {
-            if (PARTS[p.def]?.kind !== 'pico') return false;
-            return TFT_LINK.every(([tftPin, picoPin]) => nets[tftPin - 1] === partNets[j][picoPin - 1]);
-          });
-          this.tfts.push({
-            id: part.id,
-            vcc: nets[TFT_PINS.vcc - 1],
-            gnd: nets[TFT_PINS.gnd - 1],
-            pico: pico?.id ?? null,
-          });
+          this.addModule(part.id, def.pinNames, nets, nets[TFT_PINS.vcc - 1], doc, partNets);
           break;
         }
+        case 'amp':
+          this.addModule(part.id, def.pinNames, nets, nets[AMP_PINS.vin - 1], doc, partNets);
+          break;
         default:
           addPassive(net, part, def, nets, pressed, (diode, segment) =>
             this.lights.push({ id: part.id, diode, segment }),
@@ -712,6 +705,31 @@ export class Simulator {
     net.predict(this.time, this.thresholdsOf);
     this.resetWindow();
     this.watcher?.();
+  }
+
+  /** A module driven by the Pico most of its pins are wired to a GPIO of. */
+  private addModule(
+    id: Id,
+    names: readonly string[],
+    nets: readonly number[],
+    vcc: number,
+    doc: CircuitDoc,
+    partNets: readonly number[][],
+  ): void {
+    let pico: Id | null = null;
+    let gpios = new Map<number, number>();
+    doc.parts.forEach((p, j) => {
+      const def = PARTS[p.def];
+      if (def?.kind !== 'pico') return;
+      const shared = new Map<number, number>();
+      def.pinNames.forEach((name, i) => {
+        if (/^GP\d/.test(name) && nets.includes(partNets[j][i])) shared.set(partNets[j][i], Number(name.slice(2)));
+      });
+      if (shared.size <= gpios.size) return;
+      pico = p.id;
+      gpios = shared;
+    });
+    this.modules.push({ id, vcc, nets: Object.fromEntries(names.map((n, i) => [n, nets[i]])), pico, gpios });
   }
 
   /** Called whenever something switches (and after every rebuild), at that moment's circuit time. */
@@ -1004,11 +1022,14 @@ export class Simulator {
       supplies,
       mcus: net ? mcus : new Map(this.mcuLast),
       lcds,
-      tfts: new Map(
-        this.tfts.map((t) => [
-          t.id,
-          { powered: !!volts && this.live && volts[t.vcc] - volts[t.gnd] > 2.5, pico: t.pico },
-        ]),
+      modules: new Map(
+        this.modules.map((m) => {
+          const above = (n: number): number => (volts ? volts[n] - volts[m.nets.GND] : NaN);
+          const wire = (n: number): PinWire =>
+            m.gpios.get(n) ?? (above(n) > 2 ? 'high' : Math.abs(above(n)) < 0.2 ? 'low' : null);
+          const pins = Object.fromEntries(Object.entries(m.nets).map(([name, n]) => [name, wire(n)]));
+          return [m.id, { powered: this.live && above(m.vcc) > 2.5, wiring: { pico: m.pico, pins } }];
+        }),
       ),
       problems,
       settled: !this.oscillating && !this.tooFast,

@@ -37,6 +37,12 @@ export const READING_MS = 400;
 export type Option<V> = readonly [value: V, label: string];
 
 /** The card being built: its body, and helpers that put rows into it. */
+function warning(text: string): HTMLElement {
+  const w = el('div', 'warn');
+  w.append(icon('warn', true), el('span', '', text));
+  return w;
+}
+
 export class Card {
   constructor(
     readonly body: HTMLElement,
@@ -62,9 +68,24 @@ export class Card {
 
   /** A problem the simulator found with this part. */
   warn(text: string): void {
-    const w = el('div', 'warn');
-    w.append(icon('warn', true), el('span', '', text));
-    this.body.append(w);
+    this.body.append(warning(text));
+  }
+
+  /** Problems that come and go as the circuit is put right. */
+  warnings(read: () => string[]): void {
+    const list = el('div', 'warns');
+    let shown: string | null = null;
+    const update = (): void => {
+      const lines = read();
+      const now = lines.join('\n');
+      if (now === shown) return;
+      shown = now;
+      list.hidden = !now;
+      list.replaceChildren(...lines.map(warning));
+    };
+    update();
+    this.live(update);
+    this.body.append(list);
   }
 
   /** A row whose value changes as the circuit runs. */

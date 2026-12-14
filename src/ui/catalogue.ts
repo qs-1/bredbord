@@ -149,6 +149,14 @@ function build(): CatalogueEntry[] {
     'tft',
     'st7735 spi colour color lcd',
   );
+  part(
+    'i2s-amp',
+    'Speaker',
+    'I2S amplifier, MAX98357A',
+    'Switches and displays',
+    'amp',
+    'sound audio max98357 i2s loudspeaker buzzer music',
+  );
 
   const chips = PART_LIST.filter((d): d is Extract<PartDef, { kind: 'dip' }> => d.kind === 'dip');
   for (const d of chips.filter((c) => !MEMORY_ORDER.includes(c.id)))

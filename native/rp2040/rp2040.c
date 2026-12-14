@@ -4,8 +4,10 @@
 // slices, peripherals are modelled at the register level and DMA transfers
 // finish the moment they start. The boot ROM is replaced by small stubs that
 // trap into C (memcpy, memset, bit ops, flash writes, the core 1 launch
-// handshake). An ST7735 controller listens on an SPI port, so a firmware that
-// drives one gets a picture without any pin-level timing.
+// handshake). An ST7735 controller listens on an SPI port and an I2S amplifier
+// on a PIO state machine, so a firmware that drives them gets a picture and
+// sound without any pin-level timing. What a PIO program does isn't run: its
+// FIFOs only empty at the pace its clock divider sets.
 
 #include <stdint.h>
 
@@ -205,10 +207,23 @@ static u32 dma_timer[4];
 #define LCD_W 128
 #define LCD_H 160
 static u16 lcd_fb[LCD_W * LCD_H];
-static int lcd_spi = -1, lcd_dc = -1, lcd_cs = -1, lcd_rst = -1;
+static int lcd_sck = -1, lcd_sda = -1, lcd_dc = -1, lcd_cs = -1, lcd_rst = -1;
 static u32 lcd_cmd, lcd_argn, lcd_args[4];
 static u32 lcd_xs, lcd_xe, lcd_ys, lcd_ye, lcd_x, lcd_y, lcd_madctl, lcd_hi, lcd_half;
 static u32 lcd_writes, lcd_frames, lcd_inverted, lcd_on;
+
+// PIO: the registers, and for each state machine when its TX FIFO runs dry
+typedef struct {
+  u32 regs[0x148 / 4];
+  u64 dry_ns[4];
+} Pio;
+static Pio pio[2];
+
+// I2S amplifier: the frames it was sent (right in the top half), and their rate
+#define I2S_CAP 32768u
+static u32 i2s_buf[I2S_CAP];
+static u32 i2s_count, i2s_hz;
+static int i2s_din = -1, i2s_bclk = -1, i2s_lrc = -1;
 
 // ---------------------------------------------------------------- time
 
@@ -234,6 +249,8 @@ INLINE u64 access_cycles(void) { return cur ? cur->cycles : now; }
 static u32 periph_read(u32 a);
 static void periph_write(u32 a, u32 v);
 static void update_irqs(void);
+static void dma_check(void);
+static u64 dma_next_ns(void);
 static void dma_trigger(int ch);
 static void spi_out(int i, u32 v);
 static void sio_write(Core *c, u32 a, u32 v);
@@ -523,6 +540,7 @@ static u64 timer_skew;
 static u64 timer_now_us(void) { return cycles_to_us(access_cycles()) + timer_skew; }
 
 static void timer_check(void) {
+  dma_check();
   if (!timer_armed) return;
   u32 lo = (u32)(cycles_to_us(now) + timer_skew);
   for (int i = 0; i < 4; i++) {
@@ -537,8 +555,13 @@ static void timer_check(void) {
 
 static u64 timer_next_event(void) {
   u64 best = ~0ull;
-  if (!timer_armed) return best;
   u64 nus = cycles_to_us(now);
+  u64 due = dma_next_ns();
+  if (due != ~0ull) {
+    u64 at = due / 1000 + 1;
+    best = at <= nus + timer_skew ? now : us_to_cycles(at - timer_skew);
+  }
+  if (!timer_armed) return best;
   u32 lo = (u32)(nus + timer_skew);
   for (int i = 0; i < 4; i++) {
     if ((timer_armed >> i) & 1) {
@@ -642,6 +665,9 @@ static u32 uart_irq(int n) {
   return (u->rx_count ? 0x50 : 0) & u->regs[0x38 / 4];
 }
 
+// What a GPIO is switched to (IO_BANK0's FUNCSEL): 1 SPI, 6 PIO0, 7 PIO1.
+static u32 pin_func(int pin) { return apb[(0x14004 + 8 * (u32)pin) >> 2] & 0x1f; }
+
 // ---------------------------------------------------------------- SPI (PL022) + ST7735
 
 static void lcd_reset(void) {
@@ -735,7 +761,8 @@ static void lcd_byte(int dc, u32 b) {
 static void spi_out(int i, u32 v) {
   Spi *s = &spi[i];
   if (s->rx_count < 8) s->rx_count++;
-  if (i != lcd_spi) return;
+  // the panel only hears the port its clock and data pins are switched to
+  if (lcd_sck < 0 || ((lcd_sck >> 3) & 1) != i || pin_func(lcd_sck) != 1 || pin_func(lcd_sda) != 1) return;
   if (lcd_cs >= 0 && ((gpio_out >> lcd_cs) & 1)) return;
   if (lcd_rst >= 0 && !((gpio_out >> lcd_rst) & 1) && ((gpio_oe >> lcd_rst) & 1)) return;
   int dc = lcd_dc >= 0 ? (int)((gpio_out >> lcd_dc) & 1) : 1;
@@ -780,6 +807,62 @@ static void spi_write(int i, u32 off, u32 v) {
   }
 }
 
+// ---------------------------------------------------------------- PIO (its output FIFOs only)
+
+#define PIO_CLKDIV(p, sm) (p)->regs[(0xc8 + (sm) * 0x18) / 4]
+#define PIO_SHIFTCTRL(p, sm) (p)->regs[(0xd0 + (sm) * 0x18) / 4]
+#define PIO_PINCTRL(p, sm) (p)->regs[(0xdc + (sm) * 0x18) / 4]
+
+static u64 timer_now_ns(void) { return timer_now_us() * 1000; }
+
+// How long a state machine takes over one FIFO word: two of its cycles a bit,
+// as anything with a clock line (I2S, SPI) has.
+static u64 pio_word_ns(Pio *p, int sm) {
+  u32 bits = (PIO_SHIFTCTRL(p, sm) >> 25) & 31;
+  if (!bits) bits = 32;
+  u32 div = PIO_CLKDIV(p, sm) >> 8;  // 16.8 fixed point
+  if (!div) div = 256;
+  return (u64)bits * 2 * div * 15625 / 4 / (hz_eff() / 1000);
+}
+
+static void pio_put(int n, int sm, u32 v) {
+  Pio *p = &pio[n];
+  u64 t = timer_now_ns(), word = pio_word_ns(p, sm);
+  // The timer moves on in steps when the cores can't keep up (timer_skew), so a
+  // word a little late still follows straight on from the last.
+  if (p->dry_ns[sm] + 100000000ull < t) p->dry_ns[sm] = t;
+  p->dry_ns[sm] += word;
+  if (i2s_din < 0) return;
+  u32 pins = PIO_PINCTRL(p, sm);
+  if ((int)(pins & 31) != i2s_din || (int)((pins >> 10) & 31) != i2s_bclk || i2s_lrc != i2s_bclk + 1) return;
+  u32 func = 6 + (u32)n;
+  if (pin_func(i2s_din) != func || pin_func(i2s_bclk) != func || pin_func(i2s_lrc) != func) return;
+  i2s_buf[i2s_count++ % I2S_CAP] = v;
+  i2s_hz = (u32)(1000000000ull / (word ? word : 1));
+}
+
+static u32 pio_read(int n, u32 off) {
+  Pio *p = &pio[n];
+  if (off == 0x004) {  // FSTAT
+    u32 v = 0x00000f00;  // nothing ever arrives
+    u64 t = timer_now_ns();
+    for (int sm = 0; sm < 4; sm++) {
+      u32 depth = (PIO_SHIFTCTRL(p, sm) >> 30) & 1 ? 8 : 4;
+      if (p->dry_ns[sm] <= t) v |= 1u << (24 + sm);
+      else if (p->dry_ns[sm] - t > depth * pio_word_ns(p, sm)) v |= 1u << (16 + sm);
+    }
+    return v;
+  }
+  if (off == 0x008 || off == 0x00c || (off >= 0x020 && off < 0x030)) return 0;  // FDEBUG, FLEVEL, RXF
+  return off < 0x148 ? p->regs[off >> 2] : 0;
+}
+
+static void pio_write(int n, u32 off, u32 v) {
+  if (off >= 0x010 && off < 0x020) pio_put(n, (int)((off - 0x010) >> 2), v);
+  else if (off == 0x000) pio[n].regs[0] = v & 0xf;  // the restart bits clear themselves
+  else if (off < 0x148) pio[n].regs[off >> 2] = v;
+}
+
 // ---------------------------------------------------------------- DMA
 
 static const u8 dma_reg_kind[16] = {0, 1, 2, 3, 3, 0, 1, 2, 3, 2, 0, 1, 3, 1, 2, 0};
@@ -801,8 +884,9 @@ static void dma_bus_write(u32 a, u32 v, u32 size) {
 }
 
 static int dma_depth;
-static void dma_run(int ch) {
-  DmaCh *d = &dma[ch];
+
+// Moves up to `most` of a channel's transfers.
+static void dma_move(DmaCh *d, u32 most) {
   u32 ctrl = d->ctrl;
   u32 size = 1u << ((ctrl >> 2) & 3);
   int inc_r = (ctrl >> 4) & 1, inc_w = (ctrl >> 5) & 1;
@@ -811,8 +895,9 @@ static void dma_run(int ch) {
   int bswap = (ctrl >> 22) & 1;
   u32 ring_mask = ring ? (1u << ring) - 1 : 0;
   u32 r = d->read, w = d->write;
-  // fast path: plain SRAM/flash -> SPI data register, or memory -> memory
-  for (u32 n = d->count; n; n--) {
+  u32 n = d->count < most ? d->count : most;
+  d->count -= n;
+  for (; n; n--) {
     u32 v = dma_bus_read(r, size);
     if (bswap) {
       if (size == 4) v = __builtin_bswap32(v);
@@ -832,7 +917,11 @@ static void dma_run(int ch) {
   }
   d->read = r;
   d->write = w;
-  d->count = 0;
+}
+
+static void dma_done(int ch) {
+  DmaCh *d = &dma[ch];
+  u32 ctrl = d->ctrl;
   d->ctrl &= ~(1u << 24);
   if (!((ctrl >> 21) & 1)) dma_intr |= 1u << ch;
   u32 chain = (ctrl >> 11) & 0xf;
@@ -841,6 +930,52 @@ static void dma_run(int ch) {
     dma_trigger((int)chain);
     dma_depth--;
   }
+}
+
+// A channel feeding a PIO state machine's FIFO goes at the state machine's pace,
+// a batch of words at a time; every other one finishes the moment it starts.
+#define DMA_BATCH 64
+static u32 dma_paced;  // the channels with a batch on its way out
+static u64 *dma_dry(DmaCh *d) {
+  u32 treq = (d->ctrl >> 15) & 0x3f;
+  return treq < 16 && (treq & 4) == 0 ? &pio[treq >> 3].dry_ns[treq & 3] : 0;
+}
+
+static void dma_check(void) {
+  if (!dma_paced) return;
+  for (int ch = 0; ch < 12; ch++) {
+    for (int i = 0; i < 64 && ((dma_paced >> ch) & 1); i++) {
+      DmaCh *d = &dma[ch];
+      if (*dma_dry(d) > (cycles_to_us(now) + timer_skew) * 1000) break;
+      if (d->count) {
+        dma_move(d, DMA_BATCH);
+        continue;
+      }
+      dma_paced &= ~(1u << ch);
+      dma_done(ch);
+      update_irqs();
+    }
+  }
+}
+
+static u64 dma_next_ns(void) {
+  u64 best = ~0ull;
+  for (u32 m = dma_paced; m; m &= m - 1) {
+    u64 t = *dma_dry(&dma[__builtin_ctz(m)]);
+    if (t < best) best = t;
+  }
+  return best;
+}
+
+static void dma_run(int ch) {
+  DmaCh *d = &dma[ch];
+  if (dma_dry(d)) {
+    dma_move(d, DMA_BATCH);
+    dma_paced |= 1u << ch;
+    return;
+  }
+  dma_move(d, ~0u);
+  dma_done(ch);
 }
 
 static void dma_trigger(int ch) {
@@ -914,7 +1049,10 @@ static void dma_write(u32 off, u32 v) {
       break;
     case 0x444:  // CHAN_ABORT
       for (int i = 0; i < 12; i++)
-        if ((v >> i) & 1) dma[i].ctrl &= ~(1u << 24);
+        if ((v >> i) & 1) {
+          dma[i].ctrl &= ~(1u << 24);
+          dma_paced &= ~(1u << i);
+        }
       break;
   }
   update_irqs();
@@ -929,11 +1067,8 @@ static u32 periph_read_raw(u32 a) {
     if (a < 0x50001000u) return dma_read(a - 0x50000000u);
     if (a >= 0x50100000u && a < 0x50101000u) return ld32(usbram + (a - 0x50100000u));
     if ((a & 0xfff00000u) == 0x50400000u) return xip_stream_pop();  // XIP_AUX
-    if ((a & 0xfff00000u) == 0x50200000u || (a & 0xfff00000u) == 0x50300000u) {
-      u32 off = a & 0xfff;
-      if (off == 0x004) return 0x0f000f00;  // FSTAT: all FIFOs empty
-      return 0;
-    }
+    if ((a & 0xfff00000u) == 0x50200000u || (a & 0xfff00000u) == 0x50300000u)
+      return pio_read((a >> 20) & 1, a & 0xfff);
     return ahb_misc[(a & 0xffff) >> 2];
   }
   u32 off = a - 0x40000000u;
@@ -992,6 +1127,10 @@ static void periph_write_raw(u32 a, u32 v) {
     }
     if (a >= 0x50100000u && a < 0x50101000u) {
       st32(usbram + (a - 0x50100000u), v);
+      return;
+    }
+    if ((a & 0xfff00000u) == 0x50200000u || (a & 0xfff00000u) == 0x50300000u) {
+      pio_write((a >> 20) & 1, a & 0xfff, v);
       return;
     }
     ahb_misc[(a & 0xffff) >> 2] = v;
@@ -2372,6 +2511,9 @@ EXPORT(rp_reset) void rp_reset(void) {
   memset(uart, 0, sizeof uart);
   memset(spi, 0, sizeof spi);
   memset(dma, 0, sizeof dma);
+  memset(pio, 0, sizeof pio);
+  dma_paced = 0;
+  i2s_count = i2s_hz = 0;
   dma_intr = dma_inte0 = dma_intf0 = dma_inte1 = dma_intf1 = 0;
   timer_armed = timer_intr = timer_inte = timer_intf = 0;
   fifo_count[0] = fifo_count[1] = fifo_head[0] = fifo_head[1] = 0;
@@ -2439,12 +2581,24 @@ EXPORT(rp_gpio_out) u32 rp_gpio_out(void) { return gpio_out; }
 EXPORT(rp_gpio_oe) u32 rp_gpio_oe(void) { return gpio_oe; }
 EXPORT(rp_gpio_in) void rp_gpio_in(u32 v) { gpio_in_ext = v; }
 
-EXPORT(rp_lcd_attach) void rp_lcd_attach(int spi_index, int dc, int cs, int rst) {
-  lcd_spi = spi_index;
+// The GPIOs the panel's pins are wired to, -1 for CS tied low or RES tied high.
+EXPORT(rp_lcd_attach) void rp_lcd_attach(int sck, int sda, int dc, int cs, int rst) {
+  lcd_sck = sck;
+  lcd_sda = sda;
   lcd_dc = dc;
   lcd_cs = cs;
   lcd_rst = rst;
 }
+// The GPIOs an I2S amplifier's pins are wired to, -1 for none.
+EXPORT(rp_i2s_attach) void rp_i2s_attach(int din, int bclk, int lrc) {
+  i2s_din = din;
+  i2s_bclk = bclk;
+  i2s_lrc = lrc;
+}
+EXPORT(rp_i2s_buf) u32 *rp_i2s_buf(void) { return i2s_buf; }
+EXPORT(rp_i2s_cap) u32 rp_i2s_cap(void) { return I2S_CAP; }
+EXPORT(rp_i2s_count) u32 rp_i2s_count(void) { return i2s_count; }
+EXPORT(rp_i2s_hz) u32 rp_i2s_hz(void) { return i2s_hz; }
 EXPORT(rp_lcd_fb) u16 *rp_lcd_fb(void) { return lcd_fb; }
 EXPORT(rp_lcd_writes) u32 rp_lcd_writes(void) { return lcd_writes; }
 EXPORT(rp_lcd_frames) u32 rp_lcd_frames(void) { return lcd_frames; }

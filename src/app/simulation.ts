@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import type { Edge, HoleRef, Id, MeterDoc, PartDoc, ProbeDoc, WireDoc } from '../engine/circuit';
 import { PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import type { Cpu65 } from '../engine/sim/cpu65';
+import type { PicoProgram } from '../engine/sim/pico/program';
+import { AMP_SIGNALS, ampPins, screenPins, TFT_SIGNALS, wiringFaults } from '../engine/sim/pico/wiring';
 import { Simulator, type SimResult } from '../engine/sim/simulator';
 import {
   BAR_CENTER,
@@ -22,7 +24,7 @@ import {
 import { Glow, type GlowItem } from '../view/glow';
 import { LcdScreens, type ScreenItem } from '../view/lcd-screen';
 import { TftScreens, type TftItem } from '../view/tft-screen';
-import { PicoHost } from './pico/host';
+import { PicoHost, type PicoSetup } from './pico/host';
 import { LED_HEX } from '../view/materials';
 import type { View } from '../view/view';
 import type { WireLevel } from '../view/wires';
@@ -223,9 +225,31 @@ export class Simulation {
   /** Each Pico runs in its own worker while the power is on, and keeps still while time does. */
   private syncPicos(): void {
     this.picos.sync(
-      this.started && this.result.live ? this.picoParts.map((p) => p.id) : [],
+      this.started && this.result.live ? this.picoParts.map((p) => this.picoSetup(p.id)) : [],
       this.paused || this.stillHeld,
     );
+  }
+
+  /** What's wired to a Pico. One picture comes out of it, for the first screen; every amplifier plays. */
+  private picoSetup(id: Id): PicoSetup {
+    const setup: PicoSetup = { id, wires: { screen: null, sound: null }, loudness: null };
+    for (const part of this.store.doc.parts) {
+      const kind = PARTS[part.def]?.kind;
+      const reading = this.result.modules.get(part.id);
+      if (!reading || reading.wiring.pico !== id) continue;
+      if (kind === 'tft') setup.wires.screen ??= screenPins(reading.wiring);
+      const pins = kind === 'amp' && reading.powered ? ampPins(reading.wiring) : null;
+      if (!pins || (setup.wires.sound && String(setup.wires.sound) !== String(pins))) continue;
+      const { SD, GAIN } = reading.wiring.pins;
+      // SD low turns it off, open mixes both sides, high plays the left; GAIN open is 9 dB, low 12, high 6.
+      if (SD === 'low') continue;
+      const gain = GAIN === 'low' ? Math.SQRT2 : GAIN === 'high' ? Math.SQRT1_2 : 1;
+      setup.wires.sound = pins;
+      setup.loudness ??= { left: 0, right: 0 };
+      setup.loudness.left += SD === 'high' ? gain : gain / 2;
+      setup.loudness.right += SD === 'high' ? 0 : gain / 2;
+    }
+    return setup;
   }
 
   /** Pauses, and runs the circuit on to the next moment anything in it switches. */
@@ -302,21 +326,66 @@ export class Simulation {
     this.picos.setFirmware(id, bytes, name);
   }
 
-  /**
-   * A key while part `id` is selected: if it's a running Pico, or a TFT one drives, the key goes to
-   * that Pico's firmware and true is returned.
-   */
-  picoKey(id: Id, key: string, down: boolean): boolean {
-    const pico = this.picoOf(id);
-    return !!pico && this.picos.key(pico, key, down);
+  /** What a Pico's program says about itself: its name, pins and keys. */
+  picoProgram(id: Id): PicoProgram | null {
+    return this.picos.program(id);
   }
 
-  /** The running Pico behind part `id`: itself if it's a Pico, the one driving it if it's a TFT. */
+  /**
+   * A key for the Pico behind part `id` (see picoOf): true if its program took it. `any` is for when the
+   * keyboard is all its own, sending it keys it doesn't name too.
+   */
+  picoKey(id: Id, key: string, down: boolean, any = false): boolean {
+    const pico = this.picoOf(id);
+    return !!pico && this.picos.key(pico, key, down, any);
+  }
+
+  /** The running Pico behind part `id`: itself if it's a Pico, the one driving it if it's a screen. */
   picoOf(id: Id): Id | null {
-    if (!this.started) return null;
-    const def = PARTS[this.store.doc.parts.find((p) => p.id === id)?.def ?? ''];
+    if (!this.started || !this.result.live) return null;
+    const def = PARTS[this.partOf(id)?.def ?? ''];
     if (def?.kind === 'pico') return id;
-    return def?.kind === 'tft' ? (this.result.tfts.get(id)?.pico ?? null) : null;
+    const wiring = def?.kind === 'tft' ? this.result.modules.get(id)?.wiring : undefined;
+    return wiring && screenPins(wiring) ? wiring.pico : null;
+  }
+
+  /** What keeps a screen or an amplifier from working, a line for each thing to put right; empty if nothing does. */
+  moduleFaults(id: Id): string[] {
+    const part = this.partOf(id);
+    const kind = PARTS[part?.def ?? '']?.kind;
+    if (kind !== 'tft' && kind !== 'amp') return [];
+    if (!this.started || !this.result.live) return ['The power is off'];
+    const reading = this.result.modules.get(id);
+    if (!reading) return ['Not all of its pins are in the board'];
+    if (!this.picoParts.length) return ['It needs a Raspberry Pi Pico to drive it'];
+    // Wired to none yet: what it would take for the first one.
+    const pico = reading.wiring.pico ?? this.picoParts[0].id;
+    const signals = kind === 'tft' ? TFT_SIGNALS : AMP_SIGNALS;
+    const faults = wiringFaults(signals, reading.wiring, this.picos.program(pico));
+    const { pins } = reading.wiring;
+    if (!reading.powered)
+      faults.unshift(
+        `No power: ${kind === 'tft' ? 'VCC' : 'VIN'} goes to 3V3${kind === 'amp' ? ' or VBUS' : ''}, GND to GND`,
+      );
+    if (kind === 'tft' && !this.result.segments.get(id)?.[0]?.brightness) faults.push('Wire BL to 3V3 to light it');
+    if (kind === 'amp' && pins.SD === 'low') faults.push('SD is on GND, which turns it off');
+    const fault = this.picos.fault(pico);
+    if (fault) faults.unshift(fault);
+    return faults;
+  }
+
+  /** Why there's nothing to see of the Pico behind part `id` (itself, or a screen's), or '' if there is. */
+  screenFault(id: Id): string {
+    const parts = this.store.doc.parts;
+    if (PARTS[this.partOf(id)?.def ?? '']?.kind === 'tft') return this.moduleFaults(id).join('. ');
+    if (!this.started || !this.result.live) return 'The power is off';
+    const screens = parts.filter((p) => PARTS[p.def]?.kind === 'tft');
+    const own = screens.find((p) => this.result.modules.get(p.id)?.wiring.pico === id) ?? screens[0];
+    return own ? this.moduleFaults(own.id).join('. ') : 'It needs a TFT screen wired to it';
+  }
+
+  private partOf(id: Id): PartDoc | undefined {
+    return this.store.doc.parts.find((p) => p.id === id);
   }
 
   /** The latest picture Pico `id` has drawn on its screen. */
@@ -822,11 +891,12 @@ export class Simulation {
       const matrix = this.sync.partMatrix(part.id);
       if (!matrix || this.sync.isHidden(part.id)) continue;
       const live = this.result.live;
-      const reading = live ? this.result.tfts.get(part.id) : undefined;
+      const reading = live ? this.result.modules.get(part.id) : undefined;
+      const pico = reading?.powered && screenPins(reading.wiring) ? reading.wiring.pico : null;
       tfts.push({
         id: part.id,
         matrix,
-        frame: reading?.powered && reading.pico ? this.picos.frame(reading.pico) : null,
+        frame: pico ? this.picos.frame(pico) : null,
         backlight: live ? (this.result.segments.get(part.id)?.[0]?.brightness ?? 0) : 0,
       });
     }

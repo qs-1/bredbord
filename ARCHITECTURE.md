@@ -131,12 +131,15 @@ memory. Hot code is compiled to WebAssembly a block at a time (`src/engine/sim/p
 against the interpreter by `scripts/pico-jit-fuzz.mjs`). Each running Pico gets its own worker
 (`src/app/pico/worker.ts`, driven by `PicoHost`), whose timer follows the wall clock, dropping frames
 rather than slowing the game when it can't keep up. The circuit simulator knows the Pico only as a USB
-power source. A TFT shows a Pico's picture when its SPI pins (SCL, SDA, DC, CS and RES) share nets
-with that Pico's GP18, GP19, GP16, GP17 and GP20; the SPI bus itself isn't simulated pin by pin. Keys
-reach the firmware as its serial keyboard on UART0, while the Pico or its screen is selected or from
-the screen shown big (`src/ui/pico-screen.ts`). The firmware and its game data aren't in the
-repository: `firmware/pico-doom/` has the patch and the steps to build them into `public/pico/`, and
-`node scripts/pico-headless.mjs` runs them without a browser.
+power source, plus which GPIO each pin of a TFT or an I2S amplifier is wired to
+(`src/engine/sim/pico/wiring.ts`, which also says what's wrong with the wiring); the buses themselves
+aren't simulated pin by pin. The emulator draws what goes out on the TFT's SPI pins and hands over what
+goes out on the amplifier's I2S pins, which `src/app/pico/sound.ts` plays. Nothing in the app is about
+Doom's pins or keys: a program declares its name, pins and keys in its binary info, read from the .uf2
+(`src/engine/sim/pico/program.ts`). Keys reach it as a serial keyboard on UART0, while the Pico or its
+screen is selected or from the screen shown big (`src/ui/pico-screen.ts`). The firmware and its game
+data aren't in the repository: `firmware/pico-doom/` has the patch and the steps to build them into
+`public/pico/`, and `node scripts/pico-headless.mjs` runs them without a browser.
 
 **Problems.** The simulator also reports: a chip with no power, outputs fighting, too much current
 through an LED, a transistor or a chip's output pin, a chip's supply above its absolute maximum, an

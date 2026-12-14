@@ -318,7 +318,7 @@ function placingName(def: PartDef): string {
   if (def.kind === 'nano') return 'Arduino Nano';
   if (def.kind === 'lcd') return 'LCD';
   if (def.kind === 'pico') return 'Raspberry Pi Pico';
-  if (def.kind === 'tft') return 'TFT screen';
+  if (def.kind === 'tft' || def.kind === 'amp') return def.title;
   if (def.kind === 'display') return '7-segment display';
   if (def.kind === 'diode' || def.kind === 'transistor') return def.title;
   const t = def.title;

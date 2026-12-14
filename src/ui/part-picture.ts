@@ -28,6 +28,7 @@ const BY_KIND: Partial<Record<PartDef['kind'], string>> = {
   lcd: PICTURES.lcd,
   pico: PICTURES.pico,
   tft: PICTURES.tft,
+  amp: PICTURES.amp,
 };
 
 /** The drawing's insides (64 × 48), or '' for an id this version doesn't know. */
@@ -60,6 +61,7 @@ const NAMES: Record<string, string> = {
   'lcd-1602': 'LCD',
   pico: 'Raspberry Pi Pico',
   'tft-st7735': 'TFT screen',
+  'i2s-amp': 'I2S amplifier',
   '2N3904': 'NPN transistor',
   '2N3906': 'PNP transistor',
 };

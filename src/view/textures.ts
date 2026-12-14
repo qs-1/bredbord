@@ -623,18 +623,18 @@ export function picoTopTexture(
     g.arc(X(pin.x), Z(pin.z), 0.45 * PX, 0, Math.PI * 2);
     g.fill();
     g.save();
-    g.translate(X(pin.x), Z(pin.z - Math.sign(pin.z) * 2.2));
+    g.translate(X(pin.x), Z(pin.z - Math.sign(pin.z) * 2.25));
     g.rotate(-Math.PI / 2);
     g.fillStyle = '#eef2f6';
-    g.font = canvasFont('label', 600, 0.8 * PX);
+    g.font = canvasFont('label', 600, PX);
     g.fillText(pin.name.replace('ADC_VREF', 'VREF').replace('3V3_EN', 'EN'), 0, 0);
     g.restore();
   }
   g.fillStyle = '#eef2f6';
-  g.font = canvasFont('label', 700, 1.4 * PX);
-  g.fillText('Raspberry Pi Pico', X(4), Z(-5.2));
+  g.font = canvasFont('label', 700, 1.2 * PX);
+  g.fillText('Raspberry Pi Pico', X(13), Z(-0.4));
   g.font = canvasFont('label', 600, 0.8 * PX);
-  g.fillText('BOOTSEL', X(-15), Z(1.8));
+  g.fillText('BOOTSEL', X(-14.5), Z(-0.2));
   picoTexture = toTexture(canvas);
   return picoTexture;
 }

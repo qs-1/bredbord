@@ -1,18 +1,20 @@
 // Runs one Raspberry Pi Pico: the RP2040 core (native/rp2040, built to rp2040.wasm) with its block
 // compiler, off the main thread. The cores run as fast as they can; when they fall behind the wall
 // clock, the chip's timer is moved on to match, so firmware timed by it (Doom's game clock) keeps
-// its real pace and only draws fewer frames. The ST7735 on spi0 (DC GP16, CS GP17, RST GP20) is
-// modelled inside the core; its picture is posted whenever it changes, at most ~30 times a second.
+// its real pace and only draws fewer frames. An ST7735 and an I2S amplifier, on the GPIOs they're wired
+// to, are modelled inside the core; the picture is posted whenever it changes, at most ~30 times a
+// second, and the sound as it's made.
 // The app hands it the core already compiled, so it loads nothing itself and runs as an inline worker
 // as well (the phone app's desk is one file, with nothing beside it to load).
 
 import { createJit, type Jit } from '../../engine/sim/pico/jit.mjs';
-import { SCREEN_H, SCREEN_W, type FromPico, type ToPico } from './protocol';
+import { uf2Blocks } from '../../engine/sim/pico/program';
+import { SCREEN_H, SCREEN_W, type FromPico, type PicoWires, type ToPico } from './protocol';
 
 type Exports = Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
 
-/** Cycles per run call: about 7 ms of the chip at 270 MHz. */
-const SLICE = 2_000_000;
+/** Cycles between looks at the wall clock: about 2 ms of the chip at 270 MHz, so its sound isn't made in lumps. */
+const SLICE = 500_000;
 /** How long one turn of the loop may run the cores before letting messages in, ms. */
 const TURN_MS = 14;
 const FRAME_MS = 33;
@@ -31,6 +33,9 @@ let timerUs = 0;
 const keys: number[] = [];
 let lastWrites = -1;
 let lastPost = 0;
+/** Sound frames already posted. */
+let heard = 0;
+let wires: PicoWires = { screen: null, sound: null };
 /** Since `at`: the chip's timer then, and how many pictures were posted. */
 const stat = { at: 0, timer: 0, shown: 0 };
 
@@ -44,6 +49,11 @@ function readTimer(): number {
   return timerUs;
 }
 
+function wire({ screen, sound }: PicoWires): void {
+  x!.rp_lcd_attach(...(screen ?? [-1, -1, -1, -1, -1]));
+  x!.rp_i2s_attach(...(sound ?? [-1, -1, -1]));
+}
+
 async function start(core: WebAssembly.Module, uf2: ArrayBuffer, whx?: ArrayBuffer): Promise<void> {
   const instance = await WebAssembly.instantiate(core, {});
   x = instance.exports as unknown as Exports;
@@ -51,17 +61,11 @@ async function start(core: WebAssembly.Module, uf2: ArrayBuffer, whx?: ArrayBuff
   const mem = new Uint8Array(x.memory.buffer);
   const flash = x.rp_flash();
   mem.fill(0xff, flash, flash + x.rp_flash_size());
-  const bytes = new Uint8Array(uf2);
-  const dv = new DataView(uf2);
   let blocks = 0;
-  for (let o = 0; o + 512 <= bytes.length; o += 512) {
-    if (dv.getUint32(o, true) !== 0x0a324655 || dv.getUint32(o + 4, true) !== 0x9e5d5157) continue;
-    const addr = dv.getUint32(o + 12, true);
-    const size = dv.getUint32(o + 16, true);
-    if (addr >= 0x10000000 && addr + size <= 0x10000000 + x.rp_flash_size()) {
-      mem.set(bytes.subarray(o + 32, o + 32 + size), flash + addr - 0x10000000);
-      blocks++;
-    }
+  for (const { address, data } of uf2Blocks(new Uint8Array(uf2))) {
+    if (address < 0x10000000 || address + data.length > 0x10000000 + x.rp_flash_size()) continue;
+    mem.set(data, flash + address - 0x10000000);
+    blocks++;
   }
   if (!blocks) {
     post({ t: 'error', message: 'Not a UF2 for the RP2040' });
@@ -69,7 +73,8 @@ async function start(core: WebAssembly.Module, uf2: ArrayBuffer, whx?: ArrayBuff
   }
   if (whx) mem.set(new Uint8Array(whx), flash + 0x40000);
   x.rp_reset();
-  x.rp_lcd_attach(0, 16, 17, 20);
+  wire(wires);
+  heard = 0;
   lastLo = x.rp_timer_us_lo() >>> 0;
   timerUs = 0;
   wallBase = performance.now();
@@ -103,16 +108,15 @@ function loop(): void {
     }
     x.rp_run(SLICE);
     jit!.pump();
+    // Behind the wall clock: move the timer on, so the firmware's own clock keeps real time.
+    const behind = (performance.now() - wallBase) * 1000 - (readTimer() - timerBase);
+    if (behind > MAX_CATCH_UP) {
+      wallBase = performance.now();
+      timerBase = timerUs;
+    } else if (behind > 0) x.rp_timer_skew(Math.floor(behind));
   }
   x.rp_uart_tx_clear(0);
-  // Behind the wall clock: move the timer on, so the firmware's own clock keeps real time.
-  const behind = (performance.now() - wallBase) * 1000 - (readTimer() - timerBase);
-  if (behind > MAX_CATCH_UP) {
-    wallBase = performance.now();
-    timerBase = timerUs;
-  } else if (behind > 0) {
-    x.rp_timer_skew(Math.floor(behind));
-  }
+  postSound();
   postFrame();
   postStats();
   if (ahead) setTimeout(loop, 2);
@@ -147,6 +151,19 @@ function postFrame(): void {
   stat.shown++;
 }
 
+function postSound(): void {
+  const count = x!.rp_i2s_count() >>> 0;
+  const size = x!.rp_i2s_cap();
+  const n = Math.min((count - heard) >>> 0, size);
+  heard = count;
+  if (!n) return;
+  // A ring of left and right pairs: the low half of each word is the left.
+  const ring = new Uint32Array(x!.memory.buffer, x!.rp_i2s_buf(), size);
+  const out = new Uint32Array(n);
+  for (let i = 0; i < n; i++) out[i] = ring[(count - n + i) % size];
+  post({ t: 'sound', pcm: out.buffer, hz: x!.rp_i2s_hz() }, [out.buffer]);
+}
+
 function postStats(): void {
   const now = performance.now();
   if (now - stat.at < 1000) return;
@@ -161,7 +178,11 @@ function postStats(): void {
 self.onmessage = (e: MessageEvent<ToPico>) => {
   const m = e.data;
   if (m.t === 'start') {
+    wires = m.wires;
     start(m.core, m.uf2, m.whx).catch((err: unknown) => post({ t: 'error', message: String(err) }));
+  } else if (m.t === 'wires') {
+    wires = m.wires;
+    if (x) wire(wires);
   } else if (m.t === 'pause') {
     paused = m.on;
     if (!paused && x && !looping) {

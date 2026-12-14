@@ -709,6 +709,15 @@ function tft(def: PartDef & { kind: 'tft' }): Sym {
   );
 }
 
+function amp(def: PartDef & { kind: 'amp' }): Sym {
+  const names = pinNames(def);
+  const at = (n: string): BoxPin => ({ pins: [names.indexOf(n)], name: n });
+  return box(
+    { left: ['LRC', 'BCLK', 'DIN', 'GAIN', 'SD'].map(at), right: [], top: [at('VIN')], bottom: [at('GND')] },
+    'I2S AMP',
+  );
+}
+
 function powerModule(): Sym {
   return box(
     {
@@ -766,6 +775,8 @@ export function partSymbol(part: PartDoc): Sym | null {
       return pico(def);
     case 'tft':
       return tft(def);
+    case 'amp':
+      return amp(def);
     case 'power':
       return powerModule();
   }

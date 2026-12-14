@@ -1787,7 +1787,7 @@ function lcdPieces(pins: readonly V[]): Piece[] {
 const PICO = { length: 51, width: 21, spacer: 2.5, pcb: 1, span: 7 * PITCH };
 const PICO_TOP = PICO.spacer + PICO.pcb;
 /** The green LED by the USB socket, in the Pico's frame. */
-export const PICO_LED = new THREE.Vector3(-PICO.length / 2 + 6.5, PICO_TOP + 0.3, -5.5);
+export const PICO_LED = new THREE.Vector3(-PICO.length / 2 + 6.5, PICO_TOP + 0.3, -3.6);
 
 function picoPins(): { x: number; z: number; name: string }[] {
   return PICO_PIN_NAMES.map((name, i) =>
@@ -1817,10 +1817,10 @@ function picoParts(): Record<'pcb' | 'top' | 'black' | 'metal' | 'chrome' | 'but
       mergeGeometries([
         box(20 * PITCH, PICO.spacer, 2.5, 0, PICO.spacer / 2, PICO.span / 2),
         box(20 * PITCH, PICO.spacer, 2.5, 0, PICO.spacer / 2, -PICO.span / 2),
-        // RP2040 (QFN-56), the flash chip and the regulator
+        // RP2040 (QFN-56), the flash chip and the regulator, all between the two rows of pin names
         box(7, 0.9, 7, 2, PICO_TOP + 0.45, 0),
-        box(5.3, 1.2, 5.3, -9, PICO_TOP + 0.6, 0),
-        box(3, 1, 3, 14, PICO_TOP + 0.5, 5),
+        box(5.3, 1.2, 5.3, -7.5, PICO_TOP + 0.6, 0),
+        box(3, 1, 3, 14, PICO_TOP + 0.5, 3),
       ])!,
     ),
     metal: cached('pico-metal', () =>
@@ -1837,13 +1837,13 @@ function picoParts(): Record<'pcb' | 'top' | 'black' | 'metal' | 'chrome' | 'but
       mergeGeometries([
         // micro USB socket over the end, and the 12 MHz crystal
         new RoundedBoxGeometry(5.6, 2.6, 7.6, 2, 0.4).translate(-PICO.length / 2 + 2, PICO_TOP + 1.3, 0),
-        new RoundedBoxGeometry(3.2, 0.8, 2.5, 2, 0.3).translate(9, PICO_TOP + 0.4, -6),
+        new RoundedBoxGeometry(3.2, 0.8, 2.5, 2, 0.3).translate(9, PICO_TOP + 0.4, -3.4),
       ])!,
     ),
     button: cached('pico-button', () =>
       mergeGeometries([
-        box(3.6, 1.6, 3.6, -15, PICO_TOP + 0.8, 4.5),
-        new THREE.CylinderGeometry(0.9, 0.9, 0.6, 16).translate(-15, PICO_TOP + 1.9, 4.5),
+        box(3.6, 1.6, 3.6, -14.5, PICO_TOP + 0.8, 2.6),
+        new THREE.CylinderGeometry(0.9, 0.9, 0.6, 16).translate(-14.5, PICO_TOP + 1.9, 2.6),
       ])!,
     ),
   };
@@ -1984,6 +1984,103 @@ function tftPieces(pins: readonly V[]): Piece[] {
   ];
 }
 
+// ---- I2S amplifier (MAX98357A) and its speaker ----
+// A small blue board on 7 header pins, reaching out towards +z, with a round speaker on two short wires
+// beyond it.
+
+const AMP = { length: 18, width: 19, spacer: 2.5, pcb: 1.6, speaker: { radius: 14, height: 5 } };
+const AMP_TOP = AMP.spacer + AMP.pcb;
+const AMP_CENTER_Z = AMP.width / 2 - 1.8;
+const AMP_SPEAKER_Z = AMP_CENTER_Z + AMP.width / 2 + AMP.speaker.radius + 2;
+
+const ampPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x24498f, roughness: 0.55 });
+const ampConeMaterial = new THREE.MeshStandardMaterial({ color: 0x2c2d30, roughness: 0.85 });
+const ampRedMaterial = new THREE.MeshStandardMaterial({ color: 0xb8372f, roughness: 0.6 });
+
+function ampParts(): Record<'pcb' | 'black' | 'metal' | 'cone' | 'red' | 'lead', THREE.BufferGeometry> {
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
+    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const pinX = (i: number): number => (i - 3) * PITCH;
+  const { radius, height } = AMP.speaker;
+  const edge = AMP_CENTER_Z + AMP.width / 2;
+  // From a terminal on the board's far edge over to the speaker's rim.
+  const lead = (x: number): THREE.BufferGeometry =>
+    new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(x, AMP_TOP + 1.6, edge - 2.4),
+        new THREE.Vector3(x, AMP_TOP + 2.2, edge + 0.8),
+        new THREE.Vector3(x * 1.3, AMP.spacer + height - 1, edge + 4.5),
+      ]),
+      12,
+      0.55,
+      8,
+    );
+  return {
+    pcb: cached('amp-pcb', () =>
+      new RoundedBoxGeometry(AMP.length, AMP.pcb, AMP.width, 2, 0.4).translate(
+        0,
+        AMP.spacer + AMP.pcb / 2,
+        AMP_CENTER_Z,
+      ),
+    ),
+    black: cached('amp-black', () =>
+      mergeGeometries([
+        box(7 * PITCH, AMP.spacer, 2.5, 0, AMP.spacer / 2, 0),
+        box(3.2, 0.9, 3.2, 0, AMP_TOP + 0.45, AMP_CENTER_Z),
+      ])!,
+    ),
+    metal: cached('amp-metal', () =>
+      mergeGeometries([
+        ...Array.from({ length: 7 }, (_, i) => [
+          box(0.64, AMP_TOP + HOLE_DEPTH + 0.8, 0.64, pinX(i), (AMP_TOP + 0.8 - HOLE_DEPTH) / 2, 0),
+          new THREE.SphereGeometry(0.75, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
+            .scale(1, 0.6, 1)
+            .translate(pinX(i), AMP_TOP, 0),
+        ]).flat(),
+        // the two speaker terminals
+        box(2.6, 1.6, 2.6, -2.5, AMP_TOP + 0.8, edge - 2.4),
+        box(2.6, 1.6, 2.6, 2.5, AMP_TOP + 0.8, edge - 2.4),
+        // the speaker's steel basket
+        new THREE.CylinderGeometry(radius, radius * 0.92, height, 40).translate(
+          0,
+          AMP.spacer + height / 2 - 0.4,
+          AMP_SPEAKER_Z,
+        ),
+      ])!,
+    ),
+    cone: cached('amp-cone', () =>
+      new THREE.LatheGeometry(
+        [
+          [radius - 0.6, 0.15],
+          [radius - 1.2, 0.5],
+          [radius - 2.6, 0.5],
+          [radius - 3.4, 0.1],
+          [radius * 0.36, 0.06],
+          [radius * 0.34, 0.5],
+          [radius * 0.2, 1],
+          [0, 1.15],
+        ].map(([r, y]) => new THREE.Vector2(r, y)),
+        40,
+      ).translate(0, AMP.spacer + height - 0.4, AMP_SPEAKER_Z),
+    ),
+    red: cached('amp-red', () => lead(2.5)),
+    lead: cached('amp-lead', () => lead(-2.5)),
+  };
+}
+
+function ampPieces(pins: readonly V[]): Piece[] {
+  const g = ampParts();
+  const matrix = placement(pins[0], pins[6], centroid(pins));
+  return [
+    { key: 'amp-pcb', geometry: g.pcb, material: ampPcbMaterial, matrix },
+    { key: 'amp-black', geometry: g.black, material: epoxyMaterial, matrix },
+    { key: 'amp-metal', geometry: g.metal, material: tinMaterial, matrix },
+    { key: 'amp-cone', geometry: g.cone, material: ampConeMaterial, matrix },
+    { key: 'amp-red', geometry: g.red, material: ampRedMaterial, matrix },
+    { key: 'amp-lead', geometry: g.lead, material: epoxyMaterial, matrix },
+  ];
+}
+
 // ---- dispatch ----
 
 export interface PartOptions {
@@ -2036,6 +2133,8 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
       return picoPieces(pins);
     case 'tft':
       return tftPieces(pins);
+    case 'amp':
+      return ampPieces(pins);
   }
 }
 
@@ -2265,6 +2364,32 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
           H + TFT.spacer,
         ),
         boxObstacle(c.x - 4 * PITCH, c.x + 4 * PITCH, c.z - 1.25, c.z + 1.25, H + TFT.spacer),
+      ];
+    }
+    case 'amp': {
+      const c = centroid(pins);
+      const dir = pins[6].x >= pins[0].x ? 1 : -1;
+      const z = c.z + dir * AMP_CENTER_Z;
+      const speaker = c.z + dir * AMP_SPEAKER_Z;
+      const { radius, height } = AMP.speaker;
+      return [
+        boxObstacle(
+          c.x - AMP.length / 2,
+          c.x + AMP.length / 2,
+          z - AMP.width / 2,
+          z + AMP.width / 2,
+          H + AMP_TOP + 2.8,
+          H + AMP.spacer,
+        ),
+        boxObstacle(
+          c.x - radius,
+          c.x + radius,
+          speaker - radius,
+          speaker + radius,
+          H + AMP.spacer + height + 1,
+          H + AMP.spacer - 0.4,
+        ),
+        boxObstacle(c.x - 3.5 * PITCH, c.x + 3.5 * PITCH, c.z - 1.25, c.z + 1.25, H + AMP.spacer),
       ];
     }
     case 'pico': {

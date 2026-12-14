@@ -1,7 +1,8 @@
 // Runs a Pico firmware on the WASM core without the app, prints its serial
 // output and speed, and saves the ST7735 picture as a PNG.
 //   node scripts/pico-headless.mjs --uf2 fw.uf2 [--whx doom1.whx] [--seconds 5] [--png out.png]
-//        [--hz 0] [--keys "500:enter,1500:up"]   (key times in simulated ms)
+//        [--wav out.wav] [--live] [--hz 0] [--keys "500:enter,1500:up"]   (key times in simulated ms)
+// --live moves the chip's timer along with the wall clock, as the app does when the cores can't keep up.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 
@@ -36,7 +37,9 @@ for (let o = 0; o + 512 <= uf2.length; o += 512) {
 if (whxPath) mem().set(readFileSync(whxPath), flashPtr + 0x40000);
 
 x.rp_reset();
-x.rp_lcd_attach(0, 16, 17, 20);
+// The panel on GP18 SCL, GP19 SDA, GP16 DC, GP17 CS, GP20 RES; the amplifier on GP26 DIN, GP27 BCLK, GP28 LRC.
+x.rp_lcd_attach(18, 19, 16, 17, 20);
+x.rp_i2s_attach(26, 27, 28);
 if (process.argv.includes('--trace')) x.rp_trace(1);
 const wi = process.argv.indexOf('--watch');
 if (wi > 0) x.rp_watch(parseInt(process.argv[wi + 1], 16));
@@ -62,19 +65,36 @@ const flushUart = () => {
   process.stdout.write(s.replace(/[^\n\r\t\x20-\x7e]/g, '.'));
 };
 
+const sound = [];
+let soundRead = 0;
+const readSound = () => {
+  const n = x.rp_i2s_count() >>> 0,
+    cap = x.rp_i2s_cap();
+  const ring = new Uint32Array(x.memory.buffer, x.rp_i2s_buf(), cap);
+  if (n - soundRead > cap) soundRead = n - cap;
+  for (; soundRead < n; soundRead++) sound.push(ring[soundRead % cap]);
+};
+
 const profAt = Number(arg('prof', -1));
 let profStarted = false,
   profW0 = 0,
   profT0 = 0,
   profWall0 = 0;
 const t0 = performance.now();
-const chunk = 2_000_000;
+const live = process.argv.includes('--live');
+const chunk = live ? 500_000 : 2_000_000;
 let simUs = 0;
 while (simUs < seconds * 1e6) {
   x.rp_run(chunk);
   if (jit) jit.pump();
   flushUart();
-  simUs = x.rp_time_us_hi() * 2 ** 32 + x.rp_time_us_lo();
+  readSound();
+  if (live) {
+    const wallUs = (performance.now() - t0) * 1000;
+    const behind = wallUs - (x.rp_timer_us_lo() >>> 0);
+    if (behind > 0) x.rp_timer_skew(Math.floor(behind));
+    simUs = wallUs;
+  } else simUs = (x.rp_time_us_hi() >>> 0) * 2 ** 32 + (x.rp_time_us_lo() >>> 0);
   for (const key of keys) {
     if (key.done || key.k.startsWith('__up') || simUs / 1000 < key.t) continue;
     key.done = true;
@@ -147,6 +167,25 @@ if (process.argv.includes('--trace'))
       [0, 1, 2, 3].map((k) => x.rp_trace_get(i, k).toString(16)).join(' '),
     );
 console.log(`lcd: ${x.rp_lcd_writes()} pixel writes, status ${x.rp_lcd_status().toString(16)}`);
+
+const hzOut = x.rp_i2s_hz();
+console.log(`i2s: ${sound.length} frames at ${hzOut} Hz (${(sound.length / (hzOut || 1)).toFixed(2)} s)`);
+if (arg('wav') && sound.length) {
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + sound.length * 4, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(2, 22);
+  head.writeUInt32LE(hzOut, 24);
+  head.writeUInt32LE(hzOut * 4, 28);
+  head.writeUInt16LE(4, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(sound.length * 4, 40);
+  writeFileSync(arg('wav'), Buffer.concat([head, Buffer.from(Uint32Array.from(sound).buffer)]));
+}
 
 // PNG of the panel turned to landscape (160 x 128)
 const W = 160,

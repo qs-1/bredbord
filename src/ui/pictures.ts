@@ -181,6 +181,12 @@ export const PICTURES = {
     `<rect x="5" y="5" width="54" height="38" rx="1.8" fill="#1f4c86"/><rect x="7" y="16" width="2" height="16" fill="#c9772a"/>` +
     many(8, (i) => sq(55, 9.6 + i * 4, 1.3, '#e5c86b')) +
     `<rect x="10.5" y="7.5" width="40" height="33" rx="1.5" fill="#e6e4de"/><rect x="12.5" y="9.5" width="36" height="29" rx=".5" fill="#141517"/>`,
+  // An I2S amplifier: a small blue board with its 7 pins along the bottom, and its speaker wired to it.
+  amp:
+    `<circle cx="32" cy="15" r="13" fill="#2b2c2e"/><circle cx="32" cy="15" r="10.5" fill="#3d3e41"/><circle cx="32" cy="15" r="4.4" fill="#232426"/>` +
+    `<path d="M29.5 27.5V33M34.5 27.5V33" stroke-width="1.2" stroke="#b8372f" fill="none"/>` +
+    `<rect x="17" y="30" width="30" height="16" rx="1.4" fill="#2a4f9a"/><rect x="28.5" y="34" width="5" height="5" rx=".5" fill="#262422"/>` +
+    many(7, (i) => sq(19.4 + i * 4, 42, 1.3, '#e5c86b')),
 } as const;
 
 export type PictureName = keyof typeof PICTURES;

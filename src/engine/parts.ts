@@ -208,6 +208,15 @@ export interface TftDef extends PartBase {
   readonly pinNames: readonly string[];
 }
 
+/**
+ * An I2S amplifier breakout (MAX98357A) with a small speaker on its output, on a single row of 7 header
+ * pins. Like the TFT it rides above the board on its header.
+ */
+export interface AmpDef extends PartBase {
+  readonly kind: 'amp';
+  readonly pinNames: readonly string[];
+}
+
 /** Pico pins 1–40, counted like a DIP from GP0 at the USB end. */
 export const PICO_PIN_NAMES: readonly string[] = [
   'GP0',
@@ -253,12 +262,14 @@ export const PICO_PIN_NAMES: readonly string[] = [
 ];
 /** Pico pins of VBUS (5 V from USB), the 3.3 V output and the grounds. */
 export const PICO_POWER = { vbus: 40, v3: 36, gnd: [3, 8, 13, 18, 23, 28, 33, 38] } as const;
-/** The Pico pin of GPIO n. */
-export const picoGpioPin = (gpio: number): number => PICO_PIN_NAMES.indexOf(`GP${gpio}`) + 1;
 
 /** TFT header pins 1–8, as printed on the common red 1.8" module. */
 export const TFT_PIN_NAMES: readonly string[] = ['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL'];
 export const TFT_PINS = { gnd: 1, vcc: 2, sck: 3, sda: 4, reset: 5, dc: 6, cs: 7, led: 8 } as const;
+
+/** Amplifier header pins 1–7, as printed on the common MAX98357A breakout. */
+export const AMP_PIN_NAMES: readonly string[] = ['LRC', 'BCLK', 'DIN', 'GAIN', 'SD', 'GND', 'VIN'];
+export const AMP_PINS = { gnd: 6, vin: 7 } as const;
 
 /**
  * A character LCD module (HD44780 controller) on a single row of 16 header pins. It rides on the
@@ -310,7 +321,8 @@ export type PartDef =
   | NetworkDef
   | LcdDef
   | PicoDef
-  | TftDef;
+  | TftDef
+  | AmpDef;
 
 /**
  * Where each LED colour starts to conduct, volts; on top of this its series resistance adds about
@@ -921,6 +933,13 @@ export const PART_LIST: readonly PartDef[] = [
   },
   { kind: 'pico', id: 'pico', title: 'Raspberry Pi Pico', subtitle: 'RP2040', pins: 40, pinNames: PICO_PIN_NAMES },
   { kind: 'tft', id: 'tft-st7735', title: 'TFT screen', subtitle: '1.8" 160 × 128, ST7735', pinNames: TFT_PIN_NAMES },
+  {
+    kind: 'amp',
+    id: 'i2s-amp',
+    title: 'I2S amplifier',
+    subtitle: 'MAX98357A, with a speaker',
+    pinNames: AMP_PIN_NAMES,
+  },
 ];
 
 export const PARTS: Readonly<Record<string, PartDef>> = Object.fromEntries(PART_LIST.map((p) => [p.id, p]));
@@ -974,6 +993,8 @@ export function pinCount(def: PartDef): number {
       return 16;
     case 'tft':
       return 8;
+    case 'amp':
+      return 7;
     case 'button':
     case 'power':
       return 4;
