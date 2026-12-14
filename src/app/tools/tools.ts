@@ -26,11 +26,13 @@ import {
   type DeskPoint,
   type HoleRef,
   type Id,
+  type PartContents,
   type PartDoc,
   type SupplyDoc,
   type WireColor,
   type WireDoc,
 } from '../../engine/circuit';
+import { BLINK } from '../../engine/sim/nano';
 import { METER_SIZE, nextMode, RANGE_HOLD_MS, type MeterButton, type MeterMode } from '../../engine/meter';
 import {
   defaultValue,
@@ -135,11 +137,14 @@ interface DragIn {
   quiet?: boolean;
 }
 
+/** What a part comes with out of the box: a Nano blinks its L LED. */
+const newContents = (def: PartDef): PartContents => (def.kind === 'nano' ? { state: BLINK } : {});
+
 /** Copied part, for paste. */
 interface Clip {
   def: PartDef;
   value?: number;
-  state?: number;
+  contents: PartContents;
   flipped: boolean;
 }
 
@@ -418,7 +423,8 @@ export class Tools {
   private readonly highlights: Highlights;
   private readonly describing: Describing;
   private readonly values = new Map<string, number>();
-  private placeState: number | undefined;
+  /** What the part being placed comes with: a copied chip's program, a new Nano's sketch. */
+  private placeWith: PartContents = {};
   private flipped = false;
   private ledDirection = 0;
   /** The first end of the wire being drawn. */
@@ -809,11 +815,11 @@ export class Tools {
 
   // ---- placing, and the settings of what's selected ----
 
-  startPlacing(def: PartDef, value?: number, state?: number): void {
+  startPlacing(def: PartDef, value?: number, contents: PartContents = newContents(def)): void {
     this.mode = 'place';
     this.placing = def;
     if (value !== undefined) this.values.set(def.id, value);
-    this.placeState = state;
+    this.placeWith = contents;
     this.pending = null;
     this.selection = null;
     this.dragIn = null;
@@ -1242,15 +1248,10 @@ export class Tools {
     const a = this.sync.holeWorld(part.pins[0]);
     const b = this.sync.holeWorld(part.pins[part.pins.length - 1]);
     const flipped = !!a && !!b && (dipFootprint(def) ? a.z < b.z : a.x > b.x);
-    const keepsState =
-      def.kind === 'pot' ||
-      def.kind === 'slide' ||
-      def.kind === 'pushswitch' ||
-      def.kind === 'dipswitch' ||
-      def.kind === 'nano';
+    const { id: _id, def: _def, pins: _pins, value, ...contents } = part;
     this.groupClip = null;
     this.boardClip = null;
-    this.clip = { def, value: part.value, state: keepsState ? part.state : undefined, flipped };
+    this.clip = { def, value, contents: structuredClone(contents), flipped };
     return true;
   }
 
@@ -1273,7 +1274,7 @@ export class Tools {
       return;
     }
     this.flipped = clip.flipped;
-    this.startPlacing(clip.def, clip.value, clip.state);
+    this.startPlacing(clip.def, clip.value, clip.contents);
   }
 
   /**
@@ -2646,7 +2647,6 @@ export class Tools {
       return;
     }
     const value = this.valueFor(def);
-    const state = this.placeState;
     this.pending = null;
     let id = '';
     this.store.update(
@@ -2656,7 +2656,7 @@ export class Tools {
           def: def.id,
           pins: placement.pins,
           ...(value !== undefined ? { value } : {}),
-          ...(state !== undefined ? { state } : {}),
+          ...structuredClone(this.placeWith),
         }),
     );
     this.onPlaced(def, value);
@@ -3456,7 +3456,7 @@ export class Tools {
       const placeNotice = p && !p.valid ? (p.reason ?? '') : notice;
       if (!p || !p.world.length) return { notice: placeNotice };
       const value = this.valueFor(def);
-      const state = this.placeState;
+      const { state } = this.placeWith;
       return {
         notice: placeNotice,
         legs: { def, world: p.world },

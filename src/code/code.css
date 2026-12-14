@@ -120,6 +120,11 @@
 .code-menu h2 {
   padding: 6px 8px 2px;
 }
+.code-menu {
+  max-height: min(420px, 60vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .code-view .code-menu button {
   display: flex;
   align-items: center;
@@ -505,4 +510,20 @@
 }
 .code-view [hidden] {
   display: none !important;
+}
+
+.code-serial input {
+  flex: none;
+  height: 32px;
+  margin: 0 12px 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r, 6px);
+  background: var(--card);
+  font: 400 12px/18px var(--mono);
+}
+.code-view.touch .code-serial input {
+  height: 40px;
+  /* Anything smaller and a phone zooms in on it. */
+  font-size: 16px;
 }

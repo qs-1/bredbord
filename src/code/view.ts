@@ -41,6 +41,7 @@ export class CodeView {
   private readonly program = el('div', 'code-program');
   private readonly serialBox = el('div', 'code-serial');
   private readonly printed = el('pre');
+  private readonly typing = el('input');
   private readonly status = el('div', 'code-status');
   private readonly keys = el('div', 'code-keys');
   private readonly picker = el('input');
@@ -98,7 +99,18 @@ export class CodeView {
       if (file) void toBase64(file).then((data) => options.send({ do: 'file', name: file.name, data }));
     });
 
-    this.serialBox.append(el('h2', '', 'Serial monitor'), this.printed);
+    this.typing.setAttribute('aria-label', 'Send');
+    this.typing.placeholder = 'Send';
+    this.typing.enterKeyHint = 'send';
+    this.typing.autocapitalize = 'off';
+    this.typing.autocomplete = 'off';
+    this.typing.spellcheck = false;
+    this.typing.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !this.typing.value) return;
+      options.send({ do: 'serial', text: `${this.typing.value}\n` });
+      this.typing.value = '';
+    });
+    this.serialBox.append(el('h2', '', 'Serial monitor'), this.printed, this.typing);
     root.append(this.tools, this.code, this.program, this.serialBox, this.status, this.keys, this.picker);
     this.editor = new Editor(
       this.code,
@@ -234,8 +246,13 @@ export class CodeView {
       return b;
     };
     const format = this.lang?.format;
+    const { examples } = this.lang ?? {};
+    const file = this.state?.file;
     this.menu.replaceChildren(
       ...(format ? [item('Format', () => this.editor.replace(format(this.editor.view.state.doc.toString())))] : []),
+      ...(file ? [item(file.label, () => this.pickFile())] : []),
+      ...(examples ? [el('h2', '', 'Examples')] : []),
+      ...(examples ?? []).map((e) => item(e.title, () => this.editor.replace(e.source))),
       el('h2', '', 'Theme'),
       ...THEMES.map((t) =>
         item(
@@ -349,8 +366,9 @@ export class CodeView {
     this.serialBox.hidden = serial === undefined;
     if (serial === undefined) return;
     const off = serial === null;
+    this.typing.disabled = off;
     const box = this.printed;
-    const text = off ? 'Turn the power on to see what it prints (9600 baud)' : serial;
+    const text = off ? 'Turn the power on to see what it prints' : serial;
     if (box.textContent === text) return;
     const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
     box.classList.toggle('off', off);

@@ -175,6 +175,9 @@ export const SKETCHES: readonly Sketch[] = [
   { title: 'Blink', usesImage: false, start: (p) => blink(p) },
 ];
 
+/** The sketch a new Nano comes with. */
+export const BLINK = SKETCHES.findIndex((s) => s.title === 'Blink');
+
 /** Images the programmer can write, by the part's `value`. */
 export const IMAGES: readonly { title: string; bytes: () => Uint8Array }[] = [
   { title: 'Ben’s decimal display', bytes: benDisplayRom },

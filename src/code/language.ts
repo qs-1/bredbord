@@ -9,6 +9,12 @@ export interface Suggestion {
   detail?: string;
 }
 
+/** Code to start from. */
+export interface Example {
+  title: string;
+  source: string;
+}
+
 export interface Language {
   id: string;
   /** As people call it: "6502 assembly". */
@@ -23,7 +29,8 @@ export interface Language {
   /** Splits a line into coloured pieces; the names it gives them are in themes.ts. */
   grammar: StreamParser<unknown>;
   /** What could be meant by the word being typed at the end of `before`, the line up to the cursor; null for nothing. */
-  suggest(before: string, source: () => string): { word: string; options: Suggestion[] } | null;
+  suggest(before: string, source: () => string): { word: string; options: readonly Suggestion[] } | null;
   /** Lays the code out neatly without changing what it does. */
   format?(source: string): string;
+  examples?: readonly Example[];
 }

@@ -1,6 +1,7 @@
 // The last stage of build.sh: compiles Arduino's core and libraries, gathers the headers, checks the browser's
 // compiler against the ordinary one, and writes what the app fetches to <work>/out.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -199,17 +200,32 @@ const first = wrong.diagnostics[0];
 if (first?.line !== 2 || first.file !== 'sketch.ino' || !/digitalWrite/.test(first.text))
   throw new Error(`A mistake wasn't reported as expected: ${JSON.stringify(wrong)}`);
 
-// ---- Out: each file gzipped, as it's fetched; the headers and libraries in one, with an index.
+// ---- Out: what the app is built with (kit/, the tools' JavaScript and an index) and what it fetches
+// (arduino/, each file gzipped; the headers and libraries in one).
+const kit = join(out, 'kit');
+const served = join(out, 'arduino');
+for (const dir of [kit, served]) mkdirSync(dir);
 let at = 0;
 const index = {};
 for (const [path, data] of files) {
   index[path] = [at, data.length];
   at += data.length;
 }
-writeFileSync(join(out, 'files.bin.gz'), gzipSync(Buffer.concat([...files.values()]), { level: 9 }));
-writeFileSync(join(out, 'kit.json'), JSON.stringify({ commands, files: index }));
+const packed = { 'files.bin': Buffer.concat([...files.values()]) };
 for (const tool of Object.keys(commands)) {
-  writeFileSync(join(out, `${tool}.wasm.gz`), gzipSync(readFileSync(join(work, 'wasm', `${tool}.wasm`)), { level: 9 }));
-  cpSync(join(work, 'wasm', `${tool}.mjs`), join(out, `${tool}.mjs`));
+  packed[`${tool}.wasm`] = readFileSync(join(work, 'wasm', `${tool}.wasm`));
+  cpSync(join(work, 'wasm', `${tool}.mjs`), join(kit, `${tool}.mjs`));
 }
-for (const f of readdirSync(out)) console.log(`${f}: ${(statSync(join(out, f)).size / 1e3).toFixed(0)} KB`);
+const hash = createHash('sha256').update(JSON.stringify([commands, index]));
+const sizes = {};
+for (const [name, data] of Object.entries(packed)) {
+  const zipped = gzipSync(data, { level: 9 });
+  hash.update(data);
+  sizes[name] = zipped.length;
+  writeFileSync(join(served, `${name}.gz`), zipped);
+  console.log(`${name}: ${(data.length / 1e3).toFixed(0)} KB, ${(zipped.length / 1e3).toFixed(0)} KB zipped`);
+}
+writeFileSync(
+  join(kit, 'kit.json'),
+  JSON.stringify({ version: hash.digest('hex').slice(0, 12), sizes, commands, files: index }),
+);

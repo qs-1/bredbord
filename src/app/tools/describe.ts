@@ -252,7 +252,7 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
     case 'dipswitch':
       return ['DIP switch', `${def.positions} positions`];
     case 'nano':
-      return ['Arduino Nano', sketchOf(p).title];
+      return ['Arduino Nano', p.firmware ? (p.firmwareName ?? 'Own sketch') : sketchOf(p).title];
     case 'bargraph':
       return ['LED bar graph', `${def.segments} segments`];
     case 'network':

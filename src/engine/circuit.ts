@@ -65,6 +65,9 @@ export interface PartDoc {
   source?: string;
 }
 
+/** What a part holds and how it's set, apart from where it is. */
+export type PartContents = Omit<PartDoc, 'id' | 'def' | 'pins' | 'value'>;
+
 /**
  * A bench power supply standing on the desk. Its terminals are holes like any other, named '+' and
  * '-' on a "board" with the supply's id, so leads to it are ordinary wires.

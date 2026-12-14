@@ -848,6 +848,11 @@ export class Simulation {
     this.view.invalidate();
   }
 
+  /** Text typed into a Nano's serial monitor. */
+  typeSerial(id: Id, text: string): void {
+    this.sim.type(id, text);
+  }
+
   /** EEPROM contents the circuit wrote go into the document (not the undo history) a moment later. */
   private saveWrites(): void {
     if (this.saveTimer) return;

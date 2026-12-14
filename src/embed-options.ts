@@ -4,7 +4,7 @@
 // `{ type: 'pin', index }` (see src/embed.ts, where `applyOption` below is called).
 
 import type { PartDoc } from './engine/circuit';
-import { CUSTOM_IMAGE, IMAGES, SKETCHES, sketchOf } from './engine/sim/nano';
+import { CUSTOM_IMAGE, IMAGES, sketchOf } from './engine/sim/nano';
 import {
   CERAMIC_VALUES,
   displayId,
@@ -26,7 +26,7 @@ export interface DeskOption {
    * What it sets: 'color' (an LED's or a display's colour), 'size' (an LED's), 'value' (resistance or
    * capacitance), 'def' (which kind: diode, transistor, display), 'held' (a push button), 'switch' (a
    * slide or push switch, or one of a DIP switch's), 'jumper0' / 'jumper1' (a power module's sides),
-   * 'sketch' / 'image' (an Arduino Nano's); and a board's or an instrument's (see embed-bench.ts).
+   * 'image' (what an Arduino Nano's EEPROM programmer writes); and a board's or an instrument's (see embed-bench.ts).
    */
   id: string;
   label: string;
@@ -190,19 +190,8 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
       }));
     case 'nano': {
       const sketch = sketchOf(part);
-      const own = !!part.firmware;
-      const out: DeskOption[] = [
-        {
-          id: 'sketch',
-          label: 'Sketch',
-          choices: [
-            ...SKETCHES.map((s, i) => ({ value: String(i), label: s.title })),
-            ...(own ? [{ value: '-1', label: part.firmwareName ?? 'Own .hex file' }] : []),
-          ],
-          current: own ? '-1' : String(SKETCHES.indexOf(sketch)),
-        },
-      ];
-      if (!own && sketch.usesImage) {
+      const out: DeskOption[] = [];
+      if (!part.firmware && sketch.usesImage) {
         const value = part.value ?? 0;
         out.push({
           id: 'image',

@@ -11,7 +11,10 @@ import { encodeBytes } from '../engine/roms';
 import { buildRom, COUNTER_SOURCE } from '../engine/roms6502';
 import { CHIP_MODELS } from '../engine/sim/chips';
 import { keyName, uf2Blocks } from '../engine/sim/pico/program';
-import { parseFirmwareHex, SKETCHES, sketchOf } from '../engine/sim/nano';
+import { parseFirmwareHex, sketchImage, sketchOf } from '../engine/sim/nano';
+import { ARDUINO } from './arduino/arduino';
+import { compileSketch } from './arduino/compiler';
+import { EXAMPLES, programmer } from './arduino/examples';
 import { ASM6502 } from './asm6502';
 import type { Language } from './language';
 import type { Choice, Fact, Problem } from './protocol';
@@ -23,6 +26,9 @@ export interface Bench {
   readonly part: PartDoc;
 }
 
+/** How long building has to go: a word for what it's doing, "Compiling". */
+export type Progress = (doing: string) => void;
+
 /** Code made into what the part holds, or why it can't be. */
 export interface Build {
   problems: Problem[];
@@ -30,6 +36,8 @@ export interface Build {
   image: string | null;
   /** How big and where: "12 bytes at $8000–$800B". */
   about: string;
+  /** Nothing's wrong with the code: what builds it couldn't be had. Writing tries again. */
+  unavailable?: boolean;
 }
 
 export interface Programmable {
@@ -39,10 +47,13 @@ export interface Programmable {
   code?: {
     language: Language;
     /** What the editor starts with before anything's been written. */
-    starter: string;
+    starter(part: PartDoc): string;
+    /** What the part is called when saying whether the code is on it: "chip". */
+    on: string;
     /** The button that puts the code into the part. */
     action: string;
-    build(source: string, part: PartDoc): Build;
+    /** A promise when it takes a while; that gives null if newer code took its place. */
+    build(source: string, part: PartDoc, progress: Progress): Build | Promise<Build | null>;
     /** Whether the part holds this image already, and how to put it there. */
     holds(part: PartDoc, image: string): boolean;
     write(part: PartDoc, image: string): void;
@@ -58,6 +69,8 @@ export interface Programmable {
   facts?(bench: Bench): Fact[];
   /** What it has printed, or null with the power off. */
   serial?(bench: Bench): string | null;
+  /** Sends it what's typed into the serial monitor. */
+  type?(bench: Bench, text: string): void;
 }
 
 /** Changes the part in the circuit. */
@@ -77,7 +90,8 @@ const EEPROM: Programmable = {
   runs: () => ASM6502.name,
   code: {
     language: ASM6502,
-    starter: COUNTER_SOURCE.join('\n'),
+    starter: () => COUNTER_SOURCE.join('\n'),
+    on: 'chip',
     action: 'Write to chip',
     build(source, part) {
       try {
@@ -102,41 +116,60 @@ const EEPROM: Programmable = {
   },
 };
 
-const SKETCH_NOTES: Readonly<Record<string, string>> = {
-  'EEPROM programmer': 'Writes an image into a 28C16 wired to it',
-  'EEPROM reader': 'Reads a 28C16 and prints it on the serial monitor',
-  Blink: 'Blinks the L LED once a second',
-};
-
 /** The choice that's a file of the person's own. */
 const OWN = 'own';
 
+/** Asked for many times a second while the circuit runs. Parts are replaced when they change. */
+const sources = new WeakMap<PartDoc, string>();
+
+/** The Arduino code for the sketch a Nano comes with, the EEPROM programmer with the bytes it's set to write. */
+function sketchSource(part: PartDoc): string {
+  let source = sources.get(part);
+  if (source === undefined) {
+    const sketch = sketchOf(part);
+    source = sketch.usesImage
+      ? programmer(sketchImage(part))
+      : (EXAMPLES.find((e) => e.title === sketch.title) ?? EXAMPLES[0]).source;
+    sources.set(part, source);
+  }
+  return source;
+}
+
+/** An ATmega328P's flash with the bootloader's share taken off, and its RAM. */
+const NANO_FLASH = 30720;
+const NANO_RAM = 2048;
+
 const NANO: Programmable = {
-  runs: ({ part }) => (part.firmware ? (part.firmwareName ?? 'Own .hex file') : sketchOf(part).title),
-  choices: {
-    label: 'Sketch',
-    list: ({ part }) => [
-      ...SKETCHES.map((s, i) => ({
-        id: String(i),
-        title: s.title,
-        note: SKETCH_NOTES[s.title] ?? '',
-        on: !part.firmware && sketchOf(part) === s,
-      })),
-      {
-        id: OWN,
-        title: 'Own .hex file',
-        note: (part.firmware && part.firmwareName) || 'Compiled for an ATmega328P',
-        on: !!part.firmware,
-        file: true,
-      },
-    ],
-    pick: (bench, id) =>
-      change(bench, (p) => {
-        if (!SKETCHES[Number(id)]) return;
-        delete p.firmware;
-        delete p.firmwareName;
-        p.state = Number(id);
-      }),
+  runs: ({ part }) => (part.firmware ? (part.firmwareName ?? ARDUINO.name) : sketchOf(part).title),
+  code: {
+    language: ARDUINO,
+    starter: sketchSource,
+    action: 'Upload',
+    on: 'Nano',
+    async build(source, _part, progress) {
+      progress('Compiling');
+      const done = await compileSketch(source, (got) =>
+        progress(got < 1 ? `Getting the compiler, ${Math.floor(got * 100)} %` : 'Compiling'),
+      );
+      if (!done) return null;
+      const problems = done.diagnostics.filter((d) => d.error).map(({ line, text }) => ({ line, text }));
+      const { image, ram } = done;
+      if (!image) return { problems, image: null, about: '' };
+      if (image.length > NANO_FLASH)
+        problems.push({ line: 0, text: `Too big: ${image.length} bytes, and a Nano has room for ${NANO_FLASH}` });
+      if (ram > NANO_RAM)
+        problems.push({ line: 0, text: `Its variables take ${ram} bytes, and a Nano has ${NANO_RAM}` });
+      return {
+        problems,
+        image: problems.length ? null : encodeBytes(image),
+        about: `${Math.round((image.length / NANO_FLASH) * 100)} % of its flash, ${Math.round((ram / NANO_RAM) * 100)} % of its RAM`,
+      };
+    },
+    holds: (part, image) => part.firmware === image,
+    write(part, image) {
+      part.firmware = image;
+      delete part.firmwareName;
+    },
   },
   file: {
     label: 'Load .hex',
@@ -154,6 +187,7 @@ const NANO: Programmable = {
     },
   },
   serial: ({ sim, part }) => (sim.isOn ? (sim.result.mcus.get(part.id)?.serial ?? '') : null),
+  type: ({ sim, part }, text) => sim.typeSerial(part.id, text),
 };
 
 const PICO: Programmable = {

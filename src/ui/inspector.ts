@@ -26,7 +26,7 @@ import {
 } from '../engine/parts';
 import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
-import { CUSTOM_IMAGE, IMAGES, SKETCHES, sketchOf } from '../engine/sim/nano';
+import { CUSTOM_IMAGE, IMAGES, sketchOf } from '../engine/sim/nano';
 import { encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
 import { programmable } from '../code/programs';
@@ -1008,7 +1008,7 @@ export class Inspector {
     card.body.append(acts);
   }
 
-  /** A Nano's sketch, its firmware and image, and what it's doing. */
+  /** What a Nano's built-in EEPROM programmer writes, and what it's doing. */
   private nanoBody(part: PartDoc, card: Card): void {
     const { store, sim } = this.deps;
     const set = (change: (p: PartDoc) => void): void =>
@@ -1017,26 +1017,7 @@ export class Inspector {
         if (p) change(p);
       });
     const sketch = sketchOf(part);
-    const hasFirmware = !!part.firmware;
-    const options: [number, string][] = SKETCHES.map((s, i) => [i, s.title]);
-    if (hasFirmware) options.push([-1, part.firmwareName ?? 'Own .hex file']);
-    card.row(
-      'Sketch',
-      select(
-        options,
-        hasFirmware ? -1 : SKETCHES.indexOf(sketch),
-        (i) => {
-          if (i < 0) return;
-          set((p) => {
-            delete p.firmware;
-            delete p.firmwareName;
-            p.state = i;
-          });
-        },
-        'Sketch',
-      ),
-    );
-    if (!hasFirmware && sketch.usesImage) {
+    if (!part.firmware && sketch.usesImage) {
       const value = part.value ?? 0;
       const titles: [number, string][] = IMAGES.map((img, i) => [i, img.title]);
       if (value === CUSTOM_IMAGE) titles.push([CUSTOM_IMAGE, 'A file you loaded']);
