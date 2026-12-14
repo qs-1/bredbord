@@ -1,0 +1,66 @@
+# Builds the Arduino compiler that runs in the browser (native/avr). Only runs when its build changes; the
+# result is downloaded from the run and committed to public/avr.
+name: Arduino compiler
+
+on:
+  push:
+    paths: ['native/avr/**', '.github/workflows/avr-tools.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avr-tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      WORK: ${{ github.workspace }}/.work
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - id: native
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .work/src
+            .work/native
+          key: avr-native-1-${{ hashFiles('native/avr/sources.txt') }}
+      - if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y bison flex
+          bash native/avr/build.sh fetch "$WORK"
+          bash native/avr/build.sh native "$WORK"
+      - if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .work/src
+            .work/native
+          key: avr-native-1-${{ hashFiles('native/avr/sources.txt') }}
+      - name: Emscripten
+        run: |
+          git clone --depth 1 --branch 4.0.10 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.10
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.10
+      - run: |
+          sudo apt-get install -y bison flex
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          bash native/avr/build.sh wasm "$WORK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: avr-wasm-raw
+          path: .work/wasm
+      - run: bash native/avr/build.sh pack "$WORK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: avr
+          path: .work/out
+      - if: failure()
+        run: tail -n 80 .work/*.log
