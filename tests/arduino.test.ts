@@ -101,6 +101,7 @@ d();
     expect(labels('  cou', 'int counter;\ncou')).toContain('counter');
     expect(labels('  Serial.')).toContain('println');
     expect(labels('  lcd.se', 'LiquidCrystal lcd(1, 2);')).toContain('setCursor');
+    expect(labels('  Serial.')).not.toContain('');
     expect(labels('#include <S')).toContain('Servo.h');
   });
   it('suggests nothing in text and comments', () => {

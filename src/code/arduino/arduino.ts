@@ -9,8 +9,8 @@ import { EXAMPLES } from './examples';
 /** `name: what it does`, a line each. */
 const list = (text: string): Suggestion[] =>
   text
-    .trim()
     .split('\n')
+    .filter((line) => line.trim())
     .map((line) => {
       const [label, detail] = line.trim().split(/: (.*)/);
       return { label, detail };

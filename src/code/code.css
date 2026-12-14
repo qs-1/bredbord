@@ -527,3 +527,10 @@
   /* Anything smaller and a phone zooms in on it. */
   font-size: 16px;
 }
+/* Nothing to see or send until the power's on. */
+.code-serial.off {
+  flex-basis: auto;
+}
+.code-serial.off input {
+  display: none;
+}

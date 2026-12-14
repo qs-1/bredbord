@@ -372,6 +372,7 @@ export class CodeView {
     if (box.textContent === text) return;
     const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
     box.classList.toggle('off', off);
+    this.serialBox.classList.toggle('off', off);
     box.textContent = text;
     if (atEnd) box.scrollTop = box.scrollHeight;
   }
