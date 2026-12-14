@@ -13,6 +13,8 @@ work=$(cd "$2" && pwd)
 src=$work/src
 native=$work/native
 jobs=$(nproc)
+# Each part's messages together, so a log can be read.
+export MAKEFLAGS=--output-sync=target
 common=(--target=avr --disable-nls --disable-werror --disable-shared)
 gcc_flags=("${common[@]}" --enable-languages=c,c++ --disable-libssp --disable-lto --disable-plugin --disable-libcc1
   --disable-bootstrap --without-zstd --without-isl --with-avrlibc --enable-checking=release)
@@ -50,7 +52,7 @@ build_wasm() {
   export CFLAGS=-Os CXXFLAGS=-Os CC_FOR_BUILD=gcc CXX_FOR_BUILD=g++ CFLAGS_FOR_BUILD=-O1 CXXFLAGS_FOR_BUILD=-O1
   mkdir -p "$work/w-binutils" "$work/w-gcc" "$work/wasm"
   (cd "$work/w-binutils" && emconfigure "$src"/binutils-*/configure "${common[@]}" --build="$build" --host=$host \
-    --disable-gdb --disable-gprofng --disable-plugins --without-zstd --without-system-zlib &&
+    --disable-gdb --disable-gprofng --disable-libctf --disable-plugins --without-zstd --without-system-zlib &&
     emmake make -j"$jobs" MAKEINFO=true configure-host &&
     emmake make -j"$jobs" MAKEINFO=true LDFLAGS="$link" all-gas all-ld) >"$work/wasm-binutils.log" 2>&1
   (cd "$work/w-gcc" && emconfigure "$src"/gcc-14.3.0/configure "${gcc_flags[@]}" --build="$build" --host=$host \

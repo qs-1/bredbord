@@ -71,4 +71,6 @@ jobs:
           name: avr
           path: .work/out
       - if: failure()
-        run: tail -n 80 .work/*.log
+        run: |
+          grep -nE -B 15 'error:|\*\*\*' .work/*.log | tail -n 150 || true
+          tail -n 30 .work/*.log
