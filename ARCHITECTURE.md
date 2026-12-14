@@ -159,7 +159,7 @@ displays look steady.
 `src/code/` is the editor, the same one on the desktop and the phone. What a part runs is said once, in
 `programs.ts`: its language or its programs to choose from, the file it loads, what to show about it.
 The cards' Code button, the panel and the phone all ask `programmable(part)`; nothing else names a part.
-A language (`language.ts`; 6502 assembly is `asm6502.ts`) brings its colours, suggestions, Tidy up and
+A language (`language.ts`; 6502 assembly is `asm6502.ts`) brings its colours, suggestions, Format and
 the symbols for the bar over a phone's keyboard. To make a part programmable, add it to `programs.ts`.
 
 Two halves talk in plain messages (`protocol.ts`), so they can be in one page or two:
@@ -173,7 +173,7 @@ Each message names the circuit it was typed in (`Store.opened`), so late typing 
 one. The editor has its own undo; undoing a change to the circuit leaves code alone. Code longer than
 `SOURCE_MAX` is cut on opening, with a note saying so.
 
-On the desktop `src/ui/codepanel.ts` joins the two, loading the view the first time it's opened. On the
+On the desktop `src/ui/codepanel.ts` joins the two, fetching the view in a quiet moment or when it's opened. On the
 phone the session is in the desk's page and the view is a page of its own, `embed/code.html`, which
 `mobile/src/CodeScreen.tsx` shows and keeps clear of the keyboard.
 

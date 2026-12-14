@@ -221,9 +221,12 @@ export class CodeView {
       const b = el('button');
       b.setAttribute('role', on === undefined ? 'menuitem' : 'menuitemradio');
       if (on !== undefined) b.setAttribute('aria-checked', String(on));
-      const mark = el('i');
-      if (on) mark.append(icon('check', true));
-      b.append(mark, label);
+      if (on !== undefined) {
+        const mark = el('i');
+        if (on) mark.append(icon('check', true));
+        b.append(mark);
+      }
+      b.append(label);
       b.addEventListener('click', () => {
         this.menu.hidden = true;
         run();
@@ -232,7 +235,7 @@ export class CodeView {
     };
     const format = this.lang?.format;
     this.menu.replaceChildren(
-      ...(format ? [item('Tidy up', () => this.editor.replace(format(this.editor.view.state.doc.toString())))] : []),
+      ...(format ? [item('Format', () => this.editor.replace(format(this.editor.view.state.doc.toString())))] : []),
       el('h2', '', 'Theme'),
       ...THEMES.map((t) =>
         item(

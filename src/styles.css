@@ -1818,6 +1818,8 @@ a.primary {
 }
 .coding .parts {
   display: none;
+  /* Stays until the Code panel has slid over it. */
+  transition: display 0.22s allow-discrete;
 }
 .fold {
   position: absolute;
@@ -2391,12 +2393,75 @@ a.primary {
   border-left: 1px solid var(--line);
   background: var(--bar);
   min-width: 0;
+  /* Slides in over the parts panel, and back out. */
+  translate: 100% 0;
+  transition:
+    translate 0.22s var(--ease),
+    display 0.22s allow-discrete;
 }
 .coding .codep {
   display: flex;
+  translate: none;
+}
+@starting-style {
+  .coding .codep {
+    translate: 100% 0;
+  }
+}
+/* What stands beside it moves over with it. Closing, it's already back in place underneath. */
+.coding :is(.card, .dock) {
+  transition: right 0.22s var(--ease);
 }
 .codep > * {
   flex: 1;
+}
+.codep > .code-view {
+  animation: code-in 0.16s var(--ease);
+}
+@keyframes code-in {
+  from {
+    opacity: 0;
+  }
+}
+/* While the editor loads: < and > together, then apart. Only if it takes a moment. */
+.code-wait {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  animation: boot-show 0s linear 0.15s forwards;
+}
+.code-wait .ic {
+  width: auto;
+  height: auto;
+  color: #e2362a;
+  animation: code-wait 0.8s steps(1) infinite;
+}
+.code-wait .ic + .ic {
+  color: #2a62d8;
+  --way: 1;
+  /* The empty sides of the two icons, all but one art pixel. */
+  margin-left: calc(-10 * var(--u));
+}
+.code-wait svg {
+  width: calc(18 * var(--u));
+  height: calc(18 * var(--u));
+}
+@keyframes code-wait {
+  50% {
+    translate: calc(var(--way, -1) * 4 * var(--u)) 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .codep,
+  .coding .parts,
+  .coding :is(.card, .dock) {
+    transition: none;
+  }
+  .codep > .code-view,
+  .code-wait .ic {
+    animation: none;
+  }
 }
 
 /* ---------- dragging a tile out of the parts panel ---------- */
