@@ -1,0 +1,197 @@
+// The circuit's side of the Code editor: what to show for a programmable part, and what's typed, written,
+// chosen or loaded there carried into the circuit. The desktop's Code panel and the phone app's desk each
+// have one; the view it talks to is view.ts.
+
+import type { Simulation } from '../app/simulation';
+import type { Store } from '../app/store';
+import { SOURCE_MAX, type Id, type PartDoc } from '../engine/circuit';
+import { PARTS } from '../engine/parts';
+import { partRef } from '../ui/refs';
+import { programmable, type Bench, type Build } from './programs';
+import type { CodeRequest, CodeState } from './protocol';
+
+/** How long after the last key the code is checked and kept in the circuit. */
+const SETTLE_MS = 500;
+
+/** The bytes in base64 text. */
+export const fromBase64 = (data: string): Uint8Array => Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+
+/** Chips go by their number, as on their cards. */
+const nameOf = (part: PartDoc): string => {
+  const def = PARTS[part.def];
+  return def.kind === 'dip' ? def.id : def.title;
+};
+
+export class CodeSession {
+  private on = false;
+  private target: Id | null = null;
+  /** Typed and not in the circuit yet. */
+  private pending: { circuit: number; part: Id; source: string } | null = null;
+  private seq = 0;
+  private note = { n: 0, text: '' };
+  private timer = 0;
+  /** The last thing built, as the same code is asked about many times a second while the circuit runs. */
+  private built: { source: string; def: string; build: Build } | null = null;
+  private sent = '';
+  private sentSource = '';
+
+  constructor(
+    private readonly store: Store,
+    private readonly sim: Simulation,
+    private readonly send: (state: CodeState) => void,
+  ) {
+    // Leaving the page mustn't lose the last word: kept now, before anything saves the circuit.
+    window.addEventListener('pagehide', () => this.keep(), true);
+    document.addEventListener('visibilitychange', () => document.hidden && this.keep(), true);
+  }
+
+  get isOpen(): boolean {
+    return this.on;
+  }
+
+  open(part?: Id): void {
+    this.keep();
+    this.on = true;
+    if (part) this.target = part;
+    this.sent = '';
+    this.refresh();
+  }
+
+  close(): void {
+    this.keep();
+    this.on = false;
+  }
+
+  /** Sends the view what to show, if it has changed. */
+  refresh(): void {
+    if (!this.on) return;
+    const state = this.state();
+    const source = state.editor?.source ?? '';
+    // The code itself can be long, so it's compared apart from the rest.
+    const rest = JSON.stringify(state.editor ? { ...state, editor: { ...state.editor, source: '' } } : state);
+    if (rest === this.sent && source === this.sentSource) return;
+    this.sent = rest;
+    this.sentSource = source;
+    this.send(state);
+  }
+
+  handle(m: CodeRequest): void {
+    if (m.do === 'source') return this.typed(m);
+    if (m.do === 'open') return this.open(m.part);
+    this.keep();
+    const bench = this.bench();
+    const program = bench && programmable(bench.part);
+    if (!bench || !program) return;
+    if (m.do === 'write') this.write(bench);
+    else if (m.do === 'pick') program.choices?.pick(bench, m.id);
+    else {
+      try {
+        program.file?.load(bench, fromBase64(m.data), m.name);
+      } catch (err) {
+        const text = err instanceof Error ? err.message : 'Couldn’t read that file';
+        this.note = { n: this.note.n + 1, text };
+      }
+    }
+    this.refresh();
+  }
+
+  private typed(m: Extract<CodeRequest, { do: 'source' }>): void {
+    // Typed for a circuit that has since left the desk, or a part that's no longer shown.
+    if (m.circuit !== this.store.opened || m.part !== this.target || m.source.length > SOURCE_MAX) return;
+    this.pending = { circuit: m.circuit, part: m.part, source: m.source };
+    this.seq = m.seq;
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.keep(), SETTLE_MS);
+  }
+
+  /** Puts what's been typed into the circuit. */
+  private keep(): void {
+    window.clearTimeout(this.timer);
+    const typed = this.pending;
+    this.pending = null;
+    if (!typed || typed.circuit !== this.store.opened) return;
+    this.store.update(
+      (doc) => {
+        const p = doc.parts.find((x) => x.id === typed.part);
+        if (p) p.source = typed.source;
+      },
+      { history: false, work: true },
+    );
+    this.refresh();
+  }
+
+  private write(bench: Bench): void {
+    const code = programmable(bench.part)?.code;
+    if (!code) return;
+    const source = bench.part.source ?? code.starter;
+    const { image } = this.build(bench.part, source);
+    if (image === null) return;
+    this.store.update(
+      (doc) => {
+        const p = doc.parts.find((x) => x.id === bench.part.id);
+        if (!p) return;
+        p.source = source;
+        code.write(p, image);
+      },
+      { history: false, work: true },
+    );
+  }
+
+  private build(part: PartDoc, source: string): Build {
+    if (this.built?.source !== source || this.built.def !== part.def)
+      this.built = { source, def: part.def, build: programmable(part)!.code!.build(source, part) };
+    return this.built.build;
+  }
+
+  private bench(): Bench | null {
+    const part = this.store.doc.parts.find((p) => p.id === this.target);
+    return part ? { store: this.store, sim: this.sim, part } : null;
+  }
+
+  private state(): CodeState {
+    const { doc, opened } = this.store;
+    const parts = doc.parts.filter((p) => programmable(p));
+    if (!parts.some((p) => p.id === this.target)) {
+      this.target = parts[0]?.id ?? null;
+      this.pending = null;
+    }
+    const state: CodeState = {
+      circuit: opened,
+      parts: parts.map((p) => ({ id: p.id, label: `${nameOf(p)} (${partRef(doc, p.id)})` })),
+      part: this.target,
+      editor: null,
+      choices: null,
+      file: null,
+      facts: [],
+      note: this.note,
+    };
+    const bench = this.bench();
+    const program = bench && programmable(bench.part);
+    if (!bench || !program) return state;
+    const { code, choices, file, facts, serial } = program;
+    if (code) {
+      const kept = bench.part.source ?? code.starter;
+      const { problems, image, about } = this.build(bench.part, kept);
+      const written = image !== null && code.holds(bench.part, image);
+      state.editor = {
+        language: code.language.id,
+        source: this.pending?.source ?? kept,
+        action: code.action,
+        seq: this.seq,
+        checked: this.pending ? -1 : this.seq,
+        problems,
+        status: problems.length
+          ? ''
+          : image === null
+            ? 'Nothing to write yet'
+            : `${written ? 'On the chip' : 'Not on the chip yet'}: ${about}`,
+        written,
+      };
+    }
+    if (choices) state.choices = { label: choices.label, list: choices.list(bench) };
+    if (file) state.file = { label: file.label, accept: file.accept };
+    if (facts) state.facts = facts(bench).filter((f) => f.rows.length);
+    if (serial) state.serial = serial(bench);
+    return state;
+  }
+}

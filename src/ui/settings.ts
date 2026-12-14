@@ -23,6 +23,7 @@ const KEYS = {
   hideWires: 'breadboard-sim/hide-wires',
   dockHeight: 'breadboard-sim/dock-height',
   dockMin: 'breadboard-sim/dock-min',
+  codeTheme: 'bredbord/code-theme',
 } as const;
 
 export type Setting = keyof typeof KEYS;

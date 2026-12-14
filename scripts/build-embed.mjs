@@ -1,5 +1,5 @@
-// Builds the desk-only and schematic-only pages (embed/*.html) into self-contained files for the phone app:
-// mobile/assets/desk.html and mobile/assets/schematic.html, with their scripts, styles and fonts inside.
+// Builds the pages the phone app shows (embed/*.html) into self-contained files for it: the desk, the
+// schematic and the Code editor, in mobile/assets/, with their scripts, styles and fonts inside.
 // The app opens them from its own storage, where a page can't fetch other files, so nothing may be left outside.
 //
 //   node scripts/build-embed.mjs
@@ -59,6 +59,7 @@ async function buildPage(entry, targetRel) {
 
 await buildPage('embed/index.html', 'mobile/assets/desk.html');
 await buildPage('embed/schematic.html', 'mobile/assets/schematic.html');
+await buildPage('embed/code.html', 'mobile/assets/code.html');
 
 // The pixel icons are drawn once, in src/ui/px.ts; the app gets a copy of the drawings.
 const px = await readFile(join(root, 'src', 'ui', 'px.ts'), 'utf8');

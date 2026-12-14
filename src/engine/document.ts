@@ -7,6 +7,7 @@ import {
   NOTE_MAX,
   NOTE_REACH,
   NOTES_MAX,
+  SOURCE_MAX,
   WIRE_COLORS,
   type BoardDoc,
   type CircuitDoc,
@@ -107,6 +108,7 @@ export function readDoc(raw: unknown): ReadResult {
   }
 
   const dropped = { parts: 0, wires: 0, other: 0 };
+  let cutCode = false;
   const ids = new Set<string>();
   /** The first `max` items of a list; any past that are counted under `what` and left out. */
   const upTo = (x: unknown, max: number, what: keyof typeof dropped): unknown[] => {
@@ -208,7 +210,10 @@ export function readDoc(raw: unknown): ReadResult {
     if (isImage(p.initialMemory)) part.initialMemory = p.initialMemory;
     if (isImage(p.firmware)) part.firmware = p.firmware;
     if (typeof p.firmwareName === 'string') part.firmwareName = p.firmwareName.slice(0, 200);
-    if (typeof p.source === 'string') part.source = p.source.slice(0, 100000);
+    if (typeof p.source === 'string') {
+      part.source = p.source.slice(0, SOURCE_MAX);
+      cutCode ||= p.source.length > SOURCE_MAX;
+    }
     parts.push(part);
   }
 
@@ -279,5 +284,6 @@ export function readDoc(raw: unknown): ReadResult {
   if (dropped.parts) notes.push(`Skipped ${plural(dropped.parts, 'unknown or misplaced part')}`);
   if (dropped.wires) notes.push(`Skipped ${plural(dropped.wires, 'wire')} to missing holes`);
   if (dropped.other) notes.push(`Skipped ${plural(dropped.other, 'invalid item')}`);
+  if (cutCode) notes.push(`Cut code longer than ${SOURCE_MAX.toLocaleString('en')} characters`);
   return { doc: out, notes };
 }

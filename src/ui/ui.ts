@@ -131,7 +131,7 @@ export class UI {
     this.code = new CodePanel(
       store,
       sim,
-      (id) => this.inspector.pickFile('firmware', id),
+      (text) => this.toast(text),
       () => this.refresh(),
     );
     this.dock = new Dock(store, sync, sim, tools);
@@ -863,7 +863,8 @@ export class UI {
       const target = e.target as HTMLElement | null;
       const typing = !!target?.closest?.('input, select, textarea, [contenteditable]');
       if (e.key === 'Escape' && typing) {
-        target?.blur();
+        // In the code, Esc first puts away what's over it: suggestions, Find.
+        if (!e.defaultPrevented) target?.blur();
         return;
       }
       const k = e.key.toLowerCase();

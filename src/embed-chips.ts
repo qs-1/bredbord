@@ -1,14 +1,11 @@
-// What the phone app's card shows for memory chips and the 6502, and the Code it can write, worked out
-// on the desk (see src/embed.ts): a memory chip's bytes as a hex view a page at a time, with Erase and
-// ready-made contents for an EEPROM; a running 6502's registers and flags; an AT28C256's 6502 assembly,
-// assembled into it on Write. The website's card and Code panel (src/ui) do the same in the page.
+// What the phone app's card shows for memory chips and the 6502, worked out on the desk (see
+// src/embed.ts): a memory chip's bytes as a hex view a page at a time, with Erase and ready-made contents
+// for an EEPROM; a running 6502's registers and flags. The website's card (src/ui) does the same in the page.
 
 import type { Simulation } from './app/simulation';
 import type { Store } from './app/store';
-import { AsmError } from './engine/asm65c02';
 import type { PartDoc } from './engine/circuit';
 import { encodeBytes, ROM_PRESETS } from './engine/roms';
-import { buildRom, COUNTER_SOURCE } from './engine/roms6502';
 import { CHIP_MODELS } from './engine/sim/chips';
 
 const hex = (n: number, digits: number): string => n.toString(16).toUpperCase().padStart(digits, '0');
@@ -95,12 +92,6 @@ export function cpuOf(sim: Simulation, part: PartDoc): DeskCpu | null {
   };
 }
 
-/** Whether Code can write into it: an EEPROM big enough for a 6502 program. */
-export const codeable = (part: PartDoc): boolean => (CHIP_MODELS[part.def]?.nonvolatile ?? 0) >= 8192;
-
-/** The assembly an EEPROM was last written from, or the counter to start from. */
-export const sourceOf = (part: PartDoc): string => part.source ?? COUNTER_SOURCE.join('\n');
-
 /** Fills an EEPROM: erased (all FF) or with ready-made contents. Returns what to tell the person. */
 export function fill(store: Store, part: PartDoc, preset: number | null): string {
   const kind = sizeOf(part);
@@ -116,34 +107,4 @@ export function fill(store: Store, part: PartDoc, preset: number | null): string
     { history: false },
   );
   return p ? `It ${p.done}` : 'Erased';
-}
-
-/** Assembles `source` into an EEPROM, keeping the source with it. */
-export function write(store: Store, part: PartDoc, source: string): { ok: boolean; text: string; line?: number } {
-  const size = CHIP_MODELS[part.def]?.nonvolatile ?? 0x8000;
-  try {
-    const { rom, start, end } = buildRom(source.split(/\r?\n/), size);
-    store.update(
-      (doc) => {
-        const p = doc.parts.find((x) => x.id === part.id);
-        if (!p) return;
-        p.source = source;
-        p.data = encodeBytes(rom);
-      },
-      { history: false },
-    );
-    return {
-      ok: true,
-      text:
-        end < start
-          ? 'Assembled: nothing to write'
-          : `Assembled ${end - start + 1} bytes at $${hex(start, 4)}–$${hex(end, 4)}`,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      text: err instanceof Error ? err.message : String(err),
-      ...(err instanceof AsmError ? { line: err.line } : {}),
-    };
-  }
 }

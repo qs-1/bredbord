@@ -17,6 +17,8 @@ export class Store {
    * that state can't be got back to (or was never known, as for a circuit picked up from autosave).
    */
   private cleanAt = -1;
+  /** Counts whole circuits put on the desk: what was begun on one (code being typed) isn't for the next. */
+  opened = 0;
   /** Whether changes are autosaved to this browser. */
   private persist: boolean;
   /** Set while a shared circuit is being played: nothing is saved until it's let go. */
@@ -72,11 +74,13 @@ export class Store {
 
   /**
    * Applies a change. Edits are undoable; flipping switches and power (`history: false`) isn't,
-   * and undo leaves switch positions as they are, the way a real bench works.
+   * and undo leaves switch positions as they are, the way a real bench works. Code typed for a part
+   * isn't undoable here either (its editor has its own undo), but it's work to keep: `work` says so.
    */
-  update(mutate: (doc: CircuitDoc) => void, options: { history?: boolean } = {}): void {
+  update(mutate: (doc: CircuitDoc) => void, options: { history?: boolean; work?: boolean } = {}): void {
     if (options.history === false) {
       mutate(this.doc);
+      if (options.work) this.cleanAt = -1;
       this.emit();
       return;
     }
@@ -99,6 +103,7 @@ export class Store {
    * protect a saved circuit that couldn't be opened.
    */
   replace(doc: CircuitDoc): void {
+    this.opened++;
     if (this.loadProblem !== null) this.persist = true;
     this.update((d) => {
       // Nothing of the old one stays behind, not even fields the new one leaves out (probes, a name).
@@ -162,8 +167,9 @@ export class Store {
 }
 
 /**
- * Carries switch, knob and power positions, and what EEPROMs hold, over from the current document
- * into one from the history: undo takes back edits, not things the circuit or its user did with it.
+ * Carries switch, knob and power positions, what EEPROMs hold and the code written for parts over from
+ * the current document into one from the history: undo takes back edits, not things the circuit or its
+ * user did with it.
  */
 function keepSwitches(current: CircuitDoc, target: CircuitDoc): CircuitDoc {
   const parts = new Map(current.parts.map((p) => [p.id, p]));
@@ -173,6 +179,8 @@ function keepSwitches(current: CircuitDoc, target: CircuitDoc): CircuitDoc {
     p.state = now.state;
     if (now.data === undefined) delete p.data;
     else p.data = now.data;
+    if (now.source === undefined) delete p.source;
+    else p.source = now.source;
   }
   return target;
 }

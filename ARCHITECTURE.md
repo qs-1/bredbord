@@ -154,6 +154,29 @@ when the document changes, advances circuit time each frame (or slower, at a cho
 averages LED brightness over each frame. Fast blinking therefore looks dimmer, and multiplexed
 displays look steady.
 
+## The Code panel
+
+`src/code/` is the editor, the same one on the desktop and the phone. What a part runs is said once, in
+`programs.ts`: its language or its programs to choose from, the file it loads, what to show about it.
+The cards' Code button, the panel and the phone all ask `programmable(part)`; nothing else names a part.
+A language (`language.ts`; 6502 assembly is `asm6502.ts`) brings its colours, suggestions, Tidy up and
+the symbols for the bar over a phone's keyboard. To make a part programmable, add it to `programs.ts`.
+
+Two halves talk in plain messages (`protocol.ts`), so they can be in one page or two:
+
+- `CodeSession` sits beside the circuit. It checks what's typed, keeps it in the part's `source` (half a
+  second after the typing stops, and at once on closing, writing or leaving the page), and writes the
+  chip. Code is kept broken or not; only Write changes the chip.
+- `CodeView` is what's seen: CodeMirror (`editor.ts`), find and replace, the themes (`themes.ts`).
+
+Each message names the circuit it was typed in (`Store.opened`), so late typing can't land in the next
+one. The editor has its own undo; undoing a change to the circuit leaves code alone. Code longer than
+`SOURCE_MAX` is cut on opening, with a note saying so.
+
+On the desktop `src/ui/codepanel.ts` joins the two, loading the view the first time it's opened. On the
+phone the session is in the desk's page and the view is a page of its own, `embed/code.html`, which
+`mobile/src/CodeScreen.tsx` shows and keeps clear of the keyboard.
+
 ## Accuracy
 
 Spot checks against ngspice put a 555's period within 2 %. A red LED with 220 Ω is fitted to

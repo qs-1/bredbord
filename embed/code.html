@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Bredbord code</title>
+    <meta name="color-scheme" content="light" />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: #fbfaf7;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- The Code editor on its own, for the phone app to show over its workbench. The app stands between it
+         and the desk (src/embed.ts), and hands their messages on. -->
+    <div id="code"></div>
+    <script type="module" src="/src/embed-code.ts"></script>
+  </body>
+</html>

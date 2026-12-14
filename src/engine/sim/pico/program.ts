@@ -12,6 +12,20 @@ export interface PicoProgram {
   keys: { code: string; does: string }[];
 }
 
+const KEY_NAMES: Record<string, string> = {
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  Comma: ',',
+  Period: '.',
+  Minus: '-',
+  Equal: '=',
+  Escape: 'Esc',
+};
+/** A key as it's marked on a keyboard, from its KeyboardEvent.code: "ControlLeft" is Control. */
+export const keyName = (code: string): string => KEY_NAMES[code] ?? code.replace(/^(Key|Digit)|(Left|Right)$/g, '');
+
 const FLASH = 0x10000000;
 const BLOCK = 512;
 
