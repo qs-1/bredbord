@@ -222,7 +222,8 @@ for (const [name, data] of Object.entries(packed)) {
   const zipped = gzipSync(data, { level: 9 });
   hash.update(data);
   sizes[name] = zipped.length;
-  writeFileSync(join(served, `${name}.gz`), zipped);
+  // Not .gz: servers take that as their own compression, and browsers would then undo it twice.
+  writeFileSync(join(served, `${name}.gzip`), zipped);
   console.log(`${name}: ${(data.length / 1e3).toFixed(0)} KB, ${(zipped.length / 1e3).toFixed(0)} KB zipped`);
 }
 writeFileSync(

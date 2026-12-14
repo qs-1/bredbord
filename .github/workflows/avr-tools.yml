@@ -1,5 +1,5 @@
 # Builds the Arduino compiler that runs in the browser (native/avr). Only runs when its build changes; the
-# result is downloaded from the run and committed to public/avr.
+# result is downloaded from the run and committed: arduino/ to public, kit/ to src/code/arduino.
 name: Arduino compiler
 
 on:
@@ -44,19 +44,27 @@ jobs:
             .work/src
             .work/native
           key: avr-native-1-${{ hashFiles('native/avr/sources.txt') }}
+      - id: wasm
+        uses: actions/cache/restore@v4
+        with:
+          path: .work/wasm
+          key: avr-wasm-1-${{ hashFiles('native/avr/sources.txt', 'native/avr/build.sh') }}
       - name: Emscripten
+        if: steps.wasm.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch 4.0.10 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
           "$RUNNER_TEMP/emsdk/emsdk" install 4.0.10
           "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.10
-      - run: |
+      - if: steps.wasm.outputs.cache-hit != 'true'
+        run: |
           sudo apt-get install -y bison flex
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           bash native/avr/build.sh wasm "$WORK"
-      - uses: actions/upload-artifact@v4
+      - if: steps.wasm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          name: avr-wasm-raw
           path: .work/wasm
+          key: avr-wasm-1-${{ hashFiles('native/avr/sources.txt', 'native/avr/build.sh') }}
       - run: bash native/avr/build.sh pack "$WORK"
       - uses: actions/upload-artifact@v4
         with:

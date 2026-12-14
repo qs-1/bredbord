@@ -37,8 +37,29 @@ export const EEPROM_BYTES = 1024;
 const RAM_BYTES = 2048;
 /** Serial monitor text kept. */
 export const SERIAL_KEEP = 12_000;
-/** The furthest the processor runs ahead of the circuit: how late it can be to see a pin change. */
-const AHEAD_CYCLES = 64;
+/** The furthest the processor runs ahead of the circuit, and while a pin could interrupt it. */
+const AHEAD_CYCLES = 4000;
+const WATCHING_CYCLES = 32;
+/** Circuit time is in seconds, so a cycle's moment comes out a hair off. */
+const ROUNDING = 0.02;
+/** Registers: PINB, PINC and PIND; which pins can interrupt. */
+const PIN_REGISTERS = [portBConfig.PIN, portCConfig.PIN, portDConfig.PIN];
+const EIMSK = 0x3d;
+const PCICR = 0x68;
+
+/** For each word of a program, as an instruction: 1 if it reads a port's pins, 2 if it may, through a pointer. */
+function findLooks(words: Uint16Array): Uint8Array {
+  return Uint8Array.from(words, (code, i) => {
+    const io = (address: number): number => (PIN_REGISTERS.includes(address + 0x20) ? 1 : 0);
+    // IN; SBIC and SBIS; LDS; LD and LDD.
+    if ((code & 0xf800) === 0xb000) return io(((code >> 5) & 0x30) | (code & 15));
+    if ((code & 0xfd00) === 0x9900) return io((code >> 3) & 31);
+    if ((code & 0xfe0f) === 0x9000) return PIN_REGISTERS.includes(words[i + 1]) ? 1 : 0;
+    if ((code & 0xd200) === 0x8000) return 2;
+    if ((code & 0xfe00) === 0x9000) return [1, 2, 9, 10, 12, 13, 14].includes(code & 15) ? 2 : 0;
+    return 0;
+  });
+}
 
 type PortName = 'b' | 'c' | 'd';
 /** Which of the part's pins each port bit is on; `adc` by channel. */
@@ -48,8 +69,24 @@ export interface AvrPins {
   aref: number;
 }
 
+interface Shown {
+  states: PinState[];
+  /** Which pins its serial, SPI and I2C ports have taken over; `idle` is SPI's resting clock. */
+  tx: boolean;
+  rx: boolean;
+  miso: boolean;
+  mosi: boolean;
+  sck: boolean;
+  idle: 0 | 1;
+  i2c: boolean;
+}
+
 /** Waits this many cycles, then goes on. */
 type Wave = Generator<number, void, void>;
+
+function* once(act: () => void): Wave {
+  act();
+}
 
 const bitAt = (value: number, bit: number): 0 | 1 => ((value >> bit) & 1) as 0 | 1;
 
@@ -67,9 +104,15 @@ export class AvrFirmwareRun implements AvrRun {
   private io!: ChipIO;
   /** Circuit time at the processor's cycle 0. */
   private start = NaN;
-  private wake = -Infinity;
-  /** Its pins have changed and the circuit hasn't been told. */
+  /** The program waits for this cycle: the circuit is still to answer its last change. */
+  private resume = 0;
+  /** It has changed its pins, at the cycle it has run to, and the circuit hasn't been told. */
   private changed = true;
+  /** Something has happened that the circuit is to hear of before the program goes on. */
+  private halt = false;
+  private shown: Shown | null = null;
+  private readonly levels: number[] = [];
+  private readonly looks: Uint8Array;
   private waves: { at: number; steps: Wave }[] = [];
   /** What the ports' own hardware puts on its pins. */
   private line = { tx: 1 as 0 | 1, sck: 0 as 0 | 1, mosi: 0 as 0 | 1, sda: 1 as 0 | 1, scl: 1 as 0 | 1 };
@@ -84,6 +127,7 @@ export class AvrFirmwareRun implements AvrRun {
   ) {
     const words = new Uint16Array(FLASH_BYTES / 2);
     new Uint8Array(words.buffer).fill(0xff).set(flash.subarray(0, FLASH_BYTES));
+    this.looks = findLooks(words);
     const cpu = (this.cpu = new CPU(words, RAM_BYTES));
     this.ports = {
       b: new AVRIOPort(cpu, portBConfig),
@@ -100,7 +144,7 @@ export class AvrFirmwareRun implements AvrRun {
       sda: at('c', 4),
       scl: at('c', 5),
     };
-    const touch = (): void => void (this.changed = true);
+    const touch = (): void => void (this.changed = this.halt = true);
     for (const port of Object.values(this.ports)) port.addListener(touch);
     for (const config of [timer0Config, timer1Config, timer2Config]) new AVRTimer(cpu, config);
     new AVRWatchdog(cpu, watchdogConfig, new AVRClock(cpu, CPU_HZ, clockConfig));
@@ -121,13 +165,15 @@ export class AvrFirmwareRun implements AvrRun {
 
     const adc = new AVRADC(cpu, adcConfig);
     const convert = adc.onADCRead;
-    adc.onADCRead = (input) => {
+    const sample = (input: Parameters<typeof convert>[0]): void => {
       const volts = (pin: number): number => this.io.volts(pin);
       pins.adc.forEach((pin, channel) => (adc.channelValues[channel] = volts(pin) || 0));
       adc.avcc = this.io.vcc;
       adc.aref = volts(pins.aref) > 0.5 ? volts(pins.aref) : adc.avcc;
       convert(input);
     };
+    // The voltage is taken once the circuit has got to where the program is.
+    adc.onADCRead = (input) => this.play(once(() => sample(input)));
 
     this.usart = new AVRUSART(cpu, usart0Config, CPU_HZ);
     this.usart.onByteTransmit = (value) => {
@@ -154,7 +200,7 @@ export class AvrFirmwareRun implements AvrRun {
     for (const register of [spiConfig.SPCR, twiConfig.TWCR, usart0Config.UCSRB]) {
       const hook = cpu.writeHooks[register];
       cpu.writeHooks[register] = (...args) => {
-        this.changed = true;
+        touch();
         return hook?.(...args);
       };
     }
@@ -168,74 +214,141 @@ export class AvrFirmwareRun implements AvrRun {
   /** Brings it up to `io.now`, and returns how long until it next does something, in seconds. */
   step(io: ChipIO): number {
     this.io = io;
-    if (Number.isNaN(this.start)) this.start = this.wake = io.now;
-    // Already ahead of the circuit: something changed on a pin meanwhile.
-    if (io.now < this.wake - 1e-9) {
-      this.look();
-      return this.wake - io.now;
-    }
-    for (const wave of this.waves.filter((w) => w.at <= this.cpu.cycles)) {
+    const { cpu } = this;
+    if (Number.isNaN(this.start)) this.start = io.now;
+    const now = (io.now - this.start) * CPU_HZ + ROUNDING;
+    this.look(now);
+    const before = this.lines;
+    for (const wave of this.waves.filter((w) => w.at <= now)) {
       const next = wave.steps.next();
-      this.changed = true;
       if (next.done) this.waves.splice(this.waves.indexOf(wave), 1);
       else wave.at += Math.max(1, next.value);
     }
-    if (this.changed) {
-      // The rest of the circuit sees the pins before the program sees what it did about them.
-      this.show();
+    const due = cpu.cycles <= now && this.resume <= now;
+    const ports = due && this.changed;
+    if (ports) {
       this.changed = false;
-      this.wake = io.now + 1 / CPU_HZ;
-      return this.wake - io.now;
+      this.shown = this.portsNow();
     }
-    this.look();
-    if (this.typed.length && this.usart.rxEnable && !this.usart.rxBusy) this.usart.writeByte(this.typed.shift()!);
-    const { cpu } = this;
-    const until = cpu.cycles + AHEAD_CYCLES;
-    while (!this.changed && cpu.cycles < until && !this.waves.some((w) => w.at <= cpu.cycles)) {
+    if (ports || this.lines !== before) {
+      this.show();
+      // The rest of the circuit answers before the program looks at its pins again.
+      if (due) this.resume = now + 1;
+    } else if (due) this.run();
+    const next = Math.max(
+      now - ROUNDING + 1,
+      Math.min(Math.max(cpu.cycles, this.resume), ...this.waves.map((w) => w.at)),
+    );
+    return this.start + next / CPU_HZ - io.now;
+  }
+
+  /**
+   * Runs the program on from now, ahead of the circuit, as far as that can't matter: up to where it changes
+   * a pin, looks at one, or one of its ports has something to do.
+   */
+  private run(): void {
+    const { cpu, usart } = this;
+    const { data } = cpu;
+    if (this.typed.length && usart.rxEnable && !usart.rxBusy) usart.writeByte(this.typed.shift()!);
+    const from = cpu.cycles;
+    // A pin can interrupt it or clock a timer at any moment, and the next byte mustn't come before the last is read.
+    const watching =
+      data[EIMSK] || data[PCICR] || (data[timer0Config.TCCRB] & 7) > 5 || (data[timer1Config.TCCRB] & 7) > 5;
+    const most = watching
+      ? WATCHING_CYCLES
+      : usart.rxEnable
+        ? Math.min(AHEAD_CYCLES, this.bitCycles * 5)
+        : AHEAD_CYCLES;
+    const until = Math.min(from + most, ...this.waves.map((w) => w.at));
+    const { looks } = this;
+    this.halt = false;
+    // What it looks at first is as it is now.
+    do {
       avrInstruction(cpu);
       cpu.tick();
-    }
-    this.wake = Math.max(this.start + cpu.cycles / CPU_HZ, io.now + 1 / CPU_HZ);
-    return this.wake - io.now;
+    } while (!this.halt && cpu.cycles < until && !(looks[cpu.pc] && this.readsPins()));
+  }
+
+  /** Whether the next instruction reads a port's pins. */
+  private readsPins(): boolean {
+    const { cpu } = this;
+    if (this.looks[cpu.pc] === 1) return true;
+    const code = cpu.progMem[cpu.pc];
+    const pointer = (register: number): number => cpu.data[register] | (cpu.data[register + 1] << 8);
+    // LD through X, or through Y or Z with an offset; the ones that count down first.
+    const address =
+      (code & 0xfe0c) === 0x900c
+        ? pointer(26) - ((code & 3) === 2 ? 1 : 0)
+        : (code & 0xfe00) === 0x9000
+          ? pointer(code & 8 ? 28 : 30) - ((code & 3) === 2 ? 1 : 0)
+          : pointer(code & 8 ? 28 : 30) + ((code & 7) | ((code >> 7) & 0x18) | ((code >> 8) & 0x20));
+    return PIN_REGISTERS.includes(address);
   }
 
   /** Reads the circuit into the ports. */
-  private look(): void {
-    const { io } = this;
-    for (const { port, bit, pin } of this.pins.ports) this.ports[port].setPin(bit, io.get(pin) === 1);
-    if (!this.receiving && this.usart.rxEnable && io.fell(this.pinOf.rx)) {
-      this.receiving = true;
-      this.play(this.readSerial());
-    }
+  private look(now: number): void {
+    const { io, levels } = this;
+    this.pins.ports.forEach(({ port, bit, pin }, i) => {
+      const level = io.get(pin);
+      if (levels[i] === level) return;
+      levels[i] = level;
+      this.ports[port].setPin(bit, level === 1);
+      if (pin === this.pinOf.rx && !level && !this.receiving && this.usart.rxEnable) {
+        this.receiving = true;
+        this.waves.push({ at: now, steps: this.readSerial() });
+      }
+    });
   }
 
-  /** Puts the ports on the circuit. */
+  /** What the program has its pins doing. */
+  private portsNow(): Shown {
+    const { cpu, usart } = this;
+    const out = (bit: number): boolean => !!(cpu.data[portBConfig.DDR] & (1 << bit));
+    const control = cpu.data[spiConfig.SPCR];
+    const spi = !!(control & 0x40) && this.spi.isMaster;
+    return {
+      states: this.pins.ports.map(({ port, bit }) => this.ports[port].pinState(bit)),
+      tx: usart.txEnable,
+      rx: usart.rxEnable,
+      miso: spi,
+      mosi: spi && out(3),
+      sck: spi && out(5),
+      idle: bitAt(control, 3),
+      i2c: !!(cpu.data[twiConfig.TWCR] & 0x04),
+    };
+  }
+
+  /** Puts that, and what the ports' hardware is sending, on the circuit. */
   private show(): void {
-    const { io, line, pinOf } = this;
-    const on = this.cpu.data;
-    for (const { port, bit, pin } of this.pins.ports) {
-      const state = this.ports[port].pinState(bit);
+    const { io, line, pinOf, shown } = this;
+    if (!shown) return;
+    this.pins.ports.forEach(({ pin }, i) => {
+      const state = shown.states[i];
       io.set(pin, state === PinState.Low ? 0 : state === PinState.High ? 1 : null);
       // The Nano's USB chip holds RX high when it has nothing to say.
       io.pull?.(pin, state === PinState.InputPullUp || pin === pinOf.rx);
-    }
-    if (this.usart.txEnable) io.set(pinOf.tx, line.tx);
-    if (this.usart.rxEnable) io.set(pinOf.rx, null);
-    if (on[spiConfig.SPCR] & 0x40 && this.spi.isMaster) {
-      const out = (bit: number): boolean => !!(on[portBConfig.DDR] & (1 << bit));
-      if (out(3)) io.set(pinOf.mosi, line.mosi);
-      if (out(5)) io.set(pinOf.sck, this.spiActive ? line.sck : bitAt(on[spiConfig.SPCR], 3));
-      io.set(pinOf.miso, null);
-    }
-    if (on[twiConfig.TWCR] & 0x04) {
+    });
+    if (shown.tx) io.set(pinOf.tx, line.tx);
+    if (shown.rx) io.set(pinOf.rx, null);
+    if (shown.mosi) io.set(pinOf.mosi, line.mosi);
+    if (shown.sck) io.set(pinOf.sck, this.spiActive ? line.sck : shown.idle);
+    if (shown.miso) io.set(pinOf.miso, null);
+    if (shown.i2c) {
       // Open drain: it only ever pulls low.
       io.set(pinOf.sda, line.sda ? null : 0);
       io.set(pinOf.scl, line.scl ? null : 0);
     }
   }
 
+  /** What the ports' hardware is sending, as one number, to tell when it changes. */
+  private get lines(): number {
+    const { tx, sck, mosi, sda, scl } = this.line;
+    return tx | (sck << 1) | (mosi << 2) | (sda << 3) | (scl << 4) | (this.spiActive ? 32 : 0);
+  }
+
   private play(steps: Wave): void {
     this.waves.push({ at: this.cpu.cycles, steps });
+    this.halt = true;
   }
 
   private get bitCycles(): number {

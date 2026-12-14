@@ -41,7 +41,7 @@ async function load(base: string, progress: (got: number) => void): Promise<Tool
   const total = Object.values(kit.sizes).reduce((a, b) => a + b, 0);
   let got = 0;
   const unpacked = async (name: string): Promise<ArrayBuffer> => {
-    const { body } = await get(`${base}${name}.gz?${kit.version}`);
+    const { body } = await get(`${base}${name}.gzip?${kit.version}`);
     const counted = body!.pipeThrough(
       new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
         transform(chunk, out) {

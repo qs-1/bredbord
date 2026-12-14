@@ -11,3 +11,6 @@ mobile/
 
 # The phone app built for the web (npm run build:phone)
 public/m
+
+# The Arduino compiler's JavaScript and index (native/avr)
+src/code/arduino/kit
