@@ -1,8 +1,11 @@
 // Messages between the app and a Pico's worker (worker.ts).
 
 export type ToPico =
-  /** Boot from a UF2 image; `whx` is Doom's WAD data, written to flash at 0x10040000. */
-  | { t: 'start'; uf2: ArrayBuffer; whx?: ArrayBuffer }
+  /**
+   * Boot the RP2040 core (`core`, rp2040.wasm compiled) from a UF2 image; `whx` is Doom's WAD data,
+   * written to flash at 0x10040000.
+   */
+  | { t: 'start'; core: WebAssembly.Module; uf2: ArrayBuffer; whx?: ArrayBuffer }
   /** While paused the chip stands still and its timer doesn't move on. */
   | { t: 'pause'; on: boolean }
   /** A key for the firmware's serial keyboard (UART0): an SDL scancode. */

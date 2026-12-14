@@ -3,8 +3,9 @@
 // clock, the chip's timer is moved on to match, so firmware timed by it (Doom's game clock) keeps
 // its real pace and only draws fewer frames. The ST7735 on spi0 (DC GP16, CS GP17, RST GP20) is
 // modelled inside the core; its picture is posted whenever it changes, at most ~30 times a second.
+// The app hands it the core already compiled, so it loads nothing itself and runs as an inline worker
+// as well (the phone app's desk is one file, with nothing beside it to load).
 
-import wasmUrl from '../../engine/sim/pico/rp2040.wasm?url';
 import { createJit, type Jit } from '../../engine/sim/pico/jit.mjs';
 import { SCREEN_H, SCREEN_W, type FromPico, type ToPico } from './protocol';
 
@@ -30,7 +31,8 @@ let timerUs = 0;
 const keys: number[] = [];
 let lastWrites = -1;
 let lastPost = 0;
-const stat = { at: 0, timer: 0, frames: 0 };
+/** Since `at`: the chip's timer then, and how many pictures were posted. */
+const stat = { at: 0, timer: 0, shown: 0 };
 
 const post = (m: FromPico, transfer: Transferable[] = []): void => self.postMessage(m, { transfer });
 
@@ -42,8 +44,8 @@ function readTimer(): number {
   return timerUs;
 }
 
-async function start(uf2: ArrayBuffer, whx?: ArrayBuffer): Promise<void> {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {});
+async function start(core: WebAssembly.Module, uf2: ArrayBuffer, whx?: ArrayBuffer): Promise<void> {
+  const instance = await WebAssembly.instantiate(core, {});
   x = instance.exports as unknown as Exports;
   jit = createJit(instance);
   const mem = new Uint8Array(x.memory.buffer);
@@ -74,7 +76,7 @@ async function start(uf2: ArrayBuffer, whx?: ArrayBuffer): Promise<void> {
   timerBase = 0;
   stat.at = wallBase;
   stat.timer = x.rp_time_us_lo() >>> 0;
-  stat.frames = x.rp_lcd_frames();
+  stat.shown = 0;
   if (!looping) {
     looping = true;
     loop();
@@ -142,24 +144,24 @@ function postFrame(): void {
     }
   }
   post({ t: 'frame', rgba: out.buffer }, [out.buffer]);
+  stat.shown++;
 }
 
 function postStats(): void {
   const now = performance.now();
   if (now - stat.at < 1000) return;
-  const frames = x!.rp_lcd_frames();
   const cpuUs = x!.rp_time_us_lo() >>> 0;
   const ran = (cpuUs - stat.timer) >>> 0;
-  post({ t: 'stats', speed: ran / ((now - stat.at) * 1000), fps: ((frames - stat.frames) * 1000) / (now - stat.at) });
+  post({ t: 'stats', speed: ran / ((now - stat.at) * 1000), fps: (stat.shown * 1000) / (now - stat.at) });
   stat.at = now;
   stat.timer = cpuUs;
-  stat.frames = frames;
+  stat.shown = 0;
 }
 
 self.onmessage = (e: MessageEvent<ToPico>) => {
   const m = e.data;
   if (m.t === 'start') {
-    start(m.uf2, m.whx).catch((err: unknown) => post({ t: 'error', message: String(err) }));
+    start(m.core, m.uf2, m.whx).catch((err: unknown) => post({ t: 'error', message: String(err) }));
   } else if (m.t === 'pause') {
     paused = m.on;
     if (!paused && x && !looping) {

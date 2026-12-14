@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PARTS, PICO_PIN_NAMES, TFT_PIN_NAMES } from '../src/engine/parts';
+import { PICO_PIN_NAMES, TFT_PIN_NAMES } from '../src/engine/parts';
 import { Bench } from './helpers/bench';
 
 /** A Pico in rows h and c from column 1 (pin 1 at h1, pin 40 at c1) and a TFT's header in j40–j47. */
@@ -32,7 +32,7 @@ function bench(wired: boolean): Bench {
 
 describe('Pico and TFT', () => {
   it('names the TFT pins as the module is marked', () => {
-    expect(PARTS['tft-st7735'].pinNames).toEqual(['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL']);
+    expect(TFT_PIN_NAMES).toEqual(['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL']);
   });
 
   it('powers the screen from the Pico and finds the Pico driving it', () => {

@@ -2,7 +2,10 @@
 // latest picture each has drawn, and the keys typed while one (or the screen it drives) is selected.
 
 import type { Id } from '../../engine/circuit';
+import coreUrl from '../../engine/sim/pico/rp2040.wasm?url';
 import type { FromPico, ToPico } from './protocol';
+// Inline, so it also runs in the phone app's desk, a single file opened from the phone's storage.
+import PicoWorker from './worker?worker&inline';
 
 interface Run {
   worker: Worker;
@@ -16,6 +19,13 @@ interface Run {
 
 /** Doom built for the simulated Pico and its shareware WAD data, served beside the app. See firmware/pico-doom. */
 const DOOM = { uf2: 'pico/doom.uf2', whx: 'pico/doom1.whx' };
+
+/** The RP2040 core, compiled once and shared by every Pico's worker. */
+let core: Promise<WebAssembly.Module> | null = null;
+const loadCore = (): Promise<WebAssembly.Module> =>
+  (core ??= fetch(coreUrl)
+    .then((r) => r.arrayBuffer())
+    .then((bytes) => WebAssembly.compile(bytes)));
 
 let doom: Promise<{ uf2: ArrayBuffer; whx: ArrayBuffer } | null> | null = null;
 function loadDoom(): Promise<{ uf2: ArrayBuffer; whx: ArrayBuffer } | null> {
@@ -132,7 +142,7 @@ export class PicoHost {
   }
 
   private start(id: Id): void {
-    const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    const worker = new PicoWorker();
     const run: Run = { worker, key: this.keyOf(id), frame: null, seq: 0, status: 'Starting', paused: false };
     this.runs.set(id, run);
     worker.onmessage = (e: MessageEvent<FromPico>) => {
@@ -146,14 +156,14 @@ export class PicoHost {
       this.changed(m.t === 'frame');
     };
     const own = this.own.get(id);
-    if (own) {
-      const uf2 = own.bytes.slice().buffer;
-      this.send(run, { t: 'start', uf2 }, [uf2]);
-      return;
-    }
-    run.status = 'Loading Doom';
-    void loadDoom().then((files) => {
+    if (!own) run.status = 'Loading Doom';
+    void Promise.all([loadCore(), own ? null : loadDoom()]).then(([core, files]) => {
       if (this.runs.get(id) !== run) return;
+      if (own) {
+        const uf2 = own.bytes.slice().buffer;
+        this.send(run, { t: 'start', core, uf2 }, [uf2]);
+        return;
+      }
       if (!files) {
         run.status = 'Doom files not found (see firmware/pico-doom)';
         this.changed(false);
@@ -161,7 +171,7 @@ export class PicoHost {
       }
       const uf2 = files.uf2.slice(0);
       const whx = files.whx.slice(0);
-      this.send(run, { t: 'start', uf2, whx }, [uf2, whx]);
+      this.send(run, { t: 'start', core, uf2, whx }, [uf2, whx]);
     });
   }
 }

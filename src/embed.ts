@@ -29,6 +29,7 @@ import { codeable, cpuOf, fill, memoryOf, sourceOf, write, type DeskCpu, type De
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
+import { GameScreen } from './embed-game';
 import { NoteLayer } from './ui/notes';
 import { aboutPart } from './ui/about';
 import { READING_MS } from './ui/card';
@@ -70,6 +71,11 @@ export type ToDesk =
   | { type: 'knob'; value: number }
   /** A key (a `KeyboardEvent.code`, "ArrowUp") going down or up, for the selected Pico or its screen. */
   | { type: 'key'; key: string; down: boolean }
+  /**
+   * The game screen: what the selected Pico (or the one driving the selected screen) draws, as big as
+   * fits above the app's `bottom` pixels, over the desk. Off goes back to the desk.
+   */
+  | { type: 'game'; on: boolean; bottom?: number }
   | { type: 'top'; on: boolean }
   /** Only the view moves (framing the circuit's picture): taps pan and turn, nothing is picked up. */
   | { type: 'look'; on: boolean }
@@ -187,6 +193,7 @@ async function start(): Promise<void> {
   const sync = new SceneSync(view, store);
   const sim = new Simulation(store, sync, view);
   const tools = new Tools(view, store, sync, sim, canvas);
+  const game = new GameScreen(sim);
   // In the app every press is a finger's, from the first one. Played on a page, it's whatever it is.
   if (playing) tools.playOnly = true;
   else tools.touching = true;
@@ -247,7 +254,7 @@ async function start(): Promise<void> {
   let hushEnds = 0;
   const hush = (on: boolean): void => {
     hushed = on;
-    view.hush(on);
+    view.hush(on || game.open);
     sim.setHeld(on);
     if (!on) state();
   };
@@ -572,6 +579,12 @@ async function start(): Promise<void> {
         }
         if (m.type === 'code') return post({ type: 'code', source: sourceOf(part) });
         return post({ type: 'written', ...write(store, part, m.source) });
+      }
+      case 'game': {
+        const sel = tools.selection;
+        game.show(m.on && sel?.kind === 'part' ? sel.id : null, m.bottom);
+        view.hush(game.open || hushed);
+        return;
       }
       case 'key': {
         const sel = tools.selection;

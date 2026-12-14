@@ -213,10 +213,19 @@ export class Simulation {
    */
   setHeld(held: boolean): void {
     this.stillHeld = held;
+    this.syncPicos();
     if (!held && !this.frame && this.clockRuns) {
       this.last = performance.now();
       this.frame = requestAnimationFrame((now) => this.tick(now));
     }
+  }
+
+  /** Each Pico runs in its own worker while the power is on, and keeps still while time does. */
+  private syncPicos(): void {
+    this.picos.sync(
+      this.started && this.result.live ? this.picoParts.map((p) => p.id) : [],
+      this.paused || this.stillHeld,
+    );
   }
 
   /** Pauses, and runs the circuit on to the next moment anything in it switches. */
@@ -805,11 +814,8 @@ export class Simulation {
       });
     }
     if (this.screens.update(items)) this.view.invalidate();
-    // Each Pico runs in its own worker while the power is on; a TFT shows what the Pico wired to it draws.
-    this.picos.sync(
-      this.started && this.result.live ? this.picoParts.map((p) => p.id) : [],
-      this.paused || this.stillHeld,
-    );
+    // A TFT shows what the Pico wired to it draws.
+    this.syncPicos();
     const tfts: TftItem[] = [];
     for (const part of this.store.doc.parts) {
       if (PARTS[part.def]?.kind !== 'tft') continue;
