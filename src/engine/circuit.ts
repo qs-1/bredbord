@@ -57,6 +57,8 @@ export interface PartDoc {
   initialMemory?: string;
   /** Compiled ATmega328P program memory, base64. */
   firmware?: string;
+  /** What a microcontroller's own EEPROM holds, base64. */
+  eeprom?: string;
   /** Original firmware filename, for the Nano inspector. */
   firmwareName?: string;
   /** The code written for it in the Code editor, as last typed: what the part holds may be older. */

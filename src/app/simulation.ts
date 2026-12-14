@@ -8,7 +8,7 @@ import { PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import type { Cpu65 } from '../engine/sim/cpu65';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { AMP_SIGNALS, ampPins, screenPins, TFT_SIGNALS, wiringFaults } from '../engine/sim/pico/wiring';
-import { Simulator, type SimResult } from '../engine/sim/simulator';
+import { memoryField, Simulator, type SimResult } from '../engine/sim/simulator';
 import {
   BAR_CENTER,
   barMatrix,
@@ -859,7 +859,7 @@ export class Simulation {
         (doc) => {
           for (const p of doc.parts) {
             const data = writes.get(p.id);
-            if (data !== undefined) p.data = data;
+            if (data !== undefined) p[memoryField(p)] = data;
           }
         },
         { history: false },

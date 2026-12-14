@@ -209,6 +209,7 @@ export function readDoc(raw: unknown): ReadResult {
     if (isImage(p.data)) part.data = p.data;
     if (isImage(p.initialMemory)) part.initialMemory = p.initialMemory;
     if (isImage(p.firmware)) part.firmware = p.firmware;
+    if (isImage(p.eeprom)) part.eeprom = p.eeprom;
     if (typeof p.firmwareName === 'string') part.firmwareName = p.firmwareName.slice(0, 200);
     if (typeof p.source === 'string') {
       part.source = p.source.slice(0, SOURCE_MAX);

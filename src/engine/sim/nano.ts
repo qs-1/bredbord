@@ -4,22 +4,8 @@
 
 import type { PartDoc } from '../circuit';
 import { benDisplayRom, benMicrocodeRom, decodeBytes, hexDigitRom } from '../roms';
-import {
-  AVRUSART,
-  AVRIOPort,
-  avrInstruction,
-  CPU,
-  PinState,
-  portBConfig,
-  portCConfig,
-  portDConfig,
-  timer0Config,
-  timer1Config,
-  timer2Config,
-  usart0Config,
-  AVRTimer,
-} from 'avr8js';
-import type { AvrRun, Bit, ChipIO, ChipModel, SketchRun } from './chips';
+import { AvrFirmwareRun, EEPROM_BYTES, FLASH_BYTES, SERIAL_KEEP, type AvrPins } from './avr';
+import type { Bit, ChipIO, ChipModel, SketchRun } from './chips';
 
 /** Header pin (1–30) of Arduino pins D0–D13, then A0–A7. */
 const HEADER = [2, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26];
@@ -32,11 +18,6 @@ const LED_PIN = 13;
 const WRITE_TIME = 4e-6;
 /** The bootloader's wait after a reset before the sketch starts. */
 const BOOT_TIME = 0.5;
-/** Serial monitor text kept. */
-const SERIAL_KEEP = 12_000;
-const CPU_HZ = 16_000_000;
-const AVR_SLICE_CYCLES = 64;
-const AVR_FLASH_BYTES = 32 * 1024;
 
 // Ben's EEPROM programmer wiring: two chained 74HC595s for the address (and OE), the data bus on D5–D12.
 const SHIFT_DATA = 2;
@@ -206,7 +187,7 @@ export const CUSTOM_IMAGE = IMAGES.length;
 
 /** Strict Intel HEX parser for ATmega program memory. */
 export function parseFirmwareHex(text: string): Uint8Array {
-  const out = new Uint8Array(AVR_FLASH_BYTES).fill(0xff);
+  const out = new Uint8Array(FLASH_BYTES).fill(0xff);
   let base = 0;
   let ended = false;
   let records = 0;
@@ -256,79 +237,24 @@ export function parseFirmwareHex(text: string): Uint8Array {
 export function firmwareBytes(part: PartDoc): Uint8Array | null {
   if (!part.firmware) return null;
   try {
-    return decodeBytes(part.firmware, AVR_FLASH_BYTES);
+    return decodeBytes(part.firmware, FLASH_BYTES);
   } catch {
     return null;
   }
 }
 
-const PORT_PINS: readonly { port: 'b' | 'c' | 'd'; bit: number; header: number }[] = [
-  { port: 'd', bit: 0, header: 1 },
-  { port: 'd', bit: 1, header: 2 },
-  { port: 'd', bit: 2, header: 5 },
-  { port: 'd', bit: 3, header: 6 },
-  { port: 'd', bit: 4, header: 7 },
-  { port: 'd', bit: 5, header: 8 },
-  { port: 'd', bit: 6, header: 9 },
-  { port: 'd', bit: 7, header: 10 },
-  { port: 'b', bit: 0, header: 11 },
-  { port: 'b', bit: 1, header: 12 },
-  { port: 'b', bit: 2, header: 13 },
-  { port: 'b', bit: 3, header: 14 },
-  { port: 'b', bit: 4, header: 15 },
-  { port: 'b', bit: 5, header: 16 },
-  { port: 'c', bit: 0, header: 19 },
-  { port: 'c', bit: 1, header: 20 },
-  { port: 'c', bit: 2, header: 21 },
-  { port: 'c', bit: 3, header: 22 },
-  { port: 'c', bit: 4, header: 23 },
-  { port: 'c', bit: 5, header: 24 },
-];
-
-export class AvrFirmwareRun implements AvrRun {
-  readonly key: string;
-  readonly cpu: CPU;
-  readonly ports: Record<'b' | 'c' | 'd', AVRIOPort>;
-  serial = '';
-  txUntil = 0;
-
-  constructor(key: string, flash: Uint8Array) {
-    this.key = key;
-    const words = new Uint16Array(flash.length / 2);
-    for (let i = 0; i < words.length; i++) words[i] = flash[i * 2] | (flash[i * 2 + 1] << 8);
-    this.cpu = new CPU(words);
-    this.ports = {
-      b: new AVRIOPort(this.cpu, portBConfig),
-      c: new AVRIOPort(this.cpu, portCConfig),
-      d: new AVRIOPort(this.cpu, portDConfig),
-    };
-    new AVRTimer(this.cpu, timer0Config);
-    new AVRTimer(this.cpu, timer1Config);
-    new AVRTimer(this.cpu, timer2Config);
-    const usart = new AVRUSART(this.cpu, usart0Config, CPU_HZ);
-    usart.onByteTransmit = (value) => {
-      const text = this.serial + String.fromCharCode(value);
-      this.serial = text.length > SERIAL_KEEP ? text.slice(-SERIAL_KEEP) : text;
-    };
-  }
-
-  step(io: ChipIO): number {
-    const serialBefore = this.serial;
-    for (const { port, bit, header } of PORT_PINS) this.ports[port].setPin(bit, io.get(header) === 1);
-    const target = this.cpu.cycles + AVR_SLICE_CYCLES;
-    while (this.cpu.cycles < target) {
-      avrInstruction(this.cpu);
-      this.cpu.tick();
-    }
-    for (const { port, bit, header } of PORT_PINS) {
-      const state = this.ports[port].pinState(bit);
-      io.set(header, state === PinState.Low ? 0 : state === PinState.High ? 1 : null);
-      io.pull?.(header, state === PinState.InputPullUp);
-    }
-    if (this.serial !== serialBefore) this.txUntil = io.now + 0.04;
-    return AVR_SLICE_CYCLES / CPU_HZ;
-  }
-}
+/** The ATmega328P's ports on the header: Arduino pins 0–7 are port D, 8–13 port B and A0–A5 port C. */
+export const NANO_PINS: AvrPins = {
+  ports: HEADER.slice(0, 20).map((pin, n) => ({
+    port: n < 8 ? 'd' : n < 14 ? 'b' : 'c',
+    bit: n < 8 ? n : n < 14 ? n - 8 : n - 14,
+    pin,
+  })),
+  adc: HEADER.slice(14),
+  aref: 18,
+};
+/** Either of these held low keeps the processor in reset. */
+const RESET = [3, 28] as const;
 
 export const sketchOf = (part: PartDoc): Sketch => SKETCHES[part.state ?? 0] ?? SKETCHES[0];
 
@@ -353,25 +279,31 @@ export const NANO_MODEL: ChipModel = {
   family: 'AVR',
   vcc: NANO_POWER.v5,
   gnd: NANO_POWER.gnd[1],
-  inputs: HEADER,
+  inputs: [...HEADER, ...RESET],
   outputs: HEADER,
   clocked: true,
+  eeprom: EEPROM_BYTES,
   eval(io, s) {
+    for (const pin of RESET) io.pull?.(pin, true);
+    if (RESET.some((pin) => !io.get(pin))) {
+      s.run = s.avr = undefined;
+      for (const pin of HEADER) {
+        io.set(pin, null);
+        io.pull?.(pin, false);
+      }
+      s.wake = Infinity;
+      return;
+    }
     if (io.part.firmware) {
       s.run = undefined;
       const key = io.part.firmware;
-      if (!s.avr || s.avr.key !== key) {
+      if (s.avr?.key !== key) {
         const flash = firmwareBytes(io.part);
-        if (!flash) {
-          s.avr = undefined;
-          return;
-        }
-        s.avr = new AvrFirmwareRun(key, flash);
+        s.avr = flash
+          ? new AvrFirmwareRun(key, flash, NANO_PINS, { bytes: s.mem!, wrote: () => io.wrote() })
+          : undefined;
       }
-      const run = s.avr;
-      if (!run) return;
-      const delay = run.step(io);
-      s.wake = io.now + delay;
+      s.wake = s.avr ? io.now + s.avr.step(io) : Infinity;
       return;
     }
     s.avr = undefined;
