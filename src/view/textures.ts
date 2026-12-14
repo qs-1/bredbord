@@ -596,3 +596,45 @@ export function nanoTopTexture(
   nanoTexture = toTexture(canvas);
   return nanoTexture;
 }
+
+let picoTexture: THREE.CanvasTexture | null = null;
+
+/** The top of a Raspberry Pi Pico, `lengthMm` long with the USB end at the left: green solder mask, castellated pads and the GPIO numbers. */
+export function picoTopTexture(
+  lengthMm: number,
+  widthMm: number,
+  pins: readonly { x: number; z: number; name: string }[],
+): THREE.CanvasTexture {
+  if (picoTexture) return picoTexture;
+  const PX = 24;
+  const [canvas, g] = canvas2d(lengthMm * PX, widthMm * PX);
+  const X = (x: number): number => (x + lengthMm / 2) * PX;
+  const Z = (z: number): number => (z + widthMm / 2) * PX;
+  g.fillStyle = '#1d7c42';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  speckle(g, canvas.width, canvas.height, 1800, 'rgba(8, 50, 25, 0.25)', 'rgba(120, 220, 160, 0.1)');
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (const pin of pins) {
+    g.fillStyle = '#d9b964';
+    g.fillRect(X(pin.x) - 0.8 * PX, Z(pin.z) - 0.9 * PX, 1.6 * PX, 1.8 * PX);
+    g.fillStyle = '#3a3527';
+    g.beginPath();
+    g.arc(X(pin.x), Z(pin.z), 0.45 * PX, 0, Math.PI * 2);
+    g.fill();
+    g.save();
+    g.translate(X(pin.x), Z(pin.z - Math.sign(pin.z) * 2.2));
+    g.rotate(-Math.PI / 2);
+    g.fillStyle = '#eef2f6';
+    g.font = canvasFont('label', 600, 0.8 * PX);
+    g.fillText(pin.name.replace('ADC_VREF', 'VREF').replace('3V3_EN', 'EN'), 0, 0);
+    g.restore();
+  }
+  g.fillStyle = '#eef2f6';
+  g.font = canvasFont('label', 700, 1.4 * PX);
+  g.fillText('Raspberry Pi Pico', X(4), Z(-5.2));
+  g.font = canvasFont('label', 600, 0.8 * PX);
+  g.fillText('BOOTSEL', X(-15), Z(1.8));
+  picoTexture = toTexture(canvas);
+  return picoTexture;
+}

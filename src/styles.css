@@ -3648,3 +3648,18 @@ a.primary {
   pointer-events: none;
   white-space: nowrap;
 }
+
+/* ---------- a Pico's screen, big, to play on ---------- */
+.dlg.pico-dlg {
+  width: auto;
+  max-width: none;
+}
+.pico-big {
+  display: block;
+  width: min(calc(100vw - 80px), calc((100vh - 160px) * 1.25));
+  aspect-ratio: 5 / 4;
+  margin-bottom: 14px;
+  image-rendering: pixelated;
+  background: #000;
+  border-radius: 4px;
+}

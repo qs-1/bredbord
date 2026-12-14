@@ -6,7 +6,18 @@
 import type { CircuitDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
 import type { Connectivity } from '../netlist';
 import { SHUNT_A, SHUNT_MA } from '../meter';
-import { buttonPairs, LED_VF, PARTS, powerSideVolts, SEGMENT_PINS, type PartDef, type TransistorDef } from '../parts';
+import {
+  buttonPairs,
+  LED_VF,
+  PARTS,
+  PICO_POWER,
+  picoGpioPin,
+  powerSideVolts,
+  SEGMENT_PINS,
+  TFT_PINS,
+  type PartDef,
+  type TransistorDef,
+} from '../parts';
 import { decodeBytes, encodeBytes } from '../roms';
 import type { Cpu65 } from './cpu65';
 import {
@@ -303,9 +314,28 @@ export interface SimResult {
   mcus: Map<Id, McuReading>;
   /** Character LCDs whose controller is powered: what's on the screen. Their backlights are in `segments`. */
   lcds: Map<Id, LcdReading>;
+  /** TFT screens: whether the module is powered and which Pico drives it. Their backlights are in `segments`. */
+  tfts: Map<Id, TftReading>;
   problems: Problem[];
   settled: boolean;
 }
+
+export interface TftReading {
+  powered: boolean;
+  /** The Pico whose SPI pins (GP16–GP20, as the Doom firmware uses them) are wired to this module's. */
+  pico: Id | null;
+}
+
+/** The Pico pin each TFT pin must share a net with for that Pico to drive it (pin numbers 1-based). */
+const TFT_LINK: readonly [number, number][] = [
+  [TFT_PINS.dc, picoGpioPin(16)],
+  [TFT_PINS.cs, picoGpioPin(17)],
+  [TFT_PINS.sck, picoGpioPin(18)],
+  [TFT_PINS.sda, picoGpioPin(19)],
+  [TFT_PINS.reset, picoGpioPin(20)],
+];
+/** The TFT's backlight: white LEDs behind a small resistor on the module. */
+const TFT_BACKLIGHT = { vf: 2.8, ohms: 33 } as const;
 
 export interface Budget {
   /** performance.now() time to stop by. */
@@ -431,6 +461,7 @@ export class Simulator {
   private dirty: ChipRun[] = [];
   private spare: ChipRun[] = [];
   private lights: Light[] = [];
+  private tfts: { id: Id; vcc: number; gnd: number; pico: Id | null }[] = [];
   private caps: { id: Id; index: number; polarised: boolean }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
@@ -532,6 +563,16 @@ export class Simulator {
       fix(nets[NANO_POWER.v3 - 1], NANO_3V3, part.id, message);
       for (const pin of NANO_POWER.gnd) fix(nets[pin - 1], 0, part.id, message);
     });
+    // So is a Pico: VBUS gives the board 5 V and 3V3(OUT) 3.3 V.
+    doc.parts.forEach((part, k) => {
+      const nets = partNets[k];
+      if (PARTS[part.def]?.kind !== 'pico' || on === false || nets.some((n) => n < 0)) return;
+      live = true;
+      const message = 'Short circuit on the VBUS, 3V3 or GND pin. Power cut.';
+      fix(nets[PICO_POWER.vbus - 1], SUPPLY_VOLTS, part.id, message);
+      fix(nets[PICO_POWER.v3 - 1], NANO_3V3, part.id, message);
+      for (const pin of PICO_POWER.gnd) fix(nets[pin - 1], 0, part.id, message);
+    });
     this.supplies = [];
     for (const supply of doc.supplies ?? []) {
       const plus = { board: supply.id, hole: '+' };
@@ -569,6 +610,7 @@ export class Simulator {
     this.chips = [];
     this.clocked = [];
     this.lights = [];
+    this.tfts = [];
     this.caps = [];
     this.transistors = [];
     for (const id of this.nvram.keys()) if (!doc.parts.some((p) => p.id === id)) this.nvram.delete(id);
@@ -619,6 +661,27 @@ export class Simulator {
             id: part.id,
             diode: net.addDiode(nets[anode - 1], nets[cathode - 1], vf, 1 / ohms),
             segment: 0,
+          });
+          break;
+        }
+        case 'pico':
+          break;
+        case 'tft': {
+          const { vf, ohms } = TFT_BACKLIGHT;
+          this.lights.push({
+            id: part.id,
+            diode: net.addDiode(nets[TFT_PINS.led - 1], nets[TFT_PINS.gnd - 1], vf, 1 / ohms),
+            segment: 0,
+          });
+          const pico = doc.parts.find((p, j) => {
+            if (PARTS[p.def]?.kind !== 'pico') return false;
+            return TFT_LINK.every(([tftPin, picoPin]) => nets[tftPin - 1] === partNets[j][picoPin - 1]);
+          });
+          this.tfts.push({
+            id: part.id,
+            vcc: nets[TFT_PINS.vcc - 1],
+            gnd: nets[TFT_PINS.gnd - 1],
+            pico: pico?.id ?? null,
           });
           break;
         }
@@ -941,6 +1004,12 @@ export class Simulator {
       supplies,
       mcus: net ? mcus : new Map(this.mcuLast),
       lcds,
+      tfts: new Map(
+        this.tfts.map((t) => [
+          t.id,
+          { powered: !!volts && this.live && volts[t.vcc] - volts[t.gnd] > 2.5, pico: t.pico },
+        ]),
+      ),
       problems,
       settled: !this.oscillating && !this.tooFast,
     };

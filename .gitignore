@@ -7,3 +7,6 @@ docs/
 
 # The phone app is its own repo (qs-1/bredbord-app), checked out here so the desk can be built into it.
 mobile/
+
+# Doom for the simulated Pico: build outputs, see firmware/pico-doom.
+public/pico/

@@ -1,0 +1,127 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index d43d47f..bc3ae54 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -696,6 +696,7 @@ endfunction()
+ 
+ 
+ 
++if (BREDBORD_OTHER_SCREENS) # the fork's USB screen targets; off for bredbord
+ add_doom_tiny_screen("SSD1306_70_40")
+ target_compile_definitions(doom_tiny_usb_SSD1306_70_40 PRIVATE
+     DOWNSAMPLING_FACTOR_OUT_OF_100=500
+@@ -755,3 +756,35 @@ target_compile_definitions(doom_tiny_usb_ST7735_128_128 PRIVATE
+     MIPI_DISPLAY_INVERT=1
+ )
+ 
++
++endif()
++
++# bredbord: 1.8" ST7735 160x128 on SPI0 (GP16 DC, GP17 CS, GP18 SCK, GP19 MOSI, GP20 RST),
++# keyboard on UART0, no sound, no USB. Shareware WHX at 0x10040000.
++if (PICO_ON_DEVICE)
++    add_doom_tiny(_bredbord ST7735_128_128)
++    target_link_libraries(doom_tiny_bredbord PRIVATE tiny_settings)
++    target_compile_definitions(doom_tiny_bredbord PRIVATE
++        TINY_WAD_ADDR=0x10040000
++        BREDBORD_NO_SOUND=1
++        PICO_AUDIO_I2S_DATA_PIN=26
++        PICO_AUDIO_I2S_CLOCK_PIN_BASE=27
++        DOWNSAMPLING_FACTOR_OUT_OF_100=200
++        HAGL_HAL_USE_SINGLE_BUFFER
++        MIPI_DISPLAY_PIN_DC=16
++        MIPI_DISPLAY_PIN_CS=17
++        MIPI_DISPLAY_PIN_CLK=18
++        MIPI_DISPLAY_PIN_MOSI=19
++        MIPI_DISPLAY_PIN_RST=20
++        MIPI_DISPLAY_PIN_BL=-1
++        MIPI_DISPLAY_PIN_MISO=-1
++        MIPI_DISPLAY_SPI_PORT=spi0
++        MIPI_DISPLAY_SPI_CLOCK_SPEED_HZ=62500000
++        MIPI_DISPLAY_PIXEL_FORMAT=MIPI_DCS_PIXEL_FORMAT_16BIT
++        MIPI_DISPLAY_ADDRESS_MODE=MIPI_DCS_ADDRESS_MODE_BGR|MIPI_DCS_ADDRESS_MODE_SWAP_XY|MIPI_DCS_ADDRESS_MODE_MIRROR_Y
++        MIPI_DISPLAY_WIDTH=160
++        MIPI_DISPLAY_HEIGHT=128
++        MIPI_DISPLAY_OFFSET_X=0
++        MIPI_DISPLAY_OFFSET_Y=0
++    )
++endif()
+diff --git a/src/i_sound.c b/src/i_sound.c
+index face8cb..d421168 100644
+--- a/src/i_sound.c
++++ b/src/i_sound.c
+@@ -251,6 +251,9 @@ void I_InitSound(boolean use_sfx_prefix)
+     //
+ 
+     nosound = M_CheckParm("-nosound") > 0;
++#if BREDBORD_NO_SOUND
++    nosound = true;
++#endif
+ 
+     //!
+     // @vanilla
+diff --git a/src/pd_render.cpp b/src/pd_render.cpp
+index 48dd9b6..b922c8b 100644
+--- a/src/pd_render.cpp
++++ b/src/pd_render.cpp
+@@ -1,3 +1,6 @@
++#ifndef BREDBORD_NO_SOUND
++#define BREDBORD_NO_SOUND 0
++#endif
+ /*
+  * Copyright (c) 20222 Graham Sanderson
+  *
+@@ -2607,7 +2610,7 @@ void pd_end_frame(int wipe_start) {
+     reclip_fuzz_columns();
+ #if PICO_ON_DEVICE
+ //    gpio_put(22, 1);
+-    while (!sem_available(&display_frame_freed)) {
++    while (!BREDBORD_NO_SOUND && !sem_available(&display_frame_freed)) {
+         I_UpdateSound();
+     }
+ //    gpio_put(22, 0);
+@@ -2968,20 +2971,23 @@ void pd_core1_loop() {
+ #if PICO_ON_DEVICE
+     sem_acquire_blocking(&core1_wake);
+ #if USE_CORE1_FOR_FLATS
+-    while (!sem_acquire_timeout_ms(&core1_do_flats, 1)) {
++    if (BREDBORD_NO_SOUND) sem_acquire_blocking(&core1_do_flats);
++    else while (!sem_acquire_timeout_ms(&core1_do_flats, 1)) {
+         SafeUpdateSound();
+     }
+     interp_in_use = true;
+     draw_visplanes(core1_fr_list);
+     interp_in_use = false;
+ #if USE_CORE1_FOR_REGULAR
+-    while (!sem_acquire_timeout_ms(&core1_do_regular, 1)) {
++    if (BREDBORD_NO_SOUND) sem_acquire_blocking(&core1_do_regular);
++    else while (!sem_acquire_timeout_ms(&core1_do_regular, 1)) {
+         SafeUpdateSound();
+     }
+     draw_regular_columns(1);
+ #endif
+ #endif
+-    while (!sem_acquire_timeout_ms(&core0_done, 1)) {
++    if (BREDBORD_NO_SOUND) sem_acquire_blocking(&core0_done);
++    else while (!sem_acquire_timeout_ms(&core0_done, 1)) {
+         SafeUpdateSound();
+     }
+ #endif
+@@ -2995,7 +3001,7 @@ extern "C" {
+ static uint8_t old_video_type;
+ void pd_start_save_pause(void) {
+     I_PicoSoundFade(false);
+-    while (!sem_available(&display_frame_freed) || I_PicoSoundFading()) {
++    while (!BREDBORD_NO_SOUND && (!sem_available(&display_frame_freed) || I_PicoSoundFading())) {
+         I_UpdateSound();
+     }
+     sem_acquire_blocking(&display_frame_freed);
+@@ -3007,7 +3013,7 @@ void pd_start_save_pause(void) {
+     next_video_type = VIDEO_TYPE_SAVING;
+     sem_release(&render_frame_ready);
+     // need to be sure we've picked up the change
+-    while (!sem_available(&display_frame_freed)) {
++    while (!BREDBORD_NO_SOUND && !sem_available(&display_frame_freed)) {
+         I_UpdateSound();
+     }
+     sem_acquire_blocking(&display_frame_freed);

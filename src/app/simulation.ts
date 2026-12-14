@@ -21,6 +21,8 @@ import {
 } from '../view/components';
 import { Glow, type GlowItem } from '../view/glow';
 import { LcdScreens, type ScreenItem } from '../view/lcd-screen';
+import { TftScreens, type TftItem } from '../view/tft-screen';
+import { PicoHost } from './pico/host';
 import { LED_HEX } from '../view/materials';
 import type { View } from '../view/view';
 import type { WireLevel } from '../view/wires';
@@ -121,6 +123,11 @@ export class Simulation {
   private edgeBase: EdgeBase | null = null;
   private readonly glow = new Glow();
   private readonly screens = new LcdScreens();
+  private readonly tftScreens = new TftScreens();
+  private readonly picos = new PicoHost((picture) => {
+    this.updateScreens();
+    if (!picture) for (const fn of this.listeners) fn();
+  });
   private readonly pressed = new Set<Id>();
   /** Push buttons kept down without the mouse (their Hold popup, or Shift-click). */
   private readonly held = new Set<Id>();
@@ -158,6 +165,7 @@ export class Simulation {
   ) {
     view.world.add(this.glow.group);
     view.world.add(this.screens.group);
+    view.world.add(this.tftScreens.group);
     this.sim.watcher = () => this.sample();
     this.sim.update(store.doc, sync.connectivity, undefined, false);
     this.result = this.sim.snapshot();
@@ -267,6 +275,46 @@ export class Simulation {
     return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'nano');
   }
 
+  /** Raspberry Pi Picos, which power the board over USB like a Nano. */
+  get picoParts(): PartDoc[] {
+    return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'pico');
+  }
+
+  /** What Pico `id` is doing, while the simulation runs. */
+  picoStatus(id: Id): string {
+    return this.picos.status(id);
+  }
+
+  picoFirmwareName(id: Id): string | null {
+    return this.picos.firmwareName(id);
+  }
+
+  setPicoFirmware(id: Id, bytes: Uint8Array | null, name: string): void {
+    this.picos.setFirmware(id, bytes, name);
+  }
+
+  /**
+   * A key while part `id` is selected: if it's a running Pico, or a TFT one drives, the key goes to
+   * that Pico's firmware and true is returned.
+   */
+  picoKey(id: Id, key: string, down: boolean): boolean {
+    const pico = this.picoOf(id);
+    return !!pico && this.picos.key(pico, key, down);
+  }
+
+  /** The running Pico behind part `id`: itself if it's a Pico, the one driving it if it's a TFT. */
+  picoOf(id: Id): Id | null {
+    if (!this.started) return null;
+    const def = PARTS[this.store.doc.parts.find((p) => p.id === id)?.def ?? ''];
+    if (def?.kind === 'pico') return id;
+    return def?.kind === 'tft' ? (this.result.tfts.get(id)?.pico ?? null) : null;
+  }
+
+  /** The latest picture Pico `id` has drawn on its screen. */
+  picoFrame(id: Id): { rgba: Uint8Array; seq: number } | null {
+    return this.picos.frame(id);
+  }
+
   /** Whether the simulation is started (it only does anything with a power module on the board). */
   get isOn(): boolean {
     return this.started;
@@ -279,7 +327,8 @@ export class Simulation {
 
   /** Starts or stops the simulation. Returns false if there's nothing to power it from. */
   setRunning(on: boolean): boolean {
-    if (on && !this.modules.length && !this.nanos.length && !this.store.doc.supplies?.length) return false;
+    if (on && !this.modules.length && !this.nanos.length && !this.picoParts.length && !this.store.doc.supplies?.length)
+      return false;
     this.started = on;
     this.paused = false;
     this.hit = null;
@@ -756,6 +805,26 @@ export class Simulation {
       });
     }
     if (this.screens.update(items)) this.view.invalidate();
+    // Each Pico runs in its own worker while the power is on; a TFT shows what the Pico wired to it draws.
+    this.picos.sync(
+      this.started && this.result.live ? this.picoParts.map((p) => p.id) : [],
+      this.paused || this.stillHeld,
+    );
+    const tfts: TftItem[] = [];
+    for (const part of this.store.doc.parts) {
+      if (PARTS[part.def]?.kind !== 'tft') continue;
+      const matrix = this.sync.partMatrix(part.id);
+      if (!matrix || this.sync.isHidden(part.id)) continue;
+      const live = this.result.live;
+      const reading = live ? this.result.tfts.get(part.id) : undefined;
+      tfts.push({
+        id: part.id,
+        matrix,
+        frame: reading?.powered && reading.pico ? this.picos.frame(reading.pico) : null,
+        backlight: live ? (this.result.segments.get(part.id)?.[0]?.brightness ?? 0) : 0,
+      });
+    }
+    if (this.tftScreens.update(tfts)) this.view.invalidate();
   }
 
   private updateGlow(): void {

@@ -68,6 +68,8 @@ export type ToDesk =
   | { type: 'write'; source: string }
   /** Turns the selected potentiometer's knob, 0–1000. */
   | { type: 'knob'; value: number }
+  /** A key (a `KeyboardEvent.code`, "ArrowUp") going down or up, for the selected Pico or its screen. */
+  | { type: 'key'; key: string; down: boolean }
   | { type: 'top'; on: boolean }
   /** Only the view moves (framing the circuit's picture): taps pan and turn, nothing is picked up. */
   | { type: 'look'; on: boolean }
@@ -138,6 +140,8 @@ export type FromDesk =
       problems: { text: string; owner: string }[];
       /** Select several is on. */
       selecting: boolean;
+      /** The one selected part is a running Pico, or a screen one drives: keys sent to it (key) reach it. */
+      keys: boolean;
     }
   /** A circuit was opened: its document as it now stands (how the app learns an example's parts). */
   | { type: 'loaded'; doc: CircuitDoc }
@@ -203,6 +207,10 @@ async function start(): Promise<void> {
       return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
     }
     if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
+    if (kind === 'pico' || kind === 'tft') {
+      const pico = sim.picoOf(id);
+      return pico ? sim.picoStatus(pico) || 'Starting' : 'Not wired to a Pico';
+    }
     if (kind === 'nano') {
       const mcu = sim.result.mcus.get(id);
       const part = store.doc.parts.find((p) => p.id === id);
@@ -317,6 +325,7 @@ async function start(): Promise<void> {
           : '',
       problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p.partId) })),
       selecting: tools.selecting,
+      keys: many === 1 && !!part && !!sim.picoOf(part.id),
     };
     const json = JSON.stringify(message);
     if (json === last) return;
@@ -563,6 +572,11 @@ async function start(): Promise<void> {
         }
         if (m.type === 'code') return post({ type: 'code', source: sourceOf(part) });
         return post({ type: 'written', ...write(store, part, m.source) });
+      }
+      case 'key': {
+        const sel = tools.selection;
+        if (sel?.kind === 'part') sim.picoKey(sel.id, m.key, m.down);
+        return;
       }
       case 'knob': {
         const sel = tools.selection;

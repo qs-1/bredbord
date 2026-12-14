@@ -26,6 +26,8 @@ const BY_KIND: Partial<Record<PartDef['kind'], string>> = {
   network: PICTURES.network,
   nano: PICTURES.nano,
   lcd: PICTURES.lcd,
+  pico: PICTURES.pico,
+  tft: PICTURES.tft,
 };
 
 /** The drawing's insides (64 × 48), or '' for an id this version doesn't know. */
@@ -56,6 +58,8 @@ const NAMES: Record<string, string> = {
   'dip-switch-8': 'DIP switch',
   nano: 'Arduino Nano',
   'lcd-1602': 'LCD',
+  pico: 'Raspberry Pi Pico',
+  'tft-st7735': 'TFT screen',
   '2N3904': 'NPN transistor',
   '2N3906': 'PNP transistor',
 };
@@ -75,7 +79,7 @@ export function partName(id: string): string {
 
 /** Chips first, then the most used. Unknown ids (from a newer version) are left out. */
 export function partsInOrder(parts: Record<string, number>): { id: string; count: number }[] {
-  const chip = (id: string): number => (PARTS[id]?.kind === 'dip' || id === 'nano' ? 0 : 1);
+  const chip = (id: string): number => (PARTS[id]?.kind === 'dip' || id === 'nano' || id === 'pico' ? 0 : 1);
   return Object.entries(parts)
     .filter(([id, n]) => PARTS[id] && Number.isFinite(n) && n > 0)
     .sort(([a, x], [b, y]) => chip(a) - chip(b) || y - x || a.localeCompare(b))

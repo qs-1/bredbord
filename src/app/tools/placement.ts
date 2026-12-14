@@ -55,7 +55,8 @@ export const flips = (def: PartDef): boolean =>
   def.kind === 'slide' ||
   def.kind === 'transistor' ||
   def.kind === 'network' ||
-  def.kind === 'lcd';
+  def.kind === 'lcd' ||
+  def.kind === 'tft';
 
 /** Points in a row with gaps (legs off the board), the gaps filled in by carrying the row on; `step` along x if only one is known. */
 function inLine(points: readonly (THREE.Vector3 | undefined)[], step: number): THREE.Vector3[] {
@@ -133,13 +134,15 @@ export function placementFor(
         if (holes.some((x) => !x)) reason = 'No room for its nine legs in a row there';
         break;
       }
-      case 'lcd': {
-        // Its 16 pins along the row, pin 1 where you click; flipped, pin 1 is at the right and the screen faces away.
-        const row = Array.from({ length: 16 }, (_, i) =>
-          spec.holeAt(h.hole.col + (o.flipped ? 15 - i : i), h.hole.row),
+      case 'lcd':
+      case 'tft': {
+        // Its pins along the row, pin 1 where you click; flipped, pin 1 is at the right and the screen faces away.
+        const n = def.kind === 'lcd' ? 16 : 8;
+        const row = Array.from({ length: n }, (_, i) =>
+          spec.holeAt(h.hole.col + (o.flipped ? n - 1 - i : i), h.hole.row),
         );
         holes = row;
-        if (holes.some((x) => !x)) reason = 'No room for its 16 pins in a row there';
+        if (holes.some((x) => !x)) reason = `No room for its ${n} pins in a row there`;
         break;
       }
       case 'led':

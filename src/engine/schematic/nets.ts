@@ -33,6 +33,8 @@ export function pinNames(def: PartDef): string[] {
     case 'dip':
     case 'nano':
     case 'lcd':
+    case 'pico':
+    case 'tft':
       return [...def.pinNames];
     case 'display': {
       const names: string[] = Array.from({ length: 10 }, () => (def.common === 'cathode' ? 'CC' : 'CA'));

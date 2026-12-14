@@ -10,6 +10,8 @@ export function refPrefix(def: PartDef): string {
     case 'dip':
     case 'nano':
     case 'lcd':
+    case 'pico':
+    case 'tft':
       return 'U';
     case 'resistor':
       return 'R';

@@ -317,6 +317,8 @@ function placingName(def: PartDef): string {
   if (def.kind === 'led') return 'LED';
   if (def.kind === 'nano') return 'Arduino Nano';
   if (def.kind === 'lcd') return 'LCD';
+  if (def.kind === 'pico') return 'Raspberry Pi Pico';
+  if (def.kind === 'tft') return 'TFT screen';
   if (def.kind === 'display') return '7-segment display';
   if (def.kind === 'diode' || def.kind === 'transistor') return def.title;
   const t = def.title;
@@ -2276,6 +2278,11 @@ export class Tools {
         target.tagName === 'SELECT' ||
         target.isContentEditable);
     if (typing) return;
+    // A selected Pico, or the screen it drives, takes the keyboard while it runs.
+    if (this.selection?.kind === 'part' && this.sim.picoKey(this.selection.id, e.code, true)) {
+      e.preventDefault();
+      return;
+    }
     const key = e.key.toLowerCase();
     // Played: power, pause, step, and the view's keys only.
     if (this.playOnly && (e.ctrlKey || e.metaKey || e.altKey || !PLAY_KEYS.has(key))) return;
@@ -2405,6 +2412,7 @@ export class Tools {
 
   private onKeyUp(e: KeyboardEvent): void {
     if (e.key === 'Shift') this.setShift(false);
+    if (this.selection?.kind === 'part' && this.sim.picoKey(this.selection.id, e.code, false)) return;
     if (e.key.toLowerCase() === 'h') this.hideWires(false);
     if (e.key !== ' ') return;
     this.spaceHeld = false;

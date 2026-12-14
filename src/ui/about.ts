@@ -174,6 +174,14 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'Two rows of 16 characters, run by an HD44780 controller. RS chooses a command or a character, the data lines carry it, and a pulse on E sends it.',
     datasheet: 'https://www.sparkfun.com/datasheets/LCD/HD44780.pdf',
   },
+  pico: {
+    text: 'A Raspberry Pi board around the RP2040: two Arm Cortex-M0+ cores, 264 KB of RAM and 2 MB of flash. Here it runs Doom, drawing on a TFT screen wired to its SPI pins.',
+    datasheet: 'https://datasheets.raspberrypi.com/pico/pico-datasheet.pdf',
+  },
+  'tft-st7735': {
+    text: 'A 1.8" colour screen of 160 × 128 pixels, run by an ST7735 controller. Pixels arrive over SPI (SCL and SDA) while CS is low; DC says whether a byte is a command or data, and BL lights it.',
+    datasheet: 'https://www.displayfuture.com/Display/datasheet/controller/ST7735.pdf',
+  },
 };
 
 /** By kind, for the parts without a part number worth looking up. */
