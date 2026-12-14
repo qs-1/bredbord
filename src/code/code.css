@@ -72,9 +72,19 @@
   white-space: nowrap;
   color: var(--ink-3);
 }
-.code-icons {
+.code-icons,
+.code-examples {
   position: relative;
   display: flex;
+}
+.code-view .code-examples-b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r, 6px);
+  color: var(--ink-2);
 }
 .code-view .code-ib {
   width: 32px;
@@ -97,6 +107,7 @@
 }
 @media (hover: hover) {
   .code-view .code-ib:hover,
+  .code-view .code-examples-b:hover,
   .code-menu button:hover {
     background: var(--raised);
     color: var(--ink);
@@ -429,6 +440,9 @@
 .code-view.touch .code-ib {
   width: 40px;
   height: 44px;
+}
+.code-view.touch .code-examples {
+  display: none;
 }
 .code-view.touch .code-tools {
   height: 48px;

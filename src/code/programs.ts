@@ -144,7 +144,7 @@ const NANO: Programmable = {
   code: {
     language: ARDUINO,
     starter: sketchSource,
-    action: 'Upload',
+    action: 'Write to Nano',
     on: 'Nano',
     async build(source, _part, progress) {
       progress('Compiling');

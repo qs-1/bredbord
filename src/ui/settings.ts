@@ -24,6 +24,7 @@ const KEYS = {
   dockHeight: 'breadboard-sim/dock-height',
   dockMin: 'breadboard-sim/dock-min',
   codeTheme: 'bredbord/code-theme',
+  codeWidth: 'bredbord/code-width',
 } as const;
 
 export type Setting = keyof typeof KEYS;
