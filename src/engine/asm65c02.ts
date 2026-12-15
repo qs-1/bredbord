@@ -9,12 +9,26 @@ import { ENCODE, OPERAND_BYTES, OPS, type Mode } from './opcodes65c02';
 // BBRn / BBSn take `zp,target`.
 
 export class AsmError extends Error {
+  /** Every line with something wrong, top to bottom; this error is the first of them. */
+  all: readonly AsmError[] = [this];
+
   constructor(
     readonly line: number,
-    message: string,
+    /** What's wrong, without the line. */
+    readonly reason: string,
   ) {
-    super(`Line ${line}: ${message}`);
+    super(`Line ${line}: ${reason}`);
   }
+}
+
+/** Where a line's comment starts (a `;` that isn't inside "text"), or the line's length without one. */
+export function commentAt(line: string): number {
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '"') quoted = !quoted;
+    else if (line[i] === ';' && !quoted) return i;
+  }
+  return line.length;
 }
 
 export interface Assembled {
@@ -69,6 +83,10 @@ export function assembleToMemory(lines: readonly string[], origin = 0x8000): Ass
     return byte === '<' ? v & 0xff : byte === '>' ? (v >> 8) & 0xff : v;
   };
 
+  // Assembling goes on past a line that's wrong, so all of them can be shown at once. The second pass
+  // meets most of the first one's again.
+  const errors = new Map<number, AsmError>();
+
   const run = (final: boolean): void => {
     let pc = origin;
     const emit = (b: number): void => {
@@ -79,9 +97,8 @@ export function assembleToMemory(lines: readonly string[], origin = 0x8000): Ass
       }
       pc++;
     };
-    lines.forEach((raw, i) => {
-      const lineNo = i + 1;
-      let line = raw.replace(/;.*$/, '').trim();
+    const assembleLine = (raw: string, lineNo: number): void => {
+      let line = raw.slice(0, commentAt(raw)).trim();
       if (!line) return;
       const eq = /^([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(line);
       if (eq) {
@@ -182,11 +199,24 @@ export function assembleToMemory(lines: readonly string[], origin = 0x8000): Ass
         emit(value);
         emit(value >> 8);
       }
+    };
+    lines.forEach((raw, i) => {
+      try {
+        assembleLine(raw, i + 1);
+      } catch (err) {
+        if (!(err instanceof AsmError)) throw err;
+        if (!errors.has(err.line)) errors.set(err.line, err);
+      }
     });
   };
 
   run(false);
   run(true);
+  if (errors.size) {
+    const all = [...errors.values()].sort((a, b) => a.line - b.line);
+    all[0].all = all;
+    throw all[0];
+  }
   return { memory, start, end, labels };
 }
 

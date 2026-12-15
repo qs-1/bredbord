@@ -1611,12 +1611,11 @@ function nanoParts(): {
         // header strips under the board
         box(15 * PITCH, NANO.spacer, 2.5, 0, NANO.spacer / 2, NANO.span / 2),
         box(15 * PITCH, NANO.spacer, 2.5, 0, NANO.spacer / 2, -NANO.span / 2),
-        // ATmega328P (TQFP, turned 45°) and the ICSP header's plastic
-        new THREE.BoxGeometry(7, 1, 7).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.5, 0),
+        // ATmega328P (the 5 mm QFN, turned 45°, clear of the pin names) and the ICSP header's plastic
+        new THREE.BoxGeometry(5, 1, 5).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.5, 0),
         box(5, 2.5, 7.6, 18.5, NANO_TOP + 1.25, 0),
-        // reset button body and the voltage regulator
+        // reset button body (the voltage regulator is on the underside)
         box(6, 1.6, 3.6, -3.5, NANO_TOP + 0.8, 0),
-        box(3, 1.1, 1.6, -14.5, NANO_TOP + 0.55, 5.2),
       ])!,
     ),
     metal: cached('nano-metal', () =>
@@ -1628,11 +1627,11 @@ function nanoParts(): {
             .scale(1, 0.6, 1)
             .translate(p.x, NANO_TOP, p.z),
         ]),
-        // ICSP pins and the TQFP's legs
+        // ICSP pins and the QFN's pads
         ...[-1, 0, 1].flatMap((k) =>
           [-1, 1].map((side) => box(0.64, 6, 0.64, 18.5 + side * 1.27, NANO_TOP + 3, k * PITCH)),
         ),
-        new THREE.BoxGeometry(8.6, 0.2, 8.6).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.1, 0),
+        new THREE.BoxGeometry(5.8, 0.2, 5.8).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.1, 0),
       ])!,
     ),
     chrome: cached('nano-chrome', () =>

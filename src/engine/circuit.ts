@@ -39,6 +39,9 @@ export interface WireDoc {
   points?: DeskPoint[];
 }
 
+/** The longest code a part can have, in characters. */
+export const SOURCE_MAX = 250_000;
+
 /** A component plugged into holes. `pins[i]` is the hole for pin i + 1 (LEDs: anode, then cathode). */
 export interface PartDoc {
   id: Id;
@@ -56,7 +59,7 @@ export interface PartDoc {
   firmware?: string;
   /** Original firmware filename, for the Nano inspector. */
   firmwareName?: string;
-  /** Assembly source for a ROM, kept so it can be edited again. */
+  /** The code written for it in the Code editor, as last typed: what the part holds may be older. */
   source?: string;
 }
 

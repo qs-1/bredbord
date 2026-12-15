@@ -66,6 +66,9 @@ export default defineConfig({
         mine: 'mine/index.html',
         // The desk on its own: a circuit played on its page runs in it, in a frame.
         embed: 'embed/index.html',
+        // The phone site's schematic and Code editor, each in a frame.
+        embedSchematic: 'embed/schematic.html',
+        embedCode: 'embed/code.html',
       },
     },
   },

@@ -26,9 +26,10 @@ import {
 } from '../engine/parts';
 import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
-import { CUSTOM_IMAGE, IMAGES, parseFirmwareHex, SKETCHES, sketchOf } from '../engine/sim/nano';
+import { CUSTOM_IMAGE, IMAGES, SKETCHES, sketchOf } from '../engine/sim/nano';
 import { encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
+import { programmable } from '../code/programs';
 import { describeSwitching } from '../app/tools/describe';
 import { Card, READING_MS, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
 import {
@@ -164,7 +165,7 @@ export class Inspector {
   private slowAt = 0;
   /** Stops the card copying a scope's screen, once the card goes. */
   private stopScope: (() => void) | null = null;
-  private filePick: { kind: 'rom' | 'firmware'; id: Id } | null = null;
+  private filePick: Id | null = null;
   /** Where each memory chip's hex view starts. */
   private readonly memFrom = new Map<Id, number>();
   private readonly deps: InspectorDeps;
@@ -174,21 +175,16 @@ export class Inspector {
     /** A colour was picked for an LED; the parts panel's LED tile follows it. */
     private readonly onLedColor: (color: LedColor) => void,
   ) {
-    this.deps = { ...deps, pickFile: (kind, id) => this.pickFile(kind, id) };
+    this.deps = { ...deps, pickFile: (id) => this.pickFile(id) };
     const picker = $<HTMLInputElement>('#rom-file');
     picker.addEventListener('change', () => {
       const file = picker.files?.[0];
       const target = this.filePick;
       picker.value = '';
       this.filePick = null;
-      picker.setAttribute('accept', '.bin,.rom,.hex,application/octet-stream');
       if (!file || !target) return;
       const { store, toast } = this.deps;
-      if (target.kind === 'firmware')
-        loadFirmwareFile(store, target.id, file).then(toast, (error: unknown) =>
-          toast(error instanceof Error ? error.message : 'Couldn’t read that Intel HEX file'),
-        );
-      else loadRomFile(store, target.id, file).then(toast, () => toast('Couldn’t read that file'));
+      loadRomFile(store, target, file).then(toast, () => toast('Couldn’t read that file'));
     });
   }
 
@@ -212,11 +208,9 @@ export class Inspector {
     }
   }
 
-  pickFile(kind: 'rom' | 'firmware', id: Id): void {
-    this.filePick = { kind, id };
-    const picker = $<HTMLInputElement>('#rom-file');
-    if (kind === 'firmware') picker.setAttribute('accept', '.hex,text/plain');
-    picker.click();
+  private pickFile(id: Id): void {
+    this.filePick = id;
+    $<HTMLInputElement>('#rom-file').click();
   }
 
   /**
@@ -260,8 +254,13 @@ export class Inspector {
       case 'part': {
         const part = doc.parts.find((p) => p.id === sel.id);
         if (!part) return '';
-        // A knob's position and a memory's bytes update in place.
-        const shape = { ...part, data: undefined, ...(PARTS[part.def]?.kind === 'pot' ? { state: undefined } : {}) };
+        // A knob's position and a memory's bytes update in place, and code being typed isn't on it.
+        const shape = {
+          ...part,
+          data: undefined,
+          source: undefined,
+          ...(PARTS[part.def]?.kind === 'pot' ? { state: undefined } : {}),
+        };
         const status = result.live
           ? JSON.stringify(result.problems.filter((p) => p.partId === sel.id).map((p) => p.message))
           : 'off';
@@ -336,6 +335,7 @@ export class Inspector {
           const part = doc.parts.find((p) => p.id === sel.id)!;
           const def = PARTS[part.def];
           this.header(partTitle(def), partRef(doc, part.id), { rotate: turns(def), del: true });
+          this.codeButton(part, card);
           size = this.partBody(def, part, card);
           for (const p of this.deps.sim.result.live ? this.deps.sim.result.problems : [])
             if (p.partId === part.id) card.warn(p.message);
@@ -889,7 +889,7 @@ export class Inspector {
       b.addEventListener('click', run);
       acts.append(b);
     };
-    button('Load file', () => this.deps.pickFile('rom', part.id));
+    button('Load file', () => this.deps.pickFile(part.id));
     button('Save', () => {
       const now = store.doc.parts.find((p) => p.id === part.id);
       const bytes = now && sim.memoryOf(now);
@@ -912,12 +912,6 @@ export class Inspector {
       'Ready-made',
     );
     card.row('Ready-made', ready);
-    if (size >= 8192) {
-      const code = el('button', 'wbtn');
-      code.append(icon('code', true), document.createTextNode('Edit in Code'));
-      code.addEventListener('click', () => this.deps.openCode(part.id));
-      card.body.append(code);
-    }
   }
 
   /** A 6502's registers and flags, live while running, and the way to its bus trace. */
@@ -971,31 +965,21 @@ export class Inspector {
     card.body.append(bus);
   }
 
-  /** A Pico: what it runs (Doom, or a UF2 loaded for this session), how it's doing and what it says goes where. */
+  /** The way into Code, first on the card of everything that runs a program, with what it runs now. */
+  private codeButton(part: PartDoc, card: Card): void {
+    const program = programmable(part);
+    if (!program) return;
+    const { store, sim } = this.deps;
+    const b = el('button', 'codebtn');
+    b.append(icon('code', true), el('b', '', 'Code'), el('span', '', program.runs({ store, sim, part })));
+    b.addEventListener('click', () => this.deps.openCode(part.id));
+    card.body.append(b);
+  }
+
+  /** A Pico: how it's doing, and what its program says goes where. */
   private picoBody(part: PartDoc, card: Card): void {
     const { sim } = this.deps;
-    const own = sim.picoFirmwareName(part.id);
     const program = sim.picoProgram(part.id);
-    card.row('Runs', el('span', '', program?.name || own || ''));
-    const acts = el('div', 'grp cardgrp');
-    const load = el('button', '', 'Load .uf2');
-    load.addEventListener('click', () => {
-      const input = el('input');
-      input.type = 'file';
-      input.accept = '.uf2';
-      input.addEventListener('change', () => {
-        const file = input.files?.[0];
-        if (file) void file.arrayBuffer().then((buf) => sim.setPicoFirmware(part.id, new Uint8Array(buf), file.name));
-      });
-      input.click();
-    });
-    acts.append(load);
-    if (own) {
-      const doom = el('button', '', 'Back to Doom');
-      doom.addEventListener('click', () => sim.setPicoFirmware(part.id, null, ''));
-      acts.append(doom);
-    }
-    card.body.append(acts);
     card.reading('Doing', () => (sim.isOn ? sim.picoStatus(part.id) || 'Starting' : 'Nothing, the power is off'));
     this.playButton(part.id, card);
     if (program?.pins.length)
@@ -1065,19 +1049,12 @@ export class Inspector {
           if (i >= 0) return set((p) => (p.value = i));
           images.value = String(value);
           syncSelect(images);
-          this.deps.pickFile('rom', part.id);
+          this.deps.pickFile(part.id);
         },
         'Image',
       );
       card.row('Image', images);
     }
-    const acts = el('div', 'grp cardgrp');
-    const hex = el('button', '', 'Load .hex');
-    hex.addEventListener('click', () => this.deps.pickFile('firmware', part.id));
-    const code = el('button', '', 'Open in Code');
-    code.addEventListener('click', () => this.deps.openCode(part.id));
-    acts.append(hex, code);
-    card.body.append(acts);
     card.reading('Doing', () => {
       if (!sim.isOn) return 'Nothing, the power is off';
       const mcu = sim.result.mcus.get(part.id);
@@ -1273,19 +1250,4 @@ export async function loadRomFile(store: Store, id: Id, file: File): Promise<str
   );
   const cut = buffer.byteLength > size && !file.name.endsWith('.hex');
   return `Loaded ${file.name}${cut ? ` (the first ${size / 1024} KB)` : ''}`;
-}
-
-/** Loads compiled ATmega328P Intel HEX firmware into a Nano. Rejects with a readable message. */
-export async function loadFirmwareFile(store: Store, id: Id, file: File): Promise<string> {
-  const bytes = parseFirmwareHex(await file.text());
-  store.update(
-    (doc) => {
-      const p = doc.parts.find((x) => x.id === id);
-      if (!p) return;
-      p.firmware = encodeBytes(bytes);
-      p.firmwareName = file.name;
-    },
-    { history: false },
-  );
-  return `Loaded ${file.name} into the Nano`;
 }

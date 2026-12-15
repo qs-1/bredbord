@@ -25,7 +25,10 @@ import { partRef, supplyRef } from './ui/refs';
 import { PROBE_COLORS } from './view/markers';
 import { applyBench, benchOf } from './embed-bench';
 import { sketchOf } from './engine/sim/nano';
-import { codeable, cpuOf, fill, memoryOf, sourceOf, write, type DeskCpu, type DeskMemory } from './embed-chips';
+import { cpuOf, fill, memoryOf, type DeskCpu, type DeskMemory } from './embed-chips';
+import { programmable } from './code/programs';
+import type { CodeRequest, CodeState } from './code/protocol';
+import { CodeSession } from './code/session';
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
@@ -64,9 +67,13 @@ export type ToDesk =
   | { type: 'memoryFrom'; from: number }
   /** Fills the selected EEPROM: erased (preset null) or with ready-made contents (an index into `memory.presets`). */
   | { type: 'fill'; preset: number | null }
-  /** Asks for the selected EEPROM's assembly (answered with 'code'), or assembles `source` into it (answered with 'written'). */
-  | { type: 'code' }
-  | { type: 'write'; source: string }
+  /**
+   * The Code editor (embed/code.html, shown by the app over the desk) opened on the selected part, or
+   * closed. While it's open the desk sends 'code' whenever what it shows changes, and the app hands the
+   * editor's requests on.
+   */
+  | { type: 'codeOpen'; on: boolean }
+  | { type: 'code'; request: CodeRequest }
   /** Turns the selected potentiometer's knob, 0–1000. */
   | { type: 'knob'; value: number }
   /** A key (a `KeyboardEvent.code`, "ArrowUp") going down or up, for the selected Pico or its screen. */
@@ -128,10 +135,11 @@ export type FromDesk =
       notes: number;
       notesShown: boolean;
       note: boolean;
-      /** The one selected memory chip's hex view, a 6502's registers, and whether Code can write into it. */
+      /** The one selected memory chip's hex view, and a 6502's registers. */
       memory: DeskMemory | null;
       cpu: DeskCpu | null;
-      code: boolean;
+      /** What the one selected part runs ("6502 assembly"), if it can be programmed: it gets a Code button. */
+      code: string | null;
       /** The one selected potentiometer's knob, 0–1000; null for anything else. */
       knob: number | null;
       /** Settings of the one selected part, to choose from; empty for anything else. */
@@ -156,10 +164,8 @@ export type FromDesk =
   | { type: 'loaded'; doc: CircuitDoc }
   /** Circuit time since the power went on, as the website's clock shows it, a few times a second while it's on. */
   | { type: 'clock'; text: string }
-  /** The selected EEPROM's assembly, for the app's Code editor. */
-  | { type: 'code'; source: string }
-  /** How Write went: assembled into the chip, or the error (and its line, counted from 1). */
-  | { type: 'written'; ok: boolean; text: string; line?: number }
+  /** What the Code editor is to show, while it's open. */
+  | { type: 'code'; state: CodeState }
   /**
    * The probes' traces over the last `span` seconds, while the app asks for them. Each lane is `cols`
    * columns, a letter each: h high, l low, m in between, z floating, x both high and low (it switched
@@ -329,7 +335,7 @@ async function start(): Promise<void> {
       note: tools.mode === 'note',
       memory: readings.memory,
       cpu: readings.cpu,
-      code: many === 1 && !!part && codeable(part),
+      code: many === 1 && part ? (programmable(part)?.runs({ store, sim, part }) ?? null) : null,
       knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
       options: many === 1 ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id))) : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
@@ -351,6 +357,7 @@ async function start(): Promise<void> {
     send(json);
   };
   tools.onChange(state);
+  const code = new CodeSession(store, sim, (shown) => post({ type: 'code', state: shown }));
   // Power, pause and the speed change in the simulation, not only through the tools.
   sim.onChange(state);
   // Probe traces for the app's Probes panel, boiled down to a letter a column so they travel light.
@@ -401,6 +408,7 @@ async function start(): Promise<void> {
   window.setInterval(() => {
     // Readings (a meter's, a supply's, an LED's current) and problems change as it runs; only a change is sent.
     if (tools.selection || sim.isOn) state();
+    code.refresh();
   }, 200);
   // The clock's last digits tick by quickly, so it's sent more often: twenty times a second, only when it changed.
   let clock = '';
@@ -421,10 +429,23 @@ async function start(): Promise<void> {
     // midway would light Undo for a moment. load() sends the state once it's done.
     if (loading) return;
     state();
-    post({ type: 'bump' });
+    code.refresh();
+    // Not for every word typed.
+    if (!code.isOpen) post({ type: 'bump' });
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => post({ type: 'doc', doc: store.doc }), 400);
+    timer = window.setTimeout(sendDoc, 400);
   });
+  const sendDoc = (): void => {
+    timer = 0;
+    post({ type: 'doc', doc: store.doc });
+  };
+  /** Sends a change still waiting its turn, when there may not be a later. */
+  const sendDocNow = (): void => {
+    if (!timer) return;
+    window.clearTimeout(timer);
+    sendDoc();
+  };
+  document.addEventListener('visibilitychange', () => document.hidden && sendDocNow());
 
   const load = (raw: unknown): void => {
     const read = readDoc(raw);
@@ -572,10 +593,17 @@ async function start(): Promise<void> {
         tracesOn = m.on;
         if (m.on) sendTraces();
         return;
-      case 'memoryFrom':
-      case 'fill':
+      case 'codeOpen':
+        if (m.on) code.open(tools.selection?.kind === 'part' ? tools.selection.id : undefined);
+        else {
+          code.close();
+          sendDocNow();
+        }
+        return;
       case 'code':
-      case 'write': {
+        return code.handle(m.request);
+      case 'memoryFrom':
+      case 'fill': {
         const sel = tools.selection;
         const part = sel?.kind === 'part' ? store.doc.parts.find((p) => p.id === sel.id) : undefined;
         if (!part) return;
@@ -583,13 +611,9 @@ async function start(): Promise<void> {
           memFrom.set(part.id, Math.max(0, m.from));
           return state();
         }
-        if (m.type === 'fill') {
-          const said = fill(store, part, m.preset);
-          if (said) post({ type: 'toast', text: said });
-          return;
-        }
-        if (m.type === 'code') return post({ type: 'code', source: sourceOf(part) });
-        return post({ type: 'written', ...write(store, part, m.source) });
+        const said = fill(store, part, m.preset);
+        if (said) post({ type: 'toast', text: said });
+        return;
       }
       case 'game': {
         const sel = tools.selection;

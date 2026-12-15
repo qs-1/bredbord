@@ -16,9 +16,9 @@ export interface InspectorDeps {
   readonly sim: Simulation;
   readonly sync: SceneSync;
   toast(message: string): void;
-  /** Opens the file picker for an EEPROM image or a Nano's firmware, to be loaded into part `id`. */
-  pickFile(kind: 'rom' | 'firmware', id: Id): void;
-  /** Opens the Code panel on this chip. */
+  /** Opens the file picker for an EEPROM's image, or one for a Nano to program, to be loaded into part `id`. */
+  pickFile(id: Id): void;
+  /** Opens the Code panel on this part. */
   openCode(id: Id): void;
   /** Shows the dock's bus trace. */
   showBus(): void;

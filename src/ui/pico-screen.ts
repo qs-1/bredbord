@@ -6,21 +6,8 @@
 import type { Id } from '../engine/circuit';
 import type { Simulation } from '../app/simulation';
 import { SCREEN_H, SCREEN_W } from '../app/pico/protocol';
+import { keyName } from '../engine/sim/pico/program';
 import { el } from './dom';
-
-const KEY_NAMES: Record<string, string> = {
-  ArrowUp: '↑',
-  ArrowDown: '↓',
-  ArrowLeft: '←',
-  ArrowRight: '→',
-  Comma: ',',
-  Period: '.',
-  Minus: '-',
-  Equal: '=',
-  Escape: 'Esc',
-};
-/** A key as it's marked on a keyboard, from its KeyboardEvent.code: "ControlLeft" is Control. */
-const keyName = (code: string): string => KEY_NAMES[code] ?? code.replace(/^(Key|Digit)|(Left|Right)$/g, '');
 
 export function openPicoScreen(sim: Simulation, pico: Id): void {
   const program = sim.picoProgram(pico);
