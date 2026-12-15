@@ -37,16 +37,15 @@ that Bredbord runs; its files are in `public/arduino/` and `src/code/arduino/kit
 
 ## Raspberry Pi Pico
 
-The RP2040 emulator (`native/rp2040/`, built to `src/engine/sim/pico/rp2040.wasm`) and its block
-compiler (`src/engine/sim/pico/jit.mjs`) are Bredbord's own code, written from the
+The RP2040 emulator and its block compiler, the `rp2040-wasm` package (MIT), are Bredbord's own code,
+written from the
 [RP2040 datasheet](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf) and the ARMv6-M
 Architecture Reference Manual. [rp2040js](https://github.com/wokwi/rp2040js) (MIT, © Uri Shaked) was
-used only during development, as a reference to test the instruction set and interpolator against; none
-of it is in the app. What runs on it:
+used only during development, as a reference to test against; none of it is in the app. What runs on it:
 
 | Work                                                                                       | License      | Copyright                       |
 | ------------------------------------------------------------------------------------------ | ------------ | ------------------------------- |
-| [RP2040 boot ROM](https://github.com/raspberrypi/pico-bootrom-rp2040), tag b2, with Mark Owen's floating point library, in `native/rp2040/bootrom-b2.bin` | BSD-3-Clause | © Raspberry Pi (Trading) Ltd. |
+| [RP2040 boot ROM](https://github.com/raspberrypi/pico-bootrom-rp2040), tag b2, in `src/engine/sim/pico/bootrom-b2.bin` | BSD-3-Clause, except its floating-point library (`mufplib.S`, `mufplib-double.S`), licensed by Raspberry Pi for use on an RP2040 device only, and by its author under GPL-2.0 | © Raspberry Pi (Trading) Ltd.; the floating-point library © Mark Owen |
 | [MicroPython](https://micropython.org/download/RPI_PICO/) v1.29.0 for the Pico, the official build, in `public/pico/micropython.uf2` | MIT, with the licenses of what it bundles ([list](https://github.com/micropython/micropython/blob/master/LICENSE)) | © Damien P. George and contributors |
 | Doom, in `public/pico/doom.uf2`: see below                                                 | GPL-2.0      | as below                        |
 

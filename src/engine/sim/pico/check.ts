@@ -3,7 +3,7 @@
 // first check, and stays for the rest.
 
 import { picoSerialOut, startPico, type PicoExports } from './chip';
-import type { Jit } from './jit.mjs';
+import type { Jit } from 'rp2040-wasm/jit';
 
 export interface PicoProblem {
   /** Counted from 1; 0 when it isn't about one line. */

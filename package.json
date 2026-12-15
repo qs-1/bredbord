@@ -40,6 +40,7 @@
     "@supabase/supabase-js": "^2.119.0",
     "avr8js": "^0.21.1",
     "lenis": "^1.3.27",
+    "rp2040-wasm": "file:D:/bredbord-tmp/pack/rp2040-wasm-0.1.0.tgz",
     "three": "^0.187.0"
   },
   "devDependencies": {
