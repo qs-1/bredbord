@@ -338,6 +338,31 @@ kbd {
   border-color: var(--ink);
   color: #fff;
 }
+/* offered only while the circuit can't keep up: stop drawing the desk so it runs faster */
+.rest {
+  height: 30px;
+  padding: 0 10px 0 8px;
+  margin-right: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  background: var(--card);
+  flex: none;
+  /* fits either label, so it doesn't change width when pressed */
+  min-width: 136px;
+}
+.rest:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+.rest.on {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
 /* circuit time and speed in one button: the time, then the speed it runs at */
 .grp .clock {
   height: 30px;
@@ -365,6 +390,13 @@ kbd {
   display: none;
   color: var(--ink);
   font-weight: 500;
+  /* one width whatever the number, so nothing beside the clock moves as it changes */
+  min-width: 6ch;
+  text-align: left;
+}
+.clock .time,
+.clock .speed {
+  font-variant-numeric: tabular-nums;
 }
 .clock.slow .speed,
 .clock.behind .speed {

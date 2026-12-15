@@ -7,7 +7,7 @@ import type { Edge, HoleRef, Id, MeterDoc, PartDoc, ProbeDoc, WireDoc } from '..
 import { PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import type { Cpu65 } from '../engine/sim/cpu65';
 import { ampSound } from '../engine/sim/amp';
-import { ownUf2, PICO_GPIO_PIN, setOwnUf2 } from '../engine/sim/pico/chip';
+import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pico/chip';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
 import { memoryField, Simulator, type SimResult } from '../engine/sim/simulator';
@@ -42,7 +42,7 @@ import { ohmmeterVolts } from '../engine/sim/simulator';
  * The share of a frame the circuit may take, ms: it starts at what a slow laptop can spare and goes up while
  * frames keep coming on time, down when one is late, so the circuit gets what drawing leaves.
  */
-const BUDGET = { start: 9, least: 3, step: 0.25, back: 0.8, share: 0.8 };
+const BUDGET = { start: 9, least: 3, step: 0.25, back: 0.8, share: 0.8, resting: 0.95 };
 /** Readouts around the 3D view update this often while the circuit runs. */
 const READOUT_MS = 120;
 /** A net that goes high at least this often in one readout counts as switching faster than the screen shows. */
@@ -206,6 +206,35 @@ export class Simulation {
     this.breakListeners.add(fn);
   }
 
+  /**
+   * The 3D desk isn't being drawn, as the user asked when the circuit couldn't keep up, so the circuit has more
+   * of each frame. Lasts until they resume it or the power goes off.
+   */
+  get deskResting(): boolean {
+    return this.resting && this.started;
+  }
+
+  setDeskResting(on: boolean): void {
+    if (this.resting === on) return;
+    this.resting = on;
+    this.refresh(true);
+  }
+
+  private resting = false;
+
+  /** Something covers the whole screen, so the desk behind it isn't drawn: there's nothing of it to see. */
+  get deskCovered(): boolean {
+    return this.covered;
+  }
+
+  setDeskCovered(on: boolean): void {
+    if (this.covered === on) return;
+    this.covered = on;
+    this.refresh(true);
+  }
+
+  private covered = false;
+
   /** Whether circuit time is stopped (the simulation is still on: lights stay lit, probes read). */
   get isPaused(): boolean {
     return this.started && this.paused;
@@ -304,7 +333,10 @@ export class Simulation {
     if (mcu.fault) return mcu.fault;
     if (mcu.progress !== undefined) return 'Saving main.py';
     if (mcu.error) return `Stopped: ${mcu.error.text}, line ${mcu.error.line}`;
-    return this.speed < 0.95 ? `Running at ${this.speed.toFixed(2)}× real time` : 'Running';
+    const { cpu = 1, pace = 1 } = mcu.keepsUp ?? {};
+    const speed = this.speed * pace;
+    if (speed < 0.95) return `Running at ${speed.toFixed(2)}× real time`;
+    return cpu < 0.97 ? `Running, its processor at ${Math.round(cpu * 100)}%` : 'Running';
   }
 
   picoFirmwareName(id: Id): string | null {
@@ -469,6 +501,7 @@ export class Simulation {
     this.started = on;
     this.paused = false;
     this.hit = null;
+    this.resting = false;
     if (!on) {
       this.pressed.clear();
       this.held.clear();
@@ -634,8 +667,13 @@ export class Simulation {
       this.budget =
         gap > this.interval * 1.5
           ? Math.max(BUDGET.least, this.budget * BUDGET.back)
-          : Math.min(this.interval * BUDGET.share, this.budget + BUDGET.step);
+          : Math.min(
+              this.interval * (this.deskResting || this.covered ? BUDGET.resting : BUDGET.share),
+              this.budget + BUDGET.step,
+            );
     }
+    // A Pico on its own thread goes far enough ahead that a frame or two that's late doesn't hold it up.
+    setPicoLead((Math.max(60, Math.min(120, this.interval * 2 + gap)) / 1000) * this.timeScale);
     const covered = this.sim.advance(asked, {
       deadline: performance.now() + this.budget,
       stop: () => this.hit !== null,
@@ -644,7 +682,9 @@ export class Simulation {
     const hit = this.hit;
     this.hit = null;
     if (hit) this.paused = true;
-    else if (asked > 0) this.speed = this.speed * 0.85 + (covered / asked) * 0.15;
+    else if (asked > 0) {
+      this.speed = this.speed * 0.85 + (covered / asked) * 0.15;
+    }
     this.saveWrites();
     this.sample();
     const readouts = now - this.lastReadout > READOUT_MS;

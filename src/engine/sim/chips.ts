@@ -118,6 +118,8 @@ export interface BusReader {
   data: number;
   /** The chip select (serial), or the word select (I2S); 0 for none. */
   select: number;
+  /** The other pins that say what its words mean: a screen's RES and DC, in that order. */
+  also?: readonly number[];
 }
 
 /**
@@ -135,6 +137,18 @@ export interface BusLink {
    * in circuit seconds: a run of words between two changes on the chip's other pins can come at once.
    */
   deliver(value: number, channel: number, bits: number, at: number): void;
+  /**
+   * For a screen whose every signal comes from this chip and goes nowhere else, so the chip can run its controller
+   * itself and send pictures: its RES and DC pins there.
+   */
+  screen?: {
+    reset: number;
+    command: number;
+    /** Gives it its controller's state, and so its picture. */
+    show(tft: TftState): void;
+    /** Its state as the circuit has it: another one once its power has been off, null while it is. */
+    readonly state: ChipState | null;
+  };
 }
 
 /** Which pins make up a CPU's bus, so the simulator can log it for the bus trace panel. */
@@ -222,6 +236,8 @@ export interface ChipModel {
    */
   reads?: BusReader;
   word?(io: ChipIO, s: ChipState, value: number, channel: number, bits: number, at: number): void;
+  /** A screen's state, from a microcontroller that has run its controller for it (see BusLink.screen). */
+  show?(s: ChipState, tft: TftState): void;
   /** A microcontroller that can hand such a bus over (it's given `io.links`). */
   taps?: boolean;
 }

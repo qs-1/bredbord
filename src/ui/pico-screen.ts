@@ -15,8 +15,12 @@ export function openPicoScreen(sim: Simulation, pico: Id): void {
   canvas.width = SCREEN_W;
   canvas.height = SCREEN_H;
   const close = el('button', 'btn', 'Close');
+  // Offered while the circuit can't keep up, and only done if taken: the desk behind stops being drawn.
+  const rest = el('button', 'btn', 'Running slow: pause the 3D desk to speed up');
+  rest.hidden = true;
+  rest.addEventListener('click', () => sim.setDeskResting(true));
   const bar = el('div', 'dlg-b');
-  bar.append(close);
+  bar.append(rest, close);
   const head = el('h3', '', program?.name || 'Raspberry Pi Pico');
   const dlg = el('div', 'dlg pico-dlg');
   dlg.setAttribute('role', 'dialog');
@@ -48,12 +52,14 @@ export function openPicoScreen(sim: Simulation, pico: Id): void {
   let seq = -1;
   let frame = 0;
   const draw = (): void => {
+    sim.setDeskCovered(document.fullscreenElement === modal);
     const f = sim.picoFrame(pico);
     if (f && f.seq !== seq) {
       seq = f.seq;
       image.data.set(f.rgba);
       g.putImageData(image, 0, 0);
     }
+    rest.hidden = sim.deskResting || !sim.isOn || sim.isPaused || sim.speed >= 0.8;
     frame = requestAnimationFrame(draw);
   };
   draw();
@@ -69,6 +75,7 @@ export function openPicoScreen(sim: Simulation, pico: Id): void {
   window.addEventListener('keyup', onUp, true);
   const shut = (): void => {
     cancelAnimationFrame(frame);
+    sim.setDeskCovered(false);
     window.removeEventListener('keydown', onDown, true);
     window.removeEventListener('keyup', onUp, true);
     keyboard?.unlock?.();

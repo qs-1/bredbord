@@ -6,7 +6,8 @@
 // software reset, puts it back to its power-on state: asleep, display off, which on the panel is white.
 // It draws into its memory through the window set by CASET and RASET, in the order MADCTL says, in
 // 16-bit or 18-bit colour (COLMOD). Driven by a microcontroller with nothing else on SCL and SDA, it's
-// handed bytes whole (`word`) instead of following the clock.
+// handed bytes whole (`word`) instead of following the clock. Where all its signals come from a Pico that runs on
+// a thread of its own, the controller runs there with it (see pico/apart.ts) and what it has drawn comes here whole (`show`).
 
 import type { ChipIO, ChipModel, ChipState } from './chips';
 
@@ -37,7 +38,9 @@ export interface TftState {
   madctl: number;
   /** Bits per pixel: 16, or 18 sent as three bytes. */
   depth: 16 | 18;
-  part: number[];
+  /** The bytes of a pixel so far, and how many. */
+  part: number;
+  parts: number;
   asleep: boolean;
   on: boolean;
   inverted: boolean;
@@ -49,7 +52,7 @@ export interface TftState {
   reset: boolean;
 }
 
-function fresh(): TftState {
+export function freshTft(): TftState {
   return {
     ram: new Uint16Array(TFT_PANEL_W * TFT_PANEL_H),
     cmd: 0,
@@ -62,7 +65,8 @@ function fresh(): TftState {
     y: 0,
     madctl: 0,
     depth: 18,
-    part: [],
+    part: 0,
+    parts: 0,
     asleep: true,
     on: false,
     inverted: false,
@@ -74,9 +78,9 @@ function fresh(): TftState {
 }
 
 /** Back to how it powers up; what's in its memory stays. */
-function reset(t: TftState): void {
+export function resetTft(t: TftState): void {
   const { ram, seq } = t;
-  Object.assign(t, fresh(), { ram, seq: seq + 1 });
+  Object.assign(t, freshTft(), { ram, seq: seq + 1 });
 }
 
 function pixel(t: TftState, rgb: number): void {
@@ -97,14 +101,15 @@ function pixel(t: TftState, rgb: number): void {
   }
 }
 
-function byte(t: TftState, data: boolean, b: number): void {
+/** A byte on its bus: a command, or data for the last one. */
+export function tftByte(t: TftState, data: boolean, b: number): void {
   if (!data) {
     t.cmd = b;
     t.args = [];
-    t.part = [];
+    t.part = t.parts = 0;
     switch (b) {
       case 0x01:
-        reset(t);
+        resetTft(t);
         break;
       case 0x10:
         t.asleep = true;
@@ -151,17 +156,12 @@ function byte(t: TftState, data: boolean, b: number): void {
       break;
     case 0x2c:
     case 0x3c:
-      t.part.push(b);
-      if (t.depth === 16 && t.part.length === 2) {
-        pixel(t, (t.part[0] << 8) | t.part[1]);
-        t.part = [];
-        t.seq++;
-      } else if (t.depth === 18 && t.part.length === 3) {
-        const [r, g, bl] = t.part;
-        pixel(t, ((r >> 3) << 11) | ((g >> 2) << 5) | (bl >> 3));
-        t.part = [];
-        t.seq++;
-      }
+      t.part = (t.part << 8) | b;
+      if (++t.parts < (t.depth === 16 ? 2 : 3)) break;
+      if (t.depth === 16) pixel(t, t.part);
+      else pixel(t, ((t.part >> 8) & 0xf800) | ((t.part >> 5) & 0x07e0) | ((t.part >> 3) & 0x1f));
+      t.part = t.parts = 0;
+      t.seq++;
       break;
   }
 }
@@ -184,7 +184,7 @@ export function tftPicture(t: TftState, out: Uint8Array = new Uint8Array(TFT_W *
 }
 
 const listening = (io: ChipIO, s: ChipState): TftState | null => {
-  const t = (s.tft ??= fresh());
+  const t = (s.tft ??= freshTft());
   return io.get(RES) ? t : null;
 };
 
@@ -195,11 +195,11 @@ export const TFT_MODEL: ChipModel = {
   inputs: [SCL, SDA, RES, DC, CS],
   outputs: [],
   minVcc: 2.8,
-  reads: { mode: 'serial', clock: SCL, data: SDA, select: CS },
+  reads: { mode: 'serial', clock: SCL, data: SDA, select: CS, also: [RES, DC] },
   eval(io, s) {
-    const t = (s.tft ??= fresh());
+    const t = (s.tft ??= freshTft());
     if (!io.get(RES)) {
-      if (!t.reset) reset(t);
+      if (!t.reset) resetTft(t);
       t.reset = true;
       return;
     }
@@ -211,12 +211,16 @@ export const TFT_MODEL: ChipModel = {
     if (!io.rose(SCL)) return;
     t.acc = (t.acc << 1) | io.get(SDA);
     if (++t.bits === 8) {
-      byte(t, io.get(DC) === 1, t.acc & 0xff);
+      tftByte(t, io.get(DC) === 1, t.acc & 0xff);
       t.bits = t.acc = 0;
     }
   },
   word(io, s, value) {
     const t = listening(io, s);
-    if (t && !io.get(CS)) byte(t, io.get(DC) === 1, value);
+    if (t && !io.get(CS)) tftByte(t, io.get(DC) === 1, value);
+  },
+  show(s, tft) {
+    const { seq, reset } = (s.tft ??= freshTft());
+    Object.assign(s.tft, tft, { seq: seq + 1, reset });
   },
 };

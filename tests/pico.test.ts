@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PICO_PIN_NAMES, TFT_PIN_NAMES, AMP_PIN_NAMES } from '../src/engine/parts';
-import { setPicoFiles } from '../src/engine/sim/pico/chip';
+import { PicoApart } from '../src/engine/sim/pico/apart';
+import { setPicoFiles, type PicoFiles, type PicoThread } from '../src/engine/sim/pico/chip';
 import { readProgram } from '../src/engine/sim/pico/program';
 import { wiringFaults } from '../src/engine/sim/pico/wiring';
 import type { AmpState } from '../src/engine/sim/amp';
@@ -14,13 +15,12 @@ import { Bench } from './helpers/bench';
 // A chip running real programs: slower than most tests, more so beside the others.
 vi.setConfig({ testTimeout: 120_000 });
 
-beforeAll(() =>
-  setPicoFiles({
-    core: () => WebAssembly.compile(readFileSync(createRequire(import.meta.url).resolve('rp2040-wasm/rp2040.wasm'))),
-    rom: async () => new Uint8Array(readFileSync(createRequire(import.meta.url).resolve('rp2040-wasm/bootrom-b2.bin'))),
-    firmware: async (name) => new Uint8Array(readFileSync(`public/pico/${name}.uf2`)),
-  }),
-);
+const FILES: PicoFiles = {
+  core: () => WebAssembly.compile(readFileSync(createRequire(import.meta.url).resolve('rp2040-wasm/rp2040.wasm'))),
+  rom: async () => new Uint8Array(readFileSync(createRequire(import.meta.url).resolve('rp2040-wasm/bootrom-b2.bin'))),
+  firmware: async (name) => new Uint8Array(readFileSync(`public/pico/${name}.uf2`)),
+};
+beforeAll(() => setPicoFiles(FILES));
 
 /** The hole one row out from a Pico pin, by name: the Pico sits in rows h and c from column 1. */
 const at = (name: string, row?: string): string => {
@@ -245,44 +245,157 @@ while True:
   });
 });
 
+/** Doom on a Pico with its screen and amplifier, and a button that holds RUN low. */
+function doom(): Bench {
+  const b = new Bench(false).part('pico', 'pico', PICO_HOLES, { state: 1 });
+  const tft = (name: string): string => `i${40 + TFT_PIN_NAMES.indexOf(name)}`;
+  b.part(
+    'tft',
+    'tft-st7735',
+    Array.from({ length: 8 }, (_, i) => `j${40 + i}`),
+  );
+  b.wire(tft('GND'), at('GND', 'j')).wire(tft('VCC'), at('3V3', 'a')).wire(tft('BL'), at('3V3', 'b'));
+  for (const [pin, gp] of Object.entries({ SCL: 'GP18', SDA: 'GP19', DC: 'GP16', CS: 'GP17', RES: 'GP20' }))
+    b.wire(tft(pin), at(gp, 'a'));
+  const amp = (name: string): string => `i${50 + AMP_PIN_NAMES.indexOf(name)}`;
+  b.part(
+    'amp',
+    'i2s-amp',
+    Array.from({ length: 7 }, (_, i) => `j${50 + i}`),
+  );
+  b.wire(amp('GND'), at('GND', 'j').replace('3', '8')).wire(amp('VIN'), at('VBUS', 'a'));
+  b.wire(amp('DIN'), at('GP26', 'b')).wire(amp('BCLK'), at('GP27', 'a')).wire(amp('LRC'), at('GP28', 'a'));
+  b.part('reset', 'button', ['a30', 'b30', 'a35', 'b35']).wire('c30', at('RUN', 'a')).wire('c35', 'a3');
+  return b;
+}
+const ram = (b: Bench): Uint16Array => b.sim.snapshot().tfts.get('tft')?.ram.slice() ?? new Uint16Array();
+const lit = (b: Bench): number => ram(b).filter((p) => p !== 0).length;
+const differ = (a: Uint16Array, b: Uint16Array): number => a.filter((p, i) => p !== b[i]).length;
+const played = (b: Bench): number => b.sim.snapshot().amps.get('amp')?.written ?? 0;
+const RETURN = 40; // SDL_SCANCODE_RETURN
+
 describe('Doom, a program like any other', () => {
   it('draws, plays and takes keys over USB', async () => {
-    const b = new Bench(false).part('pico', 'pico', PICO_HOLES, { state: 1 });
-    const tft = (name: string): string => `i${40 + TFT_PIN_NAMES.indexOf(name)}`;
-    b.part(
-      'tft',
-      'tft-st7735',
-      Array.from({ length: 8 }, (_, i) => `j${40 + i}`),
-    );
-    b.wire(tft('GND'), at('GND', 'j')).wire(tft('VCC'), at('3V3', 'a')).wire(tft('BL'), at('3V3', 'b'));
-    for (const [pin, gp] of Object.entries({ SCL: 'GP18', SDA: 'GP19', DC: 'GP16', CS: 'GP17', RES: 'GP20' }))
-      b.wire(tft(pin), at(gp, 'a'));
-    const amp = (name: string): string => `i${50 + AMP_PIN_NAMES.indexOf(name)}`;
-    b.part(
-      'amp',
-      'i2s-amp',
-      Array.from({ length: 7 }, (_, i) => `j${50 + i}`),
-    );
-    b.wire(amp('GND'), at('GND', 'j').replace('3', '8')).wire(amp('VIN'), at('VBUS', 'a'));
-    b.wire(amp('DIN'), at('GP26', 'b')).wire(amp('BCLK'), at('GP27', 'a')).wire(amp('LRC'), at('GP28', 'a'));
-    const lit = (): number =>
-      b.sim
-        .snapshot()
-        .tfts.get('tft')
-        ?.ram.filter((p) => p !== 0).length ?? 0;
-    await run(b, 8, () => lit() > 5000);
-    expect(lit()).toBeGreaterThan(5000);
+    const b = doom();
+    await run(b, 8, () => lit(b) > 5000);
+    expect(lit(b)).toBeGreaterThan(5000);
+    // True colours: the panel is never told to invert them (hagl_hal does unless built with MIPI_DISPLAY_INVERT=0).
+    expect(b.sim.snapshot().tfts.get('tft')!.inverted).toBe(false);
     expect(b.sim.snapshot().amps.get('amp')?.hz).toBeGreaterThan(0);
     // Once the title screen is up, a key brings up the menu over it.
     b.sim.advance(1.2);
-    const before = b.sim.snapshot().tfts.get('tft')!.ram.slice();
-    const KEY = 40; // SDL_SCANCODE_RETURN
-    b.sim.type('pico', new Uint8Array([26, 0, KEY]));
+    const before = ram(b);
+    b.sim.type('pico', new Uint8Array([26, 0, RETURN]));
     b.sim.advance(0.2);
-    b.sim.type('pico', new Uint8Array([26, 1, KEY]));
+    b.sim.type('pico', new Uint8Array([26, 1, RETURN]));
     b.sim.advance(0.5);
-    const after = b.sim.snapshot().tfts.get('tft')!.ram;
-    expect(after.filter((p, i) => p !== before[i]).length).toBeGreaterThan(1000);
+    expect(differ(ram(b), before)).toBeGreaterThan(1000);
+  });
+});
+
+describe('a played program, on a thread of its own', () => {
+  /** Threads started and ended, and turns they have still to take. */
+  let started = 0;
+  let ended = 0;
+  let due = 0;
+  /** worker.ts, but in this thread, each message copied as it would be between two. */
+  function thread(): PicoThread {
+    started++;
+    let over = false;
+    const soon = (fn: () => unknown): void => {
+      due++;
+      setImmediate(async () => {
+        if (!over) await fn();
+        due--;
+      });
+    };
+    const apart = new PicoApart((m, give) => {
+      const data = structuredClone(m, { transfer: give });
+      soon(() => own.onmessage?.call(own as Worker, { data } as MessageEvent));
+    }, soon);
+    const own: PicoThread = {
+      onmessage: null,
+      onerror: null,
+      postMessage(m: unknown) {
+        const data = structuredClone(m) as Parameters<PicoApart['hear']>[0];
+        soon(() => apart.hear(data));
+      },
+      terminate() {
+        over = true;
+        ended++;
+      },
+    };
+    return own;
+  }
+  beforeAll(() => setPicoFiles({ ...FILES, thread }));
+  afterAll(() => setPicoFiles(FILES));
+
+  /** Runs on for `seconds` of circuit time or until `done`, the thread getting its turns as it would beside it. */
+  async function on(b: Bench, seconds: number, done: () => boolean = () => false): Promise<void> {
+    const end = b.sim.time + seconds;
+    while (b.sim.time < end && !done()) {
+      b.sim.advance(0.01);
+      for (let i = 0; due && i < 1000; i++) await new Promise((r) => setImmediate(r));
+    }
+  }
+  async function title(): Promise<Bench> {
+    const b = doom();
+    b.run();
+    for (let i = 0; i < 500 && !started; i++) {
+      b.sim.advance(0.002);
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    await on(b, 10, () => lit(b) > 5000);
+    expect(lit(b)).toBeGreaterThan(5000);
+    return b;
+  }
+
+  it('draws, plays, takes keys, and carries on through a change elsewhere and a reset', async () => {
+    started = ended = 0;
+    const b = await title();
+    expect(started).toBe(1);
+    expect(b.sim.snapshot().tfts.get('tft')!.inverted).toBe(false);
+    await on(b, 1.2);
+    const before = ram(b);
+    b.sim.type('pico', new Uint8Array([26, 0, RETURN]));
+    await on(b, 0.2);
+    b.sim.type('pico', new Uint8Array([26, 1, RETURN]));
+    await on(b, 0.5);
+    expect(differ(ram(b), before)).toBeGreaterThan(1000);
+
+    // A part put down elsewhere: the same chip goes on, its picture kept and no sound lost.
+    const menu = ram(b);
+    const rate = async (): Promise<number> => {
+      const [from, at] = [played(b), b.sim.time];
+      await on(b, 0.5);
+      return (played(b) - from) / (b.sim.time - at);
+    };
+    const steady = await rate();
+    expect(steady).toBeGreaterThan(40_000);
+    b.part('r', 'resistor', ['j58', 'j62'], { value: 1000 });
+    b.run();
+    expect(differ(ram(b), menu)).toBeLessThan(menu.length / 2);
+    expect(lit(b)).toBeGreaterThan(5000);
+    expect((await rate()) / steady).toBeCloseTo(1, 1);
+    expect([started, ended]).toEqual([1, 0]);
+
+    // RUN held low stops it; let go, it starts from the beginning, on the same thread.
+    b.run(['reset']);
+    await on(b, 0.1);
+    const silent = played(b);
+    await on(b, 0.3);
+    expect(played(b)).toBe(silent);
+    b.run([]);
+    await on(b, 10, () => played(b) > silent && lit(b) > 5000);
+    expect(played(b)).toBeGreaterThan(silent);
+    expect(lit(b)).toBeGreaterThan(5000);
+    expect([started, ended]).toEqual([1, 0]);
+
+    // Taken off the board, its thread ends.
+    b.doc.parts = b.doc.parts.filter((p) => p.id !== 'pico');
+    b.run();
+    b.sim.advance(0.01);
+    expect(ended).toBe(1);
   });
 });
 
