@@ -7,7 +7,6 @@ import type { CircuitDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
 import type { Connectivity } from '../netlist';
 import { SHUNT_A, SHUNT_MA } from '../meter';
 import {
-  AMP_PINS,
   buttonPairs,
   LED_VF,
   PARTS,
@@ -24,6 +23,7 @@ import {
   CHIP_MODELS,
   FAMILIES,
   type Bit,
+  type BusLink,
   type BusRecord,
   type BusTap,
   type ChipIO,
@@ -34,8 +34,10 @@ import {
   type FamilyTraits,
 } from './chips';
 import { Network } from './electrical';
-import type { PicoWiring, PinWire } from './pico/wiring';
+import { AMP_MODEL, type AmpState } from './amp';
 import { NANO_LED_HEADER, NANO_MODEL, NANO_POWER } from './nano';
+import { PICO_MODEL } from './pico/chip';
+import { TFT_MODEL, type TftState } from './tft';
 import { LCD_BACKLIGHT, LCD_MODEL, LCD_V0, lcdReading, type LcdReading } from './lcd';
 
 export { decodeBytes, encodeBytes };
@@ -220,15 +222,31 @@ const POT_END = 0.002;
 /** Electrolytic capacitors complain past this much reverse voltage. */
 const REVERSE_LIMIT = 1;
 /** Supply voltage past which each family is damaged (absolute maximum ratings). */
-const MAX_VCC: Record<Family, number> = { LS: 7, HC: 7, CMOS: 6.25, NE555: 18, AVR: 6, C02: 7 };
+const MAX_VCC: Record<Family, number> = { LS: 7, HC: 7, CMOS: 6.25, NE555: 18, AVR: 6, C02: 7, RP2040: 5.5 };
 /**
  * Current one output pin can take before it's damaged (absolute maximum ratings). 74LS, the memories and
  * the 65C02 give no figure, so they get 100 mA, the top of a 74LS's short-circuit current: an LED straight
  * on one of their outputs is fine, as people often wire them.
  */
-const MAX_OUT_AMPS: Record<Family, number> = { LS: 0.1, HC: 0.025, CMOS: 0.1, NE555: 0.2, AVR: 0.04, C02: 0.1 };
+const MAX_OUT_AMPS: Record<Family, number> = {
+  LS: 0.1,
+  HC: 0.025,
+  CMOS: 0.1,
+  NE555: 0.2,
+  AVR: 0.04,
+  C02: 0.1,
+  RP2040: 0.05,
+};
 /** What a chip draws from its supply just being powered, amps. */
-const IDLE_AMPS: Record<Family, number> = { LS: 0.008, HC: 0.00005, CMOS: 0.03, NE555: 0.003, AVR: 0.02, C02: 0.004 };
+const IDLE_AMPS: Record<Family, number> = {
+  LS: 0.008,
+  HC: 0.00005,
+  CMOS: 0.03,
+  NE555: 0.003,
+  AVR: 0.02,
+  C02: 0.004,
+  RP2040: 0.025,
+};
 /** What a Nano's 3.3 V pin puts out. */
 const NANO_3V3 = 3.3;
 /** More events than this within a microsecond of circuit time means it's switching too fast to follow. */
@@ -290,9 +308,13 @@ export interface McuReading {
   serial: string;
   /** How far its sketch is through its job, 0–1, if it has one. */
   progress?: number;
-  /** The L LED (pin 13) and the TX LED. */
+  /** The L LED (pin 13) and the TX LED; a Pico's LED (GP25). */
   led: boolean;
   tx: boolean;
+  /** The last error its program reported, at a line of its code. */
+  error?: { line: number; text: string } | null;
+  /** Why it isn't running, or ''. */
+  fault?: string;
 }
 
 export interface SimResult {
@@ -315,15 +337,12 @@ export interface SimResult {
   mcus: Map<Id, McuReading>;
   /** Character LCDs whose controller is powered: what's on the screen. Their backlights are in `segments`. */
   lcds: Map<Id, LcdReading>;
-  /** TFT screens and I2S amplifiers: power, and how they're wired to a Pico. Screens' backlights are in `segments`. */
-  modules: Map<Id, ModuleReading>;
+  /** TFT screens whose controller is powered. Their backlights are in `segments`. */
+  tfts: Map<Id, TftState>;
+  /** I2S amplifiers that are powered, and what they've played. */
+  amps: Map<Id, AmpState>;
   problems: Problem[];
   settled: boolean;
-}
-
-export interface ModuleReading {
-  powered: boolean;
-  wiring: PicoWiring;
 }
 
 /** The TFT's backlight: white LEDs behind a small resistor on the module. */
@@ -351,7 +370,9 @@ class ChipRun implements ChipIO {
   readonly slots: Int32Array;
   readonly isInput: Uint8Array;
   readonly pullups: Uint8Array;
+  readonly pulldowns: Uint8Array;
   readonly bias: ({ volts: (vcc: number) => number; g: number } | undefined)[] = [];
+  links: BusLink[] = [];
 
   constructor(
     readonly part: PartDoc,
@@ -362,6 +383,10 @@ class ChipRun implements ChipIO {
     private readonly network: Network,
     private readonly onWrite: (id: Id) => void,
     private readonly clock: () => number,
+    /** Part pins on each net. */
+    private readonly users: Int32Array,
+    private readonly next: (chip: ChipRun) => number,
+    private readonly answering: (chip: ChipRun, pin: number) => boolean,
   ) {
     const size = nets.length;
     this.drives = new Int8Array(size).fill(-1);
@@ -370,6 +395,7 @@ class ChipRun implements ChipIO {
     this.slots = new Int32Array(size).fill(-1);
     this.isInput = new Uint8Array(size);
     this.pullups = new Uint8Array(size);
+    this.pulldowns = new Uint8Array(size);
     for (const p of model.inputs) this.isInput[p] = 1;
     for (const b of model.bias ?? []) this.bias[b.pin] = b;
     for (let pin = 1; pin < size; pin++) {
@@ -412,6 +438,23 @@ class ChipRun implements ChipIO {
     this.pullups[pin] = enabled ? 1 : 0;
   }
 
+  pullDown(pin: number, enabled: boolean): void {
+    this.pulldowns[pin] = enabled ? 1 : 0;
+  }
+
+  horizon(): number {
+    return this.next(this);
+  }
+
+  answers(pin: number): boolean {
+    return this.answering(this, pin);
+  }
+
+  connected(pin: number): boolean {
+    const n = this.nets[pin];
+    return n >= 0 && this.users[n] > 1;
+  }
+
   wrote(): void {
     this.onWrite(this.part.id);
   }
@@ -434,7 +477,17 @@ interface Light {
 
 /** Where a part keeps what its memory holds with the power off. */
 /** How a part that's a chip behaves: a DIP's, or a Nano's, which is a board with a chip on it. */
-const modelOf = (part: PartDoc): ChipModel | undefined => (part.def === 'nano' ? NANO_MODEL : CHIP_MODELS[part.def]);
+/** Boards and modules with a chip on them, by kind. */
+const BOARD_MODELS: Partial<Record<PartDef['kind'], ChipModel>> = {
+  nano: NANO_MODEL,
+  pico: PICO_MODEL,
+  tft: TFT_MODEL,
+  amp: AMP_MODEL,
+};
+const modelOf = (part: PartDoc): ChipModel | undefined => {
+  const kind = PARTS[part.def]?.kind;
+  return (kind && BOARD_MODELS[kind]) || CHIP_MODELS[part.def];
+};
 
 export const memoryField = (part: PartDoc): 'data' | 'eeprom' => (modelOf(part)?.eeprom ? 'eeprom' : 'data');
 
@@ -458,15 +511,15 @@ export class Simulator {
   private watched: { chip: ChipRun; pin: number }[][] = [];
   private dirty: ChipRun[] = [];
   private spare: ChipRun[] = [];
+  /** Part pins on each net. */
+  private users = new Int32Array(0);
+  /**
+   * Nets joined through parts that aren't chips, the rails apart: each net's group (see `answers`), and
+   * the chip inputs in each group.
+   */
+  private group = new Int32Array(0);
+  private groupInputs = new Map<number, { chip: ChipRun; pin: number }[]>();
   private lights: Light[] = [];
-  /** Modules a Pico drives: their nets by pin name, the Pico, and the GPIO on each net it shares with them. */
-  private modules: {
-    id: Id;
-    vcc: number;
-    nets: Record<string, number>;
-    pico: Id | null;
-    gpios: Map<number, number>;
-  }[] = [];
   private caps: { id: Id; index: number; polarised: boolean }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
@@ -531,6 +584,14 @@ export class Simulator {
       return i;
     };
     const partNets = doc.parts.map((p) => p.pins.map(netOf));
+    const users = (this.users = new Int32Array(netIndex.size + 1));
+    for (const nets of partNets) for (const n of nets) if (n >= 0) users[n]++;
+    // A supply's or a meter's lead counts too.
+    for (const id of [...(doc.supplies ?? []), ...(doc.meters ?? [])].map((x) => x.id))
+      for (const hole of ['+', '-', 'COM', 'V', 'mA', 'A']) {
+        const n = netOf({ board: id, hole });
+        if (n >= 0 && n < users.length) users[n]++;
+      }
 
     const problems: Problem[] = [];
     const fixed = new Map<number, number>();
@@ -615,7 +676,6 @@ export class Simulator {
     this.chips = [];
     this.clocked = [];
     this.lights = [];
-    this.modules = [];
     this.caps = [];
     this.transistors = [];
     for (const id of this.nvram.keys()) if (!doc.parts.some((p) => p.id === id)) this.nvram.delete(id);
@@ -656,7 +716,9 @@ export class Simulator {
           break;
         }
         case 'nano':
-          this.addChip(part, NANO_MODEL, nets);
+        case 'pico':
+        case 'amp':
+          this.addChip(part, BOARD_MODELS[def.kind]!, nets);
           break;
         case 'lcd': {
           this.addChip(part, LCD_MODEL, nets);
@@ -669,8 +731,6 @@ export class Simulator {
           });
           break;
         }
-        case 'pico':
-          break;
         case 'tft': {
           const { vf, ohms } = TFT_BACKLIGHT;
           this.lights.push({
@@ -678,12 +738,9 @@ export class Simulator {
             diode: net.addDiode(nets[TFT_PINS.led - 1], nets[TFT_PINS.gnd - 1], vf, 1 / ohms),
             segment: 0,
           });
-          this.addModule(part.id, def.pinNames, nets, nets[TFT_PINS.vcc - 1], doc, partNets);
+          this.addChip(part, TFT_MODEL, nets);
           break;
         }
-        case 'amp':
-          this.addModule(part.id, def.pinNames, nets, nets[AMP_PINS.vin - 1], doc, partNets);
-          break;
         default:
           addPassive(net, part, def, nets, pressed, (diode, segment) =>
             this.lights.push({ id: part.id, diode, segment }),
@@ -702,6 +759,8 @@ export class Simulator {
       }
     }
 
+    this.linkBuses();
+    this.joinGroups(doc, partNets);
     net.compile(this.time);
     for (const chip of this.chips) this.mark(chip);
     if (!this.settle()) this.oscillating = true;
@@ -711,31 +770,6 @@ export class Simulator {
     net.predict(this.time, this.thresholdsOf);
     this.resetWindow();
     this.watcher?.();
-  }
-
-  /** A module driven by the Pico most of its pins are wired to a GPIO of. */
-  private addModule(
-    id: Id,
-    names: readonly string[],
-    nets: readonly number[],
-    vcc: number,
-    doc: CircuitDoc,
-    partNets: readonly number[][],
-  ): void {
-    let pico: Id | null = null;
-    let gpios = new Map<number, number>();
-    doc.parts.forEach((p, j) => {
-      const def = PARTS[p.def];
-      if (def?.kind !== 'pico') return;
-      const shared = new Map<number, number>();
-      def.pinNames.forEach((name, i) => {
-        if (/^GP\d/.test(name) && nets.includes(partNets[j][i])) shared.set(partNets[j][i], Number(name.slice(2)));
-      });
-      if (shared.size <= gpios.size) return;
-      pico = p.id;
-      gpios = shared;
-    });
-    this.modules.push({ id, vcc, nets: Object.fromEntries(names.map((n, i) => [n, nets[i]])), pico, gpios });
   }
 
   /** Called whenever something switches (and after every rebuild), at that moment's circuit time. */
@@ -838,10 +872,11 @@ export class Simulator {
     return this.net ? Math.min(this.net.nextEvent(), this.nextWake()) : Infinity;
   }
 
-  /** When a microcontroller next does something by itself. */
-  private nextWake(): number {
-    let next = this.ccWake;
+  /** When a microcontroller (but `except`) next does something by itself, or the network does, for `except`. */
+  private nextWake(except?: ChipRun): number {
+    let next = except ? Math.min(this.ccWake, this.net?.nextEvent() ?? Infinity) : this.ccWake;
     for (const chip of this.clocked) {
+      if (chip === except) continue;
       const wake = chip.powered ? (chip.state?.wake ?? Infinity) : Infinity;
       if (wake < next) next = wake;
     }
@@ -854,14 +889,17 @@ export class Simulator {
       if (chip.part.id !== id || !chip.state) continue;
       chip.state.run = undefined;
       chip.state.avr = undefined;
+      chip.state.pico = undefined;
       chip.state.said = undefined;
     }
     this.mcuLast.delete(id);
   }
 
   /** Text typed into a running Nano's serial monitor. */
-  type(id: Id, text: string): void {
-    this.chips.find((c) => c.part.id === id)?.state?.avr?.type(text);
+  type(id: Id, text: string | Uint8Array): void {
+    const state = this.chips.find((c) => c.part.id === id)?.state;
+    if (typeof text === 'string') state?.avr?.type(text);
+    state?.pico?.type(text);
   }
 
   /** Ends a frame: lights show how bright they were on average since the last one. */
@@ -894,6 +932,8 @@ export class Simulator {
     const supplies = new Map<Id, SupplyReading>();
     const mcus = new Map<Id, McuReading>();
     const lcds = new Map<Id, LcdReading>();
+    const tfts = new Map<Id, TftState>();
+    const amps = new Map<Id, AmpState>();
     if (net) {
       this.lights.forEach((light, i) => {
         const current = this.average ? this.average[i] : net.diodeCurrent(light.diode);
@@ -975,16 +1015,31 @@ export class Simulator {
           });
       }
       for (const chip of this.clocked) {
+        const pico = chip.state?.pico;
         const run = chip.state?.run ?? chip.state?.avr;
-        if (!chip.powered || !run) continue;
-        const reading = {
-          serial: run.serial,
-          progress: run.progress,
-          led: chip.volts(NANO_LED_HEADER) > 2.5,
-          tx: run.txUntil > this.time,
-        };
+        if (!chip.powered || !(run || pico)) continue;
+        const reading: McuReading = pico
+          ? {
+              serial: pico.serial,
+              progress: pico.progress,
+              led: pico.led,
+              tx: false,
+              error: pico.error,
+              fault: pico.fault,
+            }
+          : {
+              serial: run!.serial,
+              progress: run!.progress,
+              led: chip.volts(NANO_LED_HEADER) > 2.5,
+              tx: run!.txUntil > this.time,
+            };
         mcus.set(chip.part.id, reading);
         this.mcuLast.set(chip.part.id, { ...reading, led: false, tx: false });
+      }
+      for (const chip of this.chips) {
+        if (!chip.powered) continue;
+        if (chip.state?.tft) tfts.set(chip.part.id, chip.state.tft);
+        if (chip.state?.amp) amps.set(chip.part.id, chip.state.amp);
       }
       for (const chip of this.chips) {
         const lcd = chip.model === LCD_MODEL && chip.powered ? chip.state?.lcd : undefined;
@@ -1034,15 +1089,8 @@ export class Simulator {
       supplies,
       mcus: net ? mcus : new Map(this.mcuLast),
       lcds,
-      modules: new Map(
-        this.modules.map((m) => {
-          const above = (n: number): number => (volts ? volts[n] - volts[m.nets.GND] : NaN);
-          const wire = (n: number): PinWire =>
-            m.gpios.get(n) ?? (above(n) > 2 ? 'high' : Math.abs(above(n)) < 0.2 ? 'low' : null);
-          const pins = Object.fromEntries(Object.entries(m.nets).map(([name, n]) => [name, wire(n)]));
-          return [m.id, { powered: this.live && above(m.vcc) > 2.5, wiring: { pico: m.pico, pins } }];
-        }),
-      ),
+      tfts,
+      amps,
       problems,
       settled: !this.oscillating && !this.tooFast,
     };
@@ -1184,6 +1232,9 @@ export class Simulator {
       net,
       (id) => this.written.add(id),
       () => this.time,
+      this.users,
+      (c) => this.nextWake(c),
+      (c, pin) => this.answers(c, pin),
     );
     const remembered = this.memory.get(part.id);
     if (remembered) {
@@ -1208,6 +1259,82 @@ export class Simulator {
     // Start from what it was driving, so the first solve already has its outputs in.
     const gnd = net.volts[chip.nets[model.gnd]];
     this.applySlots(chip, net.volts[chip.nets[model.vcc]] - gnd, gnd);
+  }
+
+  /**
+   * A part that reads a bus whole, wired only to a microcontroller's pins: the microcontroller hands it
+   * words. Its clock and data (and an I2S word select) must each be on a net of just the two pins.
+   */
+  private linkBuses(): void {
+    const at = new Map<number, { chip: ChipRun; pin: number }[]>();
+    for (const chip of this.chips)
+      chip.nets.forEach((n, pin) => {
+        if (n < 0 || pin === 0) return;
+        let list = at.get(n);
+        if (!list) at.set(n, (list = []));
+        list.push({ chip, pin });
+      });
+    for (const reader of this.chips) {
+      const reads = reader.model.reads;
+      if (!reads || !reader.model.word) continue;
+      // The pin on the other end of `pin`'s net, if it's alone there with it.
+      const other = (pin: number): { chip: ChipRun; pin: number } | null => {
+        const n = reader.nets[pin];
+        if (n < 0 || this.users[n] !== 2) return null;
+        const there = at.get(n)?.find((m) => m.chip !== reader);
+        return there?.chip.model.taps && there.chip.model.outputs.includes(there.pin) ? there : null;
+      };
+      const clock = other(reads.clock);
+      const data = other(reads.data);
+      const select = reads.select ? other(reads.select) : null;
+      if (!clock || !data || data.chip !== clock.chip) continue;
+      const mcu = clock.chip;
+      if (reads.mode === 'i2s' && select?.chip !== mcu) continue;
+      if (mcu.links.length >= 4) continue;
+      mcu.links.push({
+        mode: reads.mode,
+        clock: clock.pin,
+        data: data.pin,
+        select: select?.chip === mcu ? select.pin : 0,
+        deliver: (value, channel, bits, at) => {
+          if (reader.powered && reader.state) reader.model.word!(reader, reader.state, value, channel, bits, at);
+        },
+      });
+    }
+  }
+
+  /** Works out which nets the parts that aren't chips join, and which chip inputs are on each. */
+  private joinGroups(doc: CircuitDoc, partNets: readonly number[][]): void {
+    const group = (this.group = Int32Array.from({ length: this.users.length }, (_, i) => i));
+    const root = (n: number): number => {
+      while (group[n] !== n) n = group[n] = group[group[n]];
+      return n;
+    };
+    const chipIds = new Set(this.chips.map((c) => c.part.id));
+    doc.parts.forEach((part, k) => {
+      if (chipIds.has(part.id)) return;
+      const nets = partNets[k].filter((n) => n >= 0 && !this.fixed.has(n));
+      for (let i = 1; i < nets.length; i++) group[root(nets[i])] = root(nets[0]);
+    });
+    for (let n = 0; n < group.length; n++) group[n] = root(n);
+    const inputs = (this.groupInputs = new Map());
+    for (const chip of this.chips)
+      for (const pin of chip.model.inputs) {
+        const n = chip.nets[pin];
+        if (n < 0 || this.fixed.has(n)) continue;
+        let list = inputs.get(group[n]);
+        if (!list) inputs.set(group[n], (list = []));
+        list.push({ chip, pin });
+      }
+  }
+
+  private answers(chip: ChipRun, pin: number): boolean {
+    const n = chip.nets[pin];
+    if (n < 0 || this.fixed.has(n)) return false;
+    // Another input of its own, or a chip that could drive something in answer: a screen that only reads can't.
+    return !!this.groupInputs
+      .get(this.group[n])
+      ?.some((m) => (m.chip === chip ? m.pin !== pin : m.chip.model.outputs.length > 0));
   }
 
   private eeprom(part: PartDoc): { bytes: Uint8Array; source: string | undefined } {
@@ -1344,7 +1471,7 @@ export class Simulator {
     const net = this.net!;
     const gnd = net.volts[chip.nets[model.gnd]];
     const vcc = net.volts[chip.nets[model.vcc]] - gnd;
-    if (!(vcc > 4)) {
+    if (!(vcc > (model.minVcc ?? 4))) {
       if (chip.powered || chip.state) {
         chip.powered = false;
         chip.state = null;
@@ -1409,8 +1536,11 @@ export class Simulator {
       if (!on) net.setSlot(s, 0, 0);
       else if (d === 1) net.setSlot(s, 1 / fam.roh, gnd + fam.voh(vcc));
       else if (d === 0) net.setSlot(s, 1 / fam.rol, gnd + fam.vol);
-      else if (chip.pullups[pin]) net.setSlot(s, 1 / 20000, gnd + vcc);
-      else if (chip.isInput[pin] && fam.input) {
+      else if (chip.pullups[pin] || chip.pulldowns[pin]) {
+        // Both at once hold the pin where it is.
+        const up = chip.pulldowns[pin] ? chip.pullups[pin] && chip.levels[pin] : 1;
+        net.setSlot(s, 1 / fam.pull, up ? gnd + fam.voh(vcc) : gnd);
+      } else if (chip.isInput[pin] && fam.input) {
         const knee = gnd + fam.input.volts;
         net.setSlot(s, chip.volts(pin) > knee ? fam.input.leak : fam.input.g, knee);
       } else if (bias) net.setSlot(s, bias.g, gnd + bias.volts(vcc));

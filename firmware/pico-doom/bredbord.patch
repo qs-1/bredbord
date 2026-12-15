@@ -1,8 +1,41 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4bc7212..2dbf26c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -14,7 +14,9 @@ set(CMAKE_CXX_STANDARD 14)
+ 
+ if (PICO_SDK_PATH)
+     # we are using git@github.com:liamfraser/tinyusb.git as it has some RP2040 fixes that aren't upstreamed yet
+-    set(PICO_TINYUSB_PATH ${CMAKE_CURRENT_LIST_DIR}/3rdparty/tinyusb)
++    if (NOT PICO_TINYUSB_PATH) # bredbord passes the SDK's own, for USB serial
++        set(PICO_TINYUSB_PATH ${CMAKE_CURRENT_LIST_DIR}/3rdparty/tinyusb)
++    endif()
+     # this only affects device builds device, but we want to use zone for malloc in this case so we don't have two separate elastic spaces and can fit more in
+     set(SKIP_PICO_MALLOC 1)
+     pico_sdk_init()
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index d43d47f..bedebeb 100644
+index d43d47f..87455a8 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -696,6 +696,7 @@ endfunction()
+@@ -489,6 +489,9 @@ function(add_doom_tiny SUFFIX SCREEN)
+     target_link_libraries(doom_tiny${SUFFIX} PRIVATE doom ${EXTRA_LIBS})
+     target_link_libraries(doom_tiny${SUFFIX} PRIVATE small_doom_common)
+ 
++    if (NOT DOOM_TINY_USB_SERIAL) # the SDK's USB serial runs off the default alarm pool
++        target_compile_definitions(doom_tiny${SUFFIX} PRIVATE PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1)
++    endif()
+     # pico_enable_stdio_usb(doom_tiny${SUFFIX} 0)
+     # pico_enable_stdio_uart(doom_tiny${SUFFIX} 1)
+ 
+@@ -517,7 +520,6 @@ function(add_doom_tiny SUFFIX SCREEN)
+ 
+         #NO_DRAW_MENU=1
+         # SDK minimilization
+-        PICO_TIME_DEFAULT_ALARM_POOL_DISABLED=1
+         PICO_TIME_DEFAULT_ALARM_POOL_MAX_TIMERS=1
+         PICO_DISABLE_SHARED_IRQ_HANDLERS=1
+         PICO_USE_OPTIMISTIC_SBRK=1
+@@ -696,6 +698,7 @@ endfunction()
  
  
  
@@ -10,7 +43,7 @@ index d43d47f..bedebeb 100644
  add_doom_tiny_screen("SSD1306_70_40")
  target_compile_definitions(doom_tiny_usb_SSD1306_70_40 PRIVATE
      DOWNSAMPLING_FACTOR_OUT_OF_100=500
-@@ -755,3 +756,37 @@ target_compile_definitions(doom_tiny_usb_ST7735_128_128 PRIVATE
+@@ -755,3 +758,40 @@ target_compile_definitions(doom_tiny_usb_ST7735_128_128 PRIVATE
      MIPI_DISPLAY_INVERT=1
  )
  
@@ -18,10 +51,13 @@ index d43d47f..bedebeb 100644
 +endif()
 +
 +# bredbord: 1.8" ST7735 160x128 on SPI0 (GP16 DC, GP17 CS, GP18 SCK, GP19 MOSI, GP20 RST),
-+# keyboard on UART0, sound over I2S (GP26 DIN, GP27 BCLK, GP28 LRC), no USB. Shareware WHX at 0x10040000.
++# keyboard over USB serial, sound over I2S (GP26 DIN, GP27 BCLK, GP28 LRC), no USB. Shareware WHX at 0x10040000.
 +if (PICO_ON_DEVICE)
++    set(DOOM_TINY_USB_SERIAL 1)
 +    add_doom_tiny(_bredbord ST7735_128_128)
 +    target_link_libraries(doom_tiny_bredbord PRIVATE tiny_settings)
++    pico_enable_stdio_usb(doom_tiny_bredbord 1)
++    pico_enable_stdio_uart(doom_tiny_bredbord 0)
 +    target_compile_definitions(doom_tiny_bredbord PRIVATE
 +        TINY_WAD_ADDR=0x10040000
 +        BREDBORD=1
@@ -49,7 +85,7 @@ index d43d47f..bedebeb 100644
 +    )
 +endif()
 diff --git a/src/i_main.c b/src/i_main.c
-index 7e7ca59..7a0472e 100644
+index 7e7ca59..25d56ac 100644
 --- a/src/i_main.c
 +++ b/src/i_main.c
 @@ -50,8 +50,40 @@ void D_DoomMain (void);
@@ -62,7 +98,7 @@ index 7e7ca59..7a0472e 100644
 +bi_decl(bi_4pins_with_names(MIPI_DISPLAY_PIN_DC, "TFT DC", MIPI_DISPLAY_PIN_CS, "TFT CS", MIPI_DISPLAY_PIN_CLK, "TFT SCL", MIPI_DISPLAY_PIN_MOSI, "TFT SDA"));
 +bi_decl(bi_1pin_with_name(MIPI_DISPLAY_PIN_RST, "TFT RES"));
 +bi_decl(bi_3pins_with_names(PICO_AUDIO_I2S_DATA_PIN, "I2S DIN", PICO_AUDIO_I2S_CLOCK_PIN_BASE, "I2S BCLK", PICO_AUDIO_I2S_CLOCK_PIN_BASE+1, "I2S LRC"));
-+// Each a KeyboardEvent.code and what it does, sent over UART0 as 26, 0 (down) or 1 (up), and the SDL scancode.
++// Each a KeyboardEvent.code and what it does, sent over USB serial as 26, 0 (down) or 1 (up), and the SDL scancode.
 +#define KEYS_TAG BINARY_INFO_MAKE_TAG('B', 'B')
 +#define KEYS_ID 0x4b455953 // "KEYS"
 +#define KEY(code, does) bi_decl(bi_string(KEYS_TAG, KEYS_ID, code "=" does))
@@ -294,6 +330,98 @@ index 48dd9b6..9e79a16 100644
  #endif
      sem_release(&core1_done);
  }
+diff --git a/src/pico/i_input.c b/src/pico/i_input.c
+index 1ac1e1f..37df7f5 100644
+--- a/src/pico/i_input.c
++++ b/src/pico/i_input.c
+@@ -23,6 +23,9 @@
+ #include <doom/sounds.h>
+ #include <doom/s_sound.h>
+ #include "pico.h"
++#if PICO_ON_DEVICE
++#include "pico/stdlib.h"
++#endif
+ #include "doomkeys.h"
+ #include "doomtype.h"
+ #include "d_event.h"
+@@ -529,48 +532,36 @@ void I_GetEvent() {
+     return I_GetEventTimeout(50);
+ }
+ 
++#if PICO_ON_DEVICE && BREDBORD
++// Keys come over USB serial from the computer, as 26, then 0 (down) or 1 (up), then the SDL scancode.
++static int key_byte(int timeout_us) {
++    int c = getchar_timeout_us(timeout_us);
++    return c == PICO_ERROR_TIMEOUT ? -1 : c;
++}
++#elif PICO_ON_DEVICE && !NO_USE_UART
++static int key_byte(int timeout_us) {
++    if (timeout_us == 0 ? !uart_is_readable(uart_default) : !uart_is_readable_within_us(uart_default, timeout_us)) return -1;
++    return (uint8_t) uart_getc(uart_default);
++}
++#endif
++
+ void I_GetEventTimeout(int key_timeout) {
+-#if PICO_ON_DEVICE && !NO_USE_UART
+-    if (uart_is_readable(uart_default)) {
+-        char c = uart_getc(uart_default);
+-        if (c == 26 && uart_is_readable_within_us(uart_default, key_timeout)) {
+-            c = uart_getc(uart_default);
+-            static int modifiers = 0;
+-            switch (c) {
+-                case 0:
+-                    if (uart_is_readable_within_us(uart_default, key_timeout)) {
+-                        uint scancode = (uint8_t) uart_getc(uart_default);
+-                        if (scancode == SDL_SCANCODE_LSHIFT || scancode == SDL_SCANCODE_RSHIFT) {
+-                            modifiers |= WITH_SHIFT;
+-                        }
+-                        pico_key_down(scancode, 0, modifiers);
+-                    }
+-                    return;
+-                case 1:
+-                    if (uart_is_readable_within_us(uart_default, key_timeout)) {
+-                        uint scancode = (uint8_t) uart_getc(uart_default);
+-                        if (scancode == SDL_SCANCODE_LSHIFT || scancode == SDL_SCANCODE_RSHIFT) {
+-                            modifiers &= ~WITH_SHIFT;
+-                        }
+-                        pico_key_up(scancode, 0, modifiers);
+-                    }
+-                    return;
+-                case 2:
+-                case 3:
+-                case 5:
+-                    if (uart_is_readable_within_us(uart_default, key_timeout)) {
+-                        uint __unused scancode = (uint8_t) uart_getc(uart_default);
+-                    }
+-                    return;
+-                case 4:
+-                    if (uart_is_readable_within_us(uart_default, key_timeout)) {
+-                        uint __unused scancode = (uint8_t) uart_getc(uart_default);
+-                    }
+-                    if (uart_is_readable_within_us(uart_default, key_timeout)) {
+-                        uint __unused scancode = (uint8_t) uart_getc(uart_default);
+-                    }
+-                    return;
+-            }
++#if PICO_ON_DEVICE && (BREDBORD || !NO_USE_UART)
++    static int modifiers = 0;
++    for (;;) {
++        int c = key_byte(0);
++        if (c < 0) return;
++        if (c != 26) continue;
++        int kind = key_byte(key_timeout);
++        if (kind < 0) return;
++        int scancode = key_byte(key_timeout);
++        if (scancode < 0) return;
++        if (kind == 0) {
++            if (scancode == SDL_SCANCODE_LSHIFT || scancode == SDL_SCANCODE_RSHIFT) modifiers |= WITH_SHIFT;
++            pico_key_down(scancode, 0, modifiers);
++        } else if (kind == 1) {
++            if (scancode == SDL_SCANCODE_LSHIFT || scancode == SDL_SCANCODE_RSHIFT) modifiers &= ~WITH_SHIFT;
++            pico_key_up(scancode, 0, modifiers);
+         }
+     }
+ #endif
 diff --git a/src/pico/i_picosound.c b/src/pico/i_picosound.c
 index 5b00701..b9504f8 100644
 --- a/src/pico/i_picosound.c
@@ -368,3 +496,23 @@ index 16fbf40..6c1aaa5 100644
 \ No newline at end of file
 +}
 +#endif
+diff --git a/src/pico/tusb_config.h b/src/pico/tusb_config.h
+index 3579384..41b3582 100644
+--- a/src/pico/tusb_config.h
++++ b/src/pico/tusb_config.h
+@@ -39,7 +39,14 @@
+   #error CFG_TUSB_MCU must be defined
+ #endif
+ 
+-#if CFG_TUSB_MCU == OPT_MCU_LPC43XX || CFG_TUSB_MCU == OPT_MCU_LPC18XX || CFG_TUSB_MCU == OPT_MCU_MIMXRT10XX
++#if BREDBORD
++  // bredbord: the USB port is the SDK's serial port to the computer, which sends the keys.
++  #define CFG_TUSB_RHPORT0_MODE       OPT_MODE_DEVICE
++  #define CFG_TUD_CDC                 1
++  #define CFG_TUD_CDC_RX_BUFSIZE      256
++  #define CFG_TUD_CDC_TX_BUFSIZE      256
++  #define CFG_TUD_VENDOR              0
++#elif CFG_TUSB_MCU == OPT_MCU_LPC43XX || CFG_TUSB_MCU == OPT_MCU_LPC18XX || CFG_TUSB_MCU == OPT_MCU_MIMXRT10XX
+   #define CFG_TUSB_RHPORT0_MODE       (OPT_MODE_HOST | OPT_MODE_HIGH_SPEED)
+ #else
+   #define CFG_TUSB_RHPORT0_MODE       OPT_MODE_HOST

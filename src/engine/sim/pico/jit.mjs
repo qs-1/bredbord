@@ -126,7 +126,22 @@ const T_BLOCK = 0,
   T_VOID = 3;
 
 // locals: 0 = core pointer, 1..15 = r0..r14, then flags, temps, cycles
-const L = { c: 0, NZ: 16, CF: 17, VF: 18, A: 19, T: 20, X: 21, Y: 22, V: 23, P: 24, EARLY: 25, LV: 26, CYC: 27, W64: 28 };
+const L = {
+  c: 0,
+  NZ: 16,
+  CF: 17,
+  VF: 18,
+  A: 19,
+  T: 20,
+  X: 21,
+  Y: 22,
+  V: 23,
+  P: 24,
+  EARLY: 25,
+  LV: 26,
+  CYC: 27,
+  W64: 28,
+};
 const R = (i) => 1 + i;
 
 export function createJit(instance, opts = {}) {
@@ -143,6 +158,8 @@ export function createJit(instance, opts = {}) {
     limit: lay(6),
     check: lay(7),
     state: lay(13),
+    stores: lay(16),
+    skip: lay(17),
   };
   const SRAM = lay(8),
     SRAM_SIZE = lay(9),
@@ -579,8 +596,11 @@ export function createJit(instance, opts = {}) {
     mem(W.ld64, OFF.cycles);
     set(L.CYC);
 
-    // publish pc and cycle count before calling into the peripheral models
+    // publish pc, cycle count, registers and flags before calling into the peripheral models (a read there
+    // looks at them to tell a loop that waits: idle_seen in the core)
     let slow = false; // the instruction being written has a path into the peripherals
+    const live = [...new Set([...rd, ...wr])];
+    const flagsLive = flagsRead || flagsWr.NZ || flagsWr.CF || flagsWr.VF;
     const sync = (d, idx) => {
       slow = true;
       c32(1);
@@ -593,6 +613,42 @@ export function createJit(instance, opts = {}) {
       c64(idx + 1);
       op(W.add64);
       mem(W.st64, OFF.cycles);
+      for (const i of live) {
+        get(L.c);
+        get(R(i));
+        mem(W.st, OFF.r + 4 * i);
+      }
+      if (flagsLive) {
+        for (const [l, o] of [
+          [L.NZ, OFF.nz],
+          [L.CF, OFF.cf],
+          [L.VF, OFF.vf],
+        ]) {
+          get(L.c);
+          get(l);
+          mem(W.st, o);
+        }
+      }
+    };
+    // after a read from the peripherals: on by the cycles a loop that waits skipped
+    const skipped = () => {
+      get(L.CYC);
+      get(L.c);
+      mem(W.ld64, OFF.skip);
+      op(W.add64);
+      set(L.CYC);
+      get(L.c);
+      c64(0);
+      mem(W.st64, OFF.skip);
+    };
+    // every store is counted, so the core can tell a loop that changes nothing
+    const counted = (n = 1) => {
+      get(L.c);
+      get(L.c);
+      mem(W.ld, OFF.stores);
+      c32(n);
+      op(W.add);
+      mem(W.st, OFF.stores);
     };
     // After a call into the peripherals: if it cut the core's run short (a pin the
     // circuit watches changed, or something is due), leave the block after this
@@ -643,12 +699,14 @@ export function createJit(instance, opts = {}) {
       get(L.A);
       call(size === 4 ? F.rd32 : size === 2 ? F.rd16 : F.rd8);
       if (signed) op(size === 2 ? W.ext16s : W.ext8s);
+      skipped();
       op(W.end);
       op(W.end);
     };
     // store V to address in A
     const store = (size, d, idx) => {
       const stop = size === 4 ? W.st : size === 2 ? W.st16 : W.st8;
+      counted();
       get(L.A);
       c32(0x20000000);
       op(W.sub);
@@ -816,6 +874,7 @@ export function createJit(instance, opts = {}) {
     const multiStore = (regs, d, idx) => {
       // address in A, registers ascending
       const n = regs.length;
+      counted(n);
       get(L.A);
       c32(0x20000000);
       op(W.sub);
@@ -881,6 +940,7 @@ export function createJit(instance, opts = {}) {
         op(W.add);
         call(F.rd32);
         set(l);
+        skipped();
       });
       op(W.end);
     };

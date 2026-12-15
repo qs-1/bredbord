@@ -330,8 +330,13 @@ static void sm_step(Pio *p, int k, u64 t) {
     return;
   }
   s->stalled = 0;
-  if (s->exec_pending == 1) s->exec_pending = 0;
-  else if (s->exec_pending == 2) {
+  if (s->exec_pending == 1) {
+    // An instruction run from outside the program (SMx_INSTR, OUT or MOV EXEC) leaves the
+    // program counter where it was, unless it jumps.
+    s->exec_pending = 0;
+    s->delay = delay;
+    return;
+  } else if (s->exec_pending == 2) {
     // The instruction OUT or MOV EXEC handed over runs next, in place of the program's.
     s->exec_pending = 1;
     if (!jumped) s->pc = s->pc == ((exec >> 12) & 31) ? (exec >> 7) & 31 : (s->pc + 1) & 31;

@@ -35,26 +35,34 @@ that Bredbord runs; its files are in `public/arduino/` and `src/code/arduino/kit
 
 [Emscripten](https://emscripten.org) (MIT) made the JavaScript around them.
 
-## Raspberry Pi Pico and Doom
+## Raspberry Pi Pico
 
 The RP2040 emulator (`native/rp2040/`, built to `src/engine/sim/pico/rp2040.wasm`) and its block
 compiler (`src/engine/sim/pico/jit.mjs`) are Bredbord's own code, written from the
 [RP2040 datasheet](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf) and the ARMv6-M
 Architecture Reference Manual. [rp2040js](https://github.com/wokwi/rp2040js) (MIT, © Uri Shaked) was
 used only during development, as a reference to test the instruction set and interpolator against; none
-of it is in the app.
+of it is in the app. What runs on it:
 
-The Doom firmware the Pico runs is not in this repository; `firmware/pico-doom/` has the patch and steps
-to build it. It is made from:
+| Work                                                                                       | License      | Copyright                       |
+| ------------------------------------------------------------------------------------------ | ------------ | ------------------------------- |
+| [RP2040 boot ROM](https://github.com/raspberrypi/pico-bootrom-rp2040), tag b2, with Mark Owen's floating point library, in `native/rp2040/bootrom-b2.bin` | BSD-3-Clause | © Raspberry Pi (Trading) Ltd. |
+| [MicroPython](https://micropython.org/download/RPI_PICO/) v1.29.0 for the Pico, the official build, in `public/pico/micropython.uf2` | MIT, with the licenses of what it bundles ([list](https://github.com/micropython/micropython/blob/master/LICENSE)) | © Damien P. George and contributors |
+| Doom, in `public/pico/doom.uf2`: see below                                                 | GPL-2.0      | as below                        |
 
-| Work                                                                                    | License      | Copyright                                     |
-| --------------------------------------------------------------------------------------- | ------------ | --------------------------------------------- |
-| [rp2040-doom-LCD](https://github.com/rsheldiii/rp2040-doom-LCD), rsheldiii's port for SPI and I2C screens | GPL-2.0      | as below                                      |
-| [RP2040 Doom](https://github.com/kilograham/rp2040-doom), Graham Sanderson's port       | GPL-2.0      | © Graham Sanderson                  |
+### Doom
+
+`public/pico/doom.uf2` is built from the works below with the patch in `firmware/pico-doom/`, whose
+README has the exact commit and the steps; those, with the links here, are its source, as the GPL asks.
+
+| Work                                                                                    | License      | Copyright                                    |
+| --------------------------------------------------------------------------------------- | ------------ | -------------------------------------------- |
+| [rp2040-doom-LCD](https://github.com/rsheldiii/rp2040-doom-LCD), rsheldiii's port for SPI and I2C screens | GPL-2.0      | as below                                     |
+| [RP2040 Doom](https://github.com/kilograham/rp2040-doom), Graham Sanderson's port       | GPL-2.0      | © Graham Sanderson                           |
 | [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom), which it builds on  | GPL-2.0      | © id Software, Simon Howard and contributors |
-| [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) and pico-extras        | BSD-3-Clause | © Raspberry Pi (Trading) Ltd.            |
+| [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) 1.5.1 and pico-extras  | BSD-3-Clause | © Raspberry Pi (Trading) Ltd.                |
+| [TinyUSB](https://github.com/hathach/tinyusb), as the Pico SDK has it                   | MIT          | © Ha Thach                                   |
 
-Its game data, `doom1.whx`, is the Doom shareware episode (`DOOM1.WAD`, © id Software) converted by
-RP2040 Doom's tools. The shareware episode may be shared freely but is not open source; anywhere that
-serves the built firmware and data must also offer the firmware's source (the links above and the patch
-in `firmware/pico-doom/`), as the GPL requires.
+Its game data, at 0x10040000 in the same file, is the Doom shareware episode (`DOOM1.WAD`, © id Software)
+as converted by RP2040 Doom's tools (`doom1.whx`). The shareware episode may be shared freely but is not
+open source.

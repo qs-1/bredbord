@@ -31,6 +31,7 @@ static void reset_request(int kind);
 static u32 dma_bus_read(u32 a, u32 size);
 static void dma_bus_write(u32 a, u32 v, u32 size);
 static void dma_kick(void);
+static void dma_kick_dreq(u32 a, u32 b);
 static int dma_dreq(u32 treq);
 static int dma_uses(u32 treq);
 static void usb_ram_stored(u32 off);

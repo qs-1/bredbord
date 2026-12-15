@@ -232,6 +232,18 @@ static void dma_kick(void) {
     }
 }
 
+// A request line changed: only a channel it paces can move because of it.
+static void dma_kick_dreq(u32 a, u32 b) {
+  if (dma_active) return;
+  for (int i = 0; i < DMA_CH; i++) {
+    u32 treq = (dch[i].ctrl >> 15) & 0x3f;
+    if (dch[i].busy && (treq == a || treq == b)) {
+      dma_catchup(access_cycles());
+      return;
+    }
+  }
+}
+
 static void dma_event(u64 t) { dma_catchup(t); }
 
 static void dma_reset(void) {

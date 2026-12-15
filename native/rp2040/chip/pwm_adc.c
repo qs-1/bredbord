@@ -85,7 +85,7 @@ static void pwm_drive(u32 *out, u32 *oe) {
 // Whether slice `n`'s events matter, and which ticks within its count they're at.
 static u32 pwm_watched(int n) {
   u32 pins = (3u << (2 * n)) | (3u << (2 * n + 16));
-  return pins & sel_mask[F_PWM] & stop_mask;
+  return pins & sel_mask[F_PWM] & seen_mask;
 }
 
 static u64 pwm_next(int n, u64 t) {

@@ -237,6 +237,131 @@ EXPORT(rp_run) u32 rp_run(u32 cycles) {
   return (u32)done;
 }
 
+// ---------------------------------------------------------------- loops that wait
+
+// A busy DMA channel working on [base, base + n): reading from it or writing to it, or only writing.
+static u32 dma_touches(u32 base, u32 n) {
+  for (int i = 0; i < DMA_CH; i++) {
+    Dch *c = &dch[i];
+    if (c->busy && (c->read - base < n || c->write - base < n)) return 1;
+  }
+  return 0;
+}
+static u32 dma_writes(u32 base, u32 n) {
+  for (int i = 0; i < DMA_CH; i++) {
+    Dch *c = &dch[i];
+    if (c->busy && c->write - base < n) return 1;
+  }
+  return 0;
+}
+
+static u32 pwm_any_on(void) {
+  for (int i = 0; i < 8; i++)
+    if (pwm_on(&pwm[i])) return 1;
+  return 0;
+}
+
+// Up to when a read of `a` made at `t` keeps giving what it gave, as far as the chip can tell without running on:
+// for ever for what changes only at an event (the next event bounds it, see idle_seen) or by another core (the
+// end of the turn bounds that); the timer's count till its next microsecond; `t` for what changes on its own
+// between events (PIO, PWM counters, SysTick, a DMA channel working on it) or isn't known.
+static u64 read_stable_until(u32 a, u64 t) {
+  const u64 ever = ~0ull;
+  switch (a >> 28) {
+    case 0x0:
+    case 0x1: return ever;
+    case 0x2: return ever;  // what DMA writes to RAM is ruled out in idle_seen
+    case 0xd: {
+      u32 off = a & 0xfff;
+      // GPIO_IN, GPIO_HI_IN: PIO and PWM move pins between events.
+      if (off == 0x004 || off == 0x008) return ((pio[0].ctrl | pio[1].ctrl) & 15) || pwm_any_on() ? t : ever;
+      return ever;
+    }
+    case 0xe:
+      // SysTick's count and its COUNTFLAG move every cycle.
+      return (a & 0xfff0u) == 0xe010u ? t : ever;
+    case 0x4:
+    case 0x5: break;
+    default: return t;
+  }
+  u32 base = a & ~0x3fffu, r = a & 0xfffu;
+  switch (base) {
+    case 0x40054000u:
+      // TIMERAWH, TIMERAWL; TIMEHR/TIMELR latch, so they're left alone.
+      if (r == 0x24 || r == 0x28) {
+        u64 us = cycles_to_us(t);
+        return us_to_cycles(r == 0x28 ? us + 1 : (us | 0xffffffffull) + 1);
+      }
+      if (r == 0x08 || r == 0x0c) return t;
+      return ever;
+    case 0x40034000u:  // UART0
+    case 0x40038000u:  // UART1
+    case 0x4003c000u:  // SPI0
+    case 0x40040000u:  // SPI1
+    case 0x40044000u:  // I2C0
+    case 0x40048000u:  // I2C1
+    case 0x4004c000u:  // ADC
+      return dma_touches(base, 0x4000) ? t : ever;
+    case 0x50100000u:  // USB DPRAM: the controller writes it at its events
+      return a < 0x50101000u && !dma_touches(0x50100000u, 0x1000) ? ever : t;
+  }
+  return t;
+}
+
+// Called with each read a core makes from the peripherals, once it has its value `v`, with the core's pc, cycles,
+// registers and flags published. A core that comes back to the same read with the same registers and flags,
+// having stored nothing since, and reads the same value, is waiting in a loop: each time round goes as the last
+// did for as long as what it reads stays the same. It skips the times round that would come before anything it
+// read could change, or anything else could reach it (an event, an interrupt, the other core at the end of the
+// turn), whole ones, so it reaches this read at the moment it would have: `skip` is added to its cycles.
+#define IDLE_LOOK 64
+static void idle_mark(Core *c, u32 a, u32 v, u64 t, u64 stable) {
+  c->idle_pc = c->pc;
+  c->idle_addr = a;
+  c->idle_val = v;
+  c->idle_t = t;
+  c->idle_until = stable;
+  c->idle_stores = c->stores;
+  for (int i = 0; i < 15; i++) c->idle_r[i] = c->r[i];
+  c->idle_nz = c->nz;
+  c->idle_cf = c->cf;
+  c->idle_vf = c->vf;
+  c->idle_have = 1;
+  c->idle_others = 0;
+}
+
+static u32 idle_same_r(const Core *c) {
+  for (int i = 0; i < 15; i++)
+    if (c->r[i] != c->idle_r[i]) return 0;
+  return 1;
+}
+
+static void idle_seen(Core *c, u32 a, u32 v) {
+  u64 t = c->cycles;
+  u64 stable = read_stable_until(a, t);
+  if (c->pc != c->idle_pc || a != c->idle_addr || !c->idle_have) {
+    if (stable < c->idle_until) c->idle_until = stable;
+    // The read it was watching hasn't come round again for a while: watch this one.
+    if (!c->idle_have || ++c->idle_others > IDLE_LOOK) idle_mark(c, a, v, t, stable);
+    return;
+  }
+  if (v == c->idle_val && c->stores == c->idle_stores && !c->check && c->nz == c->idle_nz && c->cf == c->idle_cf &&
+      c->vf == c->idle_vf && idle_same_r(c)) {
+    u64 until = c->idle_until < stable ? c->idle_until : stable;
+    if (c->limit < until) until = c->limit;
+    if (ev_first < until) until = ev_first;
+    // What DMA writes to RAM, the loop could be reading without going through here.
+    if (dma_writes(0x20000000u, 0x10000000u)) until = t;
+    u64 period = t - c->idle_t;
+    if (period && until > t + period) {
+      u64 turns = (until - 1 - t) / period;
+      c->skip += turns * period;
+      t += turns * period;
+    }
+  }
+  idle_mark(c, a, v, t, stable);
+}
+
 // ---------------------------------------------------------------- host interface
 
 // Power on: SRAM cleared, the flash kept (the host puts the program in it first).
@@ -288,7 +413,25 @@ EXPORT(rp_pins_ext) void rp_pins_ext(u32 mask) {
   when = now;
   inputs_refresh();
 }
-EXPORT(rp_pins_stop) void rp_pins_stop(u32 mask) { stop_mask = mask & PIN_MASK; }
+// The pins whose changes the circuit sees, and those it must see before the chip
+// goes on (stop is a subset of seen).
+EXPORT(rp_pins_seen) void rp_pins_seen(u32 seen, u32 stop) {
+  seen_mask = (seen | stop) & PIN_MASK;
+  stop_mask = stop & PIN_MASK;
+}
+// Tap `i` reads a bus off pins clk, dat and sel (31: none); mode 0 takes it off.
+EXPORT(rp_tap) void rp_tap(int i, u32 mode, u32 clk, u32 dat, u32 sel) {
+  if (i < 0 || i >= NTAPS || mode > TAP_I2S || clk >= NPINS || dat >= NPINS) return;
+  taps_set(i, mode, clk, dat, sel < NPINS ? sel : 31);
+}
+// Chip time of cycle (hi, lo), µs.
+EXPORT(rp_us_at) double rp_us_at(u32 lo, u32 hi) {
+  u64 c = (u64)hi << 32 | lo;
+  u32 hz = hz_eff();
+  if (!hz) return (double)time_base_us;
+  return (double)time_base_us + ((double)c - (double)time_base_cycles) * 1e6 / hz;
+}
+EXPORT(rp_now_us) double rp_now_us(void) { return rp_us_at((u32)now, (u32)(now >> 32)); }
 EXPORT(rp_set_inputs) void rp_set_inputs(u32 v) {
   cur = 0;
   when = now;

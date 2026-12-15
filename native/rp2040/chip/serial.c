@@ -65,9 +65,10 @@ static void uart_flags(int i) {
   u32 fifo = u->lcr & 0x10;
   u32 rx_thr = fifo ? thr[((u->ifls >> 3) & 7) < 5 ? (u->ifls >> 3) & 7 : 2] : 1;
   u32 tx_thr = fifo ? thr[(u->ifls & 7) < 5 ? u->ifls & 7 : 2] : 0;
+  u32 was = uart_irq(i);
   u->ris = (u->ris & ~0x30u) | (u->rx_n >= rx_thr ? 0x10 : 0) | (u->tx_n <= tx_thr ? 0x20 : 0);
-  update_irqs();
-  dma_kick();
+  if (uart_irq(i) != was) update_irqs();
+  if (u->dmacr) dma_kick_dreq(20 + 2 * (u32)i, 21 + 2 * (u32)i);
 }
 
 static void uart_schedule(int i) {
@@ -311,10 +312,13 @@ static u32 spi_sph(Spi *s) { return (s->cr0 >> 7) & 1; }
 
 static void spi_flags(int i) {
   Spi *s = &spi[i];
+  u32 was = spi_irq(i);
   s->ris = (s->ris & 3) | (s->rx_n >= 4 ? 4 : 0) | (s->tx_n <= 4 ? 8 : 0);
   if (s->rx_n && !s->busy && !s->tx_n) s->ris |= 2;  // receive timeout, near enough
-  update_irqs();
-  dma_kick();
+  // The rest of the interrupt lines see to themselves.
+  if (spi_irq(i) != was) update_irqs();
+  // Its DMA requests only reach the DMA when they're on.
+  if (s->dmacr) dma_kick_dreq(16 + 2 * (u32)i, 17 + 2 * (u32)i);
 }
 
 static void spi_rx_push(int i, u32 v) {
@@ -332,10 +336,17 @@ static u32 spi_miso(int i) {
   return role_in(spi_role[i][0], F_SPI, 0);
 }
 
-// Whether any pin of the port is one the circuit watches; if none is, words go whole.
+// Whether any pin of the port is one the circuit sees; if none is, words go whole.
 static u32 spi_watched(int i) {
   u32 pins = (spi_role[i][1] | spi_role[i][2] | spi_role[i][3]) & sel_mask[F_SPI];
-  return pins & stop_mask;
+  return pins & seen_mask;
+}
+
+// The tap on the port's clock and data out, if a part reads the bus whole, or -1.
+static int spi_tap(int i) {
+  u32 sck = spi_role[i][2] & sel_mask[F_SPI], tx = spi_role[i][3] & sel_mask[F_SPI];
+  if (!sck || !tx) return -1;
+  return tap_on(__builtin_ctz(sck), __builtin_ctz(tx));
 }
 
 static void spi_start(int i, u64 t) {
@@ -355,15 +366,22 @@ static void spi_start(int i, u64 t) {
   s->half = peri_per_bit * hz_eff() / (clk_hz[CK_PERI] ? clk_hz[CK_PERI] : hz_eff()) / 2;
   s->whole = !spi_watched(i);
   s->cs = 0;
-  if (s->whole) {
-    rec_push(t, 0, 0, 0, 1, (u32)i | s->n << 8 | spi_spo(s) << 16 | spi_sph(s) << 17, s->word);
-    ev_set(EV_SPI0 + i, at_frac(t, s->half, 2 * s->n));
-  } else {
+  if (s->whole) ev_set(EV_SPI0 + i, at_frac(t, s->half, 2 * s->n));
+  else {
     if (!spi_sph(s)) s->tx = (s->word >> (s->n - 1)) & 1;
     s->sck = spi_spo(s);
     ev_set(EV_SPI0 + i, at_frac(t, s->half, 1));
   }
   pins_refresh();
+  if (s->whole) {
+    // Mode 0 or 3 shifts on the rising edge, as the tap reads it; a word goes to the
+    // part only while its select is low.
+    int k = spi_tap(i);
+    if (k >= 0 && spi_spo(s) == spi_sph(s) && !(taps[k].sel < NPINS && pin_level(taps[k].sel))) {
+      u32 n = s->n;
+      for (u32 b = n; b >= 8; b -= 8) rec_push(t, 0, pin_out, pin_oe, 1, (u32)k | 8u << 8, (s->word >> (b - 8)) & 0xff);
+    }
+  }
   spi_flags(i);
 }
 

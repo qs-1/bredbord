@@ -85,9 +85,17 @@ static void events_run(u64 t) {
   in_events = 0;
 }
 
-// Before a block is looked at: everything that was to happen by now has.
-static void periph_sync(void) {
+static u32 pio_watched(void);
+
+// Before block `a` is looked at: everything that was to happen by now has. The timer, SPI, UART and I2C don't
+// look at what PIO does between their events (their events bring it up to date first), so for them it's left
+// till later, unless what PIO does on the pins is being watched, which has to stay in order.
+static void periph_sync(u32 a) {
   u64 t = access_cycles();
+  if (ev_first > t) {
+    u32 blk = a & ~0x3fffu;
+    if ((blk == 0x40054000u || (blk >= 0x40034000u && blk <= 0x40048000u)) && !pio_watched()) return;
+  }
   u64 saved = when;
   when = t;
   events_run(t);
@@ -96,9 +104,11 @@ static void periph_sync(void) {
 
 // ---------------------------------------------------------------- what the pins drive, as the host sees it
 
-// Each change in what the pins drive (which pins changed, then all of them), with
-// its cycle; kind 1 is a whole SPI word, so a part that reads the bus needn't
-// rebuild it from edges: a = the port and the bits (port | bits << 8), b = the word.
+// Each change in what the pins the circuit sees drive (which pins changed, then all
+// of them), with its cycle. Kind 2 is a change of pulls (a = pull-ups, b =
+// pull-downs). Kinds 1 and 3 are words a tap (below) took off a bus, for a part that
+// reads the bus whole instead of edge by edge: 1 a serial word (a = tap | bits << 8),
+// 3 an I2S sample (a = tap | channel << 8 | bits << 16, b = its first 32 bits).
 typedef struct {
   u32 t_lo, t_hi, mask, out, oe, kind, a, b;
 } Rec;
@@ -106,8 +116,9 @@ typedef struct {
 static Rec recs[REC_CAP];
 static u32 rec_n;
 
-// Pins the circuit must see change before the chip goes on; the rest only get noted.
-static u32 stop_mask;
+// Pins whose changes the circuit sees, and of those, the ones it must see before
+// the chip goes on.
+static u32 seen_mask, stop_mask;
 // Pins whose level the host gives (in_ext); the others read what the chip does to them.
 static u32 ext_mask;
 // Why the last run ended early.
@@ -225,7 +236,78 @@ static void inputs_refresh(void) {
     io_edge[p >> 3] |= ((rise >> p) & 1 ? 8u : 4u) << ((p & 7) * 4);
   }
   inputs_changed(was, lv);
-  update_irqs();
+  // Only the GPIO interrupt lines can have changed here.
+  if (io_irq_of(0) != io_irq_line[0] || io_irq_of(1) != io_irq_line[1]) update_irqs();
+}
+
+// ---------------------------------------------------------------- taps
+
+// A tap reads a bus off the pins the chip drives, the way the part on the other end
+// would, and notes each word it takes: a part that understands the bus can then be
+// handed words instead of following every edge. Serial: a bit on each rising clock,
+// words of 8, the count starting again while the select (if any) is high. I2S: a bit
+// on each rising clock, a word for each channel, one bit after the word select.
+enum { TAP_OFF, TAP_SERIAL, TAP_I2S };
+#define NTAPS 4
+typedef struct {
+  u32 mode, clk, dat, sel;  // pins; sel 31 = none
+  u32 last_clk, last_ws, acc, n, ch;
+} Tap;
+static Tap taps[NTAPS];
+static u32 tap_pins;
+
+static u32 pin_level(u32 p) { return (((pin_out & pin_oe) | (pin_in & ~pin_oe)) >> p) & 1; }
+
+static void taps_edge(u32 diff) {
+  for (int i = 0; i < NTAPS; i++) {
+    Tap *k = &taps[i];
+    if (!k->mode) continue;
+    if (k->mode == TAP_SERIAL && k->sel < NPINS && pin_level(k->sel)) {
+      k->n = 0;
+      k->acc = 0;
+    }
+    if (!((diff >> k->clk) & 1)) continue;
+    u32 c = pin_level(k->clk), was = k->last_clk;
+    k->last_clk = c;
+    if (!c || was) continue;
+    u32 d = pin_level(k->dat);
+    if (k->mode == TAP_SERIAL) {
+      if (k->sel < NPINS && pin_level(k->sel)) continue;
+      k->acc = k->acc << 1 | d;
+      if (++k->n == 8) {
+        rec_push(access_cycles(), 0, pin_out, pin_oe, 1, (u32)i | 8u << 8, k->acc & 0xff);
+        k->n = k->acc = 0;
+      }
+    } else {
+      // This bit is the last of the channel the select was on at the clock before.
+      u32 ch = k->last_ws;
+      k->last_ws = pin_level(k->sel);
+      if (ch != k->ch) {
+        u32 n = k->n < 32 ? k->n : 32;
+        if (n) rec_push(access_cycles(), 0, pin_out, pin_oe, 3, (u32)i | k->ch << 8 | n << 16, n < 32 ? k->acc << (32 - n) : k->acc);
+        k->ch = ch;
+        k->n = k->acc = 0;
+      }
+      if (k->n < 32) k->acc = k->acc << 1 | d;
+      k->n++;
+    }
+  }
+}
+
+static void taps_set(int i, u32 mode, u32 clk, u32 dat, u32 sel) {
+  Tap *k = &taps[i];
+  *k = (Tap){mode, clk, dat, sel, 0, 0, 0, 0, 0};
+  k->last_clk = pin_level(clk);
+  tap_pins = 0;
+  for (int j = 0; j < NTAPS; j++)
+    if (taps[j].mode) tap_pins |= 1u << taps[j].clk | (taps[j].sel < NPINS ? 1u << taps[j].sel : 0);
+}
+
+// The tap on this clock and data pin, or -1.
+static int tap_on(u32 clk, u32 dat) {
+  for (int i = 0; i < NTAPS; i++)
+    if (taps[i].mode == TAP_SERIAL && taps[i].clk == clk && taps[i].dat == dat) return i;
+  return -1;
 }
 
 static void pins_refresh(void) {
@@ -248,11 +330,14 @@ static void pins_refresh(void) {
   oe &= ~pad_od & PIN_MASK;
   out &= PIN_MASK;
   u32 diff = ((out ^ pin_out) & (oe | pin_oe)) | (oe ^ pin_oe);
+  // A pin let go of, or taken back, reads what the circuit makes of it: the circuit must see that first.
+  u32 turned = (oe ^ pin_oe) & seen_mask;
   pin_out = out;
   pin_oe = oe;
   if (!diff) return;
-  rec_push(access_cycles(), diff, out, oe, 0, 0, 0);
-  if (diff & stop_mask) stop_now(STOP_PINS);
+  if (diff & seen_mask) rec_push(access_cycles(), diff, out, oe, 0, 0, 0);
+  if ((diff & stop_mask) || turned) stop_now(STOP_PINS);
+  if (diff & tap_pins) taps_edge(diff);
   inputs_refresh();
 }
 
@@ -268,7 +353,7 @@ static u32 io_intr(int r) {
 }
 static u32 io_irq_of(int proc) {
   for (int r = 0; r < 4; r++)
-    if ((io_intr(r) | io_intf[proc][r]) & io_inte[proc][r]) return 1;
+    if (io_inte[proc][r] && ((io_intr(r) | io_intf[proc][r]) & io_inte[proc][r])) return 1;
   return 0;
 }
 
@@ -337,9 +422,10 @@ static void pads_write(u32 r, u32 v) {
   io_masks();
   // The circuit needs the pulls too: noted (kind 2: a = pull-ups, b = pull-downs) like an edge.
   u32 diff = (pu ^ pad_pu) | (pd ^ pad_pd);
-  if (diff) {
+  if (diff & seen_mask) {
     rec_push(access_cycles(), diff, pin_out, pin_oe, 2, pad_pu, pad_pd);
-    if (diff & stop_mask) stop_now(STOP_PINS);
+    // What a pin with nothing driving it reads depends on its pulls.
+    stop_now(STOP_PINS);
   }
   pins_refresh();
   inputs_refresh();
@@ -647,7 +733,7 @@ static void periph_write_raw(u32 a, u32 v) {
 }
 
 static u32 periph_read(u32 a) {
-  periph_sync();
+  periph_sync(a);
   // USB's DPRAM has no aliases; elsewhere the alias bits only matter for writes.
   if (!(a >= 0x50100000u && a < 0x50101000u)) a &= ~0x3000u;
   u64 saved = when;
@@ -658,7 +744,7 @@ static u32 periph_read(u32 a) {
 }
 
 static void periph_write(u32 a, u32 v) {
-  periph_sync();
+  periph_sync(a);
   u64 saved = when;
   when = access_cycles();
   u32 alias = (a >> 12) & 3;

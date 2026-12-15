@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import type { Id } from '../engine/circuit';
-import { SCREEN_H, SCREEN_W } from '../app/pico/protocol';
+import { TFT_H as SCREEN_H, TFT_W as SCREEN_W } from '../engine/sim/tft';
 import { tftScreenGeometry } from './components';
 
 export interface TftItem {

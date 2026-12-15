@@ -5,7 +5,7 @@
 
 import type { Id } from '../engine/circuit';
 import type { Simulation } from '../app/simulation';
-import { SCREEN_H, SCREEN_W } from '../app/pico/protocol';
+import { TFT_H as SCREEN_H, TFT_W as SCREEN_W } from '../engine/sim/tft';
 import { keyName } from '../engine/sim/pico/program';
 import { el } from './dom';
 

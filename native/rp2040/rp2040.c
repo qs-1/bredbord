@@ -127,6 +127,13 @@ typedef struct {
   int boot_seq;
   u32 boot_vals[3];
   u32 halt_reason;
+  // Stores it has made, counted; and cycles to move on by once the read being served returns (idle_seen).
+  u32 stores;
+  u64 skip;
+  // The read it keeps coming back to while waiting in a loop, and how things stood there the last time round.
+  u32 idle_pc, idle_addr, idle_val, idle_stores, idle_have, idle_others;
+  u32 idle_r[15], idle_nz, idle_cf, idle_vf;
+  u64 idle_t, idle_until;
 } Core;
 
 static Core cores[2];
@@ -215,6 +222,8 @@ static void bad(u32 a) {
   bad_pc = cur ? cur->pc : 0;
 }
 
+static void idle_seen(Core *c, u32 a, u32 v);
+
 static NOINLINE u32 slow_read32(u32 a) {
   switch (a >> 28) {
     case 0x0:
@@ -250,6 +259,7 @@ static NOINLINE u32 slow_read32(u32 a) {
 }
 
 static NOINLINE void slow_write32(u32 a, u32 v) {
+  if (cur) cur->stores++;
   switch (a >> 28) {
     case 0x1: {
       u32 hi = a >> 24;
@@ -307,6 +317,7 @@ static NOINLINE u32 slow_read16(u32 a) {
 static NOINLINE u32 slow_read8(u32 a) { return (slow_read32(a & ~3u) >> ((a & 3) * 8)) & 0xff; }
 
 static NOINLINE void slow_write16(u32 a, u32 v) {
+  if (cur) cur->stores++;
   u32 t = a >> 28;
   if (t == 2) {
     u32 off = a & 0x00ffffff;
@@ -339,6 +350,7 @@ static NOINLINE void slow_write16(u32 a, u32 v) {
 }
 
 static NOINLINE void slow_write8(u32 a, u32 v) {
+  if (cur) cur->stores++;
   u32 t = a >> 28;
   if (t == 2) {
     u32 off = a & 0x00ffffff;
@@ -394,6 +406,7 @@ INLINE u32 rd8(u32 a) {
 INLINE void wr32(u32 a, u32 v) {
   u32 off = a - 0x20000000u;
   if (off < SRAM_SIZE) {
+    if (cur) cur->stores++;
     st32(sram + off, v);
     inval_sram(off);
     return;
@@ -403,6 +416,7 @@ INLINE void wr32(u32 a, u32 v) {
 INLINE void wr16(u32 a, u32 v) {
   u32 off = a - 0x20000000u;
   if (off < SRAM_SIZE) {
+    if (cur) cur->stores++;
     st16(sram + off, (u16)v);
     inval_sram(off);
     return;
@@ -412,6 +426,7 @@ INLINE void wr16(u32 a, u32 v) {
 INLINE void wr8(u32 a, u32 v) {
   u32 off = a - 0x20000000u;
   if (off < SRAM_SIZE) {
+    if (cur) cur->stores++;
     sram[off] = (u8)v;
     inval_sram(off & ~1u);
     return;
@@ -1073,12 +1088,14 @@ typedef void (*jitfn)(Core *);
 // memory access from the interpreter: inline RAM/flash, otherwise publish the
 // cycle count and pc for the peripheral models and re-read the slice limit
 #define SLOWCALL(e) (c->cycles = CYC, c->pc = PC, e)
-#define RD32(x) ({ u32 a_ = (x), v_; if (a_ - 0x20000000u < SRAM_SIZE) v_ = ld32(sram + (a_ - 0x20000000u)); else if (a_ - 0x10000000u < FLASH_SIZE) v_ = ld32(flash + (a_ - 0x10000000u)); else { SLOWCALL(0); v_ = slow_read32(a_); LIM = c->limit; } v_; })
-#define RD16(x) ({ u32 a_ = (x), v_; if (a_ - 0x20000000u < SRAM_SIZE) v_ = ld16(sram + (a_ - 0x20000000u)); else if (a_ - 0x10000000u < FLASH_SIZE) v_ = ld16(flash + (a_ - 0x10000000u)); else { SLOWCALL(0); v_ = slow_read16(a_); LIM = c->limit; } v_; })
-#define RD8(x) ({ u32 a_ = (x), v_; if (a_ - 0x20000000u < SRAM_SIZE) v_ = sram[a_ - 0x20000000u]; else if (a_ - 0x10000000u < FLASH_SIZE) v_ = flash[a_ - 0x10000000u]; else { SLOWCALL(0); v_ = slow_read8(a_); LIM = c->limit; } v_; })
-#define WR32(x, v) do { u32 a_ = (x), o_ = a_ - 0x20000000u; if (o_ < SRAM_SIZE) { st32(sram + o_, (v)); inval_sram(o_); } else { SLOWCALL(0); slow_write32(a_, (v)); LIM = c->limit; } } while (0)
-#define WR16(x, v) do { u32 a_ = (x), o_ = a_ - 0x20000000u; if (o_ < SRAM_SIZE) { st16(sram + o_, (u16)(v)); inval_sram(o_); } else { SLOWCALL(0); slow_write16(a_, (v)); LIM = c->limit; } } while (0)
-#define WR8(x, v) do { u32 a_ = (x), o_ = a_ - 0x20000000u; if (o_ < SRAM_SIZE) { sram[o_] = (u8)(v); inval_sram(o_ & ~1u); } else { SLOWCALL(0); slow_write8(a_, (v)); LIM = c->limit; } } while (0)
+// A read from the peripherals also says how the core stands, for idle_seen, which may move it on: see there.
+#define SLOWREAD(e) ({ c->cycles = CYC, c->pc = PC, c->nz = NZ, c->cf = CF, c->vf = VF; u32 w_ = e; idle_seen(c, a_, w_); LIM = c->limit; CYC += c->skip; c->skip = 0; w_; })
+#define RD32(x) ({ u32 a_ = (x), v_; if (a_ - 0x20000000u < SRAM_SIZE) v_ = ld32(sram + (a_ - 0x20000000u)); else if (a_ - 0x10000000u < FLASH_SIZE) v_ = ld32(flash + (a_ - 0x10000000u)); else v_ = SLOWREAD(slow_read32(a_)); v_; })
+#define RD16(x) ({ u32 a_ = (x), v_; if (a_ - 0x20000000u < SRAM_SIZE) v_ = ld16(sram + (a_ - 0x20000000u)); else if (a_ - 0x10000000u < FLASH_SIZE) v_ = ld16(flash + (a_ - 0x10000000u)); else v_ = SLOWREAD(slow_read16(a_)); v_; })
+#define RD8(x) ({ u32 a_ = (x), v_; if (a_ - 0x20000000u < SRAM_SIZE) v_ = sram[a_ - 0x20000000u]; else if (a_ - 0x10000000u < FLASH_SIZE) v_ = flash[a_ - 0x10000000u]; else v_ = SLOWREAD(slow_read8(a_)); v_; })
+#define WR32(x, v) do { u32 a_ = (x), o_ = a_ - 0x20000000u; c->stores++; if (o_ < SRAM_SIZE) { st32(sram + o_, (v)); inval_sram(o_); } else { SLOWCALL(0); slow_write32(a_, (v)); LIM = c->limit; } } while (0)
+#define WR16(x, v) do { u32 a_ = (x), o_ = a_ - 0x20000000u; c->stores++; if (o_ < SRAM_SIZE) { st16(sram + o_, (u16)(v)); inval_sram(o_); } else { SLOWCALL(0); slow_write16(a_, (v)); LIM = c->limit; } } while (0)
+#define WR8(x, v) do { u32 a_ = (x), o_ = a_ - 0x20000000u; c->stores++; if (o_ < SRAM_SIZE) { sram[o_] = (u8)(v); inval_sram(o_ & ~1u); } else { SLOWCALL(0); slow_write8(a_, (v)); LIM = c->limit; } } while (0)
 
 INLINE int cond_pass_l(u32 nz, u32 cf, u32 v, u32 cond) {
   u32 n = nz >> 31, z = nz == 0;
@@ -1526,9 +1543,23 @@ EXPORT(rp_jit_install) void rp_jit_install(u32 pc, u32 fn, u32 end) {
   d->a = (u8)(pc >> 24);
   d->imm = fn;
 }
-EXPORT(rp_jit_rd32) u32 rp_jit_rd32(u32 a) { return slow_read32(a); }
-EXPORT(rp_jit_rd16) u32 rp_jit_rd16(u32 a) { return slow_read16(a); }
-EXPORT(rp_jit_rd8) u32 rp_jit_rd8(u32 a) { return slow_read8(a); }
+// Reads from compiled code: it has published the core's pc, cycles, registers and flags, and adds `skip` to its
+// cycles after (idle_seen).
+EXPORT(rp_jit_rd32) u32 rp_jit_rd32(u32 a) {
+  u32 v = slow_read32(a);
+  if (cur) idle_seen(cur, a, v);
+  return v;
+}
+EXPORT(rp_jit_rd16) u32 rp_jit_rd16(u32 a) {
+  u32 v = slow_read16(a);
+  if (cur) idle_seen(cur, a, v);
+  return v;
+}
+EXPORT(rp_jit_rd8) u32 rp_jit_rd8(u32 a) {
+  u32 v = slow_read8(a);
+  if (cur) idle_seen(cur, a, v);
+  return v;
+}
 EXPORT(rp_jit_wr32) void rp_jit_wr32(u32 a, u32 v) { wr32(a, v); }
 EXPORT(rp_jit_wr16) void rp_jit_wr16(u32 a, u32 v) { wr16(a, v); }
 EXPORT(rp_jit_wr8) void rp_jit_wr8(u32 a, u32 v) { wr8(a, v); }
@@ -1555,6 +1586,8 @@ EXPORT(rp_layout) u32 rp_layout(int k) {
     case 13: return (u32)__builtin_offsetof(Core, state);
     case 14: return (u32)sizeof(Dec);
     case 15: return CODE_SHIFT;
+    case 16: return (u32)__builtin_offsetof(Core, stores);
+    case 17: return (u32)__builtin_offsetof(Core, skip);
     default: return 0;
   }
 }

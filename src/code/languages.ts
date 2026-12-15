@@ -3,7 +3,8 @@
 import { ARDUINO } from './arduino/arduino';
 import { ASM6502 } from './asm6502';
 import type { Language } from './language';
+import { PYTHON } from './python';
 
 export const LANGUAGES: Readonly<Record<string, Language>> = Object.fromEntries(
-  [ASM6502, ARDUINO].map((l) => [l.id, l]),
+  [ASM6502, ARDUINO, PYTHON].map((l) => [l.id, l]),
 );
