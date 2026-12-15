@@ -42,7 +42,7 @@ import { ohmmeterVolts } from '../engine/sim/simulator';
  * The share of a frame the circuit may take, ms: it starts at what a slow laptop can spare and goes up while
  * frames keep coming on time, down when one is late, so the circuit gets what drawing leaves.
  */
-const BUDGET = { start: 9, least: 3, step: 0.25, back: 0.8, share: 0.8 };
+const BUDGET = { start: 9, least: 3, step: 0.25, back: 0.8, share: 0.8, resting: 0.95 };
 /** Readouts around the 3D view update this often while the circuit runs. */
 const READOUT_MS = 120;
 /** A net that goes high at least this often in one readout counts as switching faster than the screen shows. */
@@ -205,6 +205,22 @@ export class Simulation {
   onBreak(fn: (hit: BreakHit) => void): void {
     this.breakListeners.add(fn);
   }
+
+  /**
+   * The 3D desk isn't being drawn, as the user asked when the circuit couldn't keep up, so the circuit has more
+   * of each frame. Lasts until they resume it or the power goes off.
+   */
+  get deskResting(): boolean {
+    return this.resting && this.started;
+  }
+
+  setDeskResting(on: boolean): void {
+    if (this.resting === on) return;
+    this.resting = on;
+    this.refresh(true);
+  }
+
+  private resting = false;
 
   /** Whether circuit time is stopped (the simulation is still on: lights stay lit, probes read). */
   get isPaused(): boolean {
@@ -469,6 +485,7 @@ export class Simulation {
     this.started = on;
     this.paused = false;
     this.hit = null;
+    this.resting = false;
     if (!on) {
       this.pressed.clear();
       this.held.clear();
@@ -634,7 +651,7 @@ export class Simulation {
       this.budget =
         gap > this.interval * 1.5
           ? Math.max(BUDGET.least, this.budget * BUDGET.back)
-          : Math.min(this.interval * BUDGET.share, this.budget + BUDGET.step);
+          : Math.min(this.interval * (this.deskResting ? BUDGET.resting : BUDGET.share), this.budget + BUDGET.step);
     }
     const covered = this.sim.advance(asked, {
       deadline: performance.now() + this.budget,

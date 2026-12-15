@@ -669,6 +669,16 @@ export class View {
     if (!on) this.invalidate();
   }
 
+  /** Set while the user has the desk left as it is, so a busy circuit runs faster: nothing is drawn. */
+  private resting = false;
+
+  /** Stops drawing the desk (what's on screen stays) or starts again. */
+  rest(on: boolean): void {
+    if (this.resting === on) return;
+    this.resting = on;
+    if (!on) this.invalidate();
+  }
+
   /** Nothing is drawn until warmUp: start-up builds the desk under the loader. */
   hold(): void {
     this.held = true;
@@ -692,7 +702,7 @@ export class View {
 
   private readonly frame = (now: number): void => {
     requestAnimationFrame(this.frame);
-    if (this.held || this.hushed) return;
+    if (this.held || this.hushed || this.resting) return;
     let moving = false;
     if (this.tween) {
       const tw = this.tween;

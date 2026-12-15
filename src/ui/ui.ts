@@ -556,6 +556,9 @@ export class UI {
 
     $('#power').addEventListener('click', () => this.tools.toggleRunning());
     $('#pause').addEventListener('click', () => this.tools.togglePause());
+    // Only at the user's word: the desk stops being drawn so a busy circuit runs faster. Touching it draws it again.
+    $('#rest').addEventListener('click', () => this.sim.setDeskResting(!this.sim.deskResting));
+    this.view.renderer.domElement.addEventListener('pointerdown', () => this.sim.setDeskResting(false));
     $('#step').addEventListener('click', () => this.tools.step());
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) =>
       b.addEventListener('click', () => {
@@ -1349,6 +1352,15 @@ export class UI {
     if (this.behind)
       setText(behind, `The circuit is too busy to keep up. It runs at about ${Math.round(sim.speed * 100)} % of this.`);
     clock.dataset.tip = this.behind ? 'Running slower than asked' : 'Circuit time and speed';
+    const resting = sim.deskResting;
+    this.view.rest(resting);
+    const rest = $('#rest');
+    rest.hidden = !resting && !this.behind;
+    rest.classList.toggle('on', resting);
+    setText($('#rest-l'), resting ? 'Resume 3D view' : 'Pause 3D view');
+    rest.dataset.tip = resting
+      ? 'The 3D desk is left as it was so the circuit runs faster. Draw it again'
+      : "The circuit can't keep up. Stop drawing the 3D desk so it runs faster: the desk stays as it is till you resume";
     this.refreshClock();
   }
 
