@@ -1,5 +1,5 @@
-// A Raspberry Pi Pico in the circuit: its RP2040 (the rp2040-wasm package's core, with its block
-// compiler, and the boot ROM in bootrom-b2.bin) runs a little ahead of the circuit, and every change it makes on a pin that's wired
+// A Raspberry Pi Pico in the circuit: its RP2040 (the rp2040-wasm package's core, its block compiler
+// and boot ROM) runs a little ahead of the circuit, and every change it makes on a pin that's wired
 // to something lands on the circuit at its own moment, one at a time. Where a change on one of those pins
 // could come back to it (wired to another chip that drives pins, or to another of its own), the chip stops
 // there until the circuit has answered, so what it reads is what the circuit did. A bus from it to a part that reads the bus whole (a screen, an amplifier)

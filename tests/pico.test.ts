@@ -17,7 +17,7 @@ vi.setConfig({ testTimeout: 120_000 });
 beforeAll(() =>
   setPicoFiles({
     core: () => WebAssembly.compile(readFileSync(createRequire(import.meta.url).resolve('rp2040-wasm/rp2040.wasm'))),
-    rom: async () => new Uint8Array(readFileSync('src/engine/sim/pico/bootrom-b2.bin')),
+    rom: async () => new Uint8Array(readFileSync(createRequire(import.meta.url).resolve('rp2040-wasm/bootrom-b2.bin'))),
     firmware: async (name) => new Uint8Array(readFileSync(`public/pico/${name}.uf2`)),
   }),
 );

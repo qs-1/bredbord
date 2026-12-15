@@ -3,7 +3,7 @@
 
 import type { PartDoc } from '../../engine/circuit';
 import coreUrl from 'rp2040-wasm/rp2040.wasm?url';
-import romUrl from '../../engine/sim/pico/bootrom-b2.bin?url';
+import romUrl from 'rp2040-wasm/bootrom-b2.bin?url';
 import { ownUf2, picoFirmware, setPicoFiles, type PicoFirmware } from '../../engine/sim/pico/chip';
 import { readProgram, type PicoProgram } from '../../engine/sim/pico/program';
 

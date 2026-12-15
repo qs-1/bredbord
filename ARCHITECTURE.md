@@ -127,7 +127,7 @@ how long until its next step, or ATmega328P Intel HEX firmware through
 WebAssembly in its own package, `rp2040-wasm`, with its build, tests
 and JIT fuzz: both Cortex-M0+ cores, flash, and the peripherals, each kept to the time on one scheduler:
 GPIO, PIO, DMA, UART, SPI, I2C, PWM, ADC, timers, RTC, the cores' FIFOs and spinlocks, and USB as a
-device. The boot ROM (`src/engine/sim/pico/bootrom-b2.bin`) is copied into it at start-up. Hot code is
+device. Raspberry Pi's boot ROM, which comes with the package, is copied into it at start-up. Hot code is
 compiled to WebAssembly a block at a time (`rp2040-wasm/jit`). A core waiting in a loop for something to change
 (a timer, a status bit) skips the times round that would come out the same, which is most of what a
 program does while it waits.

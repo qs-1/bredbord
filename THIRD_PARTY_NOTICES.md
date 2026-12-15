@@ -45,7 +45,7 @@ used only during development, as a reference to test against; none of it is in t
 
 | Work                                                                                       | License      | Copyright                       |
 | ------------------------------------------------------------------------------------------ | ------------ | ------------------------------- |
-| [RP2040 boot ROM](https://github.com/raspberrypi/pico-bootrom-rp2040), tag b2, in `src/engine/sim/pico/bootrom-b2.bin` | BSD-3-Clause, except its floating-point library (`mufplib.S`, `mufplib-double.S`), licensed by Raspberry Pi for use on an RP2040 device only, and by its author under GPL-2.0 | © Raspberry Pi (Trading) Ltd.; the floating-point library © Mark Owen |
+| [RP2040 boot ROM](https://github.com/raspberrypi/pico-bootrom-rp2040), the official build of tag b2, in the `rp2040-wasm` package as `dist/bootrom-b2.bin` | BSD-3-Clause; its floating-point library (`bootrom/mufplib.S`, `bootrom/mufplib-double.S`) under GPL-2.0, its source [at tag b2](https://github.com/raspberrypi/pico-bootrom-rp2040/tree/b2/bootrom) | © Raspberry Pi (Trading) Ltd.; the floating-point library © Mark Owen |
 | [MicroPython](https://micropython.org/download/RPI_PICO/) v1.29.0 for the Pico, the official build, in `public/pico/micropython.uf2` | MIT, with the licenses of what it bundles ([list](https://github.com/micropython/micropython/blob/master/LICENSE)) | © Damien P. George and contributors |
 | Doom, in `public/pico/doom.uf2`: see below                                                 | GPL-2.0      | as below                        |
 
