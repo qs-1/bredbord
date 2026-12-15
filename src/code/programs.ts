@@ -162,7 +162,7 @@ const NANO: Programmable = {
       return {
         problems,
         image: problems.length ? null : encodeBytes(image),
-        about: `${Math.round((image.length / NANO_FLASH) * 100)} % of its flash, ${Math.round((ram / NANO_RAM) * 100)} % of its RAM`,
+        about: `${image.length.toLocaleString('en')} bytes (${Math.round((image.length / NANO_FLASH) * 100)} % of its flash), ${ram.toLocaleString('en')} bytes of RAM`,
       };
     },
     holds: (part, image) => part.firmware === image,
