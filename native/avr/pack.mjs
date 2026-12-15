@@ -129,6 +129,16 @@ const place = (args) =>
       .replace(/^libarduino\.a$/, '/lib/libarduino.a')
       .replace(/^.*\/crtatmega328p\.o$/, '/lib/crtatmega328p.o'),
   );
+// The linker looks for its script beside where it was installed, which in the browser is nowhere; it's told
+// which one instead, the one the ordinary linker reads.
+writeFileSync(join(tmp, 'empty.c'), 'int main(void) { return 0; }\n');
+const verbose = execFileSync('avr-gcc', [MCU, 'empty.c', '-o', 'empty.elf', '-Wl,--verbose'], {
+  cwd: tmp,
+  encoding: 'utf8',
+});
+const script = /opened script file \S*?(ldscripts\/avr5\.x\w*)/.exec(verbose)?.[1];
+if (!script || !files.has(`/lib/${script}`))
+  throw new Error(`Which linker script avr-ld reads wasn't found:\n${verbose.slice(0, 2000)}`);
 /** Without an option and what follows it. */
 const without = (args, option) => args.filter((a, i) => a !== option && args[i - 1] !== option);
 const commands = {
@@ -140,7 +150,7 @@ const commands = {
     '-fdiagnostics-format=json',
   ],
   as: place(command('as')),
-  ld: ['-L/lib', ...place(command('collect2').filter((a) => !a.startsWith('-L')))],
+  ld: ['-L/lib', '-T', `/lib/${script}`, ...place(command('collect2').filter((a) => !a.startsWith('-L')))],
 };
 console.log(commands);
 
