@@ -548,3 +548,7 @@
 .code-serial.off input {
   display: none;
 }
+/* A name or two to pick from: as wide as that needs, however wide the panel. */
+.code-part .sel {
+  max-width: 320px;
+}
