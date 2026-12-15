@@ -7,7 +7,8 @@ RP2040 Doom), commit `14a2b48c07bb7e6fab57939909960e4dae965da0`, plus
 
 - a `doom_tiny_bredbord` target: ST7735 160x128 (landscape) on spi0, DC=GP16,
   CS=GP17, SCK=GP18, MOSI=GP19, RST=GP20; the picture fills all 128 rows
-  (`SCREEN_FILL_HEIGHT`), averaged from 320x200
+  (`SCREEN_FILL_HEIGHT`), averaged from 320x200, in true colours
+  (`MIPI_DISPLAY_INVERT=0`: the fork's display code inverts them otherwise)
 - keys over USB serial (the Pico SDK's `stdio_usb`), as bytes 26, 0=down /
   1=up, SDL scancode. The SDK's TinyUSB is used in device mode, and the default
   alarm pool it runs on is kept for this target

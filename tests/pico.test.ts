@@ -100,6 +100,22 @@ describe('a Pico running MicroPython in the circuit', () => {
     });
   });
 
+  it("keeps its program's clock when the circuit falls behind the wall clock", async () => {
+    const b = pico(
+      "import time\nprint('on')\nt = time.ticks_ms()\ntime.sleep(3)\nprint('woke', time.ticks_diff(time.ticks_ms(), t))\n",
+    );
+    await run(b, 2, () => serial(b).includes('on'));
+    const at = b.sim.time;
+    // Three seconds of wall clock the circuit didn't cover: the sleep is over a moment of circuit time later.
+    for (let i = 0; i < 30; i++) {
+      b.sim.advance(0.001);
+      b.sim.fellBehind(0.1);
+    }
+    await run(b, 0.2, () => serial(b).includes('woke'));
+    expect(serial(b)).toMatch(/woke 30\d\d/);
+    expect(b.sim.time - at).toBeLessThan(0.3);
+  });
+
   it('sends and takes serial through a wire, and reads a voltage', async () => {
     const b = pico(
       'from machine import UART, Pin, ADC\nimport time\nu = UART(0, 115200, tx=Pin(0), rx=Pin(1))\nu.write(b"ping")\ntime.sleep_ms(20)\nprint(u.read(), round(ADC(26).read_u16() / 65535 * 3.3, 2))\n',
@@ -272,6 +288,8 @@ describe('Doom, a program like any other', () => {
         ?.ram.filter((p) => p !== 0).length ?? 0;
     await run(b, 8, () => lit() > 5000);
     expect(lit()).toBeGreaterThan(5000);
+    // True colours: the panel is never told to invert them (hagl_hal does unless built with MIPI_DISPLAY_INVERT=0).
+    expect(b.sim.snapshot().tfts.get('tft')!.inverted).toBe(false);
     expect(b.sim.snapshot().amps.get('amp')?.hz).toBeGreaterThan(0);
     // Once the title screen is up, a key brings up the menu over it.
     b.sim.advance(1.2);

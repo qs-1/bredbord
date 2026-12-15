@@ -644,7 +644,11 @@ export class Simulation {
     const hit = this.hit;
     this.hit = null;
     if (hit) this.paused = true;
-    else if (asked > 0) this.speed = this.speed * 0.85 + (covered / asked) * 0.15;
+    else if (asked > 0) {
+      this.speed = this.speed * 0.85 + (covered / asked) * 0.15;
+      // Well short of real time, a program still keeps its clock: Doom plays at its own pace, drawing fewer frames.
+      if (this.speed < 0.95 && covered < asked) this.sim.fellBehind(asked - covered);
+    }
     this.saveWrites();
     this.sample();
     const readouts = now - this.lastReadout > READOUT_MS;

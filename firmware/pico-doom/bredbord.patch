@@ -14,7 +14,7 @@ index 4bc7212..2dbf26c 100644
      set(SKIP_PICO_MALLOC 1)
      pico_sdk_init()
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index d43d47f..87455a8 100644
+index d43d47f..7db4b4e 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -489,6 +489,9 @@ function(add_doom_tiny SUFFIX SCREEN)
@@ -43,7 +43,7 @@ index d43d47f..87455a8 100644
  add_doom_tiny_screen("SSD1306_70_40")
  target_compile_definitions(doom_tiny_usb_SSD1306_70_40 PRIVATE
      DOWNSAMPLING_FACTOR_OUT_OF_100=500
-@@ -755,3 +758,40 @@ target_compile_definitions(doom_tiny_usb_ST7735_128_128 PRIVATE
+@@ -755,3 +758,41 @@ target_compile_definitions(doom_tiny_usb_ST7735_128_128 PRIVATE
      MIPI_DISPLAY_INVERT=1
  )
  
@@ -73,6 +73,7 @@ index d43d47f..87455a8 100644
 +        MIPI_DISPLAY_PIN_MOSI=19
 +        MIPI_DISPLAY_PIN_RST=20
 +        MIPI_DISPLAY_PIN_BL=-1
++        MIPI_DISPLAY_INVERT=0 # the 1.8" ST7735 shows true colours uninverted; hagl_hal inverts unless told 0
 +        MIPI_DISPLAY_PIN_MISO=-1
 +        MIPI_DISPLAY_SPI_PORT=spi0
 +        MIPI_DISPLAY_SPI_CLOCK_SPEED_HZ=62500000

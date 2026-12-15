@@ -169,6 +169,14 @@ export class PicoRun {
     for (const b of bytes) this.typed.push(b);
   }
 
+  /**
+   * The circuit fell `seconds` behind the wall clock: the timer's count moves on by that much, so the program's
+   * own clock (its sleeps, ticks and alarms) keeps real time while the chip runs slower than it.
+   */
+  keepTime(seconds: number): void {
+    if (this.x && !this.held && seconds > 0) this.x.rp_timer_skew(seconds * 1e6);
+  }
+
   /** Whether the board's LED (GP25) is lit. */
   get led(): boolean {
     const x = this.x;

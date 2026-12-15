@@ -902,6 +902,11 @@ export class Simulator {
     state?.pico?.type(text);
   }
 
+  /** The circuit ran `seconds` short of the wall clock: Picos' programs keep real time all the same. */
+  fellBehind(seconds: number): void {
+    for (const c of this.chips) c.state?.pico?.keepTime(seconds);
+  }
+
   /** Ends a frame: lights show how bright they were on average since the last one. */
   frame(): void {
     const net = this.net;
