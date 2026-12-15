@@ -149,6 +149,9 @@ static u32 psm_frce_off;
 static u32 bad_count, bad_addr, bad_pc;
 
 static u32 gpio_out, gpio_oe, gpio_in_ext;
+// While set, a core that changes what the pins drive stops there, so the circuit can answer first.
+static u32 pin_watch, pin_stopped;
+static u64 pin_stop_at;
 
 // XIP streaming: STREAM_ADDR/STREAM_CTR fill a FIFO read at XIP_CTRL+0x1c or XIP_AUX
 static u32 xip_stream_addr, xip_stream_ctr;
@@ -1376,6 +1379,7 @@ static void sio_write(Core *c, u32 a, u32 v) {
     interp_write(&c->interp[(off - 0x80) >> 6], (off - 0x80) & 0x3f, v);
     return;
   }
+  u32 was_out = gpio_out, was_oe = gpio_oe;
   switch (off) {
     case 0x010: gpio_out = v & 0x3fffffff; break;
     case 0x014: gpio_out |= v & 0x3fffffff; break;
@@ -1393,6 +1397,11 @@ static void sio_write(Core *c, u32 a, u32 v) {
     case 0x06c: c->div_divisor = v; div_compute(c, 1); break;
     case 0x070: c->div_quot = v; c->div_csr = 3; break;
     case 0x074: c->div_rem = v; c->div_csr = 3; break;
+  }
+  if (pin_watch && (gpio_out != was_out || gpio_oe != was_oe) && !pin_stopped) {
+    pin_stopped = 1;
+    pin_stop_at = c->cycles;
+    c->limit = c->cycles;
   }
 }
 
@@ -2476,6 +2485,7 @@ EXPORT(rp_run) u32 rp_run(u32 cycles) {
         continue;
       }
       run_core(c, next);
+      if (pin_stopped && pin_stop_at < next) next = pin_stop_at;
     }
     if (prof_on) {
       prof_pc[prof_n++ & 0xffff] = cores[0].state == RUN ? cores[0].pc : 0;
@@ -2484,6 +2494,7 @@ EXPORT(rp_run) u32 rp_run(u32 cycles) {
     now = next;
     for (int i = 0; i < 2; i++) systick_advance(&cores[i], now - prev);
     if (now - time_base_cycles > 0x100000000ull) rebase_time(now);
+    if (pin_stopped) break;
   }
   u64 done = cores[0].instructions + cores[1].instructions - before;
   total_instructions += done;
@@ -2580,6 +2591,11 @@ EXPORT(rp_uart_rx) int rp_uart_rx(int i, u32 byte) {
 EXPORT(rp_gpio_out) u32 rp_gpio_out(void) { return gpio_out; }
 EXPORT(rp_gpio_oe) u32 rp_gpio_oe(void) { return gpio_oe; }
 EXPORT(rp_gpio_in) void rp_gpio_in(u32 v) { gpio_in_ext = v; }
+EXPORT(rp_pin_watch) void rp_pin_watch(u32 on) { pin_watch = on; pin_stopped = 0; }
+// Whether the last rp_run stopped where the pins changed; clears it.
+EXPORT(rp_pin_stopped) u32 rp_pin_stopped(void) { u32 s = pin_stopped; pin_stopped = 0; return s; }
+EXPORT(rp_cycles_lo) u32 rp_cycles_lo(void) { return (u32)now; }
+EXPORT(rp_cycles_hi) u32 rp_cycles_hi(void) { return (u32)(now >> 32); }
 
 // The GPIOs the panel's pins are wired to, -1 for CS tied low or RES tied high.
 EXPORT(rp_lcd_attach) void rp_lcd_attach(int sck, int sda, int dc, int cs, int rst) {
