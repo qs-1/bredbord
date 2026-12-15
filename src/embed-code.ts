@@ -29,6 +29,7 @@ const handle = (m: ToCode): void => {
     send: (request) => post({ type: 'request', request }),
     theme: m.theme,
     onTheme: (theme) => post({ type: 'theme', theme }),
+    keyboardKept: !!host,
   });
   view.show(m.state);
 };

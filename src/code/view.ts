@@ -21,6 +21,8 @@ export interface CodeViewOptions {
   onClose?: () => void;
   /** Adds a button to that bar for the whole screen. */
   onFull?: (full: boolean) => void;
+  /** What's around the page keeps it clear of the phone's keyboard (the phone app does). */
+  keyboardKept?: boolean;
 }
 
 /** A file's bytes as base64. */
@@ -134,6 +136,12 @@ export class CodeView {
 
     // A press on a button mustn't take the cursor out of the code: that would put the phone's keyboard away.
     for (const bar of [this.tools, this.keys]) bar.addEventListener('mousedown', (e) => e.preventDefault());
+    // Nor a tap on the serial monitor or a problem, on a phone, unless it's in the box to type in.
+    if (touch)
+      for (const row of [this.serialBox, this.status])
+        row.addEventListener('mousedown', (e) => {
+          if (e.target !== this.typing) e.preventDefault();
+        });
     document.addEventListener('pointerdown', (e) => {
       if (!this.menu.hidden && !this.menu.parentElement?.contains(e.target as Node)) this.menu.hidden = true;
     });
@@ -143,7 +151,7 @@ export class CodeView {
       e.stopPropagation();
     });
     this.setTheme(options.theme);
-    this.stayOverKeyboard();
+    if (!options.keyboardKept) this.stayOverKeyboard();
   }
 
   setTheme(id: string | null): void {
@@ -221,7 +229,9 @@ export class CodeView {
       this.language.replaceChildren(b);
     } else setText(this.language, this.lang?.name ?? choices?.label ?? '');
     setText(this.act, editor?.action ?? file?.label ?? '');
-    this.picker.accept = file?.accept ?? '';
+    // A phone's file picker goes by the type it gives a file, and it has none for most of these (.uf2, .hex),
+    // so it would grey them out: there it shows every file, and what's picked is checked when it's loaded.
+    this.picker.accept = this.root.classList.contains('touch') ? '' : (file?.accept ?? '');
     this.code.hidden = !editor;
     this.menu.hidden = true;
 
