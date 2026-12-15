@@ -175,7 +175,7 @@ static void pwm_input(u64 t, u32 was, u32 now_in) {
   pwm_schedule(t);
 }
 
-static u32 pwm_irq(void) { return ((pwm_intr | pwm_intf) & pwm_inte) & 0xff; }
+static u32 pwm_irq(void) { return ((pwm_intr & pwm_inte) | pwm_intf) & 0xff; }
 
 static u32 pwm_read(u32 r) {
   u64 t = access_cycles();
@@ -196,10 +196,14 @@ static u32 pwm_read(u32 r) {
       for (int n = 0; n < 8; n++) en |= (pwm[n].csr & 1) << n;
       return en;
     }
-    case 0xa4: return pwm_intr;
+    case 0xa4:
+    case 0xb0:
+      // A wrap with nothing waiting on it sets INTR all the same: bring the slices up to now first.
+      for (int n = 0; n < 8; n++)
+        if (pwm_on(&pwm[n]) && pwm_free(&pwm[n])) pwm_rebase(&pwm[n], t);
+      return r == 0xa4 ? pwm_intr : pwm_irq();
     case 0xa8: return pwm_inte;
     case 0xac: return pwm_intf;
-    case 0xb0: return pwm_irq();
   }
   return 0;
 }
@@ -207,8 +211,9 @@ static u32 pwm_read(u32 r) {
 static void pwm_set_csr(int n, u32 v, u64 t) {
   Pwm *p = &pwm[n];
   pwm_rebase(p, t);
-  if (v & 0x40) p->k0 = p->k0 >= 1 ? p->k0 - 1 : p->k0 + pwm_period(p) - 1;  // PH_RET
-  if (v & 0x80) p->k0 += 1;                                                     // PH_ADV
+  // Phase advance and retard act on a running counter (4.5.2.6); they self-clear.
+  if ((v & 1) && (v & 0x40)) p->k0 = p->k0 >= 1 ? p->k0 - 1 : p->k0 + pwm_period(p) - 1;  // PH_RET
+  if ((v & 1) && (v & 0x80)) p->k0 += 1;                                                  // PH_ADV
   // Stopped, a slice takes new values at once.
   if (!(v & 1)) {
     p->cc_live = p->cc;
@@ -308,7 +313,7 @@ static double adc_volts(int ch, u64 t) {
 static u32 adc_level(void) { return adc_fn; }
 static u32 adc_irq(void) {
   u32 raw = adc_fn >= ((adc_fcs >> 24) & 15) && ((adc_fcs >> 24) & 15) ? 1 : 0;
-  return (raw | adc_intf) & adc_inte & 1;
+  return ((raw & adc_inte) | adc_intf) & 1;
 }
 
 static u64 adc_conv_cycles(void) { return sys_cycles(96, clk_hz[CK_ADC] ? clk_hz[CK_ADC] : 48000000); }

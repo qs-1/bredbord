@@ -871,10 +871,11 @@ static void ppb_write(Core *c, u32 a, u32 v) {
       }
       break;
     case 0xed10: c->scr = v; break;
-    case 0xed1c: c->shpr2 = v; break;
-    case 0xed20: c->shpr3 = v; break;
+    // Only the top two bits of each priority exist (PRI_11; PRI_15, PRI_14; IP_n).
+    case 0xed1c: c->shpr2 = v & 0xc0000000u; break;
+    case 0xed20: c->shpr3 = v & 0xc0c00000u; break;
   }
-  if (off >= 0xe400 && off < 0xe420) c->ipr[(off - 0xe400) >> 2] = v;
+  if (off >= 0xe400 && off < 0xe420) c->ipr[(off - 0xe400) >> 2] = v & 0xc0c0c0c0u;
   c->check = 1;
 }
 

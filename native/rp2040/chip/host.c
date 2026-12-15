@@ -169,7 +169,7 @@ static void uart_tap(int i, u32 byte) {
 #define QUANTUM_PIO 128
 
 static u32 pio_watched(void) {
-  if (!((pio[0].ctrl | pio[1].ctrl) & 15)) return 0;
+  if (!(pio_running_sms(&pio[0]) | pio_running_sms(&pio[1]))) return 0;
   return (sel_mask[F_PIO0] | sel_mask[F_PIO1]) & stop_mask;
 }
 
@@ -274,7 +274,7 @@ static u64 read_stable_until(u32 a, u64 t) {
     case 0xd: {
       u32 off = a & 0xfff;
       // GPIO_IN, GPIO_HI_IN: PIO and PWM move pins between events.
-      if (off == 0x004 || off == 0x008) return ((pio[0].ctrl | pio[1].ctrl) & 15) || pwm_any_on() ? t : ever;
+      if (off == 0x004 || off == 0x008) return (pio_running_sms(&pio[0]) | pio_running_sms(&pio[1])) || pwm_any_on() ? t : ever;
       return ever;
     }
     case 0xe:
@@ -491,3 +491,71 @@ EXPORT(rp_test_flush) void rp_test_flush(void) {
   memset(code_page, 0, sizeof code_page);
 }
 EXPORT(rp_code_inval_hist) u32 *rp_code_inval_hist(void) { return code_inval_hist; }
+
+// ---------------------------------------------------------------- debug access (tests, tools)
+
+// Core i's registers, numbered as GDB does: r0-r12, sp, lr, pc, then xPSR, MSP, PSP, PRIMASK, CONTROL.
+EXPORT(rp_dbg_get) u32 rp_dbg_get(int i, int k) {
+  Core *c = &cores[i & 1];
+  switch (k) {
+    case 15: return c->pc;
+    case 16: return xpsr_of(c);
+    case 17: return using_psp(c) ? c->msp : c->r[13];
+    case 18: return using_psp(c) ? c->r[13] : c->psp;
+    case 19: return c->primask;
+    case 20: return c->control;
+  }
+  return (u32)k < 15 ? c->r[k] : 0;
+}
+EXPORT(rp_dbg_set) void rp_dbg_set(int i, int k, u32 v) {
+  Core *c = &cores[i & 1];
+  switch (k) {
+    case 13: c->r[13] = v & ~3u; break;
+    case 15: c->pc = v & ~1u; break;
+    case 16: set_flags_from_xpsr(c, v); c->ipsr = v & 0x3f; break;
+    case 17: if (using_psp(c)) c->msp = v & ~3u; else c->r[13] = v & ~3u; break;
+    case 18: if (using_psp(c)) c->r[13] = v & ~3u; else c->psp = v & ~3u; break;
+    case 19: c->primask = v & 1; break;
+    case 20: {
+      int was = using_psp(c);
+      c->control = v & 3;
+      if (was != using_psp(c)) {
+        u32 sp = c->r[13];
+        if (was) { c->r[13] = c->msp; c->psp = sp; } else { c->r[13] = c->psp; c->msp = sp; }
+      }
+      break;
+    }
+    default: if ((u32)k < 15) c->r[k] = v;
+  }
+  c->check = 1;
+}
+// Halts core i (as a debugger does) or lets it run.
+EXPORT(rp_dbg_halt) void rp_dbg_halt(int i, int on) {
+  Core *c = &cores[i & 1];
+  c->state = on ? HALTED : RUN;
+  c->halt_reason = on ? 1 : 0;
+  c->check = 1;
+}
+// Core i runs one instruction, after taking any exception that is due.
+EXPORT(rp_dbg_step) void rp_dbg_step(int i) {
+  Core *c = &cores[i & 1];
+  if (c->cycles < now) c->cycles = now;
+  run_core(c, c->cycles + 1);
+}
+// The bus as core i sees it (i < 0: as DMA and the debugger do), `size` 1, 2 or 4 bytes; reads and writes have
+// their side effects.
+EXPORT(rp_dbg_read) u32 rp_dbg_read(int i, u32 a, int size) {
+  cur = i < 0 ? 0 : &cores[i & 1];
+  when = now;
+  u32 v = size == 1 ? rd8(a) : size == 2 ? rd16(a & ~1u) : rd32(a & ~3u);
+  cur = 0;
+  return v;
+}
+EXPORT(rp_dbg_write) void rp_dbg_write(int i, u32 a, u32 v, int size) {
+  cur = i < 0 ? 0 : &cores[i & 1];
+  when = now;
+  if (size == 1) wr8(a, v);
+  else if (size == 2) wr16(a & ~1u, v);
+  else wr32(a & ~3u, v);
+  cur = 0;
+}

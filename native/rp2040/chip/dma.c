@@ -19,7 +19,8 @@ static u64 dma_t;      // cycle of the next transfer
 static u32 dma_rr;     // round robin
 static u32 dma_active; // inside a transfer: don't start another from it
 
-static u32 dma_irq(int line) { return ((dma_intr | dma_intf[line]) & dma_inte[line] & 0xfff) ? 1 : 0; }
+static u32 dma_ints(int line) { return ((dma_intr & dma_inte[line]) | dma_intf[line]) & 0xfff; }
+static u32 dma_irq(int line) { return dma_ints(line) ? 1 : 0; }
 
 static u32 dma_bus_read(u32 a, u32 size) {
   if (size == 0) return rd8(a);
@@ -131,9 +132,18 @@ static void dma_finish(int i) {
   update_irqs();
 }
 
+static void dma_catchup(u64 t);
+
 static void dma_trigger(int i) {
   Dch *c = &dch[i];
   if (!(c->ctrl & 1)) return;
+  if (!dma_active) {
+    // Triggered from outside (a core): what was already running catches up to now, and this channel's
+    // transfers start after the write that triggered it, not in the stretch DMA is allowed to lag behind.
+    u64 t = access_cycles();
+    dma_catchup(t);
+    if (dma_t <= t) dma_t = t + 1;
+  }
   c->count = c->reload;
   c->busy = 1;
   if (!c->count) {
@@ -282,10 +292,10 @@ static u32 dma_read(u32 r) {
     case 0x400: return dma_intr;
     case 0x404: return dma_inte[0];
     case 0x408: return dma_intf[0];
-    case 0x40c: return (dma_intr | dma_intf[0]) & dma_inte[0];
+    case 0x40c: return dma_ints(0);
     case 0x414: return dma_inte[1];
     case 0x418: return dma_intf[1];
-    case 0x41c: return (dma_intr | dma_intf[1]) & dma_inte[1];
+    case 0x41c: return dma_ints(1);
     case 0x420: case 0x424: case 0x428: case 0x42c: return dma_timer[(r - 0x420) >> 2];
     case 0x434: return sniff_ctrl;
     case 0x438: {

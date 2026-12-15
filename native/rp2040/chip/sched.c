@@ -352,8 +352,10 @@ static u32 io_intr(int r) {
   return v;
 }
 static u32 io_irq_of(int proc) {
-  for (int r = 0; r < 4; r++)
-    if (io_inte[proc][r] && ((io_intr(r) | io_intf[proc][r]) & io_inte[proc][r])) return 1;
+  for (int r = 0; r < 4; r++) {
+    if (io_intf[proc][r]) return 1;
+    if (io_inte[proc][r] && (io_intr(r) & io_inte[proc][r])) return 1;
+  }
   return 0;
 }
 
@@ -376,7 +378,7 @@ static u32 io_read(u32 r) {
     int reg = k & 3, kind = k >> 2;
     if (kind == 0) return io_inte[bank][reg];
     if (kind == 1) return io_intf[bank][reg];
-    return (io_intr(reg) | io_intf[bank][reg]) & io_inte[bank][reg];
+    return (io_intr(reg) & io_inte[bank][reg]) | io_intf[bank][reg];
   }
   return 0;
 }
@@ -463,9 +465,9 @@ static u32 div_int(u32 hz, u32 div, u32 bits) {
   if (!n) n = 1u << bits;
   return n ? hz / n : hz;
 }
-// A 24.8 divider; an integer part of 0 divides by 2^24.
+// A 24.8 divider; an integer part of 0 divides by 2^16 (datasheet, CLK_SYS_DIV).
 static u32 div_frac(u32 hz, u32 div) {
-  u64 d = div >> 8 ? div : (u64)1 << 32 | (div & 0xff);
+  u64 d = div >> 8 ? div : (u64)1 << 24 | (div & 0xff);
   return (u32)(((u64)hz << 8) / d);
 }
 

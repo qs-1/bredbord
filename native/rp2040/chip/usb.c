@@ -31,7 +31,8 @@ static u32 usb_intr(void) {
   if (st & (1u << 18)) v |= 1u << 3;   // trans complete
   return v;
 }
-static u32 usb_irq(void) { return ((usb_intr() | usb_intf) & usb_inte) ? 1 : 0; }
+static u32 usb_ints(void) { return (usb_intr() & usb_inte) | usb_intf; }
+static u32 usb_irq(void) { return usb_ints() ? 1 : 0; }
 
 static u32 usb_vbus(void) {
   if (usb_pwr & (1u << 3)) return (usb_pwr >> 2) & 1;  // VBUS_DETECT_OVERRIDE_EN
@@ -78,7 +79,7 @@ static u32 usb_read(u32 r) {
     case 0x8c: return usb_intr();
     case 0x90: return usb_inte;
     case 0x94: return usb_intf;
-    case 0x98: return (usb_intr() | usb_intf) & usb_inte;
+    case 0x98: return usb_ints();
   }
   if (r < 0x40) return ahb_misc[(0x1000 + r) >> 2];  // host-mode endpoint registers: unused
   return ahb_misc[(0x1000 + r) >> 2];

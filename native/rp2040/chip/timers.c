@@ -14,7 +14,7 @@ static void timer_reset(void) {
   ev_set(EV_TIMER, ~0ull);
 }
 
-static u32 timer_irq(void) { return (timer_intr | timer_intf) & timer_inte; }
+static u32 timer_irq(void) { return (timer_intr & timer_inte) | timer_intf; }
 
 // When the soonest armed alarm goes off (it matches the low 32 bits of the count).
 static void timer_schedule(void) {
@@ -176,7 +176,7 @@ static void rtc_check_match(void) {
   update_irqs();
 }
 
-static u32 rtc_irq(void) { return ((rtc_match | rtc_intf) & rtc_inte) & 1; }
+static u32 rtc_irq(void) { return ((rtc_match & rtc_inte) | rtc_intf) & 1; }
 
 static void rtc_schedule(void) {
   if (!(rtc_ctrl & 1) || !clk_hz[CK_RTC]) {

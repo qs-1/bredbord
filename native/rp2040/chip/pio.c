@@ -19,6 +19,7 @@ typedef struct {
   u32 out, oe;  // what the block drives
   u64 t;        // brought up to here
   u32 dirty;    // a pin changed since the last refresh
+  u32 forced;   // state machines holding a stalled instruction written to SMx_INSTR (EXEC_STALLED)
 } Pio;
 static Pio pio[2];
 
@@ -44,7 +45,7 @@ static u32 pio_intr(Pio *p) {
 }
 static u32 pio_irq(int n, int line) {
   Pio *p = &pio[n];
-  return ((pio_intr(p) | p->intf[line]) & p->inte[line]) ? 1 : 0;
+  return ((pio_intr(p) & p->inte[line]) | p->intf[line]) ? 1 : 0;
 }
 
 static void pio_drive(int n, u32 *out, u32 *oe) {
@@ -94,6 +95,17 @@ static void pio_reset_block(int n) {
 
 static void sm_fifo_changed(void) { dma_kick(); }
 
+// Autopull as the datasheet's pseudocode has it (3.5.4.2): the OSR is refilled from the TX FIFO once
+// the shift count reaches the threshold, on any cycle that isn't an OUT, and on an OUT that finds it empty.
+static void sm_autopull(Sm *s) {
+  if (!((s->shiftctrl >> 17) & 1) || s->osr_n < sm_pull_thresh(s) || !s->tx_n) return;
+  s->osr = s->txf[s->tx_h++ & 7];
+  s->tx_n--;
+  s->osr_n = 0;
+  sm_fifo_changed();
+  pio_irq_changed();
+}
+
 static u32 rev32(u32 v) { return __builtin_bitreverse32(v); }
 
 // One instruction (or one cycle of a stall or delay) of state machine `k` at cycle `t`.
@@ -101,9 +113,12 @@ static void sm_step(Pio *p, int k, u64 t) {
   Sm *s = &p->sm[k];
   if (s->delay && !s->stalled) {
     s->delay--;
+    sm_autopull(s);
     return;
   }
-  u32 ins = s->exec_pending ? s->exec_instr : p->instr[s->pc & 31];
+  // An instruction from the exec latch (SMx_INSTR, OUT or MOV EXEC) leaves the program counter alone.
+  u32 from_exec = s->exec_pending;
+  u32 ins = from_exec ? s->exec_instr : p->instr[s->pc & 31];
   u32 pinctrl = s->pinctrl, exec = s->execctrl;
   u32 ss_count = (pinctrl >> 29) & 7, side_en = (exec >> 30) & 1;
   u32 dbits = 5 - ss_count;
@@ -159,10 +174,6 @@ static void sm_step(Pio *p, int k, u64 t) {
       u32 src = (arg >> 5) & 7, n = arg & 31;
       if (!n) n = 32;
       u32 autopush = (s->shiftctrl >> 16) & 1;
-      if (autopush && s->isr_n >= sm_push_thresh(s) && s->rx_n >= sm_depth_rx(s)) {
-        stall = 1;
-        break;
-      }
       u32 d = 0;
       switch (src) {
         case 0: d = pio_in_pins((pinctrl >> 15) & 31); break;
@@ -173,15 +184,25 @@ static void sm_step(Pio *p, int k, u64 t) {
         case 7: d = s->osr; break;
       }
       if (n < 32) d &= (1u << n) - 1;
-      if ((s->shiftctrl >> 18) & 1) s->isr = n == 32 ? d : (s->isr >> n) | (d << (32 - n));
-      else s->isr = n == 32 ? d : (s->isr << n) | d;
-      s->isr_n = s->isr_n + n > 32 ? 32 : s->isr_n + n;
-      if (autopush && s->isr_n >= sm_push_thresh(s) && s->rx_n < sm_depth_rx(s)) {
-        s->rxf[(s->rx_h + s->rx_n++) & 7] = s->isr;
+      u32 isr;
+      if ((s->shiftctrl >> 18) & 1) isr = n == 32 ? d : (s->isr >> n) | (d << (32 - n));
+      else isr = n == 32 ? d : (s->isr << n) | d;
+      u32 isr_n = s->isr_n + n > 32 ? 32 : s->isr_n + n;
+      if (autopush && isr_n >= sm_push_thresh(s)) {
+        // A full RX FIFO stalls the IN, which then runs again (3.5.4.1).
+        if (s->rx_n >= sm_depth_rx(s)) {
+          p->fdebug |= 1u << k;  // RXSTALL
+          stall = 1;
+          break;
+        }
+        s->rxf[(s->rx_h + s->rx_n++) & 7] = isr;
         s->isr = 0;
         s->isr_n = 0;
         sm_fifo_changed();
         pio_irq_changed();
+      } else {
+        s->isr = isr;
+        s->isr_n = isr_n;
       }
       break;
     }
@@ -190,15 +211,11 @@ static void sm_step(Pio *p, int k, u64 t) {
       if (!n) n = 32;
       u32 autopull = (s->shiftctrl >> 17) & 1;
       if (autopull && s->osr_n >= sm_pull_thresh(s)) {
-        if (!s->tx_n) {
-          stall = 1;
-          break;
-        }
-        s->osr = s->txf[s->tx_h++ & 7];
-        s->tx_n--;
-        s->osr_n = 0;
-        sm_fifo_changed();
-        pio_irq_changed();
+        // An empty OSR can't be filled and shifted out on the same cycle: the OUT stalls (3.5.4.2).
+        if (s->tx_n) sm_autopull(s);
+        else p->fdebug |= 1u << (24 + k);  // TXSTALL
+        stall = 1;
+        break;
       }
       u32 d;
       if ((s->shiftctrl >> 19) & 1) {
@@ -220,13 +237,7 @@ static void sm_step(Pio *p, int k, u64 t) {
         case 7: s->exec_instr = d & 0xffff; s->exec_pending = 2; break;
       }
       // Refill ahead, as the hardware does when the threshold is reached.
-      if (autopull && s->osr_n >= sm_pull_thresh(s) && s->tx_n) {
-        s->osr = s->txf[s->tx_h++ & 7];
-        s->tx_n--;
-        s->osr_n = 0;
-        sm_fifo_changed();
-        pio_irq_changed();
-      }
+      sm_autopull(s);
       break;
     }
     case 4: {
@@ -234,11 +245,11 @@ static void sm_step(Pio *p, int k, u64 t) {
       if (!(arg & 0x80)) {  // PUSH
         if (ifx && s->isr_n < sm_push_thresh(s)) break;
         if (s->rx_n >= sm_depth_rx(s)) {
+          p->fdebug |= 1u << k;  // RXSTALL, blocking or not
           if (block) {
             stall = 1;
             break;
           }
-          p->fdebug |= 1u << k;  // RXSTALL
         } else {
           s->rxf[(s->rx_h + s->rx_n++) & 7] = s->isr;
           sm_fifo_changed();
@@ -247,7 +258,8 @@ static void sm_step(Pio *p, int k, u64 t) {
         s->isr = 0;
         s->isr_n = 0;
       } else {  // PULL
-        if (ifx && s->osr_n < sm_pull_thresh(s)) break;
+        // With autopull on, a PULL is a no-op while the OSR is full (3.5.4.2).
+        if ((ifx || ((s->shiftctrl >> 17) & 1)) && s->osr_n < sm_pull_thresh(s)) break;
         if (!s->tx_n) {
           if (block) {
             p->fdebug |= 1u << (24 + k);  // TXSTALL
@@ -321,6 +333,7 @@ static void sm_step(Pio *p, int k, u64 t) {
       break;
     }
   }
+  if (op != 3) sm_autopull(s);
   if (p->dirty) {
     p->dirty = 0;
     pins_refresh();
@@ -330,20 +343,11 @@ static void sm_step(Pio *p, int k, u64 t) {
     return;
   }
   s->stalled = 0;
-  if (s->exec_pending == 1) {
-    // An instruction run from outside the program (SMx_INSTR, OUT or MOV EXEC) leaves the
-    // program counter where it was, unless it jumps.
-    s->exec_pending = 0;
-    s->delay = delay;
-    return;
-  } else if (s->exec_pending == 2) {
-    // The instruction OUT or MOV EXEC handed over runs next, in place of the program's.
-    s->exec_pending = 1;
-    if (!jumped) s->pc = s->pc == ((exec >> 12) & 31) ? (exec >> 7) & 31 : (s->pc + 1) & 31;
-    s->delay = delay;
-    return;
-  }
-  if (!jumped) s->pc = s->pc == ((exec >> 12) & 31) ? (exec >> 7) & 31 : (s->pc + 1) & 31;
+  p->forced &= ~(1u << k);
+  // The instruction OUT or MOV EXEC handed over (2) runs next, in place of the program's; one from the
+  // exec latch (1) is done.
+  s->exec_pending = s->exec_pending == 2 ? 1 : 0;
+  if (!jumped && !from_exec) s->pc = s->pc == ((exec >> 12) & 31) ? (exec >> 7) & 31 : (s->pc + 1) & 31;
   s->delay = delay;
 }
 
@@ -356,12 +360,18 @@ static u32 sm_waits_outside(Pio *p, int k) {
   u32 op = ins >> 13;
   // Waiting on an IRQ flag another state machine may set or clear can't skip.
   if (op == 6 || (op == 1 && ((ins >> 5) & 3) == 2)) return 0;
+  // An OUT that stalled to refill the OSR goes on next cycle; one stalled on an empty TX FIFO waits.
+  if (op == 3) return s->osr_n >= sm_pull_thresh(s) && !s->tx_n;
   return 1;
 }
 
+// The state machines that run: those enabled, and those holding a stalled SMx_INSTR instruction, which runs even
+// on a disabled state machine (CTRL.SM_ENABLE).
+static u32 pio_running_sms(Pio *p) { return (p->ctrl | p->forced) & 15; }
+
 static void pio_sync_block(int n, u64 t) {
   Pio *p = &pio[n];
-  u32 en = p->ctrl & 15;
+  u32 en = pio_running_sms(p);
   if (!en) {
     p->t = t;
     return;
@@ -407,14 +417,14 @@ static void pio_sync_block(int n, u64 t) {
 // Brings both blocks up to cycle `t`, each change at its own cycle.
 static u32 pio_running;
 static void pio_sync(u64 t) {
-  if (pio_running || !((pio[0].ctrl | pio[1].ctrl) & 15)) return;
+  if (pio_running || !(pio_running_sms(&pio[0]) | pio_running_sms(&pio[1]))) return;
   pio_running = 1;
   Core *saved_cur = cur, *saved_ev = ev_core;
   u64 saved_when = when;
   if (cur) ev_core = cur;
   cur = 0;
-  if (pio[0].ctrl & 15) pio_sync_block(0, t);
-  if (pio[1].ctrl & 15) pio_sync_block(1, t);
+  if (pio_running_sms(&pio[0])) pio_sync_block(0, t);
+  if (pio_running_sms(&pio[1])) pio_sync_block(1, t);
   ev_core = saved_ev;
   cur = saved_cur;
   when = saved_when;
@@ -468,7 +478,7 @@ static u32 pio_read(int n, u32 r) {
     Sm *s = &p->sm[(r - 0x0c8) / 0x18];
     switch ((r - 0x0c8) % 0x18) {
       case 0x00: return s->clkdiv;
-      case 0x04: return s->execctrl | (s->stalled ? 1u << 31 : 0);
+      case 0x04: return s->execctrl | ((p->forced >> ((r - 0x0c8) / 0x18)) & 1) << 31;
       case 0x08: return s->shiftctrl;
       case 0x0c: return s->pc;
       case 0x10: return s->exec_pending ? s->exec_instr : p->instr[s->pc & 31];
@@ -478,10 +488,10 @@ static u32 pio_read(int n, u32 r) {
   if (r == 0x128) return pio_intr(p);
   if (r == 0x12c) return p->inte[0];
   if (r == 0x130) return p->intf[0];
-  if (r == 0x134) return (pio_intr(p) | p->intf[0]) & p->inte[0];
+  if (r == 0x134) return (pio_intr(p) & p->inte[0]) | p->intf[0];
   if (r == 0x138) return p->inte[1];
   if (r == 0x13c) return p->intf[1];
-  if (r == 0x140) return (pio_intr(p) | p->intf[1]) & p->inte[1];
+  if (r == 0x140) return (pio_intr(p) & p->inte[1]) | p->intf[1];
   return 0;
 }
 
@@ -492,7 +502,10 @@ static void pio_write(int n, u32 r, u32 v) {
     u32 was = p->ctrl & 15;
     for (int k = 0; k < 4; k++) {
       Sm *s = &p->sm[k];
-      if ((v >> (4 + k)) & 1) sm_restart(s);
+      if ((v >> (4 + k)) & 1) {
+        sm_restart(s);
+        p->forced &= ~(1u << k);
+      }
       if ((v >> (8 + k)) & 1) s->tq = t << 8;
       // Just enabled: its clock starts now.
       if (((v >> k) & 1) && !((was >> k) & 1) && s->tq < (t << 8)) s->tq = t << 8;
@@ -530,6 +543,11 @@ static void pio_write(int n, u32 r, u32 v) {
           s->stalled = 0;
           sm_step(p, k, t);
           if (!s->stalled) s->delay = d;
+          else {
+            // Latched till it completes (EXEC_STALLED); a disabled state machine tries it from the next cycle.
+            if (!((p->ctrl >> k) & 1) && !((p->forced >> k) & 1)) s->tq = (t + 1) << 8;
+            p->forced |= 1u << k;
+          }
         }
         break;
       case 0x14: s->pinctrl = v; break;
