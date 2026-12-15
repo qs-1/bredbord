@@ -19,6 +19,8 @@ export interface CodeViewOptions {
   onTheme(id: string): void;
   /** Adds a bar with the part to choose and a way to close it; the phone app has its own. */
   onClose?: () => void;
+  /** Adds a button to that bar for the whole screen. */
+  onFull?: (full: boolean) => void;
 }
 
 /** A file's bytes as base64. */
@@ -35,12 +37,16 @@ export class CodeView {
   private readonly tools = el('div', 'code-tools');
   private readonly language = el('span', 'code-lang');
   private readonly editing = el('div', 'code-icons');
+  private readonly examples = el('div', 'code-examples');
   private readonly act = el('button', 'code-act');
+  private readonly full = this.tool('expand', 'Full screen', () => this.setFull(!this.isFull));
+  private isFull = false;
   private readonly menu = el('div', 'code-menu');
   private readonly code = el('div', 'code-text');
   private readonly program = el('div', 'code-program');
   private readonly serialBox = el('div', 'code-serial');
   private readonly printed = el('pre');
+  private readonly typing = el('input');
   private readonly status = el('div', 'code-status');
   private readonly keys = el('div', 'code-keys');
   private readonly picker = el('input');
@@ -72,23 +78,27 @@ export class CodeView {
 
     if (options.onClose) {
       const head = el('div', 'code-head');
-      head.append(this.parts, this.tool('close', 'Close', options.onClose));
+      head.append(this.parts, ...(options.onFull ? [this.full] : []), this.tool('close', 'Close', options.onClose));
       root.append(head);
     }
 
-    const more = this.tool('more', 'More', () => this.toggleMenu());
+    const more = this.tool('more', 'More', () => this.toggleMenu(this.editing, () => this.moreItems()));
     more.setAttribute('aria-haspopup', 'menu');
     this.editing.append(
       this.tool('undo', 'Undo', () => this.editor.undo()),
       this.tool('redo', 'Redo', () => this.editor.redo()),
       this.tool('search', 'Find', () => this.editor.find()),
       more,
-      this.menu,
     );
+    const examples = el('button', 'code-examples-b', 'Examples');
+    examples.setAttribute('aria-haspopup', 'menu');
+    examples.append(icon('chev', true));
+    examples.addEventListener('click', () => this.toggleMenu(this.examples, () => this.exampleItems()));
+    this.examples.append(examples);
     this.menu.hidden = true;
     this.menu.setAttribute('role', 'menu');
     this.act.addEventListener('click', () => (this.state?.editor ? this.write() : this.pickFile()));
-    this.tools.append(this.language, this.editing, this.act);
+    this.tools.append(this.language, this.examples, this.editing, this.act);
 
     this.picker.type = 'file';
     this.picker.hidden = true;
@@ -98,7 +108,18 @@ export class CodeView {
       if (file) void toBase64(file).then((data) => options.send({ do: 'file', name: file.name, data }));
     });
 
-    this.serialBox.append(el('h2', '', 'Serial monitor'), this.printed);
+    this.typing.setAttribute('aria-label', 'Send');
+    this.typing.placeholder = 'Send';
+    this.typing.enterKeyHint = 'send';
+    this.typing.autocapitalize = 'off';
+    this.typing.autocomplete = 'off';
+    this.typing.spellcheck = false;
+    this.typing.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !this.typing.value) return;
+      options.send({ do: 'serial', text: `${this.typing.value}\n` });
+      this.typing.value = '';
+    });
+    this.serialBox.append(el('h2', '', 'Serial monitor'), this.printed, this.typing);
     root.append(this.tools, this.code, this.program, this.serialBox, this.status, this.keys, this.picker);
     this.editor = new Editor(
       this.code,
@@ -114,7 +135,7 @@ export class CodeView {
     // A press on a button mustn't take the cursor out of the code: that would put the phone's keyboard away.
     for (const bar of [this.tools, this.keys]) bar.addEventListener('mousedown', (e) => e.preventDefault());
     document.addEventListener('pointerdown', (e) => {
-      if (!this.menu.hidden && !this.editing.contains(e.target as Node)) this.menu.hidden = true;
+      if (!this.menu.hidden && !this.menu.parentElement?.contains(e.target as Node)) this.menu.hidden = true;
     });
     root.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || this.menu.hidden) return;
@@ -130,6 +151,16 @@ export class CodeView {
     for (const [name, color] of Object.entries(theme.colors)) this.root.style.setProperty(`--code-${name}`, color);
     this.code.style.colorScheme = theme.dark ? 'dark' : 'light';
     this.root.dataset.theme = theme.id;
+  }
+
+  setFull(full: boolean): void {
+    if (full === this.isFull) return;
+    this.isFull = full;
+    const label = full ? 'Leave full screen' : 'Full screen';
+    this.full.setAttribute('aria-label', label);
+    this.full.title = label;
+    this.full.replaceChildren(icon(full ? 'shrink' : 'expand'));
+    this.options.onFull?.(full);
   }
 
   show(state: CodeState): void {
@@ -179,6 +210,7 @@ export class CodeView {
     );
     this.tools.hidden = !editor && !file;
     this.editing.hidden = !editor;
+    this.examples.hidden = !this.lang?.examples;
     setText(this.language, this.lang?.name ?? choices?.label ?? '');
     setText(this.act, editor?.action ?? file?.label ?? '');
     this.picker.accept = file?.accept ?? '';
@@ -212,33 +244,48 @@ export class CodeView {
     this.picker.click();
   }
 
-  private toggleMenu(): void {
-    if (!this.menu.hidden) {
-      this.menu.hidden = true;
-      return;
+  /** Opens the menu under a button, or closes it if that's where it was. */
+  private toggleMenu(under: HTMLElement, items: () => HTMLElement[]): void {
+    const { menu } = this;
+    menu.hidden = !menu.hidden && menu.parentElement === under;
+    if (menu.hidden) return;
+    menu.replaceChildren(...items());
+    under.append(menu);
+    menu.scrollTop = 0;
+  }
+
+  private item(label: string, run: () => void, on?: boolean): HTMLElement {
+    const b = el('button');
+    b.setAttribute('role', on === undefined ? 'menuitem' : 'menuitemradio');
+    if (on !== undefined) {
+      b.setAttribute('aria-checked', String(on));
+      const mark = el('i');
+      if (on) mark.append(icon('check', true));
+      b.append(mark);
     }
-    const item = (label: string, run: () => void, on?: boolean): HTMLElement => {
-      const b = el('button');
-      b.setAttribute('role', on === undefined ? 'menuitem' : 'menuitemradio');
-      if (on !== undefined) b.setAttribute('aria-checked', String(on));
-      if (on !== undefined) {
-        const mark = el('i');
-        if (on) mark.append(icon('check', true));
-        b.append(mark);
-      }
-      b.append(label);
-      b.addEventListener('click', () => {
-        this.menu.hidden = true;
-        run();
-      });
-      return b;
-    };
-    const format = this.lang?.format;
-    this.menu.replaceChildren(
-      ...(format ? [item('Format', () => this.editor.replace(format(this.editor.view.state.doc.toString())))] : []),
+    b.append(label);
+    b.addEventListener('click', () => {
+      this.menu.hidden = true;
+      run();
+    });
+    return b;
+  }
+
+  private moreItems(): HTMLElement[] {
+    const { format, examples } = this.lang ?? {};
+    const file = this.state?.file;
+    return [
+      ...(format
+        ? [this.item('Format', () => this.editor.replace(format(this.editor.view.state.doc.toString())))]
+        : []),
+      ...(file ? [this.item(file.label, () => this.pickFile())] : []),
+      // A phone has no room for their own button.
+      ...(examples && this.root.classList.contains('touch')
+        ? [this.item('Examples', () => this.toggleMenu(this.editing, () => this.exampleItems()))]
+        : []),
       el('h2', '', 'Theme'),
       ...THEMES.map((t) =>
-        item(
+        this.item(
           t.name,
           () => {
             this.setTheme(t.id);
@@ -247,8 +294,11 @@ export class CodeView {
           t.id === this.root.dataset.theme,
         ),
       ),
-    );
-    this.menu.hidden = false;
+    ];
+  }
+
+  private exampleItems(): HTMLElement[] {
+    return (this.lang?.examples ?? []).map((e) => this.item(e.title, () => this.editor.replace(e.source)));
   }
 
   /** The bar over a phone's keyboard: what the language uses and the keyboard hides. */
@@ -349,11 +399,13 @@ export class CodeView {
     this.serialBox.hidden = serial === undefined;
     if (serial === undefined) return;
     const off = serial === null;
+    this.typing.disabled = off;
     const box = this.printed;
-    const text = off ? 'Turn the power on to see what it prints (9600 baud)' : serial;
+    const text = off ? 'Turn the power on to see what it prints' : serial;
     if (box.textContent === text) return;
     const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
     box.classList.toggle('off', off);
+    this.serialBox.classList.toggle('off', off);
     box.textContent = text;
     if (atEnd) box.scrollTop = box.scrollHeight;
   }

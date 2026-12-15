@@ -494,18 +494,11 @@ async function start(): Promise<void> {
       case 'jumper0':
       case 'jumper1':
         return sim.setPowerJumper(part.id, id === 'jumper0' ? 0 : 1, n);
-      case 'sketch':
       case 'image':
         if (!Number.isInteger(n) || n < 0) return;
         store.update((doc) => {
           const p = doc.parts.find((x) => x.id === part.id);
-          if (!p) return;
-          if (id === 'image') p.value = n;
-          else {
-            delete p.firmware;
-            delete p.firmwareName;
-            p.state = n;
-          }
+          if (p) p.value = n;
         });
         return;
     }

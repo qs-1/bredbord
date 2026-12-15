@@ -8,7 +8,7 @@ import { PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import type { Cpu65 } from '../engine/sim/cpu65';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { AMP_SIGNALS, ampPins, screenPins, TFT_SIGNALS, wiringFaults } from '../engine/sim/pico/wiring';
-import { Simulator, type SimResult } from '../engine/sim/simulator';
+import { memoryField, Simulator, type SimResult } from '../engine/sim/simulator';
 import {
   BAR_CENTER,
   barMatrix,
@@ -848,6 +848,11 @@ export class Simulation {
     this.view.invalidate();
   }
 
+  /** Text typed into a Nano's serial monitor. */
+  typeSerial(id: Id, text: string): void {
+    this.sim.type(id, text);
+  }
+
   /** EEPROM contents the circuit wrote go into the document (not the undo history) a moment later. */
   private saveWrites(): void {
     if (this.saveTimer) return;
@@ -859,7 +864,7 @@ export class Simulation {
         (doc) => {
           for (const p of doc.parts) {
             const data = writes.get(p.id);
-            if (data !== undefined) p.data = data;
+            if (data !== undefined) p[memoryField(p)] = data;
           }
         },
         { history: false },

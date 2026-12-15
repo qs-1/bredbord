@@ -18,6 +18,23 @@ Atkinson Hyperlegible Next and Mono, Barlow Semi Condensed and Sometype Mono are
 [Fontsource](https://fontsource.org) packages and are under the SIL Open Font License 1.1; the license
 texts ship in `node_modules/@fontsource*/<name>/LICENSE`.
 
+## The Arduino compiler
+
+Sketches are compiled in the browser by GCC, built for it from the official sources. `native/avr/` has
+the address and checksum of each source and the steps that build it. The compiler is a program of its own
+that Bredbord runs; its files are in `public/arduino/` and `src/code/arduino/kit/`.
+
+| Work                                                                          | License                                          | Copyright                           |
+| ----------------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------- |
+| [GCC](https://gcc.gnu.org) 14.3.0                                             | GPL-3.0-or-later, with the Runtime Library Exception | © Free Software Foundation      |
+| [GNU Binutils](https://www.gnu.org/software/binutils/) 2.44                   | GPL-3.0-or-later                                 | © Free Software Foundation          |
+| [GMP](https://gmplib.org), [MPFR](https://www.mpfr.org), [MPC](https://www.multiprecision.org/mpc/), in GCC | LGPL-3.0-or-later | © Free Software Foundation, INRIA |
+| [AVR-LibC](https://github.com/avrdudes/avr-libc) 2.2.1                        | BSD-3-Clause                                     | © its authors                       |
+| [Arduino AVR core](https://github.com/arduino/ArduinoCore-avr) 1.8.6 and its libraries | LGPL-2.1-or-later                       | © Arduino and contributors          |
+| [Servo](https://github.com/arduino-libraries/Servo), [LiquidCrystal](https://github.com/arduino-libraries/LiquidCrystal), [Stepper](https://github.com/arduino-libraries/Stepper) | LGPL-2.1-or-later | © Arduino and contributors |
+
+[Emscripten](https://emscripten.org) (MIT) made the JavaScript around them.
+
 ## Raspberry Pi Pico and Doom
 
 The RP2040 emulator (`native/rp2040/`, built to `src/engine/sim/pico/rp2040.wasm`) and its block

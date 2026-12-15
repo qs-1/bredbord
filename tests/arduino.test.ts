@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { ARDUINO } from '../src/code/arduino/arduino';
+import { EXAMPLES } from '../src/code/arduino/examples';
+import { toCpp } from '../src/code/arduino/sketch';
+
+describe('a sketch made into C++', () => {
+  const sketch = `#include <Servo.h>
+struct P { int x; };
+int n = 3;
+
+void setup() {
+  add(1);
+}
+static int add(int a, P *b = nullptr) {
+  return a;
+}
+int *ptr(byte v[]) { return 0; }
+int P2::go(int z) { return 1; }
+ISR(TIMER1_OVF_vect) { n++; }
+void loop() {}
+`;
+  const cpp = toCpp(sketch);
+
+  it('declares the functions first, after what they need', () => {
+    const added = cpp.split('#line 1 "added"\n')[1].split('\n#line')[0].split('\n');
+    expect(added).toEqual(['void setup();', 'static int add(int a, P *b );', 'int *ptr(byte v[]);', 'void loop();']);
+    expect(cpp.indexOf('struct P')).toBeLessThan(cpp.indexOf('"added"'));
+  });
+
+  it('keeps every line’s number', () => {
+    const found: string[] = [];
+    let file = '';
+    let line = 0;
+    for (const text of cpp.split('\n')) {
+      const mark = /^#line (\d+) "(.*)"/.exec(text);
+      if (mark) [line, file] = [Number(mark[1]), mark[2]];
+      else {
+        if (file === 'sketch.ino' && text) found[line] = text;
+        line++;
+      }
+    }
+    sketch.split('\n').forEach((text, i) => text && expect(found[i + 1]).toBe(text));
+  });
+
+  it('copes with code that’s half typed', () => {
+    for (const text of ['', 'void', 'void setup() {', 'int x( {', EXAMPLES[0].source.slice(0, 40)])
+      expect(toCpp(text)).toContain(text);
+  });
+});
+
+describe('Arduino in the editor', () => {
+  it('leaves code that’s laid out already alone', () => {
+    for (const { title, source } of EXAMPLES) expect(ARDUINO.format!(source), title).toBe(source);
+  });
+
+  it('moves lines in by their brackets, and changes nothing else', () => {
+    const messy = `void loop() {
+      if (a) {
+b();  // }
+   switch (x) {
+  case 1:
+c("{");
+      break;
+ default:
+d();
+}
+}
+    else
+ e();
+   f(1,
+2);
+/* {
+   as it was */
+#define X 1
+}`;
+    expect(ARDUINO.format!(messy)).toBe(`void loop() {
+  if (a) {
+    b();  // }
+    switch (x) {
+      case 1:
+        c("{");
+        break;
+      default:
+        d();
+    }
+  }
+  else
+    e();
+  f(1,
+    2);
+  /* {
+   as it was */
+#define X 1
+}`);
+  });
+
+  const labels = (before: string, source = before): string[] =>
+    ARDUINO.suggest(before, () => source)?.options.map((o) => o.label) ?? [];
+  it('suggests functions, the sketch’s own names, and what follows a dot', () => {
+    expect(labels('  digitalW')).toContain('digitalWrite');
+    expect(labels('  cou', 'int counter;\ncou')).toContain('counter');
+    expect(labels('  Serial.')).toContain('println');
+    expect(labels('  lcd.se', 'LiquidCrystal lcd(1, 2);')).toContain('setCursor');
+    expect(labels('  Serial.')).not.toContain('');
+    expect(labels('#include <S')).toContain('Servo.h');
+  });
+  it('suggests nothing in text and comments', () => {
+    for (const before of ['// dig', 'print("dig', '/* dig', 'int x = 12']) expect(labels(before)).toEqual([]);
+  });
+});

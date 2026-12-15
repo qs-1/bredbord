@@ -71,6 +71,8 @@ export interface ChipState {
   /** A microcontroller's running sketch. */
   run?: SketchRun;
   avr?: AvrRun;
+  /** What it had printed when its reset pin last stopped it: the serial monitor still shows it. */
+  said?: string;
   /** A 6502 mid-program. */
   cpu?: Cpu65;
   /** A CPU's bus log, one row per clock cycle (see `ChipModel.bus`). */
@@ -120,7 +122,10 @@ export interface AvrRun {
   serial: string;
   txUntil: number;
   progress?: number;
+  /** How long until it next does something, seconds. */
   step(io: ChipIO): number;
+  /** Text typed into its serial monitor. */
+  type(text: string): void;
 }
 
 export interface ChipModel {
@@ -149,6 +154,8 @@ export interface ChipModel {
   init?(): Partial<ChipState>;
   /** Bytes of memory that keep their contents with the power off (EEPROMs). */
   nonvolatile?: number;
+  /** The same, for a microcontroller's own EEPROM: kept in the part's `eeprom`. */
+  eeprom?: number;
   /** Does things by itself as time passes (a microcontroller): `state.wake` says when next. */
   clocked?: boolean;
   /** A CPU: which pins to log in the bus trace panel. */

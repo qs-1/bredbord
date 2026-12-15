@@ -31,7 +31,9 @@ export class CodeSession {
   private note = { n: 0, text: '' };
   private timer = 0;
   /** The last thing built, as the same code is asked about many times a second while the circuit runs. */
-  private built: { source: string; def: string; build: Build } | null = null;
+  private built: { source: string; part: Id; build: Build | null; doing: string } | null = null;
+  /** Write was asked for while the code was still being built. */
+  private writing = false;
   private sent = '';
   private sentSource = '';
 
@@ -84,6 +86,7 @@ export class CodeSession {
     if (!bench || !program) return;
     if (m.do === 'write') this.write(bench);
     else if (m.do === 'pick') program.choices?.pick(bench, m.id);
+    else if (m.do === 'serial') program.type?.(bench, m.text);
     else {
       try {
         program.file?.load(bench, fromBase64(m.data), m.name);
@@ -123,9 +126,12 @@ export class CodeSession {
   private write(bench: Bench): void {
     const code = programmable(bench.part)?.code;
     if (!code) return;
-    const source = bench.part.source ?? code.starter;
-    const { image } = this.build(bench.part, source);
-    if (image === null) return;
+    const source = bench.part.source ?? code.starter(bench.part);
+    if (this.built?.build?.unavailable) this.built = null;
+    const build = this.build(bench.part, source);
+    this.writing = !build;
+    if (!build || build.image === null) return;
+    const { image } = build;
     this.store.update(
       (doc) => {
         const p = doc.parts.find((x) => x.id === bench.part.id);
@@ -137,10 +143,34 @@ export class CodeSession {
     );
   }
 
-  private build(part: PartDoc, source: string): Build {
-    if (this.built?.source !== source || this.built.def !== part.def)
-      this.built = { source, def: part.def, build: programmable(part)!.code!.build(source, part) };
-    return this.built.build;
+  /** What the code makes, or null while that's being worked out. */
+  private build(part: PartDoc, source: string): Build | null {
+    if (this.built?.source === source && this.built.part === part.id) return this.built.build;
+    const built: NonNullable<typeof this.built> = { source, part: part.id, build: null, doing: '' };
+    this.built = built;
+    this.writing = false;
+    /** Nothing newer has been asked for. */
+    const wanted = (): boolean => this.built === built;
+    const result = programmable(part)!.code!.build(source, part, (doing) => {
+      if (built.doing === doing) return;
+      built.doing = doing;
+      if (wanted()) queueMicrotask(() => this.refresh());
+    });
+    if (!(result instanceof Promise)) return (built.build = result);
+    result
+      .catch((): Build => {
+        const text = 'The compiler didn’t load. Check your connection';
+        return { problems: [{ line: 0, text }], image: null, about: '', unavailable: true };
+      })
+      .then((build) => {
+        if (!wanted()) return;
+        built.build = build;
+        const bench = this.writing ? this.bench() : null;
+        this.writing = false;
+        if (bench && !build?.unavailable) this.write(bench);
+        this.refresh();
+      });
+    return null;
   }
 
   private bench(): Bench | null {
@@ -170,21 +200,24 @@ export class CodeSession {
     if (!bench || !program) return state;
     const { code, choices, file, facts, serial } = program;
     if (code) {
-      const kept = bench.part.source ?? code.starter;
-      const { problems, image, about } = this.build(bench.part, kept);
+      const kept = bench.part.source ?? code.starter(bench.part);
+      const build = this.build(bench.part, kept);
+      const { problems, image, about } = build ?? { problems: [], image: null, about: '' };
       const written = image !== null && code.holds(bench.part, image);
       state.editor = {
         language: code.language.id,
         source: this.pending?.source ?? kept,
         action: code.action,
         seq: this.seq,
-        checked: this.pending ? -1 : this.seq,
+        checked: this.pending || !build ? -1 : this.seq,
         problems,
         status: problems.length
           ? ''
-          : image === null
-            ? 'Nothing to write yet'
-            : `${written ? 'On the chip' : 'Not on the chip yet'}: ${about}`,
+          : !build
+            ? this.built!.doing
+            : image === null
+              ? 'Nothing to write yet'
+              : `${written ? 'On' : 'Not on'} the ${code.on}${written ? '' : ' yet'}: ${about}`,
         written,
       };
     }

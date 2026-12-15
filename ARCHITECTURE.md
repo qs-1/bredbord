@@ -173,6 +173,13 @@ Each message names the circuit it was typed in (`Store.opened`), so late typing 
 one. The editor has its own undo; undoing a change to the circuit leaves code alone. Code longer than
 `SOURCE_MAX` is cut on opening, with a note saying so.
 
+Building can take a while (`build` in `programs.ts` may return a promise). The session then says how it's
+going, and writes the chip when it's done if Write was pressed meanwhile.
+
+Arduino C++ (`src/code/arduino/`) is compiled in the browser by the real GCC, so nothing is sent anywhere.
+`sketch.ts` makes the sketch a C++ file as the Arduino IDE does, `worker.ts` gets the compiler (about 5 MB,
+once, from `public/arduino/`) and `toolchain.ts` runs its three programs. `native/avr/` builds it all.
+
 On the desktop `src/ui/codepanel.ts` joins the two, fetching the view in a quiet moment or when it's opened. On the
 phone the session is in the desk's page and the view is a page of its own, `embed/code.html`, which
 `mobile/src/CodeScreen.tsx` shows and keeps clear of the keyboard.

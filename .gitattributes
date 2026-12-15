@@ -2,3 +2,6 @@
 *.png binary
 *.jpg binary
 *.bin binary
+*.gzip binary
+# Made by native/avr, and checked there against what it's made from.
+src/code/arduino/kit/* -text linguist-generated

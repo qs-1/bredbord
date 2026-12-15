@@ -11,6 +11,15 @@
     { "source": "/account", "destination": "/account/index.html" },
     { "source": "/mine", "destination": "/mine/index.html" }
   ],
+  "headers": [
+    {
+      "source": "/arduino/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    }
+  ],
   "git": {
     "deploymentEnabled": {
       "**": false,

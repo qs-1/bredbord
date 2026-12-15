@@ -72,9 +72,19 @@
   white-space: nowrap;
   color: var(--ink-3);
 }
-.code-icons {
+.code-icons,
+.code-examples {
   position: relative;
   display: flex;
+}
+.code-view .code-examples-b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r, 6px);
+  color: var(--ink-2);
 }
 .code-view .code-ib {
   width: 32px;
@@ -97,6 +107,7 @@
 }
 @media (hover: hover) {
   .code-view .code-ib:hover,
+  .code-view .code-examples-b:hover,
   .code-menu button:hover {
     background: var(--raised);
     color: var(--ink);
@@ -119,6 +130,11 @@
 }
 .code-menu h2 {
   padding: 6px 8px 2px;
+}
+.code-menu {
+  max-height: min(420px, 60vh);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .code-view .code-menu button {
   display: flex;
@@ -425,6 +441,9 @@
   width: 40px;
   height: 44px;
 }
+.code-view.touch .code-examples {
+  display: none;
+}
 .code-view.touch .code-tools {
   height: 48px;
   gap: 4px;
@@ -505,4 +524,31 @@
 }
 .code-view [hidden] {
   display: none !important;
+}
+
+.code-serial input {
+  flex: none;
+  height: 32px;
+  margin: 0 12px 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r, 6px);
+  background: var(--card);
+  font: 400 12px/18px var(--mono);
+}
+.code-view.touch .code-serial input {
+  height: 40px;
+  /* Anything smaller and a phone zooms in on it. */
+  font-size: 16px;
+}
+/* Nothing to see or send until the power's on. */
+.code-serial.off {
+  flex-basis: auto;
+}
+.code-serial.off input {
+  display: none;
+}
+/* A name or two to pick from: as wide as that needs, however wide the panel. */
+.code-part .sel {
+  max-width: 320px;
 }

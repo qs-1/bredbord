@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createDoc } from '../src/engine/circuit';
 import { Connectivity } from '../src/engine/netlist';
 import { type Bit, type ChipIO, type Drive } from '../src/engine/sim/chips';
-import { AvrFirmwareRun, parseFirmwareHex } from '../src/engine/sim/nano';
+import { AvrFirmwareRun } from '../src/engine/sim/avr';
+import { NANO_PINS, parseFirmwareHex } from '../src/engine/sim/nano';
 import { encodeBytes, Simulator } from '../src/engine/sim/simulator';
 import { h } from './helpers/bench';
 
@@ -31,6 +32,18 @@ describe('AVR firmware', () => {
     return { io, levels, drives, pulls };
   };
 
+  /** Runs a program on its own for `seconds`, its wakes followed as the simulator does. */
+  const go = (run: AvrFirmwareRun, io: ChipIO, seconds = 20e-6): void => {
+    const clock = io as { now: number };
+    const end = io.now + seconds;
+    for (;;) {
+      const next = io.now + run.step(io);
+      if (next > end) break;
+      clock.now = next;
+    }
+    clock.now = end;
+  };
+
   it('parses Intel HEX records and rejects bad checksums', () => {
     const flash = parseFirmwareHex(':0400000001020304F2\n:00000001FF\n');
     expect([...flash.slice(0, 4)]).toEqual([1, 2, 3, 4]);
@@ -45,19 +58,19 @@ describe('AVR firmware', () => {
   it('executes firmware that configures and drives an AVR port', () => {
     const flash = parseFirmwareHex(':06000000259A2D9AFFCFA6\n:00000001FF\n');
     const { io, drives } = avrIo();
-    new AvrFirmwareRun('test', flash).step(io);
+    go(new AvrFirmwareRun('test', flash, NANO_PINS), io);
     expect(drives[16]).toBe(1);
   });
 
   it('reads a board input', () => {
     // SBI DDRB,5; CBI PORTB,5; SBIS PIND,2; RJMP +1; SBI PORTB,5; RJMP -5.
     const flash = parseFirmwareHex(':0C000000259A2D984A9B01C02D9AFBCF39\n:00000001FF\n');
-    const run = new AvrFirmwareRun('input', flash);
+    const run = new AvrFirmwareRun('input', flash, NANO_PINS);
     const { io, levels, drives, pulls } = avrIo();
-    run.step(io);
+    go(run, io);
     expect(drives[16]).toBe(0);
     levels[5] = 1;
-    run.step(io);
+    go(run, io);
     expect(drives[16]).toBe(1);
     expect(pulls[5]).toBe(0);
   });
@@ -66,7 +79,7 @@ describe('AVR firmware', () => {
     // SBI PORTD,2; RJMP -1.
     const flash = parseFirmwareHex(':040000005A9AFFCF3A\n:00000001FF\n');
     const { io, pulls } = avrIo();
-    new AvrFirmwareRun('pullup', flash).step(io);
+    go(new AvrFirmwareRun('pullup', flash, NANO_PINS), io);
     expect(pulls[5]).toBe(1);
   });
 
@@ -92,10 +105,10 @@ describe('AVR firmware', () => {
   it('starts a reset with outputs released', () => {
     const flash = parseFirmwareHex(':04000000259A2D9A76\n:00000001FF\n');
     const { io, drives } = avrIo();
-    new AvrFirmwareRun('reset', flash).step(io);
+    go(new AvrFirmwareRun('reset', flash, NANO_PINS), io);
     expect(drives[16]).toBe(1);
     const second = avrIo();
-    new AvrFirmwareRun('reset', flash).step(second.io);
+    go(new AvrFirmwareRun('reset', flash, NANO_PINS), second.io);
     expect(second.drives[16]).toBe(1);
   });
 });

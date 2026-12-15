@@ -38,7 +38,7 @@ export interface CodeState {
     seq: number;
     checked: number;
     problems: Problem[];
-    /** Whether the part holds this code: "On the chip: 12 bytes at $8000–$800B". */
+    /** Whether the part holds this code: "On the chip: 12 bytes at $8000–$800B"; or how compiling goes. */
     status: string;
     written: boolean;
   } | null;
@@ -58,5 +58,7 @@ export type CodeRequest =
   /** Puts the code into the part. */
   | { do: 'write' }
   | { do: 'pick'; id: string }
+  /** Typed into the serial monitor. */
+  | { do: 'serial'; text: string }
   /** A file's bytes, base64. */
   | { do: 'file'; name: string; data: string };

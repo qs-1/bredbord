@@ -701,7 +701,8 @@ kbd {
   --pw: 0px;
 }
 .work.coding {
-  --pw: 480px;
+  /* As wide as it was dragged, but never all of a small window. */
+  --pw: min(var(--code-w, 480px), max(360px, 100% - 320px));
 }
 .deskcol {
   position: relative;
@@ -2386,7 +2387,7 @@ a.primary {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 480px;
+  width: min(var(--code-w, 480px), max(360px, 100% - 320px));
   z-index: 25;
   display: none;
   flex-direction: column;
@@ -2408,8 +2409,32 @@ a.primary {
     translate: 100% 0;
   }
 }
+/* Over the whole desk. */
+.code-full .codep {
+  left: 0;
+  width: auto;
+  border-left: 0;
+  z-index: 60;
+}
+.codep > .code-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  z-index: 5;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.code-full .code-grip,
+.phone .code-grip {
+  display: none;
+}
+.code-sizing .codep {
+  user-select: none;
+}
 /* What stands beside it moves over with it. Closing, it's already back in place underneath. */
-.coding :is(.card, .dock) {
+.coding:not(.code-sizing) :is(.card, .dock) {
   transition: right 0.22s var(--ease);
 }
 .codep > * {
@@ -2455,7 +2480,7 @@ a.primary {
 @media (prefers-reduced-motion: reduce) {
   .codep,
   .coding .parts,
-  .coding :is(.card, .dock) {
+  .coding:not(.code-sizing) :is(.card, .dock) {
     transition: none;
   }
   .codep > .code-view,

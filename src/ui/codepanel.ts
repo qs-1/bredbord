@@ -16,6 +16,10 @@ import { readSetting, writeSetting } from './settings';
 
 const fetchView = () => import('../code/view');
 
+/** The panel's narrowest, and what it leaves of the desk, in px. */
+const MIN_WIDTH = 360;
+const MIN_DESK = 320;
+
 export class CodePanel {
   private readonly root = $('#codep');
   private readonly work = $('#work');
@@ -33,6 +37,8 @@ export class CodePanel {
     private readonly onToggle: () => void,
   ) {
     this.session = new CodeSession(store, sim, (state) => this.show(state));
+    this.setWidth(Number(readSetting('codeWidth')) || 0);
+    this.root.append(this.grip());
   }
 
   get isOpen(): boolean {
@@ -49,7 +55,8 @@ export class CodePanel {
 
   close(): void {
     this.session.close();
-    this.work.classList.remove('coding');
+    this.work.classList.remove('coding', 'code-full');
+    this.view?.setFull(false);
     this.onToggle();
   }
 
@@ -66,6 +73,40 @@ export class CodePanel {
     const fetch = (): void => void fetchView().catch(() => {});
     if ('requestIdleCallback' in window) requestIdleCallback(fetch);
     else setTimeout(fetch, 1000);
+  }
+
+  /** How wide it is; 0 for as it comes. A window too small for it makes it narrower (styles.css). */
+  private setWidth(px: number): void {
+    if (px) this.work.style.setProperty('--code-w', `${Math.round(Math.max(MIN_WIDTH, px))}px`);
+    else this.work.style.removeProperty('--code-w');
+  }
+
+  /** The edge to drag it wider or narrower by; a double-click puts it back. */
+  private grip(): HTMLElement {
+    const grip = el('div', 'code-grip');
+    grip.addEventListener('pointerdown', (e) => {
+      const x0 = e.clientX;
+      const from = this.root.offsetWidth;
+      let width = 0;
+      grip.setPointerCapture(e.pointerId);
+      this.work.classList.add('code-sizing');
+      const move = (ev: PointerEvent): void => {
+        width = Math.min(this.work.clientWidth - MIN_DESK, from + x0 - ev.clientX);
+        this.setWidth(width);
+      };
+      const end = (): void => {
+        grip.removeEventListener('pointermove', move);
+        this.work.classList.remove('code-sizing');
+        if (width) writeSetting('codeWidth', String(Math.round(width)));
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('lostpointercapture', end, { once: true });
+    });
+    grip.addEventListener('dblclick', () => {
+      this.setWidth(0);
+      writeSetting('codeWidth', '');
+    });
+    return grip;
   }
 
   private show(state: CodeState): void {
@@ -89,6 +130,7 @@ export class CodePanel {
         theme: readSetting('codeTheme'),
         onTheme: (id) => writeSetting('codeTheme', id),
         onClose: () => this.close(),
+        onFull: (full) => this.work.classList.toggle('code-full', full),
       });
       if (this.latest) this.show(this.latest);
     } catch {

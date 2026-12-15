@@ -432,6 +432,12 @@ interface Light {
   segment: number;
 }
 
+/** Where a part keeps what its memory holds with the power off. */
+/** How a part that's a chip behaves: a DIP's, or a Nano's, which is a board with a chip on it. */
+const modelOf = (part: PartDoc): ChipModel | undefined => (part.def === 'nano' ? NANO_MODEL : CHIP_MODELS[part.def]);
+
+export const memoryField = (part: PartDoc): 'data' | 'eeprom' => (modelOf(part)?.eeprom ? 'eeprom' : 'data');
+
 export class Simulator {
   /** Circuit time, seconds. */
   time = 0;
@@ -848,8 +854,14 @@ export class Simulator {
       if (chip.part.id !== id || !chip.state) continue;
       chip.state.run = undefined;
       chip.state.avr = undefined;
+      chip.state.said = undefined;
     }
     this.mcuLast.delete(id);
+  }
+
+  /** Text typed into a running Nano's serial monitor. */
+  type(id: Id, text: string): void {
+    this.chips.find((c) => c.part.id === id)?.state?.avr?.type(text);
   }
 
   /** Ends a frame: lights show how bright they were on average since the last one. */
@@ -1150,7 +1162,7 @@ export class Simulator {
 
   /** What a memory chip holds right now: an EEPROM's contents, or a powered RAM's. */
   memoryOf(part: PartDoc): Uint8Array | null {
-    const model = CHIP_MODELS[part.def];
+    const model = modelOf(part);
     if (model?.nonvolatile) return this.eeprom(part).bytes;
     return this.chips.find((c) => c.part.id === part.id)?.state?.mem ?? null;
   }
@@ -1180,7 +1192,7 @@ export class Simulator {
       chip.drives.set(remembered.drives);
       chip.levels.set(remembered.levels);
       chip.prev.set(remembered.prev);
-      if (model.nonvolatile) chip.state.mem = this.eeprom(part).bytes;
+      if (model.nonvolatile || model.eeprom) chip.state.mem = this.eeprom(part).bytes;
     }
     const watch = (pin: number, threshold: boolean): void => {
       const n = chip.nets[pin];
@@ -1200,8 +1212,10 @@ export class Simulator {
 
   private eeprom(part: PartDoc): { bytes: Uint8Array; source: string | undefined } {
     let entry = this.nvram.get(part.id);
-    if (!entry || entry.source !== part.data) {
-      entry = { bytes: decodeBytes(part.data, CHIP_MODELS[part.def]?.nonvolatile ?? 0), source: part.data };
+    const saved = part[memoryField(part)];
+    if (!entry || entry.source !== saved) {
+      const model = modelOf(part);
+      entry = { bytes: decodeBytes(saved, model?.nonvolatile ?? model?.eeprom ?? 0), source: saved };
       this.nvram.set(part.id, entry);
       const chip = this.chips.find((c) => c.part.id === part.id);
       if (chip?.state) chip.state.mem = entry.bytes;
@@ -1363,7 +1377,7 @@ export class Simulator {
         );
       }
       chip.state = { q: 0, latch: 0, addr: 0, ...initial };
-      if (model.nonvolatile) chip.state.mem = this.eeprom(chip.part).bytes;
+      if (model.nonvolatile || model.eeprom) chip.state.mem = this.eeprom(chip.part).bytes;
       // Waking up isn't an edge.
       chip.prev.set(chip.levels);
     }

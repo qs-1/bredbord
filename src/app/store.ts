@@ -167,7 +167,7 @@ export class Store {
 }
 
 /**
- * Carries switch, knob and power positions, what EEPROMs hold and the code written for parts over from
+ * Carries switch, knob and power positions, what memories hold and the programs put in parts over from
  * the current document into one from the history: undo takes back edits, not things the circuit or its
  * user did with it.
  */
@@ -177,10 +177,9 @@ function keepSwitches(current: CircuitDoc, target: CircuitDoc): CircuitDoc {
     const now = parts.get(p.id);
     if (!now) continue;
     p.state = now.state;
-    if (now.data === undefined) delete p.data;
-    else p.data = now.data;
-    if (now.source === undefined) delete p.source;
-    else p.source = now.source;
+    for (const field of ['data', 'eeprom', 'source', 'firmware', 'firmwareName'] as const)
+      if (now[field] === undefined) delete p[field];
+      else p[field] = now[field];
   }
   return target;
 }
