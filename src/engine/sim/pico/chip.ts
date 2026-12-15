@@ -78,6 +78,8 @@ export async function startPico(uf2: Uint8Array | PicoFirmware): Promise<{ x: Pi
   const mem = new Uint8Array(x.memory.buffer);
   // The core comes without the boot ROM: it's copied in before the first reset.
   mem.set(rom, x.rp_rom());
+  // SPI words only a part like a screen takes whole go out at once: no program waits on a bus nothing times.
+  x.rp_spi_instant(1);
   const flash = x.rp_flash();
   const size = x.rp_flash_size();
   mem.fill(0xff, flash, flash + size);
