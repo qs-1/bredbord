@@ -10,3 +10,4 @@ mobile/
 
 # Doom for the simulated Pico: build outputs, see firmware/pico-doom.
 public/pico/
+native/rp2040/chip/bootrom.h

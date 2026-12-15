@@ -97,6 +97,7 @@ const W = {
   le_u: 0x4d,
   ge_s: 0x4e,
   lt_u64: 0x54,
+  le_u64: 0x58,
   add: 0x6a,
   sub: 0x6b,
   mul: 0x6c,
@@ -125,7 +126,7 @@ const T_BLOCK = 0,
   T_VOID = 3;
 
 // locals: 0 = core pointer, 1..15 = r0..r14, then flags, temps, cycles
-const L = { c: 0, NZ: 16, CF: 17, VF: 18, A: 19, T: 20, X: 21, Y: 22, V: 23, P: 24, CYC: 25, W64: 26 };
+const L = { c: 0, NZ: 16, CF: 17, VF: 18, A: 19, T: 20, X: 21, Y: 22, V: 23, P: 24, EARLY: 25, LV: 26, CYC: 27, W64: 28 };
 const R = (i) => 1 + i;
 
 export function createJit(instance, opts = {}) {
@@ -293,7 +294,15 @@ export function createJit(instance, opts = {}) {
   // ---- code generation for one block; returns function body bytes
   function genBlock(start, list, end) {
     const b = [];
-    const op = (...bytes) => b.push(...bytes);
+    // how deep in blocks, loops and ifs the code being written is, so an early exit
+    // can branch out to the block around the whole body
+    let depth = 0;
+    const op = (...bytes) => {
+      const o = bytes[0];
+      if (o === W.block || o === W.loop || o === W.if) depth++;
+      else if (o === W.end) depth--;
+      b.push(...bytes);
+    };
     const get = (l) => {
       op(W.get);
       uleb(b, l);
@@ -548,8 +557,9 @@ export function createJit(instance, opts = {}) {
     const lastLen = isWide(last.op) ? 4 : 2;
     const isLoop = (last.op === O.OP_B || last.op === O.OP_BCOND) && last.imm === start;
 
-    // prologue
-    for (const i of rd) {
+    // prologue: every register the block reads or writes, so a block left early
+    // writes back the values it had then
+    for (const i of new Set([...rd, ...wr])) {
       get(L.c);
       mem(W.ld, OFF.r + 4 * i);
       set(R(i));
@@ -570,7 +580,11 @@ export function createJit(instance, opts = {}) {
     set(L.CYC);
 
     // publish pc and cycle count before calling into the peripheral models
+    let slow = false; // the instruction being written has a path into the peripherals
     const sync = (d, idx) => {
+      slow = true;
+      c32(1);
+      set(L.LV);
       get(L.c);
       c32(d.pc);
       mem(W.st, OFF.pc);
@@ -579,6 +593,28 @@ export function createJit(instance, opts = {}) {
       c64(idx + 1);
       op(W.add64);
       mem(W.st64, OFF.cycles);
+    };
+    // After a call into the peripherals: if it cut the core's run short (a pin the
+    // circuit watches changed, or something is due), leave the block after this
+    // instruction rather than at the next loop back-edge.
+    const early = (d, idx) => {
+      get(L.c);
+      mem(W.ld64, OFF.limit);
+      get(L.CYC);
+      c64(idx + 1);
+      op(W.add64);
+      op(W.le_u64);
+      op(W.if, VOID);
+      get(L.CYC);
+      c64(idx + 1);
+      op(W.add64);
+      set(L.CYC);
+      c32(d.pc + (isWide(d.op) ? 4 : 2));
+      set(L.P);
+      c32(1);
+      set(L.EARLY);
+      op(W.br, depth - 1);
+      op(W.end);
     };
     // load from address in A
     const load = (size, signed, d, idx) => {
@@ -849,9 +885,25 @@ export function createJit(instance, opts = {}) {
       op(W.end);
     };
 
+    // the body, in a block an early exit branches out of
+    op(W.block, VOID);
     if (isLoop) op(W.loop, VOID);
     let exit = null; // how the block leaves: { kind, ... }
     list.forEach((d, idx) => {
+      slow = false;
+      instr(d, idx);
+      // once the instruction is complete: if its call into the peripherals cut the run
+      // short, leave the block here
+      if (slow && !exit) {
+        get(L.LV);
+        op(W.if, VOID);
+        c32(0);
+        set(L.LV);
+        early(d, idx);
+        op(W.end);
+      }
+    });
+    function instr(d, idx) {
       const { a, b: bb, c } = d;
       const pc = d.pc;
       switch (d.op) {
@@ -1421,7 +1473,7 @@ export function createJit(instance, opts = {}) {
         default:
           throw new Error('jit: unhandled op ' + d.op);
       }
-    });
+    }
 
     const n = list.length;
     // cycles for the whole block
@@ -1462,6 +1514,7 @@ export function createJit(instance, opts = {}) {
       op(W.end); // loop
       exit = { kind: 'p' };
     }
+    op(W.end); // the body's block
     // epilogue: registers, flags, cycles back to the core
     for (const i of wr) {
       get(L.c);
@@ -1486,6 +1539,13 @@ export function createJit(instance, opts = {}) {
     get(L.c);
     get(L.CYC);
     mem(W.st64, OFF.cycles);
+    // left early: on from the instruction after the one that stopped it
+    get(L.EARLY);
+    op(W.if, VOID);
+    get(L.c);
+    get(L.P);
+    mem(W.st, OFF.pc);
+    op(W.else);
     switch (exit.kind) {
       case 'const':
         get(L.c);
@@ -1528,10 +1588,11 @@ export function createJit(instance, opts = {}) {
         op(W.end);
         break;
     }
+    op(W.end); // early or not
     op(W.end);
-    // locals: 24 x i32 (1..24 after the param), i64 cycles, i64 temp
+    // locals: 26 x i32 (1..26 after the param), i64 cycles, i64 temp
     const fn = [];
-    const decls = [2, 24, I32, 2, I64];
+    const decls = [2, 26, I32, 2, I64];
     append(fn, decls);
     append(fn, b);
     const sized = [];
