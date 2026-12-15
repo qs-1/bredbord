@@ -6,7 +6,18 @@
 import type { CircuitDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
 import type { Connectivity } from '../netlist';
 import { SHUNT_A, SHUNT_MA } from '../meter';
-import { buttonPairs, LED_VF, PARTS, powerSideVolts, SEGMENT_PINS, type PartDef, type TransistorDef } from '../parts';
+import {
+  AMP_PINS,
+  buttonPairs,
+  LED_VF,
+  PARTS,
+  PICO_POWER,
+  powerSideVolts,
+  SEGMENT_PINS,
+  TFT_PINS,
+  type PartDef,
+  type TransistorDef,
+} from '../parts';
 import { decodeBytes, encodeBytes } from '../roms';
 import type { Cpu65 } from './cpu65';
 import {
@@ -23,6 +34,7 @@ import {
   type FamilyTraits,
 } from './chips';
 import { Network } from './electrical';
+import type { PicoWiring, PinWire } from './pico/wiring';
 import { NANO_LED_HEADER, NANO_MODEL, NANO_POWER } from './nano';
 import { LCD_BACKLIGHT, LCD_MODEL, LCD_V0, lcdReading, type LcdReading } from './lcd';
 
@@ -303,9 +315,19 @@ export interface SimResult {
   mcus: Map<Id, McuReading>;
   /** Character LCDs whose controller is powered: what's on the screen. Their backlights are in `segments`. */
   lcds: Map<Id, LcdReading>;
+  /** TFT screens and I2S amplifiers: power, and how they're wired to a Pico. Screens' backlights are in `segments`. */
+  modules: Map<Id, ModuleReading>;
   problems: Problem[];
   settled: boolean;
 }
+
+export interface ModuleReading {
+  powered: boolean;
+  wiring: PicoWiring;
+}
+
+/** The TFT's backlight: white LEDs behind a small resistor on the module. */
+const TFT_BACKLIGHT = { vf: 2.8, ohms: 33 } as const;
 
 export interface Budget {
   /** performance.now() time to stop by. */
@@ -431,6 +453,14 @@ export class Simulator {
   private dirty: ChipRun[] = [];
   private spare: ChipRun[] = [];
   private lights: Light[] = [];
+  /** Modules a Pico drives: their nets by pin name, the Pico, and the GPIO on each net it shares with them. */
+  private modules: {
+    id: Id;
+    vcc: number;
+    nets: Record<string, number>;
+    pico: Id | null;
+    gpios: Map<number, number>;
+  }[] = [];
   private caps: { id: Id; index: number; polarised: boolean }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
@@ -532,6 +562,16 @@ export class Simulator {
       fix(nets[NANO_POWER.v3 - 1], NANO_3V3, part.id, message);
       for (const pin of NANO_POWER.gnd) fix(nets[pin - 1], 0, part.id, message);
     });
+    // So is a Pico: VBUS gives the board 5 V and 3V3(OUT) 3.3 V.
+    doc.parts.forEach((part, k) => {
+      const nets = partNets[k];
+      if (PARTS[part.def]?.kind !== 'pico' || on === false || nets.some((n) => n < 0)) return;
+      live = true;
+      const message = 'Short circuit on the VBUS, 3V3 or GND pin. Power cut.';
+      fix(nets[PICO_POWER.vbus - 1], SUPPLY_VOLTS, part.id, message);
+      fix(nets[PICO_POWER.v3 - 1], NANO_3V3, part.id, message);
+      for (const pin of PICO_POWER.gnd) fix(nets[pin - 1], 0, part.id, message);
+    });
     this.supplies = [];
     for (const supply of doc.supplies ?? []) {
       const plus = { board: supply.id, hole: '+' };
@@ -569,6 +609,7 @@ export class Simulator {
     this.chips = [];
     this.clocked = [];
     this.lights = [];
+    this.modules = [];
     this.caps = [];
     this.transistors = [];
     for (const id of this.nvram.keys()) if (!doc.parts.some((p) => p.id === id)) this.nvram.delete(id);
@@ -622,6 +663,21 @@ export class Simulator {
           });
           break;
         }
+        case 'pico':
+          break;
+        case 'tft': {
+          const { vf, ohms } = TFT_BACKLIGHT;
+          this.lights.push({
+            id: part.id,
+            diode: net.addDiode(nets[TFT_PINS.led - 1], nets[TFT_PINS.gnd - 1], vf, 1 / ohms),
+            segment: 0,
+          });
+          this.addModule(part.id, def.pinNames, nets, nets[TFT_PINS.vcc - 1], doc, partNets);
+          break;
+        }
+        case 'amp':
+          this.addModule(part.id, def.pinNames, nets, nets[AMP_PINS.vin - 1], doc, partNets);
+          break;
         default:
           addPassive(net, part, def, nets, pressed, (diode, segment) =>
             this.lights.push({ id: part.id, diode, segment }),
@@ -649,6 +705,31 @@ export class Simulator {
     net.predict(this.time, this.thresholdsOf);
     this.resetWindow();
     this.watcher?.();
+  }
+
+  /** A module driven by the Pico most of its pins are wired to a GPIO of. */
+  private addModule(
+    id: Id,
+    names: readonly string[],
+    nets: readonly number[],
+    vcc: number,
+    doc: CircuitDoc,
+    partNets: readonly number[][],
+  ): void {
+    let pico: Id | null = null;
+    let gpios = new Map<number, number>();
+    doc.parts.forEach((p, j) => {
+      const def = PARTS[p.def];
+      if (def?.kind !== 'pico') return;
+      const shared = new Map<number, number>();
+      def.pinNames.forEach((name, i) => {
+        if (/^GP\d/.test(name) && nets.includes(partNets[j][i])) shared.set(partNets[j][i], Number(name.slice(2)));
+      });
+      if (shared.size <= gpios.size) return;
+      pico = p.id;
+      gpios = shared;
+    });
+    this.modules.push({ id, vcc, nets: Object.fromEntries(names.map((n, i) => [n, nets[i]])), pico, gpios });
   }
 
   /** Called whenever something switches (and after every rebuild), at that moment's circuit time. */
@@ -941,6 +1022,15 @@ export class Simulator {
       supplies,
       mcus: net ? mcus : new Map(this.mcuLast),
       lcds,
+      modules: new Map(
+        this.modules.map((m) => {
+          const above = (n: number): number => (volts ? volts[n] - volts[m.nets.GND] : NaN);
+          const wire = (n: number): PinWire =>
+            m.gpios.get(n) ?? (above(n) > 2 ? 'high' : Math.abs(above(n)) < 0.2 ? 'low' : null);
+          const pins = Object.fromEntries(Object.entries(m.nets).map(([name, n]) => [name, wire(n)]));
+          return [m.id, { powered: this.live && above(m.vcc) > 2.5, wiring: { pico: m.pico, pins } }];
+        }),
+      ),
       problems,
       settled: !this.oscillating && !this.tooFast,
     };

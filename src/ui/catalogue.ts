@@ -141,6 +141,22 @@ function build(): CatalogueEntry[] {
   part('7seg-cc', '7-segment', 'One digit', 'Switches and displays', 'seg7', 'seven segment display');
   part('bargraph', 'LED bar graph', '10 segments', 'Switches and displays', 'bar', 'array');
   part('lcd-1602', 'LCD', '16 × 2 characters', 'Switches and displays', 'lcd', 'character display 1602 hd44780');
+  part(
+    'tft-st7735',
+    'TFT screen',
+    '1.8" colour, 160 × 128',
+    'Switches and displays',
+    'tft',
+    'st7735 spi colour color lcd',
+  );
+  part(
+    'i2s-amp',
+    'Speaker',
+    'I2S amplifier, MAX98357A',
+    'Switches and displays',
+    'amp',
+    'sound audio max98357 i2s loudspeaker buzzer music',
+  );
 
   const chips = PART_LIST.filter((d): d is Extract<PartDef, { kind: 'dip' }> => d.kind === 'dip');
   for (const d of chips.filter((c) => !MEMORY_ORDER.includes(c.id)))
@@ -158,6 +174,7 @@ function build(): CatalogueEntry[] {
       );
   }
   part('nano', 'Arduino Nano', 'Runs sketches', 'Memory and CPU', 'nano', 'atmega328 arduino');
+  part('pico', 'Raspberry Pi Pico', 'RP2040', 'Memory and CPU', 'pico', 'rp2040 raspberry uf2 doom');
   return out;
 }
 

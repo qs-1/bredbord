@@ -29,6 +29,7 @@ import { codeable, cpuOf, fill, memoryOf, sourceOf, write, type DeskCpu, type De
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
+import { GameScreen } from './embed-game';
 import { NoteLayer } from './ui/notes';
 import { aboutPart } from './ui/about';
 import { READING_MS } from './ui/card';
@@ -68,6 +69,13 @@ export type ToDesk =
   | { type: 'write'; source: string }
   /** Turns the selected potentiometer's knob, 0–1000. */
   | { type: 'knob'; value: number }
+  /** A key (a `KeyboardEvent.code`, "ArrowUp") going down or up, for the selected Pico or its screen. */
+  | { type: 'key'; key: string; down: boolean }
+  /**
+   * The game screen: what the selected Pico (or the one driving the selected screen) draws, as big as
+   * fits above the app's `bottom` pixels, over the desk. Off goes back to the desk.
+   */
+  | { type: 'game'; on: boolean; bottom?: number }
   | { type: 'top'; on: boolean }
   /** Only the view moves (framing the circuit's picture): taps pan and turn, nothing is picked up. */
   | { type: 'look'; on: boolean }
@@ -138,6 +146,11 @@ export type FromDesk =
       problems: { text: string; owner: string }[];
       /** Select several is on. */
       selecting: boolean;
+      /**
+       * Set when the one selected part is a Pico that draws on a screen, or that screen, so there's something
+       * to show big (game): what its program is called, and the keys it says it takes, for `key`.
+       */
+      play: { name: string; keys: { code: string; does: string }[] } | null;
     }
   /** A circuit was opened: its document as it now stands (how the app learns an example's parts). */
   | { type: 'loaded'; doc: CircuitDoc }
@@ -183,6 +196,7 @@ async function start(): Promise<void> {
   const sync = new SceneSync(view, store);
   const sim = new Simulation(store, sync, view);
   const tools = new Tools(view, store, sync, sim, canvas);
+  const game = new GameScreen(sim);
   // In the app every press is a finger's, from the first one. Played on a page, it's whatever it is.
   if (playing) tools.playOnly = true;
   else tools.touching = true;
@@ -194,6 +208,13 @@ async function start(): Promise<void> {
   tools.onToggleNotes = () => notes.toggle();
   notes.onHiddenChange = () => state();
 
+  const playOf = (id: string): { name: string; keys: { code: string; does: string }[] } | null => {
+    const pico = sim.picoOf(id);
+    if (!pico || sim.screenFault(id)) return null;
+    const program = sim.picoProgram(pico);
+    return { name: program?.name ?? '', keys: program?.keys ?? [] };
+  };
+
   /** The live line for a part: what the website's card shows as its reading. */
   const readingOf = (id: string, kind: string | undefined): string => {
     if (kind === 'pot') return `${Math.round((store.doc.parts.find((p) => p.id === id)?.state ?? 500) / 10)} %`;
@@ -203,6 +224,11 @@ async function start(): Promise<void> {
       return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
     }
     if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
+    if (kind === 'pico') return sim.picoStatus(id) || 'Starting';
+    if (kind === 'tft' || kind === 'amp') {
+      const pico = sim.picoOf(id);
+      return sim.moduleFaults(id).join('. ') || (pico ? sim.picoStatus(pico) : 'On');
+    }
     if (kind === 'nano') {
       const mcu = sim.result.mcus.get(id);
       const part = store.doc.parts.find((p) => p.id === id);
@@ -239,7 +265,7 @@ async function start(): Promise<void> {
   let hushEnds = 0;
   const hush = (on: boolean): void => {
     hushed = on;
-    view.hush(on);
+    view.hush(on || game.open);
     sim.setHeld(on);
     if (!on) state();
   };
@@ -317,6 +343,7 @@ async function start(): Promise<void> {
           : '',
       problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p.partId) })),
       selecting: tools.selecting,
+      play: many === 1 && part ? playOf(part.id) : null,
     };
     const json = JSON.stringify(message);
     if (json === last) return;
@@ -563,6 +590,17 @@ async function start(): Promise<void> {
         }
         if (m.type === 'code') return post({ type: 'code', source: sourceOf(part) });
         return post({ type: 'written', ...write(store, part, m.source) });
+      }
+      case 'game': {
+        const sel = tools.selection;
+        game.show(m.on && sel?.kind === 'part' ? sel.id : null, m.bottom);
+        view.hush(game.open || hushed);
+        return;
+      }
+      case 'key': {
+        const sel = tools.selection;
+        if (sel?.kind === 'part') sim.picoKey(sel.id, m.key, m.down, true);
+        return;
       }
       case 'knob': {
         const sel = tools.selection;

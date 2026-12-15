@@ -10,6 +10,7 @@ import {
   capacitorCode,
   formatFarads,
   NANO_PIN_NAMES,
+  PICO_PIN_NAMES,
   ohmsCode,
   type BarGraphDef,
   type CapacitorDef,
@@ -33,6 +34,7 @@ import {
   dipSwitchTexture,
   electrolyticTexture,
   nanoTopTexture,
+  picoTopTexture,
   networkTexture,
   resistorTexture,
   transistorTexture,
@@ -1778,6 +1780,307 @@ function lcdPieces(pins: readonly V[]): Piece[] {
   ];
 }
 
+// ---- Raspberry Pi Pico ----
+// Local frame as the Nano's: x from the USB end (pin 1) towards pin 20, pins 1–20 at +z. Its rows
+// are 0.7" apart, so it takes rows c and h and leaves two free holes each side.
+
+const PICO = { length: 51, width: 21, spacer: 2.5, pcb: 1, span: 7 * PITCH };
+const PICO_TOP = PICO.spacer + PICO.pcb;
+/** The green LED by the USB socket, in the Pico's frame. */
+export const PICO_LED = new THREE.Vector3(-PICO.length / 2 + 6.5, PICO_TOP + 0.3, -3.6);
+
+function picoPins(): { x: number; z: number; name: string }[] {
+  return PICO_PIN_NAMES.map((name, i) =>
+    i < 20
+      ? { x: (i - 9.5) * PITCH, z: PICO.span / 2, name }
+      : { x: (9.5 - (i - 20)) * PITCH, z: -PICO.span / 2, name },
+  );
+}
+
+const picoPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1d7c42, roughness: 0.5 });
+let picoDecal: THREE.Material | null = null;
+
+function picoParts(): Record<'pcb' | 'top' | 'black' | 'metal' | 'chrome' | 'button', THREE.BufferGeometry> {
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
+    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const pins = picoPins();
+  return {
+    pcb: cached('pico-pcb', () =>
+      new RoundedBoxGeometry(PICO.length, PICO.pcb, PICO.width, 2, 0.4).translate(0, PICO.spacer + PICO.pcb / 2, 0),
+    ),
+    top: cached('pico-top', () =>
+      new THREE.PlaneGeometry(PICO.length - 0.4, PICO.width - 0.4)
+        .rotateX(-Math.PI / 2)
+        .translate(0, PICO_TOP + 0.01, 0),
+    ),
+    black: cached('pico-black', () =>
+      mergeGeometries([
+        box(20 * PITCH, PICO.spacer, 2.5, 0, PICO.spacer / 2, PICO.span / 2),
+        box(20 * PITCH, PICO.spacer, 2.5, 0, PICO.spacer / 2, -PICO.span / 2),
+        // RP2040 (QFN-56), the flash chip and the regulator, all between the two rows of pin names
+        box(7, 0.9, 7, 2, PICO_TOP + 0.45, 0),
+        box(5.3, 1.2, 5.3, -7.5, PICO_TOP + 0.6, 0),
+        box(3, 1, 3, 14, PICO_TOP + 0.5, 3),
+      ])!,
+    ),
+    metal: cached('pico-metal', () =>
+      mergeGeometries(
+        pins.flatMap((p) => [
+          box(0.64, PICO_TOP + HOLE_DEPTH + 0.8, 0.64, p.x, (PICO_TOP + 0.8 - HOLE_DEPTH) / 2, p.z),
+          new THREE.SphereGeometry(0.75, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
+            .scale(1, 0.6, 1)
+            .translate(p.x, PICO_TOP, p.z),
+        ]),
+      )!,
+    ),
+    chrome: cached('pico-chrome', () =>
+      mergeGeometries([
+        // micro USB socket over the end, and the 12 MHz crystal
+        new RoundedBoxGeometry(5.6, 2.6, 7.6, 2, 0.4).translate(-PICO.length / 2 + 2, PICO_TOP + 1.3, 0),
+        new RoundedBoxGeometry(3.2, 0.8, 2.5, 2, 0.3).translate(9, PICO_TOP + 0.4, -3.4),
+      ])!,
+    ),
+    button: cached('pico-button', () =>
+      mergeGeometries([
+        box(3.6, 1.6, 3.6, -14.5, PICO_TOP + 0.8, 2.6),
+        new THREE.CylinderGeometry(0.9, 0.9, 0.6, 16).translate(-14.5, PICO_TOP + 1.9, 2.6),
+      ])!,
+    ),
+  };
+}
+
+function picoPieces(pins: readonly V[]): Piece[] {
+  const g = picoParts();
+  const matrix = placement(pins[0], pins[19], centroid(pins));
+  picoDecal ??= new THREE.MeshStandardMaterial({
+    map: picoTopTexture(PICO.length - 0.4, PICO.width - 0.4, picoPins()),
+    roughness: 0.5,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  return [
+    { key: 'pico-pcb', geometry: g.pcb, material: picoPcbMaterial, matrix },
+    { key: 'pico-top', geometry: g.top, material: picoDecal, matrix },
+    { key: 'pico-black', geometry: g.black, material: epoxyMaterial, matrix },
+    { key: 'pico-metal', geometry: g.metal, material: tinMaterial, matrix },
+    { key: 'pico-chrome', geometry: g.chrome, material: nanoChromeMaterial, matrix },
+    { key: 'pico-button', geometry: g.button, material: nanoButtonMaterial, matrix },
+  ];
+}
+
+// ---- 1.8" TFT (ST7735, 160 × 128) ----
+// A blue board with its header on a short edge: pin 1 (GND) at the left, the pins along x and the board
+// reaching out towards +z, the panel in a white frame on it. As on the real module the picture's top is
+// towards pin 1 and its right towards the header, so the landscape picture reads turned on the desk.
+
+const TFT = {
+  length: 34,
+  width: 48,
+  spacer: 2.5,
+  pcb: 1.6,
+  frame: { length: 32, width: 36.5, height: 2.2 },
+  flex: { length: 18, width: 1.6 },
+};
+const TFT_PCB_TOP = TFT.spacer + TFT.pcb;
+const TFT_CENTER_Z = TFT.width / 2 - 2.5;
+const TFT_PANEL_Z = TFT_CENTER_Z + 1;
+const TFT_GLASS_Y = TFT_PCB_TOP + TFT.frame.height;
+/** The picture area: 35.04 × 28.03 mm, its long side across the header. */
+const TFT_PICTURE = { width: 35.04, height: 28.03 };
+
+/**
+ * The panel's picture area in the module's frame, `lift` above the glass, with the picture's top row at
+ * v = 0 (rows as they're sent, top first) and its top towards pin 1.
+ */
+export function tftScreenGeometry(lift: number): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(TFT_PICTURE.width, TFT_PICTURE.height)
+    .rotateX(-Math.PI / 2)
+    .rotateY(Math.PI / 2)
+    .translate(0, TFT_GLASS_Y + lift, TFT_PANEL_Z);
+  const uv = g.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+  return g;
+}
+
+const tftPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1f4c86, roughness: 0.55 });
+const tftFrameMaterial = new THREE.MeshStandardMaterial({ color: 0xe6e4de, roughness: 0.5 });
+const tftFlexMaterial = new THREE.MeshStandardMaterial({ color: 0xc9772a, roughness: 0.45 });
+/** The glass with nothing on it: nearly black. */
+const tftGlassMaterial = new THREE.MeshStandardMaterial({ color: 0x0b0c0f, roughness: 0.15, metalness: 0.2 });
+
+function tftParts(): Record<'pcb' | 'frame' | 'flex' | 'glass' | 'black' | 'metal', THREE.BufferGeometry> {
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
+    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const pinX = (i: number): number => (i - 3.5) * PITCH;
+  const holes = [-1, 1].flatMap((sx) =>
+    [-1, 1].map((sz) => [sx * (TFT.length / 2 - 2.3), TFT_CENTER_Z + sz * (TFT.width / 2 - 2.3)] as const),
+  );
+  return {
+    pcb: cached('tft-pcb', () =>
+      new RoundedBoxGeometry(TFT.length, TFT.pcb, TFT.width, 2, 0.4).translate(
+        0,
+        TFT.spacer + TFT.pcb / 2,
+        TFT_CENTER_Z,
+      ),
+    ),
+    frame: cached('tft-frame', () =>
+      new RoundedBoxGeometry(TFT.frame.length, TFT.frame.height, TFT.frame.width, 2, 0.5).translate(
+        0,
+        TFT_PCB_TOP + TFT.frame.height / 2,
+        TFT_PANEL_Z,
+      ),
+    ),
+    flex: cached('tft-flex', () =>
+      box(
+        TFT.flex.length,
+        0.1,
+        TFT.flex.width,
+        0,
+        TFT_PCB_TOP + 0.05,
+        TFT_PANEL_Z + TFT.frame.width / 2 + TFT.flex.width / 2,
+      ),
+    ),
+    glass: cached('tft-glass', () =>
+      mergeGeometries(
+        [
+          box(TFT_PICTURE.height + 1.2, 0.05, TFT_PICTURE.width + 1.2, 0, TFT_GLASS_Y + 0.02, TFT_PANEL_Z),
+          tftScreenGeometry(0.05),
+        ]
+          .map((g) => (g.index ? g.toNonIndexed() : g))
+          .map((g) => (g.deleteAttribute('uv'), g)),
+      )!,
+    ),
+    black: cached('tft-black', () =>
+      mergeGeometries([
+        box(8 * PITCH, TFT.spacer, 2.5, 0, TFT.spacer / 2, 0),
+        ...holes.map(([x, z]) => new THREE.CylinderGeometry(0.9, 0.9, 0.05, 16).translate(x, TFT_PCB_TOP + 0.04, z)),
+      ])!,
+    ),
+    metal: cached('tft-metal', () =>
+      mergeGeometries([
+        ...Array.from({ length: 8 }, (_, i) => [
+          box(0.64, TFT_PCB_TOP + HOLE_DEPTH + 0.8, 0.64, pinX(i), (TFT_PCB_TOP + 0.8 - HOLE_DEPTH) / 2, 0),
+          new THREE.SphereGeometry(0.75, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
+            .scale(1, 0.6, 1)
+            .translate(pinX(i), TFT_PCB_TOP, 0),
+        ]).flat(),
+        ...holes.map(([x, z]) => new THREE.CylinderGeometry(1.6, 1.6, 0.04, 20).translate(x, TFT_PCB_TOP + 0.02, z)),
+      ])!,
+    ),
+  };
+}
+
+function tftPieces(pins: readonly V[]): Piece[] {
+  const g = tftParts();
+  const matrix = placement(pins[0], pins[7], centroid(pins));
+  return [
+    { key: 'tft-pcb', geometry: g.pcb, material: tftPcbMaterial, matrix },
+    { key: 'tft-frame', geometry: g.frame, material: tftFrameMaterial, matrix },
+    { key: 'tft-flex', geometry: g.flex, material: tftFlexMaterial, matrix },
+    { key: 'tft-glass', geometry: g.glass, material: tftGlassMaterial, matrix },
+    { key: 'tft-black', geometry: g.black, material: epoxyMaterial, matrix },
+    { key: 'tft-metal', geometry: g.metal, material: tinMaterial, matrix },
+  ];
+}
+
+// ---- I2S amplifier (MAX98357A) and its speaker ----
+// A small blue board on 7 header pins, reaching out towards +z, with a round speaker on two short wires
+// beyond it.
+
+const AMP = { length: 18, width: 19, spacer: 2.5, pcb: 1.6, speaker: { radius: 14, height: 5 } };
+const AMP_TOP = AMP.spacer + AMP.pcb;
+const AMP_CENTER_Z = AMP.width / 2 - 1.8;
+const AMP_SPEAKER_Z = AMP_CENTER_Z + AMP.width / 2 + AMP.speaker.radius + 2;
+
+const ampPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x24498f, roughness: 0.55 });
+const ampConeMaterial = new THREE.MeshStandardMaterial({ color: 0x2c2d30, roughness: 0.85 });
+const ampRedMaterial = new THREE.MeshStandardMaterial({ color: 0xb8372f, roughness: 0.6 });
+
+function ampParts(): Record<'pcb' | 'black' | 'metal' | 'cone' | 'red' | 'lead', THREE.BufferGeometry> {
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
+    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const pinX = (i: number): number => (i - 3) * PITCH;
+  const { radius, height } = AMP.speaker;
+  const edge = AMP_CENTER_Z + AMP.width / 2;
+  // From a terminal on the board's far edge over to the speaker's rim.
+  const lead = (x: number): THREE.BufferGeometry =>
+    new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(x, AMP_TOP + 1.6, edge - 2.4),
+        new THREE.Vector3(x, AMP_TOP + 2.2, edge + 0.8),
+        new THREE.Vector3(x * 1.3, AMP.spacer + height - 1, edge + 4.5),
+      ]),
+      12,
+      0.55,
+      8,
+    );
+  return {
+    pcb: cached('amp-pcb', () =>
+      new RoundedBoxGeometry(AMP.length, AMP.pcb, AMP.width, 2, 0.4).translate(
+        0,
+        AMP.spacer + AMP.pcb / 2,
+        AMP_CENTER_Z,
+      ),
+    ),
+    black: cached('amp-black', () =>
+      mergeGeometries([
+        box(7 * PITCH, AMP.spacer, 2.5, 0, AMP.spacer / 2, 0),
+        box(3.2, 0.9, 3.2, 0, AMP_TOP + 0.45, AMP_CENTER_Z),
+      ])!,
+    ),
+    metal: cached('amp-metal', () =>
+      mergeGeometries([
+        ...Array.from({ length: 7 }, (_, i) => [
+          box(0.64, AMP_TOP + HOLE_DEPTH + 0.8, 0.64, pinX(i), (AMP_TOP + 0.8 - HOLE_DEPTH) / 2, 0),
+          new THREE.SphereGeometry(0.75, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
+            .scale(1, 0.6, 1)
+            .translate(pinX(i), AMP_TOP, 0),
+        ]).flat(),
+        // the two speaker terminals
+        box(2.6, 1.6, 2.6, -2.5, AMP_TOP + 0.8, edge - 2.4),
+        box(2.6, 1.6, 2.6, 2.5, AMP_TOP + 0.8, edge - 2.4),
+        // the speaker's steel basket
+        new THREE.CylinderGeometry(radius, radius * 0.92, height, 40).translate(
+          0,
+          AMP.spacer + height / 2 - 0.4,
+          AMP_SPEAKER_Z,
+        ),
+      ])!,
+    ),
+    cone: cached('amp-cone', () =>
+      new THREE.LatheGeometry(
+        [
+          [radius - 0.6, 0.15],
+          [radius - 1.2, 0.5],
+          [radius - 2.6, 0.5],
+          [radius - 3.4, 0.1],
+          [radius * 0.36, 0.06],
+          [radius * 0.34, 0.5],
+          [radius * 0.2, 1],
+          [0, 1.15],
+        ].map(([r, y]) => new THREE.Vector2(r, y)),
+        40,
+      ).translate(0, AMP.spacer + height - 0.4, AMP_SPEAKER_Z),
+    ),
+    red: cached('amp-red', () => lead(2.5)),
+    lead: cached('amp-lead', () => lead(-2.5)),
+  };
+}
+
+function ampPieces(pins: readonly V[]): Piece[] {
+  const g = ampParts();
+  const matrix = placement(pins[0], pins[6], centroid(pins));
+  return [
+    { key: 'amp-pcb', geometry: g.pcb, material: ampPcbMaterial, matrix },
+    { key: 'amp-black', geometry: g.black, material: epoxyMaterial, matrix },
+    { key: 'amp-metal', geometry: g.metal, material: tinMaterial, matrix },
+    { key: 'amp-cone', geometry: g.cone, material: ampConeMaterial, matrix },
+    { key: 'amp-red', geometry: g.red, material: ampRedMaterial, matrix },
+    { key: 'amp-lead', geometry: g.lead, material: epoxyMaterial, matrix },
+  ];
+}
+
 // ---- dispatch ----
 
 export interface PartOptions {
@@ -1826,6 +2129,12 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
       return nanoPieces(pins);
     case 'lcd':
       return lcdPieces(pins);
+    case 'pico':
+      return picoPieces(pins);
+    case 'tft':
+      return tftPieces(pins);
+    case 'amp':
+      return ampPieces(pins);
   }
 }
 
@@ -2039,6 +2348,72 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
           H + LCD.spacer,
         ),
         boxObstacle(c.x - 8 * PITCH, c.x + 8 * PITCH, c.z - 1.25, c.z + 1.25, H + LCD.spacer),
+      ];
+    }
+    case 'tft': {
+      const c = centroid(pins);
+      const dir = pins[7].x >= pins[0].x ? 1 : -1;
+      const z = c.z + dir * TFT_CENTER_Z;
+      return [
+        boxObstacle(
+          -TFT.length / 2 + c.x,
+          TFT.length / 2 + c.x,
+          z - TFT.width / 2,
+          z + TFT.width / 2,
+          H + TFT_GLASS_Y + 0.3,
+          H + TFT.spacer,
+        ),
+        boxObstacle(c.x - 4 * PITCH, c.x + 4 * PITCH, c.z - 1.25, c.z + 1.25, H + TFT.spacer),
+      ];
+    }
+    case 'amp': {
+      const c = centroid(pins);
+      const dir = pins[6].x >= pins[0].x ? 1 : -1;
+      const z = c.z + dir * AMP_CENTER_Z;
+      const speaker = c.z + dir * AMP_SPEAKER_Z;
+      const { radius, height } = AMP.speaker;
+      return [
+        boxObstacle(
+          c.x - AMP.length / 2,
+          c.x + AMP.length / 2,
+          z - AMP.width / 2,
+          z + AMP.width / 2,
+          H + AMP_TOP + 2.8,
+          H + AMP.spacer,
+        ),
+        boxObstacle(
+          c.x - radius,
+          c.x + radius,
+          speaker - radius,
+          speaker + radius,
+          H + AMP.spacer + height + 1,
+          H + AMP.spacer - 0.4,
+        ),
+        boxObstacle(c.x - 3.5 * PITCH, c.x + 3.5 * PITCH, c.z - 1.25, c.z + 1.25, H + AMP.spacer),
+      ];
+    }
+    case 'pico': {
+      const c = centroid(pins);
+      const half = PICO.length / 2 + 1;
+      const strips = [-1, 1].map((side) =>
+        boxObstacle(
+          c.x - 10 * PITCH,
+          c.x + 10 * PITCH,
+          c.z + (side * PICO.span) / 2 - 1.25,
+          c.z + (side * PICO.span) / 2 + 1.25,
+          H + PICO.spacer,
+        ),
+      );
+      return [
+        boxObstacle(
+          c.x - half,
+          c.x + half,
+          c.z - PICO.width / 2,
+          c.z + PICO.width / 2,
+          H + PICO_TOP + 2.8,
+          H + PICO.spacer,
+        ),
+        ...strips,
       ];
     }
     case 'nano': {

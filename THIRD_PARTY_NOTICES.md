@@ -16,3 +16,27 @@ The full license texts ship with each package in `node_modules/<name>/LICENSE`.
 Atkinson Hyperlegible Next and Mono, Barlow Semi Condensed and Sometype Mono are bundled from the
 [Fontsource](https://fontsource.org) packages and are under the SIL Open Font License 1.1; the license
 texts ship in `node_modules/@fontsource*/<name>/LICENSE`.
+
+## Raspberry Pi Pico and Doom
+
+The RP2040 emulator (`native/rp2040/`, built to `src/engine/sim/pico/rp2040.wasm`) and its block
+compiler (`src/engine/sim/pico/jit.mjs`) are Bredbord's own code, written from the
+[RP2040 datasheet](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf) and the ARMv6-M
+Architecture Reference Manual. [rp2040js](https://github.com/wokwi/rp2040js) (MIT, © Uri Shaked) was
+used only during development, as a reference to test the instruction set and interpolator against; none
+of it is in the app.
+
+The Doom firmware the Pico runs is not in this repository; `firmware/pico-doom/` has the patch and steps
+to build it. It is made from:
+
+| Work                                                                                    | License      | Copyright                                     |
+| --------------------------------------------------------------------------------------- | ------------ | --------------------------------------------- |
+| [rp2040-doom-LCD](https://github.com/rsheldiii/rp2040-doom-LCD), rsheldiii's port for SPI and I2C screens | GPL-2.0      | as below                                      |
+| [RP2040 Doom](https://github.com/kilograham/rp2040-doom), Graham Sanderson's port       | GPL-2.0      | © Graham Sanderson                  |
+| [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom), which it builds on  | GPL-2.0      | © id Software, Simon Howard and contributors |
+| [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) and pico-extras        | BSD-3-Clause | © Raspberry Pi (Trading) Ltd.            |
+
+Its game data, `doom1.whx`, is the Doom shareware episode (`DOOM1.WAD`, © id Software) converted by
+RP2040 Doom's tools. The shareware episode may be shared freely but is not open source; anywhere that
+serves the built firmware and data must also offer the firmware's source (the links above and the patch
+in `firmware/pico-doom/`), as the GPL requires.

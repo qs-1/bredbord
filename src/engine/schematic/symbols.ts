@@ -682,6 +682,42 @@ function lcd(def: PartDef & { kind: 'lcd' }): Sym {
   );
 }
 
+function pico(def: PartDef & { kind: 'pico' }): Sym {
+  const names = pinNames(def);
+  const at = (i: number): BoxPin => ({ pins: [i], name: names[i] });
+  const all = names.map((_, i) => i);
+  const gpio = all.filter((i) => /^GP\d/.test(names[i])).sort((a, b) => num(names[a]) - num(names[b]));
+  const half = Math.ceil(gpio.length / 2);
+  const grounds = all.filter((i) => names[i] === 'GND');
+  return box(
+    {
+      left: gpio.slice(0, half).map(at),
+      right: [...gpio.slice(half), ...['RUN', 'ADC_VREF', '3V3_EN'].map((n) => names.indexOf(n))].map(at),
+      top: ['VBUS', 'VSYS', '3V3'].map((n) => at(names.indexOf(n))),
+      bottom: [{ pins: grounds, name: 'GND' }],
+    },
+    'PICO',
+  );
+}
+
+function tft(def: PartDef & { kind: 'tft' }): Sym {
+  const names = pinNames(def);
+  const at = (n: string): BoxPin => ({ pins: [names.indexOf(n)], name: n });
+  return box(
+    { left: ['SCL', 'SDA', 'DC', 'CS', 'RES'].map(at), right: [], top: ['VCC', 'BL'].map(at), bottom: [at('GND')] },
+    'TFT 160x128',
+  );
+}
+
+function amp(def: PartDef & { kind: 'amp' }): Sym {
+  const names = pinNames(def);
+  const at = (n: string): BoxPin => ({ pins: [names.indexOf(n)], name: n });
+  return box(
+    { left: ['LRC', 'BCLK', 'DIN', 'GAIN', 'SD'].map(at), right: [], top: [at('VIN')], bottom: [at('GND')] },
+    'I2S AMP',
+  );
+}
+
 function powerModule(): Sym {
   return box(
     {
@@ -735,6 +771,12 @@ export function partSymbol(part: PartDoc): Sym | null {
       return nano(def);
     case 'lcd':
       return lcd(def);
+    case 'pico':
+      return pico(def);
+    case 'tft':
+      return tft(def);
+    case 'amp':
+      return amp(def);
     case 'power':
       return powerModule();
   }

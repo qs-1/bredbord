@@ -190,6 +190,88 @@ export interface NanoDef extends PartBase {
 }
 
 /**
+ * A Raspberry Pi Pico straddling the channel, its header rows 0.7" apart (rows c and h), USB end at
+ * pin 1. It runs RP2040 firmware (a UF2) in a worker, powered over USB whenever the simulation runs.
+ */
+export interface PicoDef extends PartBase {
+  readonly kind: 'pico';
+  readonly pins: number;
+  readonly pinNames: readonly string[];
+}
+
+/**
+ * A 1.8" 160 × 128 colour TFT module (ST7735 controller) on a single row of 8 header pins. Like the
+ * character LCD it rides on its header above the board, the screen on the side away from the pins.
+ */
+export interface TftDef extends PartBase {
+  readonly kind: 'tft';
+  readonly pinNames: readonly string[];
+}
+
+/**
+ * An I2S amplifier breakout (MAX98357A) with a small speaker on its output, on a single row of 7 header
+ * pins. Like the TFT it rides above the board on its header.
+ */
+export interface AmpDef extends PartBase {
+  readonly kind: 'amp';
+  readonly pinNames: readonly string[];
+}
+
+/** Pico pins 1–40, counted like a DIP from GP0 at the USB end. */
+export const PICO_PIN_NAMES: readonly string[] = [
+  'GP0',
+  'GP1',
+  'GND',
+  'GP2',
+  'GP3',
+  'GP4',
+  'GP5',
+  'GND',
+  'GP6',
+  'GP7',
+  'GP8',
+  'GP9',
+  'GND',
+  'GP10',
+  'GP11',
+  'GP12',
+  'GP13',
+  'GND',
+  'GP14',
+  'GP15',
+  'GP16',
+  'GP17',
+  'GND',
+  'GP18',
+  'GP19',
+  'GP20',
+  'GP21',
+  'GND',
+  'GP22',
+  'RUN',
+  'GP26',
+  'GP27',
+  'GND',
+  'GP28',
+  'ADC_VREF',
+  '3V3',
+  '3V3_EN',
+  'GND',
+  'VSYS',
+  'VBUS',
+];
+/** Pico pins of VBUS (5 V from USB), the 3.3 V output and the grounds. */
+export const PICO_POWER = { vbus: 40, v3: 36, gnd: [3, 8, 13, 18, 23, 28, 33, 38] } as const;
+
+/** TFT header pins 1–8, as printed on the common red 1.8" module. */
+export const TFT_PIN_NAMES: readonly string[] = ['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL'];
+export const TFT_PINS = { gnd: 1, vcc: 2, sck: 3, sda: 4, reset: 5, dc: 6, cs: 7, led: 8 } as const;
+
+/** Amplifier header pins 1–7, as printed on the common MAX98357A breakout. */
+export const AMP_PIN_NAMES: readonly string[] = ['LRC', 'BCLK', 'DIN', 'GAIN', 'SD', 'GND', 'VIN'];
+export const AMP_PINS = { gnd: 6, vin: 7 } as const;
+
+/**
  * A character LCD module (HD44780 controller) on a single row of 16 header pins. It rides on the
  * header above the board, its screen on the side away from the pins.
  */
@@ -237,7 +319,10 @@ export type PartDef =
   | NanoDef
   | BarGraphDef
   | NetworkDef
-  | LcdDef;
+  | LcdDef
+  | PicoDef
+  | TftDef
+  | AmpDef;
 
 /**
  * Where each LED colour starts to conduct, volts; on top of this its series resistance adds about
@@ -846,6 +931,15 @@ export const PART_LIST: readonly PartDef[] = [
     rows: 2,
     pinNames: LCD_PIN_NAMES,
   },
+  { kind: 'pico', id: 'pico', title: 'Raspberry Pi Pico', subtitle: 'RP2040', pins: 40, pinNames: PICO_PIN_NAMES },
+  { kind: 'tft', id: 'tft-st7735', title: 'TFT screen', subtitle: '1.8" 160 × 128, ST7735', pinNames: TFT_PIN_NAMES },
+  {
+    kind: 'amp',
+    id: 'i2s-amp',
+    title: 'I2S amplifier',
+    subtitle: 'MAX98357A, with a speaker',
+    pinNames: AMP_PIN_NAMES,
+  },
 ];
 
 export const PARTS: Readonly<Record<string, PartDef>> = Object.fromEntries(PART_LIST.map((p) => [p.id, p]));
@@ -884,6 +978,7 @@ export function pinCount(def: PartDef): number {
   switch (def.kind) {
     case 'dip':
     case 'nano':
+    case 'pico':
     case 'network':
       return def.pins;
     case 'bargraph':
@@ -896,6 +991,10 @@ export function pinCount(def: PartDef): number {
       return 3;
     case 'lcd':
       return 16;
+    case 'tft':
+      return 8;
+    case 'amp':
+      return 7;
     case 'button':
     case 'power':
       return 4;
@@ -908,14 +1007,22 @@ export function pinCount(def: PartDef): number {
   }
 }
 
+/** Pin count and width of a part that sits across the centre channel like a DIP; `rows` (near, far) for one wider than 0.6". */
+export interface DipFootprint {
+  pins: number;
+  wide: boolean;
+  rows?: readonly [TerminalRow, TerminalRow];
+}
+
 /** Pin count and width of the parts that sit across the centre channel like a DIP. */
-export function dipFootprint(def: PartDef): { pins: number; wide: boolean } | null {
+export function dipFootprint(def: PartDef): DipFootprint | null {
   if (def.kind === 'dip') return def;
   if (def.kind === 'dipswitch') return { pins: def.positions * 2, wide: false };
   if (def.kind === 'pushswitch') return { pins: 6, wide: false };
   if (def.kind === 'display') return { pins: 10, wide: true };
   if (def.kind === 'bargraph') return { pins: def.segments * 2, wide: false };
   if (def.kind === 'nano') return { pins: def.pins, wide: true };
+  if (def.kind === 'pico') return { pins: def.pins, wide: true, rows: ['h', 'c'] };
   return null;
 }
 
@@ -925,13 +1032,13 @@ export function dipFootprint(def: PartDef): { pins: number; wide: boolean } | nu
  * Wide packages use rows d and h, six holes apart.
  */
 export function dipPinHoles(
-  def: { pins: number; wide: boolean },
+  def: DipFootprint,
   startCol: number,
   flipped: boolean,
 ): { row: TerminalRow; col: number }[] {
   const n = def.pins / 2;
-  const near: TerminalRow = def.wide ? 'h' : 'f';
-  const far: TerminalRow = def.wide ? 'd' : 'e';
+  const near: TerminalRow = def.rows?.[0] ?? (def.wide ? 'h' : 'f');
+  const far: TerminalRow = def.rows?.[1] ?? (def.wide ? 'd' : 'e');
   const pins: { row: TerminalRow; col: number }[] = [];
   for (let i = 0; i < n; i++)
     pins.push(flipped ? { row: far, col: startCol + n - 1 - i } : { row: near, col: startCol + i });

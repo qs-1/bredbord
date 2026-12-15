@@ -42,6 +42,7 @@ import {
   slideLayout,
   type BlockLayout,
 } from './gates';
+import { openPicoScreen } from './pico-screen';
 import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText } from './dom';
 import { syncSelect } from './menus';
 import { icon, paintIcons, WIRE_CSS } from './px';
@@ -264,7 +265,10 @@ export class Inspector {
         const status = result.live
           ? JSON.stringify(result.problems.filter((p) => p.partId === sel.id).map((p) => p.message))
           : 'off';
-        return `part|${JSON.stringify(shape)}|${status}|${sim.isOn}`;
+        // What a Pico runs isn't in the document, and Doom's details come once it's loaded.
+        const runs =
+          PARTS[part.def]?.kind === 'pico' ? `${sim.picoFirmwareName(part.id)}|${sim.picoProgram(part.id)?.name}` : '';
+        return `part|${JSON.stringify(shape)}|${status}|${sim.isOn}|${runs}`;
       }
     }
   }
@@ -721,6 +725,18 @@ export class Inspector {
         if (part) this.nanoBody(part, card);
         else card.fold('Pins', (into) => into.append(pinList(def.pinNames, null, this.deps, card)));
         return '';
+      case 'pico':
+        if (part) this.picoBody(part, card);
+        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card)));
+        return '';
+      case 'tft':
+      case 'amp':
+        if (part) {
+          card.warnings(() => sim.moduleFaults(part.id));
+          if (def.kind === 'tft') this.playButton(part.id, card);
+        }
+        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, true)));
+        return '';
     }
   }
 
@@ -953,6 +969,59 @@ export class Inspector {
     bus.append(icon('trace', true), document.createTextNode('Show the bus trace'));
     bus.addEventListener('click', () => this.deps.showBus());
     card.body.append(bus);
+  }
+
+  /** A Pico: what it runs (Doom, or a UF2 loaded for this session), how it's doing and what it says goes where. */
+  private picoBody(part: PartDoc, card: Card): void {
+    const { sim } = this.deps;
+    const own = sim.picoFirmwareName(part.id);
+    const program = sim.picoProgram(part.id);
+    card.row('Runs', el('span', '', program?.name || own || ''));
+    const acts = el('div', 'grp cardgrp');
+    const load = el('button', '', 'Load .uf2');
+    load.addEventListener('click', () => {
+      const input = el('input');
+      input.type = 'file';
+      input.accept = '.uf2';
+      input.addEventListener('change', () => {
+        const file = input.files?.[0];
+        if (file) void file.arrayBuffer().then((buf) => sim.setPicoFirmware(part.id, new Uint8Array(buf), file.name));
+      });
+      input.click();
+    });
+    acts.append(load);
+    if (own) {
+      const doom = el('button', '', 'Back to Doom');
+      doom.addEventListener('click', () => sim.setPicoFirmware(part.id, null, ''));
+      acts.append(doom);
+    }
+    card.body.append(acts);
+    card.reading('Doing', () => (sim.isOn ? sim.picoStatus(part.id) || 'Starting' : 'Nothing, the power is off'));
+    this.playButton(part.id, card);
+    if (program?.pins.length)
+      card.fold('Wiring', (into) => {
+        for (const { gpio, label } of program.pins) card.row(`GP${gpio}`, label, into);
+      });
+  }
+
+  /** Opens what the Pico behind part `id` draws, big, with the keyboard going to it. */
+  private playButton(id: Id, card: Card): void {
+    const { sim } = this.deps;
+    const acts = el('div', 'grp cardgrp');
+    const play = el('button', '', 'Full screen');
+    play.addEventListener('click', () => {
+      const pico = sim.picoOf(id);
+      if (pico) openPicoScreen(sim, pico);
+    });
+    const update = (): void => {
+      const fault = sim.screenFault(id);
+      play.disabled = !!fault;
+      play.title = fault;
+    };
+    update();
+    card.live(update);
+    acts.append(play);
+    card.body.append(acts);
   }
 
   /** A Nano's sketch, its firmware and image, and what it's doing. */

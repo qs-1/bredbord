@@ -123,6 +123,24 @@ opcode test (`tests/dormann.test.ts`, run in CI).
 how long until its next step, or ATmega328P Intel HEX firmware through
 [avr8js](https://github.com/wokwi/avr8js), with its GPIO wired to the simulated board.
 
+**The Raspberry Pi Pico** runs Doom on a 1.8" ST7735 TFT, so it works differently from the Nano: its
+firmware is far too heavy to run in step with the circuit. An RP2040 emulator in C
+(`native/rp2040/`, built with `node scripts/build-rp2040.mjs` into `src/engine/sim/pico/rp2040.wasm`)
+runs both Cortex-M0+ cores, the peripherals Doom uses and the ST7735 itself, whose picture it keeps in
+memory. Hot code is compiled to WebAssembly a block at a time (`src/engine/sim/pico/jit.mjs`; checked
+against the interpreter by `scripts/pico-jit-fuzz.mjs`). Each running Pico gets its own worker
+(`src/app/pico/worker.ts`, driven by `PicoHost`), whose timer follows the wall clock, dropping frames
+rather than slowing the game when it can't keep up. The circuit simulator knows the Pico only as a USB
+power source, plus which GPIO each pin of a TFT or an I2S amplifier is wired to
+(`src/engine/sim/pico/wiring.ts`, which also says what's wrong with the wiring); the buses themselves
+aren't simulated pin by pin. The emulator draws what goes out on the TFT's SPI pins and hands over what
+goes out on the amplifier's I2S pins, which `src/app/pico/sound.ts` plays. Nothing in the app is about
+Doom's pins or keys: a program declares its name, pins and keys in its binary info, read from the .uf2
+(`src/engine/sim/pico/program.ts`). Keys reach it as a serial keyboard on UART0, while the Pico or its
+screen is selected or from the screen shown big (`src/ui/pico-screen.ts`). The firmware and its game
+data aren't in the repository: `firmware/pico-doom/` has the patch and the steps to build them into
+`public/pico/`, and `node scripts/pico-headless.mjs` runs them without a browser.
+
 **Problems.** The simulator also reports: a chip with no power, outputs fighting, too much current
 through an LED, a transistor or a chip's output pin, a chip's supply above its absolute maximum, an
 electrolytic capacitor in backwards, a short across the supply, a bench supply at its current limit,
