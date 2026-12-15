@@ -122,6 +122,47 @@ describe('a Nano running compiled sketches', () => {
     expect(n.sim.memoryOf(n.part)![7]).toBe(starts - 1);
   }, 60_000);
 
+  // GRBL counts on both of these.
+  it('takes no interrupt till one more instruction has run after they’re let in', async () => {
+    const n = await nano(`
+      volatile byte seen, early;
+      ISR(TIMER1_COMPA_vect) { if (GPIOR0) early++; seen++; }
+      void setup() {
+        Serial.begin(115200);
+        TCCR1A = 0; TCCR1B = _BV(WGM12) | _BV(CS10); OCR1A = 99;
+        for (int i = 0; i < 200; i++) {
+          cli();
+          TIFR1 = _BV(OCF1A); TIMSK1 = _BV(OCIE1A); TCNT1 = 0;
+          delayMicroseconds(10);
+          byte was = SREG | 0x80;
+          // As compiled code sets its stack pointer: half, SREG, the other half.
+          asm volatile("out %0, %1\\n out %2, %3\\n out %0, __zero_reg__" ::"I"(_SFR_IO_ADDR(GPIOR0)), "r"(1), "I"(_SFR_IO_ADDR(SREG)), "r"(was));
+          TIMSK1 = 0;
+        }
+        Serial.print(seen); Serial.print(' '); Serial.println(early);
+      }
+      void loop() {}`);
+    expect(n.run(0.1)).toBe('200 0\r\n');
+  }, 60_000);
+
+  it('matches on every count of a timer whose top is 0, and still gets on with the program', async () => {
+    const n = await nano(`
+      volatile unsigned int matches;
+      ISR(TIMER1_COMPA_vect) { matches++; }
+      void setup() {
+        Serial.begin(115200);
+        TCCR1A = 0; TCCR1B = _BV(WGM12) | _BV(CS10); OCR1A = 0; TCNT1 = 0; TIMSK1 = _BV(OCIE1A);
+        for (volatile int i = 0; i < 50; i++);
+        TIMSK1 = 0;
+        Serial.println(matches > 100);
+        // Past its top it goes on to the end and round.
+        TIMSK1 = 0; OCR1A = 1000; TCNT1 = 2000;
+        Serial.println(TCNT1 > 1000);
+      }
+      void loop() {}`);
+    expect(n.run(0.1)).toBe('1\r\n1\r\n');
+  }, 60_000);
+
   it('compiles every example', async () => {
     for (const { title, source } of EXAMPLES) {
       const { image, diagnostics } = await compileSketch(source);

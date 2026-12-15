@@ -36,11 +36,25 @@ function declaration(source: string, definition: SyntaxNode): string {
     .trim()};`;
 }
 
-export function toCpp(sketch: string): string {
-  const functions = parser
-    .parse(sketch)
-    .topNode.getChildren('FunctionDefinition')
-    .filter((f) => f.lastChild?.name === 'CompoundStatement' && functionIn(f));
+/** The functions the sketch defines, not those of its classes. */
+function functionsOf(sketch: string): SyntaxNode[] {
+  const found: SyntaxNode[] = [];
+  let inClass = false;
+  for (let node = parser.parse(sketch).topNode.firstChild; node; node = node.nextSibling) {
+    // The parser ends a class early at a `};` after one of its functions. What follows is the class's still,
+    // up to a } that the parser has no place for.
+    const members = node.name === 'ClassSpecifier' || node.name === 'StructSpecifier' ? node.lastChild : null;
+    if (members?.name === 'FieldDeclarationList' && members.lastChild?.name !== '}') inClass = true;
+    else if (node.type.isError && sketch.slice(node.from, node.to) === '}') inClass = false;
+    else if (!inClass && node.name === 'FunctionDefinition') found.push(node);
+  }
+  return found.filter((f) => f.lastChild?.name === 'CompoundStatement' && functionIn(f));
+}
+
+export function toCpp(text: string): string {
+  // With Windows line endings the parser takes all that follows an #endif for part of it.
+  const sketch = text.replace(/\r\n?/g, '\n');
+  const functions = functionsOf(sketch);
   // Everything they might mention, such as a struct, comes before the first one or isn't needed yet.
   const at = functions.length ? sketch.lastIndexOf('\n', functions[0].from) + 1 : sketch.length;
   const line = sketch.slice(0, at).split('\n').length;

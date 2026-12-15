@@ -46,6 +46,19 @@ void loop() {}
     for (const text of ['', 'void', 'void setup() {', 'int x( {', EXAMPLES[0].source.slice(0, 40)])
       expect(toCpp(text)).toContain(text);
   });
+
+  it('leaves a class’s functions in it, also after a }; that needn’t be there', () => {
+    for (const kind of ['class', 'struct']) {
+      const cpp = toCpp(`${kind} A {\n  A() {\n  };\n  int g() {\n    return 1;\n  }\n};\nvoid loop() {\n}\n`);
+      expect(cpp.split('#line 1 "added"\n')[1].split('\n#line')[0]).toBe('void loop();');
+    }
+  });
+
+  it('finds the functions after an #endif in a file with Windows line endings', () => {
+    const text = '#ifndef A\n#define A 1\n#endif\n\nvoid loop() {\n  blink();\n}\nvoid blink() {\n}\n';
+    expect(toCpp(text)).toContain('void blink();');
+    expect(toCpp(text.replace(/\n/g, '\r\n'))).toBe(toCpp(text));
+  });
 });
 
 describe('Arduino in the editor', () => {
