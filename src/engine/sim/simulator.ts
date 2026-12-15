@@ -24,6 +24,7 @@ import {
   FAMILIES,
   type Bit,
   type BusLink,
+  type BusReader,
   type BusRecord,
   type BusTap,
   type ChipIO,
@@ -315,6 +316,8 @@ export interface McuReading {
   error?: { line: number; text: string } | null;
   /** Why it isn't running, or ''. */
   fault?: string;
+  /** A Pico on its own thread: how fast its processor goes, and its time against the circuit's; 1 is all of it. */
+  keepsUp?: { cpu: number; pace: number };
 }
 
 export interface SimResult {
@@ -572,6 +575,12 @@ export class Simulator {
    * or stops every power module at once; left out, each module's own switch (its state) decides.
    */
   update(doc: CircuitDoc, conn: Connectivity, pressed: ReadonlySet<Id> = new Set(), on?: boolean): void {
+    const picos = this.chips.flatMap((c) => c.state?.pico ?? []);
+    this.build(doc, conn, pressed, on);
+    for (const pico of picos) if (!this.chips.some((c) => c.state?.pico === pico)) pico.close();
+  }
+
+  private build(doc: CircuitDoc, conn: Connectivity, pressed: ReadonlySet<Id>, on?: boolean): void {
     this.keepState();
     this.kept.clear();
     this.conn = conn;
@@ -889,6 +898,7 @@ export class Simulator {
       if (chip.part.id !== id || !chip.state) continue;
       chip.state.run = undefined;
       chip.state.avr = undefined;
+      chip.state.pico?.close();
       chip.state.pico = undefined;
       chip.state.said = undefined;
     }
@@ -1026,6 +1036,7 @@ export class Simulator {
               tx: false,
               error: pico.error,
               fault: pico.fault,
+              keepsUp: pico.keepsUp,
             }
           : {
               serial: run!.serial,
@@ -1299,8 +1310,31 @@ export class Simulator {
         deliver: (value, channel, bits, at) => {
           if (reader.powered && reader.state) reader.model.word!(reader, reader.state, value, channel, bits, at);
         },
+        screen: this.screenOn(reader, mcu, reads, select?.chip === mcu ? other : null),
       });
     }
+  }
+
+  /** What lets `mcu` run `reader`'s controller: `other` finds the pin at the far end of one that goes only there. */
+  private screenOn(
+    reader: ChipRun,
+    mcu: ChipRun,
+    { also }: BusReader,
+    other: ((pin: number) => { chip: ChipRun; pin: number } | null) | null,
+  ): BusLink['screen'] {
+    const { show } = reader.model;
+    const [reset, command] = (also ?? []).map((pin) => other?.(pin));
+    if (!show || reset?.chip !== mcu || command?.chip !== mcu) return undefined;
+    return {
+      reset: reset.pin,
+      command: command.pin,
+      show: (tft) => {
+        if (reader.powered && reader.state) show(reader.state, tft);
+      },
+      get state() {
+        return reader.powered ? reader.state : null;
+      },
+    };
   }
 
   /** Works out which nets the parts that aren't chips join, and which chip inputs are on each. */
@@ -1474,6 +1508,7 @@ export class Simulator {
     if (!(vcc > (model.minVcc ?? 4))) {
       if (chip.powered || chip.state) {
         chip.powered = false;
+        chip.state?.pico?.close();
         chip.state = null;
         chip.drives.fill(-1);
         this.applySlots(chip, 0, 0);

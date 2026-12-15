@@ -52,6 +52,7 @@ export function openPicoScreen(sim: Simulation, pico: Id): void {
   let seq = -1;
   let frame = 0;
   const draw = (): void => {
+    sim.setDeskCovered(document.fullscreenElement === modal);
     const f = sim.picoFrame(pico);
     if (f && f.seq !== seq) {
       seq = f.seq;
@@ -74,6 +75,7 @@ export function openPicoScreen(sim: Simulation, pico: Id): void {
   window.addEventListener('keyup', onUp, true);
   const shut = (): void => {
     cancelAnimationFrame(frame);
+    sim.setDeskCovered(false);
     window.removeEventListener('keydown', onDown, true);
     window.removeEventListener('keyup', onUp, true);
     keyboard?.unlock?.();

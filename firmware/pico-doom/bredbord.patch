@@ -452,20 +452,42 @@ index 1328f83..2e9f231 100644
  bool I_PicoSoundFading(void);
  #endif
 diff --git a/src/pico/pico-screens/screens/st7735_128_128.c b/src/pico/pico-screens/screens/st7735_128_128.c
-index 16fbf40..6c1aaa5 100644
+index 16fbf40..db23eb9 100644
 --- a/src/pico/pico-screens/screens/st7735_128_128.c
 +++ b/src/pico/pico-screens/screens/st7735_128_128.c
-@@ -35,7 +35,9 @@ void st7735_128_128_initScreen(void) {
+@@ -1,5 +1,13 @@
+ #include "pico/stdlib.h"
+ #include "st7735_128_128.h"
++#if SCREEN_FILL_HEIGHT
++#include "hardware/dma.h"
++#include "hardware/spi.h"
++#include "mipi_dcs.h"
++
++static void rows_init(void);
++static void rows_start(void);
++#endif
+ 
+ // lifted from hagl_hal_single.c
+ static void put_pixel(int16_t x0, int16_t y0, color_t color)
+@@ -32,10 +40,17 @@ void st7735_128_128_initScreen(void) {
+         }
+     }
+     // sleep_ms(3000);
++#if SCREEN_FILL_HEIGHT
++    rows_init();
++#endif
  }
  
  void st7735_128_128_handleFrameStart(uint8_t frame) {
-+#if !SCREEN_FILL_HEIGHT
++#if SCREEN_FILL_HEIGHT
++    rows_start();
++#else
      nearestNeighborHandleFrameStart();
 +#endif
  }
  
  void st7735_128_128_blit(uint16_t *downsampled_line, int scanline) {
-@@ -48,6 +50,29 @@ void st7735_128_128_blit(uint16_t *downsampled_line, int scanline) {
+@@ -48,6 +63,60 @@ void st7735_128_128_blit(uint16_t *downsampled_line, int scanline) {
      blit(SCREEN_WIDTH_OFFSET, scanline,DOWNSAMPLED_WIDTH, 1, downsampled_line);
  }
  
@@ -477,18 +499,49 @@ index 16fbf40..6c1aaa5 100644
 +
 +// Doom's 320x200 was made for a 4:3 picture, so on a panel of about that shape it fills the height too:
 +// 160 pixels each from two across, SCREEN_FILL_HEIGHT rows each from the one or two lines that land on it.
++//
++// The rows go out by DMA as 16-bit words, the high byte first as the panel takes it, each while the next is made
++// in the other buffer. The window is set once a frame, and the rows fill it one after another.
++static uint16_t rows[2][LCD_WIDTH];
++static uint dma;
++
++static void rows_init(void) {
++    dma = dma_claim_unused_channel(true);
++    dma_channel_config c = dma_channel_get_default_config(dma);
++    channel_config_set_transfer_data_size(&c, DMA_SIZE_16);
++    channel_config_set_dreq(&c, spi_get_dreq(MIPI_DISPLAY_SPI_PORT, true));
++    dma_channel_configure(dma, &c, &spi_get_hw(MIPI_DISPLAY_SPI_PORT)->dr, rows[0], 0, false);
++}
++
++static void rows_start(void) {
++    static uint8_t columns[] = {0, 0, 0, LCD_WIDTH - 1}, lines[] = {0, 0, 0, SCREEN_FILL_HEIGHT - 1};
++    // The last row of the frame before has to be out.
++    dma_channel_wait_for_finish_blocking(dma);
++    while (spi_is_busy(MIPI_DISPLAY_SPI_PORT)) tight_loop_contents();
++    gpio_put(MIPI_DISPLAY_PIN_CS, 1);
++    spi_set_format(MIPI_DISPLAY_SPI_PORT, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
++    mipi_display_ioctl(MIPI_DCS_SET_COLUMN_ADDRESS, columns, 4);
++    mipi_display_ioctl(MIPI_DCS_SET_PAGE_ADDRESS, lines, 4);
++    mipi_display_ioctl(MIPI_DCS_WRITE_MEMORY_START, NULL, 0);
++    spi_set_format(MIPI_DISPLAY_SPI_PORT, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
++    gpio_put(MIPI_DISPLAY_PIN_DC, 1);
++    gpio_put(MIPI_DISPLAY_PIN_CS, 0);
++}
++
 +void st7735_128_128_handleScanline(uint16_t *line, int scanline) {
-+    static uint16_t row[LCD_WIDTH];
 +    int y = scanline * SCREEN_FILL_HEIGHT / SCREENHEIGHT;
 +    bool first = scanline == 0 || (scanline - 1) * SCREEN_FILL_HEIGHT / SCREENHEIGHT != y;
 +    bool last = (scanline + 1) * SCREEN_FILL_HEIGHT / SCREENHEIGHT != y;
-+    for (int x = 0; x < LCD_WIDTH; x++) {
-+        uint16_t c = mix(line[x * 2], line[x * 2 + 1]);
-+        if (!first) c = mix(row[x], c);
-+        // the panel takes the high byte first
-+        row[x] = last ? __builtin_bswap16(c) : c;
++    uint16_t *row = rows[y & 1];
++    if (first) {
++        for (int x = 0; x < LCD_WIDTH; x++) row[x] = mix(line[x * 2], line[x * 2 + 1]);
++    } else {
++        for (int x = 0; x < LCD_WIDTH; x++) row[x] = mix(row[x], mix(line[x * 2], line[x * 2 + 1]));
 +    }
-+    if (last) blit(0, y, LCD_WIDTH, 1, row);
++    if (last) {
++        dma_channel_wait_for_finish_blocking(dma);
++        dma_channel_transfer_from_buffer_now(dma, row, LCD_WIDTH);
++    }
 +}
 +#else
  void st7735_128_128_handleScanline(uint16_t *line, int scanline) {

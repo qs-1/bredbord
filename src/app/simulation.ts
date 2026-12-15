@@ -7,7 +7,7 @@ import type { Edge, HoleRef, Id, MeterDoc, PartDoc, ProbeDoc, WireDoc } from '..
 import { PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import type { Cpu65 } from '../engine/sim/cpu65';
 import { ampSound } from '../engine/sim/amp';
-import { ownUf2, PICO_GPIO_PIN, setOwnUf2 } from '../engine/sim/pico/chip';
+import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pico/chip';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
 import { memoryField, Simulator, type SimResult } from '../engine/sim/simulator';
@@ -222,6 +222,19 @@ export class Simulation {
 
   private resting = false;
 
+  /** Something covers the whole screen, so the desk behind it isn't drawn: there's nothing of it to see. */
+  get deskCovered(): boolean {
+    return this.covered;
+  }
+
+  setDeskCovered(on: boolean): void {
+    if (this.covered === on) return;
+    this.covered = on;
+    this.refresh(true);
+  }
+
+  private covered = false;
+
   /** Whether circuit time is stopped (the simulation is still on: lights stay lit, probes read). */
   get isPaused(): boolean {
     return this.started && this.paused;
@@ -320,7 +333,10 @@ export class Simulation {
     if (mcu.fault) return mcu.fault;
     if (mcu.progress !== undefined) return 'Saving main.py';
     if (mcu.error) return `Stopped: ${mcu.error.text}, line ${mcu.error.line}`;
-    return this.speed < 0.95 ? `Running at ${this.speed.toFixed(2)}× real time` : 'Running';
+    const { cpu = 1, pace = 1 } = mcu.keepsUp ?? {};
+    const speed = this.speed * pace;
+    if (speed < 0.95) return `Running at ${speed.toFixed(2)}× real time`;
+    return cpu < 0.97 ? `Running, its processor at ${Math.round(cpu * 100)}%` : 'Running';
   }
 
   picoFirmwareName(id: Id): string | null {
@@ -651,8 +667,13 @@ export class Simulation {
       this.budget =
         gap > this.interval * 1.5
           ? Math.max(BUDGET.least, this.budget * BUDGET.back)
-          : Math.min(this.interval * (this.deskResting ? BUDGET.resting : BUDGET.share), this.budget + BUDGET.step);
+          : Math.min(
+              this.interval * (this.deskResting || this.covered ? BUDGET.resting : BUDGET.share),
+              this.budget + BUDGET.step,
+            );
     }
+    // A Pico on its own thread goes far enough ahead that a frame or two that's late doesn't hold it up.
+    setPicoLead((Math.max(60, Math.min(120, this.interval * 2 + gap)) / 1000) * this.timeScale);
     const covered = this.sim.advance(asked, {
       deadline: performance.now() + this.budget,
       stop: () => this.hit !== null,

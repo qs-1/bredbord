@@ -1353,7 +1353,7 @@ export class UI {
       setText(behind, `The circuit is too busy to keep up. It runs at about ${Math.round(sim.speed * 100)} % of this.`);
     clock.dataset.tip = this.behind ? 'Running slower than asked' : 'Circuit time and speed';
     const resting = sim.deskResting;
-    this.view.rest(resting);
+    this.view.rest(resting || sim.deskCovered);
     const rest = $('#rest');
     rest.hidden = !resting && !this.behind;
     rest.classList.toggle('on', resting);

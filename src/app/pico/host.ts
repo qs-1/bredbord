@@ -4,6 +4,7 @@
 import type { PartDoc } from '../../engine/circuit';
 import coreUrl from 'rp2040-wasm/rp2040.wasm?url';
 import romUrl from 'rp2040-wasm/bootrom-b2.bin?url';
+import PicoWorker from '../../engine/sim/pico/worker?worker&inline';
 import { ownUf2, picoFirmware, setPicoFiles, type PicoFirmware } from '../../engine/sim/pico/chip';
 import { readProgram, type PicoProgram } from '../../engine/sim/pico/program';
 
@@ -58,6 +59,7 @@ setPicoFiles({
         throw err;
       })),
   firmware: fetchFirmware,
+  thread: () => new PicoWorker(),
 });
 
 /** `fn` is called when a program has been fetched and has more to say about itself. */
