@@ -38,6 +38,8 @@ export interface CodeState {
     seq: number;
     checked: number;
     problems: Problem[];
+    /** Where the code in the part stopped with an error when it ran: shown, but it doesn't stop writing. */
+    stopped?: Problem | null;
     /** Whether the part holds this code: "On the chip: 12 bytes at $8000–$800B"; or how compiling goes. */
     status: string;
     written: boolean;

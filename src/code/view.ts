@@ -35,7 +35,7 @@ const toBase64 = (file: File): Promise<string> =>
 export class CodeView {
   private readonly parts = el('div', 'code-part');
   private readonly tools = el('div', 'code-tools');
-  private readonly language = el('span', 'code-lang');
+  private readonly language = el('div', 'code-lang');
   private readonly editing = el('div', 'code-icons');
   private readonly examples = el('div', 'code-examples');
   private readonly act = el('button', 'code-act');
@@ -211,7 +211,15 @@ export class CodeView {
     this.tools.hidden = !editor && !file;
     this.editing.hidden = !editor;
     this.examples.hidden = !this.lang?.examples;
-    setText(this.language, this.lang?.name ?? choices?.label ?? '');
+    // A part that can run something else than the code has it to choose from where the language is named.
+    if (editor && choices) {
+      const b = el('button', 'code-examples-b', this.lang!.name);
+      b.setAttribute('aria-haspopup', 'menu');
+      b.setAttribute('aria-label', `${choices.label}: ${this.lang!.name}`);
+      b.append(icon('chev', true));
+      b.addEventListener('click', () => this.toggleMenu(this.language, () => this.choiceItems()));
+      this.language.replaceChildren(b);
+    } else setText(this.language, this.lang?.name ?? choices?.label ?? '');
     setText(this.act, editor?.action ?? file?.label ?? '');
     this.picker.accept = file?.accept ?? '';
     this.code.hidden = !editor;
@@ -238,6 +246,19 @@ export class CodeView {
       else if (!c.on) this.options.send({ do: 'pick', id: c.id });
     });
     return b;
+  }
+
+  private choiceItems(): HTMLElement[] {
+    return (this.state?.choices?.list ?? []).map((c) =>
+      this.item(
+        c.title,
+        () => {
+          if (c.file) this.pickFile();
+          else if (!c.on) this.options.send({ do: 'pick', id: c.id });
+        },
+        c.on,
+      ),
+    );
   }
 
   private pickFile(): void {
@@ -274,13 +295,17 @@ export class CodeView {
   private moreItems(): HTMLElement[] {
     const { format, examples } = this.lang ?? {};
     const file = this.state?.file;
+    const touch = this.root.classList.contains('touch');
+    const choices = this.state?.choices;
     return [
+      // A phone has no room for the language's menu.
+      ...(touch && choices ? [el('h2', '', choices.label), ...this.choiceItems()] : []),
       ...(format
         ? [this.item('Format', () => this.editor.replace(format(this.editor.view.state.doc.toString())))]
         : []),
       ...(file ? [this.item(file.label, () => this.pickFile())] : []),
       // A phone has no room for their own button.
-      ...(examples && this.root.classList.contains('touch')
+      ...(examples && touch
         ? [this.item('Examples', () => this.toggleMenu(this.editing, () => this.exampleItems()))]
         : []),
       el('h2', '', 'Theme'),
@@ -338,7 +363,7 @@ export class CodeView {
       this.editor.load(e.source, this.lang!);
     }
     if (e.checked !== this.seq) return;
-    this.editor.problems(e.problems);
+    this.editor.problems(e.stopped ? [...e.problems, e.stopped] : e.problems);
     if (this.writing && e.problems[0]?.line) this.editor.goTo(e.problems[0].line);
     this.writing = false;
   }
@@ -375,7 +400,7 @@ export class CodeView {
     this.status.hidden = !e && !this.note;
     const rows: HTMLElement[] = [];
     if (this.note) rows.push(this.line('warn', this.note));
-    for (const p of e?.problems ?? []) {
+    for (const p of e ? (e.stopped ? [...e.problems, e.stopped] : e.problems) : []) {
       const row = this.line('warn', p.text, p.line ? `Line ${p.line}` : '');
       if (p.line) row.addEventListener('click', () => this.editor.goTo(p.line));
       rows.push(row);

@@ -34,7 +34,7 @@ notifies subscribers and autosaves to `localStorage`. `readDoc` (`src/engine/doc
 saved or opened files. It upgrades old versions and leaves out anything it can't make sense of,
 with a note, rather than failing.
 
-## From document to screen
+## Drawing the desk
 
 - `Connectivity` (`src/engine/netlist.ts`) turns the boards' internal clips and the wires into
   nets, using union-find over holes.
@@ -123,23 +123,32 @@ opcode test (`tests/dormann.test.ts`, run in CI).
 how long until its next step, or ATmega328P Intel HEX firmware through
 [avr8js](https://github.com/wokwi/avr8js), with its GPIO wired to the simulated board.
 
-**The Raspberry Pi Pico** runs Doom on a 1.8" ST7735 TFT, so it works differently from the Nano: its
-firmware is far too heavy to run in step with the circuit. An RP2040 emulator in C
-(`native/rp2040/`, built with `node scripts/build-rp2040.mjs` into `src/engine/sim/pico/rp2040.wasm`)
-runs both Cortex-M0+ cores, the peripherals Doom uses and the ST7735 itself, whose picture it keeps in
-memory. Hot code is compiled to WebAssembly a block at a time (`src/engine/sim/pico/jit.mjs`; checked
-against the interpreter by `scripts/pico-jit-fuzz.mjs`). Each running Pico gets its own worker
-(`src/app/pico/worker.ts`, driven by `PicoHost`), whose timer follows the wall clock, dropping frames
-rather than slowing the game when it can't keep up. The circuit simulator knows the Pico only as a USB
-power source, plus which GPIO each pin of a TFT or an I2S amplifier is wired to
-(`src/engine/sim/pico/wiring.ts`, which also says what's wrong with the wiring); the buses themselves
-aren't simulated pin by pin. The emulator draws what goes out on the TFT's SPI pins and hands over what
-goes out on the amplifier's I2S pins, which `src/app/pico/sound.ts` plays. Nothing in the app is about
-Doom's pins or keys: a program declares its name, pins and keys in its binary info, read from the .uf2
-(`src/engine/sim/pico/program.ts`). Keys reach it as a serial keyboard on UART0, while the Pico or its
-screen is selected or from the screen shown big (`src/ui/pico-screen.ts`). The firmware and its game
-data aren't in the repository: `firmware/pico-doom/` has the patch and the steps to build them into
-`public/pico/`, and `node scripts/pico-headless.mjs` runs them without a browser.
+**The Raspberry Pi Pico** (`src/engine/sim/pico/chip.ts`) is a whole RP2040, emulated in C
+(`native/rp2040/`, built with `node scripts/build-rp2040.mjs` into `src/engine/sim/pico/rp2040.wasm`):
+both Cortex-M0+ cores, its boot ROM and flash, and the peripherals, each kept to the time on one
+scheduler: GPIO, PIO, DMA, UART, SPI, I2C, PWM, ADC, timers, RTC, the cores' FIFOs and spinlocks, and USB
+as a device. Hot code is compiled to WebAssembly a block at a time (`src/engine/sim/pico/jit.mjs`; checked
+against the interpreter by `scripts/pico-jit-fuzz.mjs`). A core waiting in a loop for something to change
+(a timer, a status bit) skips the times round that would come out the same, which is most of what a
+program does while it waits.
+
+The chip runs a little ahead of the circuit and every change on a wired pin lands at its own moment, one
+at a time. Where something wired to a pin could answer (another chip that drives a pin, or another pin of
+its own), it stops at the change until the circuit has answered, so what it reads back is what the circuit
+did. A bus to a part that reads it whole, a TFT (`src/engine/sim/tft.ts`) or an I2S amplifier
+(`src/engine/sim/amp.ts`), is handed over a word at a time when nothing else is on those wires, and
+followed edge by edge when something is. `src/app/pico/host.ts` fetches the core and firmware and plays
+what the amplifiers are handed.
+
+It's powered over USB from a computer, the Code panel, whose serial monitor is its USB serial port. It runs
+MicroPython (`public/pico/micropython.uf2`, the official build): saving the editor's code writes main.py
+over the raw REPL as an editor on a computer does, and a traceback shows on its line. While typing, the
+code is compiled by MicroPython itself on a second Pico with nothing wired to it
+(`src/engine/sim/pico/check.ts`). It can run another .uf2 instead: Doom (`public/pico/doom.uf2`, built by
+`firmware/pico-doom/`), or a person's own file. Nothing in the app is about Doom: a program says its name,
+pins and keys in its binary info, read from the .uf2 (`src/engine/sim/pico/program.ts`) for the wiring
+(`src/engine/sim/pico/wiring.ts`) and the keys, which reach it over USB serial while the Pico or its
+screen is selected or the screen is shown big (`src/ui/pico-screen.ts`).
 
 **Problems.** The simulator also reports: a chip with no power, outputs fighting, too much current
 through an LED, a transistor or a chip's output pin, a chip's supply above its absolute maximum, an

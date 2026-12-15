@@ -1,102 +1,310 @@
-import { describe, expect, it } from 'vitest';
-import { readProgram, type PicoProgram } from '../src/engine/sim/pico/program';
-import { ampPins, AMP_SIGNALS, screenPins, TFT_SIGNALS, wiringFaults } from '../src/engine/sim/pico/wiring';
-import { AMP_PIN_NAMES, PICO_PIN_NAMES, TFT_PIN_NAMES } from '../src/engine/parts';
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { PICO_PIN_NAMES, TFT_PIN_NAMES, AMP_PIN_NAMES } from '../src/engine/parts';
+import { setPicoFiles } from '../src/engine/sim/pico/chip';
+import { readProgram } from '../src/engine/sim/pico/program';
+import { wiringFaults } from '../src/engine/sim/pico/wiring';
+import type { AmpState } from '../src/engine/sim/amp';
+import { checkMicroPython } from '../src/engine/sim/pico/check';
+import { tftPicture } from '../src/engine/sim/tft';
+import { PYTHON } from '../src/code/python';
 import { Bench } from './helpers/bench';
 
-/** A Pico in rows h and c from column 1 (pin 1 at h1, pin 40 at c1) and a TFT's header in j40–j47. */
-function bench(wired: boolean, amp: Record<string, string> = {}, to: Record<string, string> = {}): Bench {
-  const b = new Bench(false)
-    .part('pico', 'pico', [
-      ...Array.from({ length: 20 }, (_, i) => `h${i + 1}`),
-      ...Array.from({ length: 20 }, (_, i) => `c${20 - i}`),
-    ])
-    .part(
+// A chip running real programs: slower than most tests, more so beside the others.
+vi.setConfig({ testTimeout: 120_000 });
+
+beforeAll(() =>
+  setPicoFiles({
+    core: () => WebAssembly.compile(readFileSync('src/engine/sim/pico/rp2040.wasm')),
+    firmware: async (name) => new Uint8Array(readFileSync(`public/pico/${name}.uf2`)),
+  }),
+);
+
+/** The hole one row out from a Pico pin, by name: the Pico sits in rows h and c from column 1. */
+const at = (name: string, row?: string): string => {
+  const pin = PICO_PIN_NAMES.indexOf(name) + 1;
+  return pin <= 20 ? `${row ?? 'i'}${pin}` : `${row ?? 'd'}${41 - pin}`;
+};
+const PICO_HOLES = [
+  ...Array.from({ length: 20 }, (_, i) => `h${i + 1}`),
+  ...Array.from({ length: 20 }, (_, i) => `c${20 - i}`),
+];
+const base64 = (s: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+
+/** A Pico with `code` saved as main.py. */
+const pico = (code: string): Bench => new Bench(false).part('pico', 'pico', PICO_HOLES, { data: base64(code) });
+
+/** Runs the circuit on, a slice at a time, until `done` or `seconds` of circuit time; lets the core load first. */
+async function run(b: Bench, seconds: number, done: () => boolean = () => false): Promise<void> {
+  b.run();
+  for (let i = 0; i < 100 && !b.sim.snapshot().mcus.get('pico')?.serial; i++) {
+    b.sim.advance(0.002);
+    await new Promise((r) => setTimeout(r, 2));
+  }
+  const end = b.sim.time + seconds;
+  while (b.sim.time < end && !done()) b.sim.advance(0.01);
+}
+const serial = (b: Bench): string => b.sim.snapshot().mcus.get('pico')?.serial ?? '';
+
+describe('a Pico running MicroPython in the circuit', () => {
+  it('saves the code as main.py and runs it, blinking an LED at its own pace', async () => {
+    const b = pico(
+      'from machine import Pin\nimport time\nled = Pin(15, Pin.OUT)\nprint("on")\nwhile True:\n    led.toggle()\n    time.sleep_ms(10)\n',
+    )
+      .part('r', 'resistor', ['j20', 'j25'], { value: 330 })
+      .part('led', 'led-red', ['j26', 'j27'])
+      .wire('f25', 'f26')
+      .wire('f27', at('GND', 'j'));
+    await run(b, 2, () => serial(b).includes('on'));
+    expect(serial(b)).toBe('MPY: soft reboot\r\non\r\n');
+    let rises = 0;
+    let was = false;
+    for (let i = 0; i < 200; i++) {
+      b.sim.advance(0.001);
+      const lit = (b.sim.snapshot().leds.get('led')?.current ?? 0) > 1e-3;
+      if (lit && !was) rises++;
+      was = lit;
+    }
+    // On 10 ms, off 10 ms: 10 in 0.2 s.
+    expect(rises).toBeGreaterThanOrEqual(9);
+    expect(rises).toBeLessThanOrEqual(11);
+    expect(b.sim.snapshot().leds.get('led')!.current).toBeLessThan(0.006);
+  });
+
+  it('reads a button through its pull-up', async () => {
+    const b = pico(
+      'from machine import Pin\nled = Pin(15, Pin.OUT)\nb = Pin(14, Pin.IN, Pin.PULL_UP)\nwhile True:\n    led.value(not b.value())\n',
+    )
+      .part('btn', 'button', ['i19', 'j19', 'i60', 'j60'])
+      .wire('h60', at('GND', 'j'))
+      .part('load', 'resistor', ['j20', 'j8'], { value: 10000 });
+    await run(b, 1.5);
+    const gp15 = (): number => b.v(at('GP15'));
+    expect(gp15()).toBeLessThan(0.5);
+    b.run(['btn']);
+    b.sim.advance(0.01);
+    expect(gp15()).toBeGreaterThan(3);
+    b.run([]);
+    b.sim.advance(0.01);
+    expect(gp15()).toBeLessThan(0.5);
+  });
+
+  it('says on which line the code went wrong', async () => {
+    const b = pico('x = 1\ny = 2\nz = not_defined + y\n');
+    await run(b, 2, () => !!b.sim.snapshot().mcus.get('pico')?.error);
+    expect(b.sim.snapshot().mcus.get('pico')?.error).toEqual({
+      line: 3,
+      text: "NameError: name 'not_defined' isn't defined",
+    });
+  });
+
+  it('sends and takes serial through a wire, and reads a voltage', async () => {
+    const b = pico(
+      'from machine import UART, Pin, ADC\nimport time\nu = UART(0, 115200, tx=Pin(0), rx=Pin(1))\nu.write(b"ping")\ntime.sleep_ms(20)\nprint(u.read(), round(ADC(26).read_u16() / 65535 * 3.3, 2))\n',
+    )
+      .wire(at('GP0', 'j'), at('GP1', 'j'))
+      .part('r1', 'resistor', [at('3V3', 'a'), 'a25'], { value: 10000 })
+      .part('r2', 'resistor', ['b25', at('GND', 'j').replace('3', '8')], { value: 10000 })
+      .wire('c25', at('GP26', 'a'));
+    await run(b, 2, () => serial(b).includes('ping'));
+    expect(serial(b)).toContain("b'ping' 1.65");
+  });
+});
+
+describe('checking MicroPython', () => {
+  it('says what its compiler says, on its line', async () => {
+    expect(await checkMicroPython('x = 1\nif x\n    print(x)\n')).toEqual([
+      { line: 2, text: 'SyntaxError: invalid syntax' },
+    ]);
+    expect(await checkMicroPython('print("fine")\n')).toEqual([]);
+    expect(await checkMicroPython('x = 1\nprint(x')).toEqual([{ line: 2, text: 'SyntaxError: invalid syntax' }]);
+  });
+
+  it('finds nothing wrong with the examples', async () => {
+    for (const e of PYTHON.examples!) expect(await checkMicroPython(e.source), e.title).toEqual([]);
+  });
+});
+
+describe('modules a Pico drives', () => {
+  /** A TFT on header j40–j47, powered from the Pico, its signals on SPI0's pins. */
+  function screen(b: Bench): Bench {
+    const tft = (name: string): string => `i${40 + TFT_PIN_NAMES.indexOf(name)}`;
+    b.part(
       'tft',
       'tft-st7735',
       Array.from({ length: 8 }, (_, i) => `j${40 + i}`),
-    )
-    .part(
+    );
+    b.wire(tft('GND'), at('GND', 'j')).wire(tft('VCC'), at('3V3', 'a')).wire(tft('BL'), at('3V3', 'b'));
+    for (const [pin, gp] of Object.entries({ SCL: 'GP18', SDA: 'GP19', DC: 'GP16', CS: 'GP17', RES: 'GP20' }))
+      b.wire(tft(pin), at(gp, 'a'));
+    return b;
+  }
+  /** Sets up an ST7735 for 16-bit colour, fills the window with red, then puts one green pixel top left. */
+  const DRAW = (w: number, h: number): string => `from machine import Pin, SPI
+import time
+spi = SPI(0, baudrate=20000000, sck=Pin(18), mosi=Pin(19))
+dc = Pin(16, Pin.OUT)
+cs = Pin(17, Pin.OUT, value=1)
+rst = Pin(20, Pin.OUT, value=1)
+def cmd(c, d=b''):
+    cs(0)
+    dc(0)
+    spi.write(bytes([c]))
+    dc(1)
+    if d:
+        spi.write(d)
+    cs(1)
+rst(0)
+time.sleep_ms(2)
+rst(1)
+cmd(0x11)
+time.sleep_ms(10)
+cmd(0x3a, b'\\x05')
+cmd(0x36, b'\\x08')
+cmd(0x29)
+cmd(0x2a, bytes([0, 0, 0, ${w - 1}]))
+cmd(0x2b, bytes([0, 0, 0, ${h - 1}]))
+cmd(0x2c, b'\\xf8\\x00' * ${w * h})
+cmd(0x2a, bytes([0, 0, 0, 0]))
+cmd(0x2b, bytes([0, 0, 0, 0]))
+cmd(0x2c, b'\\x07\\xe0')
+print('drawn')
+`;
+
+  it('draws on a TFT, handed bytes whole when nothing else is on its wires', async () => {
+    const b = screen(pico(DRAW(128, 160)));
+    await run(b, 3, () => serial(b).includes('drawn'));
+    expect(serial(b)).toContain('drawn');
+    const tft = b.sim.snapshot().tfts.get('tft')!;
+    expect(tft.on && !tft.asleep).toBe(true);
+    expect(tft.ram[0]).toBe(0x07e0);
+    expect(tft.ram[1]).toBe(0xf800);
+    expect(tft.ram[128 * 160 - 1]).toBe(0xf800);
+  });
+
+  it('draws the same following the clock edge by edge when something else is on it', async () => {
+    // A resistor on SCL: the screen reads it bit by bit off the circuit.
+    const b = screen(pico(DRAW(2, 2))).part('pull', 'resistor', ['j30', 'j35'], { value: 100000 });
+    b.wire('i30', at('GP18', 'b')).wire('i35', at('GND', 'j').replace('3', '8'));
+    await run(b, 3, () => serial(b).includes('drawn'));
+    const tft = b.sim.snapshot().tfts.get('tft')!;
+    expect([tft.ram[0], tft.ram[1], tft.ram[128], tft.ram[129], tft.ram[2]]).toEqual([
+      0x07e0, 0xf800, 0xf800, 0xf800, 0,
+    ]);
+  });
+
+  it('runs the Screen example the right way up', async () => {
+    const source = PYTHON.examples!.find((e) => e.title === 'Screen')!.source;
+    const b = screen(pico(source));
+    const tft = (): ReturnType<typeof b.sim.snapshot>['tfts'] extends Map<string, infer T> ? T : never =>
+      b.sim.snapshot().tfts.get('tft')!;
+    await run(b, 3, () => tft().ram.some((p) => p === 0xffff));
+    b.sim.advance(0.1);
+    const picture = tftPicture(tft());
+    const at = (x: number, y: number): number[] => [...picture.subarray((y * 160 + x) * 4, (y * 160 + x) * 4 + 3)];
+    // Dark blue all over, white text in the top part, and the yellow ball low down.
+    expect(at(2, 2)).toEqual([0, 0, 65]);
+    const white = (y0: number, y1: number): number => {
+      let n = 0;
+      for (let y = y0; y < y1; y++) for (let x = 0; x < 160; x++) if (at(x, y)[2] > 200 && at(x, y)[0] > 200) n++;
+      return n;
+    };
+    expect(white(20, 28)).toBeGreaterThan(100);
+    expect(white(100, 128)).toBe(0);
+    const yellow = Array.from({ length: 160 }, (_, x) => at(x, 80)).filter(
+      ([r, g, bl]) => r > 200 && g > 150 && bl < 50,
+    );
+    expect(yellow.length).toBeGreaterThan(10);
+  });
+
+  it('plays what it sends an I2S amplifier', async () => {
+    const b = pico(`from machine import I2S, Pin
+import struct
+a = I2S(0, sck=Pin(27), ws=Pin(28), sd=Pin(26), mode=I2S.TX, bits=16, format=I2S.STEREO, rate=16000, ibuf=4000)
+buf = struct.pack('<hh', 8192, 8192) * 16 + struct.pack('<hh', -8192, -8192) * 16
+while True:
+    a.write(buf)
+`);
+    const amp = (name: string): string => `i${50 + AMP_PIN_NAMES.indexOf(name)}`;
+    b.part(
       'amp',
       'i2s-amp',
       Array.from({ length: 7 }, (_, i) => `j${50 + i}`),
     );
-  // The Pico's pin by name, as the hole one row out from it on its strip.
-  const at = (name: string): string => {
-    const pin = PICO_PIN_NAMES.indexOf(name) + 1;
-    return pin <= 20 ? `i${pin}` : `d${41 - pin}`;
-  };
-  const tft = (name: string): string => `i${40 + TFT_PIN_NAMES.indexOf(name)}`;
-  b.wire(tft('GND'), at('GND')).wire(tft('VCC'), at('3V3')).wire(tft('BL'), at('3V3').replace('d', 'a'));
-  if (wired)
-    for (const [pin, gp] of Object.entries({ SCL: 'GP18', SDA: 'GP19', DC: 'GP16', CS: 'GP17', RES: 'GP20', ...to }))
-      b.wire(tft(pin), at(gp));
-  for (const [pin, to] of Object.entries(amp)) b.wire(`i${50 + AMP_PIN_NAMES.indexOf(pin)}`, at(to));
-  return b;
-}
-
-/** A program that names its pins as Doom's does. */
-const PROGRAM: PicoProgram = {
-  name: 'Test',
-  pins: Object.entries({ DC: 16, CS: 17, SCL: 18, SDA: 19, RES: 20, DIN: 26, BCLK: 27, LRC: 28 }).map(
-    ([name, gpio]) => ({ gpio, label: `${gpio < 26 ? 'TFT' : 'I2S'} ${name}` }),
-  ),
-  keys: [],
-};
-
-describe('Pico and its modules', () => {
-  it('names the TFT pins as the module is marked', () => {
-    expect(TFT_PIN_NAMES).toEqual(['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL']);
+    b.wire(amp('GND'), at('GND', 'j').replace('3', '8')).wire(amp('VIN'), at('VBUS', 'a'));
+    b.wire(amp('DIN'), at('GP26', 'b')).wire(amp('BCLK'), at('GP27', 'a')).wire(amp('LRC'), at('GP28', 'a'));
+    await run(b, 2, () => (b.sim.snapshot().amps.get('amp')?.hz ?? 0) > 0);
+    const a = b.sim.snapshot().amps.get('amp') as AmpState;
+    expect(a.hz).toBeGreaterThan(15800);
+    expect(a.hz).toBeLessThan(16200);
+    const last = a.ring.slice((a.written & 0x7fff) - 64, a.written & 0x7fff);
+    expect(Math.max(...last)).toBeCloseTo(0.25, 2);
+    expect(Math.min(...last)).toBeCloseTo(-0.25, 2);
   });
+});
 
-  it('powers the screen from the Pico and finds the GPIOs driving it', () => {
-    const reading = bench(true).run().modules.get('tft')!;
-    expect(reading.powered).toBe(true);
-    expect(reading.wiring.pico).toBe('pico');
-    expect(screenPins(reading.wiring)).toEqual([18, 19, 16, 17, 20]);
-    expect(wiringFaults(TFT_SIGNALS, reading.wiring, null)).toEqual([]);
-    expect(wiringFaults(TFT_SIGNALS, reading.wiring, PROGRAM)).toEqual([]);
+describe('Doom, a program like any other', () => {
+  it('draws, plays and takes keys over USB', async () => {
+    const b = new Bench(false).part('pico', 'pico', PICO_HOLES, { state: 1 });
+    const tft = (name: string): string => `i${40 + TFT_PIN_NAMES.indexOf(name)}`;
+    b.part(
+      'tft',
+      'tft-st7735',
+      Array.from({ length: 8 }, (_, i) => `j${40 + i}`),
+    );
+    b.wire(tft('GND'), at('GND', 'j')).wire(tft('VCC'), at('3V3', 'a')).wire(tft('BL'), at('3V3', 'b'));
+    for (const [pin, gp] of Object.entries({ SCL: 'GP18', SDA: 'GP19', DC: 'GP16', CS: 'GP17', RES: 'GP20' }))
+      b.wire(tft(pin), at(gp, 'a'));
+    const amp = (name: string): string => `i${50 + AMP_PIN_NAMES.indexOf(name)}`;
+    b.part(
+      'amp',
+      'i2s-amp',
+      Array.from({ length: 7 }, (_, i) => `j${50 + i}`),
+    );
+    b.wire(amp('GND'), at('GND', 'j').replace('3', '8')).wire(amp('VIN'), at('VBUS', 'a'));
+    b.wire(amp('DIN'), at('GP26', 'b')).wire(amp('BCLK'), at('GP27', 'a')).wire(amp('LRC'), at('GP28', 'a'));
+    const lit = (): number =>
+      b.sim
+        .snapshot()
+        .tfts.get('tft')
+        ?.ram.filter((p) => p !== 0).length ?? 0;
+    await run(b, 8, () => lit() > 5000);
+    expect(lit()).toBeGreaterThan(5000);
+    expect(b.sim.snapshot().amps.get('amp')?.hz).toBeGreaterThan(0);
+    // Once the title screen is up, a key brings up the menu over it.
+    b.sim.advance(1.2);
+    const before = b.sim.snapshot().tfts.get('tft')!.ram.slice();
+    const KEY = 40; // SDL_SCANCODE_RETURN
+    b.sim.type('pico', new Uint8Array([26, 0, KEY]));
+    b.sim.advance(0.2);
+    b.sim.type('pico', new Uint8Array([26, 1, KEY]));
+    b.sim.advance(0.5);
+    const after = b.sim.snapshot().tfts.get('tft')!.ram;
+    expect(after.filter((p, i) => p !== before[i]).length).toBeGreaterThan(1000);
   });
+});
 
-  it('shows nothing of a Pico its SPI pins are not wired to', () => {
-    const reading = bench(false).run().modules.get('tft')!;
-    expect(reading.powered).toBe(true);
-    expect(reading.wiring.pico).toBeNull();
-    expect(screenPins(reading.wiring)).toBeNull();
-    expect(wiringFaults(TFT_SIGNALS, reading.wiring, PROGRAM)).toContain('Wire SCL to GP18');
-  });
-
-  it('takes other pins the RP2040 has SPI on, and CS on ground', () => {
-    const { wiring } = bench(true, {}, { SCL: 'GP10', SDA: 'GP11', CS: 'GND' }).run().modules.get('tft')!;
-    expect(screenPins(wiring)).toEqual([10, 11, 16, -1, 20]);
-    expect(wiringFaults(TFT_SIGNALS, wiring, null)).toEqual([]);
-    expect(wiringFaults(TFT_SIGNALS, wiring, PROGRAM)).toEqual([
-      'Wire SCL to GP18, not GP10',
-      'Wire SDA to GP19, not GP11',
-    ]);
-  });
-
-  it('says which wires are swapped', () => {
-    const { wiring } = bench(true, {}, { SCL: 'GP19', SDA: 'GP18' }).run().modules.get('tft')!;
-    expect(screenPins(wiring)).toBeNull();
-    expect(wiringFaults(TFT_SIGNALS, wiring, null)).toEqual([
-      "SCL is on GP19, which can't be an SPI clock",
-      "SDA is on GP18, which can't send SPI data",
-    ]);
-  });
-
-  it('finds the GPIOs an I2S amplifier listens to', () => {
-    const wires = { LRC: 'GP28', BCLK: 'GP27', DIN: 'GP26', GND: 'GND', VIN: '3V3' };
-    const reading = bench(true, wires).run().modules.get('amp')!;
-    expect(reading.powered).toBe(true);
-    expect(ampPins(reading.wiring)).toEqual([26, 27, 28]);
-    expect(reading.wiring.pins.SD).toBeNull();
-    expect(wiringFaults(AMP_SIGNALS, reading.wiring, PROGRAM)).toEqual([]);
+describe('the Sound example', () => {
+  it('plays tones on an amplifier', async () => {
+    const b = pico(PYTHON.examples!.find((e) => e.title === 'Sound')!.source);
+    const amp = (name: string): string => `i${50 + AMP_PIN_NAMES.indexOf(name)}`;
+    b.part(
+      'amp',
+      'i2s-amp',
+      Array.from({ length: 7 }, (_, i) => `j${50 + i}`),
+    );
+    b.wire(amp('GND'), at('GND', 'j').replace('3', '8')).wire(amp('VIN'), at('VBUS', 'a'));
+    b.wire(amp('DIN'), at('GP26', 'b')).wire(amp('BCLK'), at('GP27', 'a')).wire(amp('LRC'), at('GP28', 'a'));
+    await run(b, 3, () => (b.sim.snapshot().amps.get('amp')?.written ?? 0) > 4000);
+    const a = b.sim.snapshot().amps.get('amp') as AmpState;
+    expect(a.hz).toBeGreaterThan(15800);
+    const last = a.ring.slice((a.written & 0x7fff) - 1000, a.written & 0x7fff);
+    expect(Math.max(...last)).toBeGreaterThan(0.2);
   });
 });
 
 describe("a program's own description", () => {
-  /** A UF2 holding `words` and `strings` from the start of the binary info header on. */
+  /** A UF2 holding `flash` from the start of flash. */
   function uf2(flash: Uint8Array): Uint8Array {
     const out = new Uint8Array(Math.ceil(flash.length / 256) * 512);
     const view = new DataView(out.buffer);
@@ -129,18 +337,19 @@ describe("a program's own description", () => {
       [6 | (0x4242 << 16), 7, string('KeyS=Down')],
       [6 | (0x4242 << 16), 8, string('KeyX=Not in the group')],
     ];
-    let at = 0x240;
+    let next = 0x240;
     entries.forEach((words, i) => {
-      view.setUint32(0x200 + 4 * i, BASE + at, true);
+      view.setUint32(0x200 + 4 * i, BASE + next, true);
       for (const w of words) {
-        view.setUint32(at, w >>> 0, true);
-        at += 4;
+        view.setUint32(next, w >>> 0, true);
+        next += 4;
       }
     });
     [0x7188ebf2, BASE + 0x200, BASE + 0x200 + 4 * entries.length, 0, 0xe71aa390].forEach((w, i) =>
       view.setUint32(0x1d4 + 4 * i, w, true),
     );
-    expect(readProgram(uf2(flash))).toEqual({
+    const program = readProgram(uf2(flash));
+    expect(program).toEqual({
       name: 'Pong',
       pins: [
         { gpio: 3, label: 'Left' },
@@ -151,6 +360,11 @@ describe("a program's own description", () => {
         { code: 'KeyS', does: 'Down' },
       ],
     });
+    // Wired the other way round, it says which to change.
+    expect(wiringFaults({ pico: 'p', pins: { Left: 5, Right: 3, Other: 7 } }, program)).toEqual([
+      'Wire Left to GP3, not GP5',
+      'Wire Right to GP5, not GP3',
+    ]);
   });
 
   it('makes nothing of a file that is no UF2, or says nothing', () => {

@@ -199,7 +199,7 @@ export class CodeSession {
     const program = bench && programmable(bench.part);
     if (!bench || !program) return state;
     const { code, choices, file, facts, serial } = program;
-    if (code) {
+    if (code && (code.runsCode?.(bench.part) ?? true)) {
       const kept = bench.part.source ?? code.starter(bench.part);
       const build = this.build(bench.part, kept);
       const { problems, image, about } = build ?? { problems: [], image: null, about: '' };
@@ -219,6 +219,7 @@ export class CodeSession {
               ? 'Nothing to write yet'
               : `${written ? 'On' : 'Not on'} the ${code.on}${written ? '' : ' yet'}: ${about}`,
         written,
+        stopped: written ? (code.stopped?.(bench) ?? null) : null,
       };
     }
     if (choices) state.choices = { label: choices.label, list: choices.list(bench) };

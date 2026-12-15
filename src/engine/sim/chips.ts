@@ -4,11 +4,14 @@
 import type { PartDoc } from '../circuit';
 import { Cpu65, FLAG } from './cpu65';
 import type { LcdState } from './lcd';
+import type { AmpState } from './amp';
+import type { PicoRun } from './pico/chip';
+import type { TftState } from './tft';
 
 export type Bit = 0 | 1;
 /** What an output pin is doing: driving low, driving high, or letting go (high impedance). */
 export type Drive = Bit | null;
-export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02';
+export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040';
 
 export interface FamilyTraits {
   /** High output level for a given supply voltage, and its source resistance. */
@@ -23,6 +26,8 @@ export interface FamilyTraits {
   input: { volts: number; g: number; leak: number } | null;
   /** Input switching point, volts above the chip's ground. */
   threshold: number;
+  /** Internal pull resistors, ohms; pull-ups go to the high output level. */
+  pull: number;
 }
 
 export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
@@ -33,13 +38,16 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
     rol: 25,
     input: { volts: 1.6, g: 1 / 4000, leak: 1 / 200000 },
     threshold: 1.3,
+    pull: 20000,
   },
-  HC: { voh: (vcc) => vcc, roh: 45, vol: 0, rol: 30, input: null, threshold: 2.5 },
-  CMOS: { voh: (vcc) => vcc, roh: 100, vol: 0, rol: 50, input: null, threshold: 1.4 },
-  NE555: { voh: (vcc) => vcc - 1.7, roh: 12, vol: 0.1, rol: 8, input: null, threshold: 2.5 },
-  AVR: { voh: (vcc) => vcc, roh: 25, vol: 0, rol: 25, input: null, threshold: 2.5 },
+  HC: { voh: (vcc) => vcc, roh: 45, vol: 0, rol: 30, input: null, threshold: 2.5, pull: 20000 },
+  CMOS: { voh: (vcc) => vcc, roh: 100, vol: 0, rol: 50, input: null, threshold: 1.4, pull: 20000 },
+  NE555: { voh: (vcc) => vcc - 1.7, roh: 12, vol: 0.1, rol: 8, input: null, threshold: 2.5, pull: 20000 },
+  AVR: { voh: (vcc) => vcc, roh: 25, vol: 0, rol: 25, input: null, threshold: 2.5, pull: 35000 },
   // The W65C02S: rail to rail, with outputs a little weaker than an HC gate's.
-  C02: { voh: (vcc) => vcc, roh: 60, vol: 0, rol: 40, input: null, threshold: 2.5 },
+  C02: { voh: (vcc) => vcc, roh: 60, vol: 0, rol: 40, input: null, threshold: 2.5, pull: 20000 },
+  // The RP2040's pads run from the Pico's own 3.3 V, whatever its supply: 4 mA drive, 50 kΩ pulls.
+  RP2040: { voh: () => 3.3, roh: 75, vol: 0, rol: 60, input: null, threshold: 1.65, pull: 50000 },
 };
 
 export interface ChipIO {
@@ -57,6 +65,20 @@ export interface ChipIO {
   steady(pin: number): number;
   set(pin: number, value: Drive): void;
   pull?(pin: number, enabled: boolean): void;
+  /** A pull-down, for chips that have them; with a pull-up as well it holds the pin as it is (a bus keeper). */
+  pullDown?(pin: number, enabled: boolean): void;
+  /** Circuit time of the next thing due to happen in the rest of the circuit by itself (Infinity: nothing). */
+  horizon?(): number;
+  /**
+   * Whether a change this chip makes on `pin` can come back to it: whether another chip's input, or
+   * another of its own, is on the pin's net or joined to it through parts that aren't chips (a resistor,
+   * a capacitor), short of the power rails.
+   */
+  answers?(pin: number): boolean;
+  /** Whether anything but this pin is on its net: another part's pin. */
+  connected?(pin: number): boolean;
+  /** Buses from this chip's pins to a part that reads them whole (see `ChipModel.reads`). */
+  readonly links?: readonly BusLink[];
   /** Memory that keeps its contents without power (an EEPROM) was written. */
   wrote(): void;
 }
@@ -81,6 +103,38 @@ export interface ChipState {
   cycles?: number;
   /** A character LCD's controller. */
   lcd?: LcdState;
+  /** A Raspberry Pi Pico's RP2040. */
+  pico?: PicoRun;
+  /** A TFT screen's controller. */
+  tft?: TftState;
+  /** An I2S amplifier's sound. */
+  amp?: AmpState;
+}
+
+/** How a part reads a bus: words clocked in on the rising edge (serial, 8 bits, while `select` is low), or I2S. */
+export interface BusReader {
+  mode: 'serial' | 'i2s';
+  clock: number;
+  data: number;
+  /** The chip select (serial), or the word select (I2S); 0 for none. */
+  select: number;
+}
+
+/**
+ * A bus from a microcontroller straight to a part that reads it, when the wires carry nothing else: the
+ * microcontroller hands it words instead of putting every edge on the circuit. Pins are the
+ * microcontroller's; `select` is 0 when the part's select isn't on one of them.
+ */
+export interface BusLink {
+  mode: 'serial' | 'i2s';
+  clock: number;
+  data: number;
+  select: number;
+  /**
+   * A serial byte; or an I2S sample, `channel` 0 left, 1 right, MSB at bit 31. `at` is when it was sent,
+   * in circuit seconds: a run of words between two changes on the chip's other pins can come at once.
+   */
+  deliver(value: number, channel: number, bits: number, at: number): void;
 }
 
 /** Which pins make up a CPU's bus, so the simulator can log it for the bus trace panel. */
@@ -160,6 +214,16 @@ export interface ChipModel {
   clocked?: boolean;
   /** A CPU: which pins to log in the bus trace panel. */
   bus?: BusTap;
+  /** Below this supply, volts, it's off (default 4). */
+  minVcc?: number;
+  /**
+   * A bus it can take whole: when only a microcontroller's pins are on the other end of its wires, it's
+   * handed words through `word` instead of following edges in `eval` (which it still does otherwise).
+   */
+  reads?: BusReader;
+  word?(io: ChipIO, s: ChipState, value: number, channel: number, bits: number, at: number): void;
+  /** A microcontroller that can hand such a bus over (it's given `io.links`). */
+  taps?: boolean;
 }
 
 const bits = (io: ChipIO, pins: readonly number[]): number => pins.reduce((acc, p, i) => acc | (io.get(p) << i), 0);

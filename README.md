@@ -23,7 +23,8 @@ On a phone, the site opens the app's own screens in the browser.
 - Push buttons, slide switches, DIP switches, 7-segment displays, LED bar graph, 16×2 LCD
 - 74LS00, 02, 04, 08, 10, 11, 14, 27, 32, 47, 74, 76, 86, 107, 125, 138, 139, 157, 161, 173, 189, 193, 245, 273, 283, 74HC153, 165, 595, NE555
 - 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU
-- Arduino Nano (runs ATmega328P `.hex` files)
+- Arduino Nano (Arduino C++ compiled in the browser, or ATmega328P `.hex` files)
+- Raspberry Pi Pico (MicroPython, or any RP2040 `.uf2`; Doom comes with it), 1.8" ST7735 TFT, MAX98357A I2S amplifier
 
 ![The 6502 Hello world example: a W65C02S, an EEPROM holding its program and an LCD that types Hello, world!](media/6502.gif)
 
@@ -48,4 +49,4 @@ Issues and pull requests are welcome!
 
 ## License
 
-MIT. Third-party libraries and fonts are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT. Third-party libraries, fonts and the firmware the Pico runs are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

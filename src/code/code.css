@@ -77,6 +77,15 @@
   position: relative;
   display: flex;
 }
+.code-lang:has(button) {
+  position: relative;
+  display: flex;
+  overflow: visible;
+}
+.code-lang .code-menu {
+  right: auto;
+  left: 0;
+}
 .code-view .code-examples-b {
   display: flex;
   align-items: center;

@@ -10,6 +10,8 @@ import { PARTS } from '../engine/parts';
 import { encodeBytes } from '../engine/roms';
 import { buildRom, COUNTER_SOURCE } from '../engine/roms6502';
 import { CHIP_MODELS } from '../engine/sim/chips';
+import { checkMicroPython } from '../engine/sim/pico/check';
+import { ownUf2, PICO_FIRMWARE, picoFirmware, picoMain, setOwnUf2, type PicoFirmware } from '../engine/sim/pico/chip';
 import { keyName, uf2Blocks } from '../engine/sim/pico/program';
 import { parseFirmwareHex, sketchImage, sketchOf } from '../engine/sim/nano';
 import { ARDUINO } from './arduino/arduino';
@@ -17,6 +19,7 @@ import { compileSketch } from './arduino/compiler';
 import { EXAMPLES, programmer } from './arduino/examples';
 import { ASM6502 } from './asm6502';
 import type { Language } from './language';
+import { PYTHON } from './python';
 import type { Choice, Fact, Problem } from './protocol';
 
 /** A part on the desk, and what its program can be read from and put into. */
@@ -57,6 +60,10 @@ export interface Programmable {
     /** Whether the part holds this image already, and how to put it there. */
     holds(part: PartDoc, image: string): boolean;
     write(part: PartDoc, image: string): void;
+    /** Whether it runs the code now, rather than one of its `choices`; it does if not said. */
+    runsCode?(part: PartDoc): boolean;
+    /** Where the code it holds stopped with an error when it ran, if it did. */
+    stopped?(bench: Bench): Problem | null;
   };
   /** Programs to choose from instead. Choosing one marked `file` asks for a file. */
   choices?: {
@@ -191,17 +198,58 @@ const NANO: Programmable = {
 };
 
 const PICO: Programmable = {
-  runs: ({ sim, part }) => sim.picoProgram(part.id)?.name || sim.picoFirmwareName(part.id) || '',
+  runs: ({ sim, part }) => sim.picoFirmwareName(part.id) ?? (sim.picoProgram(part.id)?.name || PYTHON.name),
+  code: {
+    language: PYTHON,
+    starter: (part) => picoMain(part) ?? PYTHON.examples![0].source,
+    on: 'Pico',
+    action: 'Save to Pico',
+    async build(source, _part, progress) {
+      progress('Checking');
+      const problems = await checkMicroPython(source);
+      const bytes = new TextEncoder().encode(source);
+      return {
+        problems,
+        image: problems.length ? null : encodeBytes(bytes),
+        about: `main.py, ${bytes.length.toLocaleString('en')} bytes`,
+      };
+    },
+    runsCode: (part) => picoFirmware(part) === 'micropython' && !ownUf2(part.id),
+    holds: (part, image) => part.data === image,
+    write(part, image) {
+      part.data = image;
+      delete part.state;
+      setOwnUf2(part.id, null);
+    },
+    stopped({ sim, part }) {
+      return sim.isOn ? (sim.result.mcus.get(part.id)?.error ?? null) : null;
+    },
+  },
   choices: {
-    label: 'Program',
+    label: 'Runs',
     list({ sim, part }) {
       const own = sim.picoFirmwareName(part.id);
+      const firmware = picoFirmware(part);
       return [
-        { id: 'doom', title: 'Doom', note: 'On a 1.8" TFT screen', on: !own },
+        {
+          id: 'micropython',
+          title: 'MicroPython',
+          note: 'The code here, as main.py',
+          on: !own && firmware === 'micropython',
+        },
+        { id: 'doom', title: 'Doom', note: 'On a 1.8" TFT screen', on: !own && firmware === 'doom' },
         { id: OWN, title: 'Own .uf2 file', note: own ?? 'Not saved with the circuit', on: !!own, file: true },
       ];
     },
-    pick: ({ sim, part }) => sim.setPicoFirmware(part.id, null, ''),
+    pick(bench, id) {
+      const state = PICO_FIRMWARE.indexOf(id as PicoFirmware);
+      if (state < 0) return;
+      bench.sim.setPicoFirmware(bench.part.id, null, '');
+      change(bench, (p) => {
+        if (state) p.state = state;
+        else delete p.state;
+      });
+    },
   },
   file: {
     label: 'Load .uf2',
@@ -218,6 +266,8 @@ const PICO: Programmable = {
       { title: 'Keys', rows: (program?.keys ?? []).map((k) => [keyName(k.code), k.does]) },
     ];
   },
+  serial: ({ sim, part }) => (sim.isOn ? (sim.result.mcus.get(part.id)?.serial ?? '') : null),
+  type: ({ sim, part }, text) => sim.typeSerial(part.id, text),
 };
 
 /** How a part is programmed, or null if it isn't. */
