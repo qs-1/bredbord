@@ -1,5 +1,5 @@
-// A Raspberry Pi Pico in the circuit: its RP2040 (native/rp2040, built to rp2040.wasm, with the block
-// compiler in jit.mjs) runs a little ahead of the circuit, and every change it makes on a pin that's wired
+// A Raspberry Pi Pico in the circuit: its RP2040 (the rp2040-wasm package's core, its block compiler
+// and boot ROM) runs a little ahead of the circuit, and every change it makes on a pin that's wired
 // to something lands on the circuit at its own moment, one at a time. Where a change on one of those pins
 // could come back to it (wired to another chip that drives pins, or to another of its own), the chip stops
 // there until the circuit has answered, so what it reads is what the circuit did. A bus from it to a part that reads the bus whole (a screen, an amplifier)
@@ -12,7 +12,7 @@
 import type { Id, PartDoc } from '../../circuit';
 import { PICO_PIN_NAMES, PICO_POWER } from '../../parts';
 import type { BusLink, ChipIO, ChipModel } from '../chips';
-import { createJit, type Jit } from './jit.mjs';
+import { createJit, type Jit } from 'rp2040-wasm/jit';
 import { uf2Blocks } from './program';
 
 export type PicoExports = Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
@@ -45,9 +45,10 @@ const POLL = 0.005;
 export const PICO_FIRMWARE = ['micropython', 'doom'] as const;
 export type PicoFirmware = (typeof PICO_FIRMWARE)[number];
 
-/** Where the core and the programs come from: the app fetches them, tests read them from disk. */
+/** Where the core, its boot ROM and the programs come from: the app fetches them, tests read them from disk. */
 export interface PicoFiles {
   core(): Promise<WebAssembly.Module>;
+  rom(): Promise<Uint8Array>;
   firmware(name: PicoFirmware): Promise<Uint8Array>;
 }
 let files: PicoFiles | null = null;
@@ -67,10 +68,16 @@ export const ownUf2 = (id: Id): { bytes: Uint8Array; name: string } | null => ow
 /** A chip with `uf2` in its flash, or null if it holds nothing for the flash. Not powered yet. */
 export async function startPico(uf2: Uint8Array | PicoFirmware): Promise<{ x: PicoExports; jit: Jit } | null> {
   if (!files) throw new Error('The Pico’s core isn’t available here');
-  const [core, bytes] = await Promise.all([files.core(), typeof uf2 === 'string' ? files.firmware(uf2) : uf2]);
+  const [core, rom, bytes] = await Promise.all([
+    files.core(),
+    files.rom(),
+    typeof uf2 === 'string' ? files.firmware(uf2) : uf2,
+  ]);
   const instance = await WebAssembly.instantiate(core, {});
   const x = instance.exports as unknown as PicoExports;
   const mem = new Uint8Array(x.memory.buffer);
+  // The core comes without the boot ROM: it's copied in before the first reset.
+  mem.set(rom, x.rp_rom());
   const flash = x.rp_flash();
   const size = x.rp_flash_size();
   mem.fill(0xff, flash, flash + size);

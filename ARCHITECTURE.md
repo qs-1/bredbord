@@ -123,12 +123,12 @@ opcode test (`tests/dormann.test.ts`, run in CI).
 how long until its next step, or ATmega328P Intel HEX firmware through
 [avr8js](https://github.com/wokwi/avr8js), with its GPIO wired to the simulated board.
 
-**The Raspberry Pi Pico** (`src/engine/sim/pico/chip.ts`) is a whole RP2040, emulated in C
-(`native/rp2040/`, built with `node scripts/build-rp2040.mjs` into `src/engine/sim/pico/rp2040.wasm`):
-both Cortex-M0+ cores, its boot ROM and flash, and the peripherals, each kept to the time on one
-scheduler: GPIO, PIO, DMA, UART, SPI, I2C, PWM, ADC, timers, RTC, the cores' FIFOs and spinlocks, and USB
-as a device. Hot code is compiled to WebAssembly a block at a time (`src/engine/sim/pico/jit.mjs`; checked
-against the interpreter by `scripts/pico-jit-fuzz.mjs`). A core waiting in a loop for something to change
+**The Raspberry Pi Pico** (`src/engine/sim/pico/chip.ts`) is a whole RP2040, emulated in C and built to
+WebAssembly in its own package, `rp2040-wasm`, with its build, tests
+and JIT fuzz: both Cortex-M0+ cores, flash, and the peripherals, each kept to the time on one scheduler:
+GPIO, PIO, DMA, UART, SPI, I2C, PWM, ADC, timers, RTC, the cores' FIFOs and spinlocks, and USB as a
+device. Raspberry Pi's boot ROM, which comes with the package, is copied into it at start-up. Hot code is
+compiled to WebAssembly a block at a time (`rp2040-wasm/jit`). A core waiting in a loop for something to change
 (a timer, a status bit) skips the times round that would come out the same, which is most of what a
 program does while it waits.
 

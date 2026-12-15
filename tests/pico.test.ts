@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { PICO_PIN_NAMES, TFT_PIN_NAMES, AMP_PIN_NAMES } from '../src/engine/parts';
 import { setPicoFiles } from '../src/engine/sim/pico/chip';
@@ -15,7 +16,8 @@ vi.setConfig({ testTimeout: 120_000 });
 
 beforeAll(() =>
   setPicoFiles({
-    core: () => WebAssembly.compile(readFileSync('src/engine/sim/pico/rp2040.wasm')),
+    core: () => WebAssembly.compile(readFileSync(createRequire(import.meta.url).resolve('rp2040-wasm/rp2040.wasm'))),
+    rom: async () => new Uint8Array(readFileSync(createRequire(import.meta.url).resolve('rp2040-wasm/bootrom-b2.bin'))),
     firmware: async (name) => new Uint8Array(readFileSync(`public/pico/${name}.uf2`)),
   }),
 );

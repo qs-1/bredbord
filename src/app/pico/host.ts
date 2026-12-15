@@ -2,7 +2,8 @@
 // fetched from, what a program says about itself, the keys typed to one, and the sound its amplifiers play.
 
 import type { PartDoc } from '../../engine/circuit';
-import coreUrl from '../../engine/sim/pico/rp2040.wasm?url';
+import coreUrl from 'rp2040-wasm/rp2040.wasm?url';
+import romUrl from 'rp2040-wasm/bootrom-b2.bin?url';
 import { ownUf2, picoFirmware, setPicoFiles, type PicoFirmware } from '../../engine/sim/pico/chip';
 import { readProgram, type PicoProgram } from '../../engine/sim/pico/program';
 
@@ -14,6 +15,7 @@ const get = (path: string): Promise<ArrayBuffer> =>
   });
 
 let core: Promise<WebAssembly.Module> | null = null;
+let rom: Promise<Uint8Array> | null = null;
 const firmware = new Map<PicoFirmware, Promise<Uint8Array>>();
 /** What each program says about itself, once it's been fetched. */
 const programs = new Map<PicoFirmware, PicoProgram>();
@@ -46,6 +48,13 @@ setPicoFiles({
       .then((bytes) => WebAssembly.compile(bytes))
       .catch((err: unknown) => {
         core = null;
+        throw err;
+      })),
+  rom: () =>
+    (rom ??= get(romUrl)
+      .then((bytes) => new Uint8Array(bytes))
+      .catch((err: unknown) => {
+        rom = null;
         throw err;
       })),
   firmware: fetchFirmware,
