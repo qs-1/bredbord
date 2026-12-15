@@ -73,4 +73,4 @@ jobs:
       - if: failure()
         run: |
           grep -nE -A 4 ' error: |\*\*\*|undefined symbol' .work/*.log | cut -c1-400 | tail -n 200 || true
-          tail -n 30 .work/*.log
+          tail -n 30 .work/*.log || true
