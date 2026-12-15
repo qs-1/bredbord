@@ -76,22 +76,34 @@ interface GccMessage {
   locations?: { caret?: { file: string; line: number } }[];
 }
 
-/** GCC's messages, which it gives as JSON, and anything else it says. */
+/** GCC's messages, which it gives as JSON over several lines, and anything else it says. */
 function diagnosticsOf(said: readonly string[]): Diagnostic[] {
-  return said.flatMap((line): Diagnostic[] => {
-    let messages: GccMessage[];
-    try {
-      messages = JSON.parse(line) as GccMessage[];
-    } catch {
-      return line.trim() ? [{ error: true, file: '', line: 0, text: line.trim() }] : [];
+  const found: GccMessage[] = [];
+  const other: string[] = [];
+  let json: string[] = [];
+  for (const line of said) {
+    if (!json.length && !line.trimStart().startsWith('[')) {
+      if (line.trim()) other.push(line.trim());
+      continue;
     }
-    return messages
+    json.push(line);
+    try {
+      found.push(...(JSON.parse(json.join('\n')) as GccMessage[]));
+      json = [];
+    } catch {
+      // Not all of it yet.
+    }
+  }
+  other.push(...json.map((l) => l.trim()).filter(Boolean));
+  return [
+    ...found
       .filter((m) => /error|warning/.test(m.kind))
       .map((m) => {
         const at = m.locations?.[0]?.caret;
         return { error: m.kind !== 'warning', file: at?.file ?? '', line: at?.line ?? 0, text: m.message };
-      });
-  });
+      }),
+    ...other.map((text) => ({ error: true, file: '', line: 0, text })),
+  ];
 }
 
 /** What an ELF file puts in flash, and the RAM it sets aside. */
