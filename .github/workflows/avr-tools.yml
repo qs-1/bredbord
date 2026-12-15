@@ -4,7 +4,7 @@ name: Arduino compiler
 
 on:
   push:
-    paths: ['native/avr/**', '.github/workflows/avr-tools.yml']
+    paths: ['native/avr/**', 'src/code/arduino/toolchain.ts', '.github/workflows/avr-tools.yml']
   workflow_dispatch:
 
 permissions:
