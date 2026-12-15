@@ -78,8 +78,6 @@ export async function startPico(uf2: Uint8Array | PicoFirmware): Promise<{ x: Pi
   const mem = new Uint8Array(x.memory.buffer);
   // The core comes without the boot ROM: it's copied in before the first reset.
   mem.set(rom, x.rp_rom());
-  // SPI words only a part like a screen takes whole go out at once: no program waits on a bus nothing times.
-  x.rp_spi_instant(1);
   const flash = x.rp_flash();
   const size = x.rp_flash_size();
   mem.fill(0xff, flash, flash + size);
@@ -169,14 +167,6 @@ export class PicoRun {
   type(text: string | Uint8Array): void {
     const bytes = typeof text === 'string' ? new TextEncoder().encode(text) : text;
     for (const b of bytes) this.typed.push(b);
-  }
-
-  /**
-   * The circuit fell `seconds` behind the wall clock: the timer's count moves on by that much, so the program's
-   * own clock (its sleeps, ticks and alarms) keeps real time while the chip runs slower than it.
-   */
-  keepTime(seconds: number): void {
-    if (this.x && !this.held && seconds > 0) this.x.rp_timer_skew(seconds * 1e6);
   }
 
   /** Whether the board's LED (GP25) is lit. */
