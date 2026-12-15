@@ -289,6 +289,7 @@ export const NANO_MODEL: ChipModel = {
   eval(io, s) {
     for (const pin of RESET) io.pull?.(pin, true);
     if (RESET.some((pin) => !io.get(pin))) {
+      s.said = (s.avr ?? s.run)?.serial ?? s.said;
       s.run = s.avr = undefined;
       for (const pin of HEADER) {
         io.set(pin, null);
@@ -305,6 +306,7 @@ export const NANO_MODEL: ChipModel = {
         s.avr = flash
           ? new AvrFirmwareRun(key, flash, NANO_PINS, { bytes: s.mem!, wrote: () => io.wrote() })
           : undefined;
+        if (s.avr) s.avr.serial = s.said ?? '';
       }
       s.wake = s.avr ? io.now + s.avr.step(io) : Infinity;
       return;
@@ -315,7 +317,7 @@ export const NANO_MODEL: ChipModel = {
       // Reset: every pin an input until the sketch says otherwise.
       for (const pin of HEADER) io.set(pin, null);
       for (const pin of HEADER) io.pull?.(pin, false);
-      const run: SketchRun = { key, steps: undefined!, board: { io }, serial: '', txUntil: 0 };
+      const run: SketchRun = { key, steps: undefined!, board: { io }, serial: s.said ?? '', txUntil: 0 };
       run.steps = sketchOf(io.part).start(new Pins(run), sketchImage(io.part));
       s.run = run;
       s.wake = io.now + BOOT_TIME;

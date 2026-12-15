@@ -71,6 +71,8 @@ export interface ChipState {
   /** A microcontroller's running sketch. */
   run?: SketchRun;
   avr?: AvrRun;
+  /** What it had printed when its reset pin last stopped it: the serial monitor still shows it. */
+  said?: string;
   /** A 6502 mid-program. */
   cpu?: Cpu65;
   /** A CPU's bus log, one row per clock cycle (see `ChipModel.bus`). */

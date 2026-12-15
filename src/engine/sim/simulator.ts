@@ -433,7 +433,10 @@ interface Light {
 }
 
 /** Where a part keeps what its memory holds with the power off. */
-export const memoryField = (part: PartDoc): 'data' | 'eeprom' => (CHIP_MODELS[part.def]?.eeprom ? 'eeprom' : 'data');
+/** How a part that's a chip behaves: a DIP's, or a Nano's, which is a board with a chip on it. */
+const modelOf = (part: PartDoc): ChipModel | undefined => (part.def === 'nano' ? NANO_MODEL : CHIP_MODELS[part.def]);
+
+export const memoryField = (part: PartDoc): 'data' | 'eeprom' => (modelOf(part)?.eeprom ? 'eeprom' : 'data');
 
 export class Simulator {
   /** Circuit time, seconds. */
@@ -851,6 +854,7 @@ export class Simulator {
       if (chip.part.id !== id || !chip.state) continue;
       chip.state.run = undefined;
       chip.state.avr = undefined;
+      chip.state.said = undefined;
     }
     this.mcuLast.delete(id);
   }
@@ -1158,7 +1162,7 @@ export class Simulator {
 
   /** What a memory chip holds right now: an EEPROM's contents, or a powered RAM's. */
   memoryOf(part: PartDoc): Uint8Array | null {
-    const model = CHIP_MODELS[part.def];
+    const model = modelOf(part);
     if (model?.nonvolatile) return this.eeprom(part).bytes;
     return this.chips.find((c) => c.part.id === part.id)?.state?.mem ?? null;
   }
@@ -1210,7 +1214,7 @@ export class Simulator {
     let entry = this.nvram.get(part.id);
     const saved = part[memoryField(part)];
     if (!entry || entry.source !== saved) {
-      const model = CHIP_MODELS[part.def];
+      const model = modelOf(part);
       entry = { bytes: decodeBytes(saved, model?.nonvolatile ?? model?.eeprom ?? 0), source: saved };
       this.nvram.set(part.id, entry);
       const chip = this.chips.find((c) => c.part.id === part.id);

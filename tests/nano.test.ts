@@ -5,6 +5,8 @@ import { Connectivity } from '../src/engine/netlist';
 import { dipFootprint, dipPinHoles, PARTS } from '../src/engine/parts';
 import { hexDigitRom } from '../src/engine/roms';
 import { Simulator } from '../src/engine/sim/simulator';
+import { programmer as programmerSketch } from '../src/code/arduino/examples';
+import { firmware } from './helpers/sketch';
 
 const spec = boardSpec('bb830');
 const h = (hole: string): HoleRef => ({ board: 'b1', hole });
@@ -136,6 +138,17 @@ describe('Arduino Nano', () => {
     expect(mcu.serial).toContain('Verified');
     expect(mcu.serial).toContain('000:  7e 30 6d 79 33 5b 5f 70   7f 7b 77 1f 4e 3d 4f 47');
     expect(mcu.progress).toBe(1);
+  }, 60_000);
+
+  it('programs it with the sketch from the Code panel too', async () => {
+    const bytes = hexDigitRom().subarray(0, 64);
+    const b = programmer(0, 2);
+    b.doc.parts[0].firmware = await firmware(programmerSketch(bytes));
+    b.run();
+    b.sim.advance(2.5);
+    const rom = b.doc.parts.find((p) => p.id === 'rom')!;
+    expect(Array.from(b.sim.memoryOf(rom)!.subarray(0, 64))).toEqual(Array.from(bytes));
+    expect(b.sim.snapshot().mcus.get('nano')!.serial).toContain('Verified');
   }, 60_000);
 
   it('reads back what is there, and notices a wiring mistake', () => {
