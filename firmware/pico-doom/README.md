@@ -28,7 +28,7 @@ RP2040 Doom), commit `14a2b48c07bb7e6fab57939909960e4dae965da0`, plus
 shipped with the fork) at flash 0x10040000, in one file, so it goes onto a Pico
 in one drop like any other .uf2.
 
-## Build (Windows, everything on D:)
+## Build
 
 Toolchain used: xpack arm-none-eabi-gcc 9.2.1 (the fork recommends 9.2.1 for
 code size), pico-sdk 1.5.1 with its TinyUSB submodule, pico-extras sdk-1.5.1,
