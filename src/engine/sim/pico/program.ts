@@ -28,6 +28,7 @@ export const keyName = (code: string): string => KEY_NAMES[code] ?? code.replace
 
 const FLASH = 0x10000000;
 const BLOCK = 512;
+const RP2040_FAMILY = 0xe48bff56;
 
 /** The flash a UF2 file writes, as blocks of bytes and where each goes; empty if it isn't one for the RP2040. */
 export function uf2Blocks(bytes: Uint8Array): { address: number; data: Uint8Array }[] {
@@ -35,6 +36,9 @@ export function uf2Blocks(bytes: Uint8Array): { address: number; data: Uint8Arra
   const out: { address: number; data: Uint8Array }[] = [];
   for (let o = 0; o + BLOCK <= bytes.length; o += BLOCK) {
     if (view.getUint32(o, true) !== 0x0a324655 || view.getUint32(o + 4, true) !== 0x9e5d5157) continue;
+    // A block that isn't for the flash, or is for another chip: one file can hold the Pico's program and the Pico 2's.
+    const flags = view.getUint32(o + 8, true);
+    if (flags & 1 || (flags & 0x2000 && view.getUint32(o + 28, true) !== RP2040_FAMILY)) continue;
     const size = view.getUint32(o + 16, true);
     if (size > 476) continue;
     out.push({ address: view.getUint32(o + 12, true), data: bytes.subarray(o + 32, o + 32 + size) });

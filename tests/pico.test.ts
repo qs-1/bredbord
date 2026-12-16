@@ -463,7 +463,16 @@ describe("a program's own description", () => {
     [0x7188ebf2, BASE + 0x200, BASE + 0x200 + 4 * entries.length, 0, 0xe71aa390].forEach((w, i) =>
       view.setUint32(0x1d4 + 4 * i, w, true),
     );
-    const program = readProgram(uf2(flash));
+    // A file for both Picos: the Pico 2's blocks are for the same addresses.
+    const pico = uf2(flash);
+    const pico2 = pico.slice();
+    for (let o = 0; o < pico2.length; o += 512) {
+      new DataView(pico2.buffer).setUint32(o + 8, 0x2000, true);
+      new DataView(pico2.buffer).setUint32(o + 28, 0xe48bff59, true);
+      pico2.fill(0, o + 32, o + 288);
+    }
+    expect(readProgram(Uint8Array.from([...pico, ...pico2]))).toEqual(readProgram(pico));
+    const program = readProgram(pico);
     expect(program).toEqual({
       name: 'Pong',
       pins: [

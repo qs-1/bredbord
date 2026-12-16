@@ -46,6 +46,7 @@ const ROUNDING = 0.02;
 const PIN_REGISTERS = [portBConfig.PIN, portCConfig.PIN, portDConfig.PIN];
 const EIMSK = 0x3d;
 const PCICR = 0x68;
+const RETI = 0x9518;
 
 /** For each word of a program, as an instruction: 1 if it reads a port's pins, 2 if it may, through a pointer. */
 function findLooks(words: Uint16Array): Uint8Array {
@@ -59,6 +60,42 @@ function findLooks(words: Uint16Array): Uint8Array {
     if ((code & 0xfe00) === 0x9000) return [1, 2, 9, 10, 12, 13, 14].includes(code & 15) ? 2 : 0;
     return 0;
   });
+}
+
+/** What's reached of avr8js's timer below. */
+interface TimerInside {
+  count: (reschedule?: boolean, external?: boolean) => void;
+  readonly TOP: number;
+  readonly MAX: number;
+  topValue: number;
+  tcnt: number;
+  tcntUpdated: boolean;
+  divider: number;
+  lastCycle: number;
+  timerMode: number;
+  timerUpdated(value: number, before: number): void;
+}
+
+/** avr8js's numbers for the modes that count up and down. */
+const UP_AND_DOWN = [1, 4];
+
+/**
+ * A timer, with two things avr8js (0.21.1) leaves out of the modes that count up: one whose top is 0 matches on
+ * every count, which is how GRBL starts its steps; and one past its top goes on to the end of its range.
+ */
+function timer(cpu: CPU, config: ConstructorParameters<typeof AVRTimer>[1]): void {
+  const inside = new AVRTimer(cpu, config) as unknown as TimerInside;
+  const count = inside.count;
+  inside.count = (reschedule, external) => {
+    const { TOP, tcnt, topValue, divider, timerMode } = inside;
+    if ((TOP && tcnt <= TOP) || inside.tcntUpdated || UP_AND_DOWN.includes(timerMode))
+      return count(reschedule, external);
+    const counted = external || (divider > 0 && cpu.cycles - inside.lastCycle >= divider);
+    if (tcnt > TOP) inside.topValue = inside.MAX;
+    count(reschedule, external);
+    inside.topValue = topValue;
+    if (counted && !TOP && !tcnt) inside.timerUpdated(0, inside.MAX);
+  };
 }
 
 type PortName = 'b' | 'c' | 'd';
@@ -146,7 +183,7 @@ export class AvrFirmwareRun implements AvrRun {
     };
     const touch = (): void => void (this.changed = this.halt = true);
     for (const port of Object.values(this.ports)) port.addListener(touch);
-    for (const config of [timer0Config, timer1Config, timer2Config]) new AVRTimer(cpu, config);
+    for (const config of [timer0Config, timer1Config, timer2Config]) timer(cpu, config);
     new AVRWatchdog(cpu, watchdogConfig, new AVRClock(cpu, CPU_HZ, clockConfig));
     const write = (address: number, value: number): void => {
       eeprom.bytes[address % EEPROM_BYTES] = value;
@@ -264,8 +301,11 @@ export class AvrFirmwareRun implements AvrRun {
     this.halt = false;
     // What it looks at first is as it is now.
     do {
+      // Once they're let in, and after a RETI, an interrupt waits for one more instruction. Compiled code counts on
+      // it to set the two halves of its stack pointer, and it's how a program gets on however many there are.
+      const waits = !cpu.interruptsEnabled || cpu.progMem[cpu.pc] === RETI;
       avrInstruction(cpu);
-      cpu.tick();
+      if (!waits || !cpu.interruptsEnabled) cpu.tick();
     } while (!this.halt && cpu.cycles < until && !(looks[cpu.pc] && this.readsPins()));
   }
 
