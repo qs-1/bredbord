@@ -111,8 +111,8 @@ function drawSparks(svg: SVGSVGElement): void {
   layer.className = 'sparks';
   layer.style.cssText = `--k:${k}px; width:${VB[2] * k}px; height:${VB[3] * k}px`;
   layer.innerHTML =
-    `<div class="rail" style="top:${-VB[1] * k}px"><b style="background:${trail(1)};animation-name:bb-red-head"></b></div>` +
-    `<div class="rail" style="top:${(10 - VB[1]) * k}px"><b class="back" style="background:${trail(-1)};animation-name:bb-blue-head"></b></div>` +
+    `<div class="rail" style="top:${-VB[1] * k}px"><b style="background:${trail(1)}"></b></div>` +
+    `<div class="rail" style="top:${(10 - VB[1]) * k}px"><b class="back" style="background:${trail(-1)}"></b></div>` +
     `<div class="flying">${red.html}${blue.html}</div>`;
   // The layer sits over the rails, in the same grid cell.
   svg.after(layer);

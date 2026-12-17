@@ -2638,10 +2638,13 @@ a.primary {
   width: calc(4 * var(--k));
   height: var(--k);
   will-change: transform;
-  animation: 1.8s steps(51, end) infinite;
+  /* The shorthand always names its keyframes. The build's CSS minifier turns a shorthand with no name
+     into "animation: none", which drops the duration, so the head would stand still. */
+  animation: bb-red-head 1.8s steps(51, end) infinite;
 }
 .boot .sparks b.back {
   left: 0;
+  animation-name: bb-blue-head;
 }
 .boot .sparks .flying {
   position: absolute;
