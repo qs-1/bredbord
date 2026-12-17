@@ -1283,7 +1283,7 @@ export class UI {
     $<HTMLButtonElement>('#t-rotate').disabled = !(
       groupParts ||
       (part && PARTS[part.def]?.kind !== 'power') ||
-      (board && board.type.startsWith('strip')) ||
+      (board && t.canRotate) ||
       (placing && placing !== 'power') ||
       t.carryingBoard?.startsWith('strip')
     );

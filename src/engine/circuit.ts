@@ -19,6 +19,8 @@ export interface BoardDoc {
   z: number;
   /** A rail strip clipped to this board's edge: it moves with the board. */
   on?: Id;
+  /** Turned half way round: row a is at the front, column 1 at the right. Its holes keep their names. */
+  turned?: true;
 }
 
 export const WIRE_COLORS = ['red', 'black', 'blue', 'yellow', 'green', 'orange', 'white', 'purple'] as const;

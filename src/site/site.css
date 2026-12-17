@@ -16,7 +16,9 @@ html {
   scrollbar-gutter: stable;
 }
 body {
-  display: block;
+  /* The page takes the room there is, so the footer is at the bottom of a short one. */
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
   overflow: visible;
   touch-action: auto;
@@ -27,6 +29,72 @@ body {
   body {
     -webkit-user-select: auto;
     user-select: auto;
+  }
+}
+
+body > main {
+  flex: 1 0 auto;
+  width: 100%;
+}
+
+/* ---------- the links along the bottom ----------
+   The landing page's footer (index.html). */
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 28px;
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 20px 16px max(24px, calc(env(safe-area-inset-bottom) + 16px));
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.foot .mark {
+  display: block;
+  padding: 6px 0;
+  border-top: 3px solid #e2362a;
+  border-bottom: 3px solid #2a62d8;
+}
+.foot .mark svg {
+  display: block;
+  width: calc(var(--w) * 3px);
+  height: 15px;
+  color: var(--ink);
+}
+.foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.foot a {
+  color: inherit;
+  text-decoration: none;
+  text-underline-offset: 4px;
+}
+.foot nav a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.foot .lic {
+  margin-left: auto;
+}
+@media (max-width: 560px) {
+  .foot {
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 32px;
+    text-align: center;
+  }
+  .foot nav {
+    justify-content: center;
+    gap: 4px 16px;
+  }
+  .foot .lic {
+    margin-left: 0;
+    font-size: 12px;
+    opacity: 0.8;
   }
 }
 

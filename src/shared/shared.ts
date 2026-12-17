@@ -15,7 +15,7 @@
 import { startSite, button, dialog, fillPicture, h, iconHTML, ago, showWhenLoaded, toast } from '../site/site';
 import { circuitByLink, codeFromPath, linkFor, type LinkResult } from '../community/links';
 import { moreOfTrail, readTrail, saveTrail, type Trail } from '../site/browse';
-import { deleteShared, liked, report, setHidden, setLiked } from '../community/community';
+import { deleteShared, liked, originalOf, report, setHidden, setLiked } from '../community/community';
 import { copied, pop, roll } from '../ui/motion';
 import { getAccount, onAccountChange, type Account } from '../community/account';
 import type { RemoteCircuit } from '../community/supabase';
@@ -132,7 +132,7 @@ function startMine(id: string): void {
     doc,
     picture_path: c.picturePath,
     visibility: 'private',
-    remix_of: null,
+    remix_of: c.remixOf ?? null,
     is_remix: !!c.remixOf,
     like_count: 0,
     remix_count: 0,
@@ -298,6 +298,7 @@ function draw(c: RemoteCircuit, from: -1 | 0 | 1 = 0): void {
   $('title').textContent = title;
 
   paintMaker(c, false);
+  paintFrom(c);
 
   const desc = $('desc');
   desc.textContent = c.description.trim();
@@ -425,7 +426,6 @@ function paintMaker(c: RemoteCircuit, mine: boolean): void {
   const author = c.maker
     ? h('a', { href: `/u/${encodeURIComponent(c.maker.username)}` }, c.maker.username)
     : 'Someone on Bredbord';
-  const remix = c.is_remix ? ', a remix' : '';
   if (mine) {
     const [icon, word] = SEEN[c.visibility];
     maker.replaceChildren(
@@ -435,10 +435,49 @@ function paintMaker(c: RemoteCircuit, mine: boolean): void {
         h('span', { className: 'vis', innerHTML: `${iconHTML(icon, true)}${word}` }),
       ),
       // A private circuit isn't shared with anyone: say when it last changed.
-      `${remix}, ${c.visibility === 'private' ? `changed ${ago(c.updated_at)}` : `shared ${ago(c.created_at)}`} by `,
+      `, ${c.visibility === 'private' ? `changed ${ago(c.updated_at)}` : `shared ${ago(c.created_at)}`} by `,
       author,
     );
-  } else maker.replaceChildren(author, `${remix}, shared ${ago(c.created_at)}`);
+  } else maker.replaceChildren(author, `, shared ${ago(c.created_at)}`);
+}
+
+/** What each remix was made from, asked for once. */
+const originals = new Map<string, Promise<RemoteCircuit | null>>();
+
+/**
+ * Remixed from: the circuit this one was copied from, with its maker, linking to its page. A remix of a
+ * remix credits the one it was copied from, whose own page credits the one before.
+ */
+function paintFrom(c: RemoteCircuit): void {
+  const box = $('orig');
+  box.hidden = true;
+  if (!c.is_remix) return;
+  const g = gen;
+  // A deleted original leaves is_remix with nothing to point to.
+  const id = c.remix_of ?? '';
+  let p = id ? originals.get(id) : Promise.resolve(null);
+  if (!p) {
+    p = originalOf(id);
+    originals.set(id, p);
+    p.catch(() => originals.delete(id));
+  }
+  p.then(
+    (o) => {
+      if (g !== gen) return;
+      const name = h('b', {}, o ? o.title.trim() || 'Untitled circuit' : 'Original removed');
+      const pic = h('span', { className: 'fpic' });
+      const text = h('span', { className: 'ftext' }, name);
+      if (o) void fillPicture(pic, o);
+      if (o?.maker) text.append(h('span', {}, o.maker.username));
+      const open = o && o.visibility !== 'private';
+      const row = open ? h('a', { className: 'fcard', href: `/c/${o.link_code}` }) : h('div', { className: 'fcard' });
+      if (o) row.append(pic);
+      row.append(text);
+      box.replaceChildren(h('h2', {}, 'Remixed from'), row);
+      box.hidden = false;
+    },
+    () => {}, // Offline: the rest of the page stands without it.
+  );
 }
 
 /** The parts list as a file, from the circuit's document (fetched first if a list's row came without it). */

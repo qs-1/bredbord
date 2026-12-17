@@ -10,10 +10,12 @@ import * as THREE from 'three';
 import {
   BOARD_HEIGHT as H,
   boardSpec,
+  canTurn,
   PITCH,
   railStrip,
   railType,
   SEAM_Z,
+  specOf,
   type BoardType,
 } from '../../engine/breadboard';
 import {
@@ -92,6 +94,7 @@ import {
   railSizeResize,
   setScopeSettings,
   setSupplySettings,
+  turnBoard,
   type RailResize,
   type ScopeChange,
 } from './edits';
@@ -944,7 +947,7 @@ export class Tools {
     if (this.store.doc.probes?.length) this.store.update((doc) => void (doc.probes = []));
   }
 
-  /** R: flip or turn the part being placed, or flip the selected part in its own holes. */
+  /** R: flip or turn the part being placed, flip the selected part in its own holes, or turn the selected board. */
   rotate(): void {
     // A rail on its own turns between running across the desk and up and down it.
     const turned = (t: BoardType | undefined): BoardType | null => {
@@ -971,6 +974,7 @@ export class Tools {
       this.refresh();
       return;
     }
+    if (board && canTurn(board.type)) return this.turnBoard(board.id);
     const placing = this.placing;
     if (placing && flips(placing)) this.flipped = !this.flipped;
     else if (bendable(placing) || twoLegged(placing)) this.ledDirection = (this.ledDirection + 1) % 4;
@@ -987,6 +991,23 @@ export class Tools {
       });
       return;
     } else return;
+    this.refresh();
+  }
+
+  /**
+   * Turns a board half way round where it stands, with everything on it. With a rail off or a power
+   * module at one end it takes up room on the other side once it's turned, so there has to be some.
+   */
+  private turnBoard(id: Id): void {
+    const doc = this.store.doc;
+    const b = doc.boards.find((x) => x.id === id)!;
+    const span = railSpan(doc, id);
+    if (span) {
+      const spot = boardSpot(doc, id, b.type, b.x, b.z, { ...span, cx: 0 - span.cx, cz: 0 - span.cz }, false);
+      if (!spot.valid || Math.abs(spot.x - b.x) > 0.15 || Math.abs(spot.z - b.z) > 0.15)
+        return this.toast('No room to turn it');
+    }
+    this.store.update((d) => turnBoard(d, id));
     this.refresh();
   }
 
@@ -1058,7 +1079,7 @@ export class Tools {
     this.store.update(
       (d) => {
         const r = detachRails(d, unit);
-        if ('top' in r) rail = at.z < b.z ? r.top : r.bottom;
+        if ('top' in r) rail = at.z < b.z !== !!b.turned ? r.top : r.bottom;
       },
       { history: false },
     );
@@ -1089,11 +1110,11 @@ export class Tools {
     return this.selected.length;
   }
 
-  /** Whether Rotate would do anything to what's selected: a part (not a power module) or a rail on its own. */
+  /** Whether Rotate would do anything to what's selected: a part (not a power module) or a board. */
   get canRotate(): boolean {
     const board =
       this.selection?.kind === 'board' ? this.store.doc.boards.find((b) => b.id === this.selection!.id) : undefined;
-    if (board && railStrip(board.type)) return true;
+    if (board && (railStrip(board.type) || canTurn(board.type))) return true;
     const picked = this.group.length ? this.group : this.selection ? [this.selection] : [];
     return picked.some((g) => g.kind === 'part' && this.fit.partDef(g.id)?.kind !== 'power');
   }
@@ -2608,7 +2629,7 @@ export class Tools {
     const ref = this.store.doc.parts.find((x) => x.id === p.id)?.pins[p.pin];
     const board = ref && this.store.doc.boards.find((b) => b.id === ref.board);
     const world = ref && this.sync.holeWorld(ref);
-    const hole = board && ref && boardSpec(board.type).holes.find((x) => x.name === ref.hole);
+    const hole = board && ref && specOf(board).hole(ref.hole);
     return ref && board && world && hole ? { ref, hole, board, world } : null;
   }
 
@@ -2682,7 +2703,11 @@ export class Tools {
     const part = this.fit.part(item.id)!;
     const pins = part.pins.map((r) => this.sync.holeWorld(r));
     if (pins.some((v) => !v)) return null;
-    return powerJumperAt(pins as THREE.Vector3[], powerFacing(part.pins), this.view.rayFrom(this.ndc));
+    return powerJumperAt(
+      pins as THREE.Vector3[],
+      powerFacing(part.pins, this.store.doc.boards),
+      this.view.rayFrom(this.ndc),
+    );
   }
 
   /** Which switch of a DIP switch is nearest to a point on it. */
@@ -2816,7 +2841,7 @@ export class Tools {
       let rail: Id | null = null;
       this.store.update((d) => {
         const r = detachRails(d, from.id);
-        if ('top' in r) rail = start.z < from.z ? r.top : r.bottom;
+        if ('top' in r) rail = start.z < from.z !== !!from.turned ? r.top : r.bottom;
       });
       b = rail ? this.store.doc.boards.find((x) => x.id === rail) : undefined;
       if (!b) return;
@@ -3420,7 +3445,7 @@ export class Tools {
         legs: { def, world: t.world },
         key: `drag-part|${part.id}|${t.world.map((v) => `${v.x},${v.z}`).join(';')}|${t.valid}`,
         make: () => {
-          const facing = t.facing ?? powerFacing(t.pins);
+          const facing = t.facing ?? powerFacing(t.pins, this.store.doc.boards);
           const obj = buildPart(def, t.world, { value: part.value, state: part.state, facing });
           if (!t.valid) ghostify(obj, false);
           return obj;
@@ -3462,7 +3487,11 @@ export class Tools {
         legs: { def, world: p.world },
         key: `part|${def.id}|${value}|${state}|${p.world.map((v) => `${v.x},${v.z}`).join(';')}|${p.valid}`,
         make: () => {
-          const obj = buildPart(def, p.world, { value, state, facing: p.facing ?? powerFacing(p.pins) });
+          const obj = buildPart(def, p.world, {
+            value,
+            state,
+            facing: p.facing ?? powerFacing(p.pins, this.store.doc.boards),
+          });
           ghostify(obj, p.valid);
           return obj;
         },

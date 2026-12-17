@@ -3,7 +3,7 @@
 // through the part.
 
 import * as THREE from 'three';
-import { BOARD_HEIGHT as H, boardSpec, type BoardSpec, type Hole } from '../engine/breadboard';
+import { BOARD_HEIGHT as H, specOf, type BoardSpec, type Hole } from '../engine/breadboard';
 import { holeKey, type CircuitDoc, type Id } from '../engine/circuit';
 import { PARTS } from '../engine/parts';
 import { partObstacles } from './components';
@@ -25,7 +25,7 @@ function holesByX(spec: BoardSpec): { xs: Float64Array; holes: Hole[] } {
 
 /** Every hole under a part's body (other than that part's own pins), and the part over it. */
 export function coveredHoles(doc: CircuitDoc, solids?: ReadonlyMap<Id, readonly Obstacle[]>): Map<string, Id> {
-  const boards = doc.boards.map((b) => ({ doc: b, spec: boardSpec(b.type) }));
+  const boards = doc.boards.map((b) => ({ doc: b, spec: specOf(b) }));
   const byId = new Map(boards.map((b) => [b.doc.id, b]));
   const out = new Map<string, Id>();
   for (const part of doc.parts) {
@@ -40,7 +40,7 @@ export function coveredHoles(doc: CircuitDoc, solids?: ReadonlyMap<Id, readonly 
     }
     if (world.length !== part.pins.length) continue;
     const own = new Set(part.pins.map(holeKey));
-    const facing = part.pins[0]?.hole === 'T+1' ? -1 : 1;
+    const facing = (part.pins[0]?.hole === 'T+1') !== !!byId.get(part.pins[0]?.board)?.spec.turned ? -1 : 1;
     for (const o of solids?.get(part.id) ??
       partObstacles(def, world, { value: part.value, state: part.state, facing })) {
       // Thin legs never cover a hole: the body has to reach right round it.

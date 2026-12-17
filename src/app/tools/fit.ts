@@ -2,7 +2,7 @@
 // they're moved. Placing, dragging, pasting and nudging all ask the same questions.
 
 import * as THREE from 'three';
-import { boardSpec, PITCH } from '../../engine/breadboard';
+import { PITCH, specOf, TERMINAL_GRID_ROW } from '../../engine/breadboard';
 import { holeKey, type HoleRef, type Id, type PartDoc } from '../../engine/circuit';
 import { PARTS, type PartDef } from '../../engine/parts';
 import type { SceneSync } from '../scene-sync';
@@ -94,9 +94,12 @@ export class Fit {
     let target = near && sync.hole(near);
     if (!near || !target) return null;
     if (keepRows) {
-      const own = sync.hole(pins[0]);
+      const own = sync.rowSeen(pins[0]);
       const board = this.store.doc.boards.find((b) => b.id === near.board)!;
-      target = own && boardSpec(board.type).holeAt(target.col, own.row);
+      target =
+        own === undefined
+          ? undefined
+          : specOf(board).holeAt(target.col, board.turned ? TERMINAL_GRID_ROW.j - own : own);
       if (!target) return null;
     }
     const to = sync.holeWorld({ board: near.board, hole: target.name })!;

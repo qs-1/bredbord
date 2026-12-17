@@ -1,7 +1,7 @@
 // Where a part's legs go when it's placed with the pointer over a hole, and whether it fits there.
 
 import * as THREE from 'three';
-import { BOARD_HEIGHT as H, boardSpec, PITCH, type BoardSpec, type Hole } from '../../engine/breadboard';
+import { BOARD_HEIGHT as H, PITCH, specOf, type BoardSpec, type Hole } from '../../engine/breadboard';
 import { sameHole, type HoleRef, type Id } from '../../engine/circuit';
 import { dipFootprint, dipPinHoles, type PartDef } from '../../engine/parts';
 import type { HoleHit } from '../scene-sync';
@@ -33,10 +33,10 @@ export const LEG_DIRECTIONS: readonly [number, number][] = [
 ];
 /** Holes from a resistor's or diode's first leg to its second when it's dropped in: four holes end to end. */
 const AXIAL_SPAN = 3;
-/** A power module's pins in the end holes of the rails: hole 1 on the left, the last (50 on a BB830, 25 on a half board) on the right. */
+/** A power module's pins in the end holes of the rails: hole 1 on the left, the last (50 on a BB830, 25 on a half board) on the right; on a turned board the other way round. */
 function powerPins(spec: BoardSpec, side: 'left' | 'right'): string[] {
   const last = spec.holes.filter((x) => x.rail === 'T+').length;
-  const n = side === 'left' ? 1 : last;
+  const n = (side === 'left') !== !!spec.turned ? 1 : last;
   return ['T+', 'T-', 'B+', 'B-'].map((rail) => `${rail}${n}`);
 }
 
@@ -87,7 +87,10 @@ export function placementFor(
   value?: number,
 ): Placement | null {
   let h = hit;
-  const spec = boardSpec(h.board.type);
+  const spec = specOf(h.board);
+  // To the right and to the front on the desk is back along the columns and rows of a board that's turned.
+  const way = spec.turned ? -1 : 1;
+  const flipped = o.flipped !== !!spec.turned;
   const at = (hole: Hole): THREE.Vector3 => new THREE.Vector3(h.board.x + hole.x, H, h.board.z + hole.z);
   let holes: (Hole | undefined)[];
   let facing: number | undefined;
@@ -104,12 +107,15 @@ export function placementFor(
   const footprint = dipFootprint(def);
   if (footprint) {
     const n = footprint.pins / 2;
-    const start = Math.max(0, Math.min(spec.columns - n, h.hole.col - Math.floor((n - 1) / 2)));
-    holes = dipPinHoles(footprint, start, o.flipped).map((p) => spec.hole(`${p.row}${p.col + 1}`));
+    const start = Math.max(
+      0,
+      Math.min(spec.columns - n, h.hole.col - (spec.turned ? Math.ceil : Math.floor)((n - 1) / 2)),
+    );
+    holes = dipPinHoles(footprint, start, flipped).map((p) => spec.hole(`${p.row}${p.col + 1}`));
   } else {
     switch (def.kind) {
       case 'button': {
-        const c = Math.max(0, Math.min(spec.columns - 3, h.hole.col)) + 1;
+        const c = Math.max(0, Math.min(spec.columns - 3, spec.turned ? h.hole.col - 2 : h.hole.col)) + 1;
         const [e1, e2, f1, f2] = [`e${c}`, `e${c + 2}`, `f${c}`, `f${c + 2}`].map((n) => spec.hole(n)!);
         // Like a real 6 mm switch across the channel: the legs facing each other over it are always
         // joined, so pressing joins column to column (see `buttonPairs`). It only goes in this one way.
@@ -123,14 +129,14 @@ export function placementFor(
       case 'pot':
       case 'slide':
       case 'transistor': {
-        const row = [-1, 0, 1].map((d) => spec.holeAt(h.hole.col + d, h.hole.row));
+        const row = [-1, 0, 1].map((d) => spec.holeAt(h.hole.col + way * d, h.hole.row));
         holes = o.flipped ? row.reverse() : row;
         if (holes.some((x) => !x)) reason = 'No room for its three legs there';
         break;
       }
       case 'network': {
         // Pin 1 (the dot) where you click, the rest along the row.
-        const row = Array.from({ length: def.pins }, (_, i) => spec.holeAt(h.hole.col + i, h.hole.row));
+        const row = Array.from({ length: def.pins }, (_, i) => spec.holeAt(h.hole.col + way * i, h.hole.row));
         holes = o.flipped ? row.reverse() : row;
         if (holes.some((x) => !x)) reason = 'No room for its nine legs in a row there';
         break;
@@ -141,7 +147,7 @@ export function placementFor(
         // Its pins along the row, pin 1 where you click; flipped, pin 1 is at the right and the screen faces away.
         const n = def.pinNames.length;
         const row = Array.from({ length: n }, (_, i) =>
-          spec.holeAt(h.hole.col + (o.flipped ? n - 1 - i : i), h.hole.row),
+          spec.holeAt(h.hole.col + way * (o.flipped ? n - 1 - i : i), h.hole.row),
         );
         holes = row;
         if (holes.some((x) => !x)) reason = `No room for its ${n} pins in a row there`;
@@ -158,7 +164,7 @@ export function placementFor(
           return { pins: [from.ref, h.ref], world: [from.world, h.world], valid: !reason, reason };
         }
         const [dc, dr] = LEG_DIRECTIONS[o.direction];
-        const other = spec.holeAt(h.hole.col + dc, h.hole.row + dr);
+        const other = spec.holeAt(h.hole.col + way * dc, h.hole.row + way * dr);
         const world = [at(h.hole), at(h.hole).add(new THREE.Vector3(dc * PITCH, 0, dr * PITCH))];
         if (!other) return { pins: [], world, valid: false, reason: 'No hole for the other leg there' };
         holes = [h.hole, other];
@@ -168,7 +174,7 @@ export function placementFor(
       case 'diode': {
         // Dropped in across four holes; drag a leg afterwards to stretch it.
         const [dc, dr] = LEG_DIRECTIONS[o.direction];
-        const other = spec.holeAt(h.hole.col + dc * AXIAL_SPAN, h.hole.row + dr * AXIAL_SPAN);
+        const other = spec.holeAt(h.hole.col + way * dc * AXIAL_SPAN, h.hole.row + way * dr * AXIAL_SPAN);
         const world = [
           at(h.hole),
           at(h.hole).add(new THREE.Vector3(dc * AXIAL_SPAN * PITCH, 0, dr * AXIAL_SPAN * PITCH)),

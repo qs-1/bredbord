@@ -1,5 +1,5 @@
 // What every page of the website shares (Community, a circuit, a person, Account, Privacy): the top
-// bar; the page's own menus, dropdowns and tooltips; short messages; cards for circuits; and a plain
+// bar, and the links along the bottom; the page's own menus, dropdowns and tooltips; short messages; cards for circuits; and a plain
 // dialog. The simulator isn't loaded on these pages, only at /app/.
 //
 // The top bar: the logo, then Community and My circuits as plain links (the page you're on
@@ -41,6 +41,7 @@ export function startSite(): AccountUI {
   snapPixels();
   const logo = document.getElementById('logo');
   if (logo) logoSVG(logo as unknown as SVGSVGElement);
+  document.body.append(footer());
   document.querySelectorAll<SVGSVGElement>('svg[data-px]').forEach((svg) => pixelText(svg, svg.dataset.px ?? ''));
   const bar = document.getElementById('top')!;
   installMenus();
@@ -85,6 +86,22 @@ const PAGES: [label: string, href: string][] = [
   ['Community', '/community'],
   ['My circuits', '/mine'],
 ];
+
+/** The links along the bottom, the same as the landing page's (index.html). */
+function footer(): HTMLElement {
+  const mark = h('a', { className: 'mark', href: '/' });
+  mark.setAttribute('aria-label', 'Bredbord home page');
+  mark.innerHTML = '<svg data-px="Bredbord" viewBox="0 0 45 5" style="--w: 45" aria-hidden="true"></svg>';
+  const nav = h(
+    'nav',
+    {},
+    ...PAGES.map(([label, href]) => h('a', { href }, label)),
+    h('a', { href: '/privacy' }, 'Privacy'),
+    h('a', { href: 'https://github.com/qs-1/bredbord' }, 'GitHub'),
+  );
+  nav.setAttribute('aria-label', 'More');
+  return h('footer', { className: 'foot' }, mark, nav, h('span', { className: 'lic' }, 'MIT licence'));
+}
 
 /** A menu item that's a link, as in the desk's menus. */
 function linkItem(ic: PixelIcon, label: string, href: string): HTMLAnchorElement {

@@ -2,7 +2,7 @@
 // part makes inside itself (a push button's paired legs, a display's two commons) added, the supply
 // nets found and named by their voltage, and a note on any hole of a net taken as that net's name.
 
-import { boardSpec } from '../breadboard';
+import { specOf } from '../breadboard';
 import type { CircuitDoc, HoleRef } from '../circuit';
 import { Connectivity } from '../netlist';
 import { buttonPairs, PARTS, powerSideVolts, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
@@ -249,6 +249,6 @@ function pinNetName(doc: CircuitDoc, net: SchNet, refOf: (id: string) => string)
 export function deskPoint(doc: CircuitDoc, ref: HoleRef): { x: number; z: number } | null {
   const board = doc.boards.find((b) => b.id === ref.board);
   if (!board) return null;
-  const hole = boardSpec(board.type).hole(ref.hole);
+  const hole = specOf(board).hole(ref.hole);
   return hole ? { x: board.x + hole.x, z: board.z + hole.z } : null;
 }
