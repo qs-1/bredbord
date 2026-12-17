@@ -44,6 +44,18 @@ export function openMenu(name: string): void {
 export function openSub(sub: Element): void {
   sub.parentElement?.querySelectorAll(':scope > .sub.open').forEach((x) => x !== sub && x.classList.remove('open'));
   sub.classList.add('open');
+  fitSub(sub);
+}
+
+/** Moves a submenu up from its item when it would run off the bottom of the window (Shortcuts is tall). */
+function fitSub(sub: Element): void {
+  const m = sub.querySelector<HTMLElement>(':scope > .menu');
+  if (!m) return;
+  m.style.top = '';
+  // On a phone it opens over the menu it's in, placed by the styles.
+  if (getComputedStyle(sub).position === 'static') return;
+  const over = sub.getBoundingClientRect().top + m.offsetTop + m.offsetHeight - (innerHeight - 8);
+  if (over > 0) m.style.top = `${m.offsetTop - over}px`;
 }
 
 // ---- dropdowns ----
