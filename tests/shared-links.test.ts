@@ -100,6 +100,96 @@ describe('my circuits in this browser', () => {
     expect(c.readGone()).toEqual([{ id: 'r1', owner: 'u' }]);
     expect(c.readCircuit(info.id)).toBeNull();
   });
+
+  describe('duplicate', () => {
+    // The pictures are kept in IndexedDB, which these tests don't have: a map stands in.
+    const pictures = new Map<string, string>();
+    beforeEach(() => {
+      pictures.clear();
+      vi.doMock('../src/app/pictures', () => ({
+        readPicture: async (id: string) => pictures.get(id) ?? null,
+        keepPicture: async (id: string, jpeg: string) => (pictures.set(id, jpeg), true),
+        dropPicture: (id: string) => void pictures.delete(id),
+      }));
+    });
+    afterEach(() => vi.doUnmock('../src/app/pictures'));
+
+    it('names the copy "Name copy", then "Name copy 2"', async () => {
+      const c = await import('../src/app/circuits');
+      const info = c.addCircuit(named('Clock'))!;
+      const first = (await c.duplicateCircuit(info.id))!;
+      const second = (await c.duplicateCircuit(info.id))!;
+      expect(first.name).toBe('Clock copy');
+      expect(second.name).toBe('Clock copy 2');
+      expect(c.readCircuit(first.id)!.name).toBe('Clock copy');
+      expect(c.freeName('Clock')).toBe('Clock 2');
+      expect(c.freeName('Counter')).toBe('Counter');
+    });
+
+    it('keeps the circuit, description, tags and remix credit, as a new private circuit', async () => {
+      const c = await import('../src/app/circuits');
+      c.setOwner('u');
+      const doc = named('Blinky');
+      const info = c.addCircuit(doc, {
+        description: 'Two LEDs',
+        tags: ['Timers'],
+        remixOf: 'original',
+        visibility: 'public',
+        remote: { id: 'r1', code: 'x', owner: 'u' },
+        picturePath: 'u/r1.jpg',
+        synced: 't1',
+        base: 'hash',
+      })!;
+      c.markSynced(info.id, info.rev, {});
+      const copy = (await c.duplicateCircuit(info.id))!;
+      expect(copy.id).not.toBe(info.id);
+      expect(copy).toMatchObject({
+        description: 'Two LEDs',
+        tags: ['Timers'],
+        remixOf: 'original',
+        visibility: 'me',
+        remote: null,
+        picturePath: null,
+        synced: null,
+        owner: 'u',
+        dirty: true,
+      });
+      expect(copy.base).toBeUndefined();
+      expect(c.readCircuit(copy.id)).toEqual({ ...c.readCircuit(info.id), name: 'Blinky copy' });
+      // The original is left as it was.
+      expect(c.getCircuit(info.id)).toMatchObject({ name: 'Blinky', dirty: false, remote: { id: 'r1' } });
+      expect(c.listCircuits()).toHaveLength(2);
+    });
+
+    it('copies the picture kept in this browser, framed by hand or not', async () => {
+      const c = await import('../src/app/circuits');
+      const info = c.addCircuit(named('Framed'))!;
+      await c.setLocalPicture(info.id, 'data:framed', true);
+      const copy = (await c.duplicateCircuit(info.id))!;
+      expect(pictures.get(copy.id)).toBe('data:framed');
+      expect(copy.pictureCustom).toBe(true);
+      expect(copy.picture! >= copy.changed).toBe(true);
+
+      const plain = c.addCircuit(named('Plain'))!;
+      expect((await c.duplicateCircuit(plain.id))!.picture).toBeUndefined();
+    });
+
+    it('keeps an old picture old, so the copy gets a new one', async () => {
+      const c = await import('../src/app/circuits');
+      const info = c.addCircuit(named('Old picture'))!;
+      await c.setLocalPicture(info.id, 'data:old');
+      c.changeCircuit(info.id, { changed: c.getCircuit(info.id)!.picture! + 1 });
+      const copy = (await c.duplicateCircuit(info.id))!;
+      expect(pictures.get(copy.id)).toBe('data:old');
+      expect(copy.picture! < copy.changed).toBe(true);
+      expect(copy.pictureCustom).toBeUndefined();
+    });
+
+    it('gives null for a circuit that isn’t there', async () => {
+      const c = await import('../src/app/circuits');
+      expect(await c.duplicateCircuit('nothing')).toBeNull();
+    });
+  });
 });
 
 describe('account names', async () => {
