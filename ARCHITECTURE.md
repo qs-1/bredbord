@@ -322,7 +322,8 @@ the phone's `mobile/src/community.ts`.
     the last circuit doesn't show first and the loader doesn't stall; then it fades away. The code
     comes off the address so a reload doesn't open it again.
 - **A person's page**: picture, name, when they joined, counts of public circuits, likes and remixes,
-  and their public circuits. On your own page a gear leads to Account.
+  and their public circuits. In the app and on the phone site your picture opens Settings, where View
+  public profile opens your own page.
 - **Your profile** (`/u/<you>`) is your page as others see it: your public circuits only, so nothing
   is listed twice. Your picture and name open Edit profile (name and picture, `profile-edit.ts`);
   Delete account (the `delete-account` function) is a quiet link at the foot of Edit profile. `/account` sends you
