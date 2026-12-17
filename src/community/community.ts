@@ -43,6 +43,31 @@ export async function feed(opts: {
   return rows;
 }
 
+/** What a remix was made from, if it's still there and can be seen. */
+export async function originalOf(id: string): Promise<RemoteCircuit | null> {
+  const sb = await need();
+  const { data, error } = await sb.from('circuits').select(LIST_COLUMNS).eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as unknown as RemoteCircuit | null) ?? null;
+}
+
+/** The public circuits you've liked, the last liked first. */
+export async function likedCircuits(): Promise<RemoteCircuit[]> {
+  const sb = await need();
+  const uid = (await sb.auth.getSession()).data.session?.user.id;
+  if (!uid) return [];
+  const { data, error } = await sb
+    .from('likes')
+    .select(`created_at, circuit:circuits!inner(${LIST_COLUMNS})`)
+    .eq('user_id', uid)
+    .eq('circuit.visibility', 'public')
+    .eq('circuit.hidden', false)
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as unknown as { circuit: RemoteCircuit }[]).map((r) => r.circuit);
+}
+
 export async function liked(circuitId: string): Promise<boolean> {
   const uid = getAccount().session?.user.id;
   if (!uid) return false;

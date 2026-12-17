@@ -300,7 +300,8 @@ the phone's `mobile/src/community.ts`.
   its biggest part), title, maker (linking to their page), description and parts (pictures and names
   from `src/ui/part-picture.ts`, which `build:desk` also uses for the app's copy). Edit on your own
   circuit or Remix on someone else's, a like (signed out, it asks to sign in; the count changes at
-  once and goes back if saving fails) and Copy link. The ⋯ menu has Report (spam or offensive; needs
+  once and goes back if saving fails) and Copy link. A remix has Remixed from, a card linking to the
+  circuit it was copied from ("Original removed" once that's gone or can't be seen). The ⋯ menu has Report (spam or offensive; needs
   an account) and, for the admin, Hide; on your own circuit it has who can see it and Delete instead.
   One of your own that isn't shared has the same page at `/c/?mine=<id>`, drawn from this browser:
   Edit, and ⋯ with Edit details, Share and Delete (no like or link to copy). My circuits' cards open
@@ -332,7 +333,8 @@ the phone's `mobile/src/community.ts`.
   time. The store's autosave works as before; the list follows it (`keepDesk` in `ui.ts`). New
   circuit, Open file, the examples and shared links each open as a new circuit in the list, so
   nothing on the desk is lost and they no longer ask to save first. My circuits (`/mine`) lists
-  them all, private ones too, to open, edit, share or delete, signed in or not. Each tab has its own
+  them all, private ones too, to open, edit, share or delete, signed in or not. Signed in, its Liked
+  filter shows the public circuits you've liked, the last liked first. Each tab has its own
   circuit on the desk, and the list is read again when another tab changes it. Each card shows the circuit's
   picture: the desk takes one from straight above a few seconds after the circuit settles (and when
   it's switched away from or the tab is left), kept in IndexedDB (`src/app/pictures.ts`) and sent up

@@ -2,9 +2,13 @@
 // opens the circuit's page; its ⋯ menu has Open (in the simulator), Edit details, Share and Delete. Edit and
 // Share are the desk's own dialogs (circuits-ui.ts). Signed in, the account's circuits come down as on
 // the desk. Deleted, the last filter, shows the bin: what was deleted in this browser in the last 30
-// days, with Restore and Delete forever.
+// days, with Restore and Delete forever. Liked (signed in) is other people's circuits you've liked.
 
-import { button, dialog, h, iconHTML, showWhenLoaded, toast } from './site';
+import { button, card as sharedCard, dialog, h, iconHTML, placeholders, showWhenLoaded, toast } from './site';
+import { keepTrail } from './browse';
+import { likedCircuits } from '../community/community';
+import { onAccountChange } from '../community/account';
+import type { RemoteCircuit } from '../community/supabase';
 import { moveCards } from '../ui/motion';
 import {
   BIN_DAYS,
@@ -32,11 +36,12 @@ const at = (id: string, more = ''): string => `/app/?open=${encodeURIComponent(i
 
 let circuits: CircuitsUI;
 
-type Show = 'all' | 'shared' | 'remixes' | 'deleted';
+type Show = 'all' | 'shared' | 'remixes' | 'liked' | 'deleted';
 const SHOW: [Show, string][] = [
   ['all', 'All'],
   ['shared', 'Shared'],
   ['remixes', 'Remixes'],
+  ['liked', 'Liked'],
   ['deleted', 'Deleted'],
 ];
 let show: Show = 'all';
@@ -313,6 +318,36 @@ function card(c: CircuitInfo): HTMLElement {
   return el;
 }
 
+/** The circuits you've liked, with their cards; null until they've been fetched. */
+let likes: { row: RemoteCircuit; el: HTMLElement }[] | null = null;
+let likesFailed = false;
+let likesAsked = 0;
+const likesWait = placeholders(4);
+
+/** Reads them again each time Liked is opened; the ones already here stay up meanwhile. */
+function loadLikes(): void {
+  const n = ++likesAsked;
+  likesFailed = false;
+  likedCircuits().then(
+    (rows) => {
+      if (n !== likesAsked) return;
+      const had = new Map(likes?.map((l) => [JSON.stringify(l.row), l.el]));
+      likes = rows.map((row) => ({ row, el: had.get(JSON.stringify(row)) ?? sharedCard(row) }));
+      render();
+    },
+    () => {
+      if (n !== likesAsked) return;
+      likesFailed = true;
+      render();
+    },
+  );
+}
+
+const likesShown = (): { row: RemoteCircuit; el: HTMLElement }[] => {
+  const q = query.trim().toLowerCase();
+  return (likes ?? []).filter((l) => !q || l.row.title.toLowerCase().includes(q));
+};
+
 let fresh: HTMLElement | null = null;
 function newCard(): HTMLElement {
   if (fresh) return fresh;
@@ -323,6 +358,7 @@ function newCard(): HTMLElement {
 function render(): void {
   const q = query.trim().toLowerCase();
   const binned = show === 'deleted';
+  const liking = show === 'liked';
   const bin = listBin();
   const inBin = new Set(bin.map((b) => b.info.id));
   for (const id of [...binCards.keys()]) if (!inBin.has(id)) binCards.delete(id);
@@ -342,7 +378,13 @@ function render(): void {
   const grid = $('grid');
   const want = binned
     ? bin.filter((b) => !q || b.info.name.toLowerCase().includes(q)).map(binCard)
-    : [...(filtered ? [] : [newCard()]), ...list.map(card)];
+    : liking
+      ? likes
+        ? likesShown().map((l) => l.el)
+        : likesFailed
+          ? []
+          : likesWait
+      : [...(filtered ? [] : [newCard()]), ...list.map(card)];
   // After the first time, cards move to their new places rather than rising in again (motion.ts).
   const first = !grid.children.length;
   const put = (): void => {
@@ -354,13 +396,20 @@ function render(): void {
   if (first) put();
   else moveCards(grid, put, (el) => el.getAttribute('href'));
   if (!first) grid.classList.add('still');
-  $('empty').hidden = binned ? want.length > 0 : !filtered || list.length > 0;
-  $('empty').textContent = binned && !q ? 'Nothing deleted' : 'Nothing matches';
+  $('empty').hidden = binned || liking ? want.length > 0 : !filtered || list.length > 0;
+  $('empty').textContent =
+    liking && likesFailed && !likes
+      ? 'Couldn’t load what you’ve liked. Check your connection'
+      : q || !(binned || liking)
+        ? 'Nothing matches'
+        : binned
+          ? 'Nothing deleted'
+          : 'Nothing liked yet';
   const note = $('binnote');
   note.hidden = !binned;
   note.textContent = `Deleted circuits stay in this browser for ${BIN_DAYS} days, then they’re gone for good.`;
-  // Deleted is always last deleted first: no sort there.
-  $('order').parentElement!.classList.toggle('binview', binned);
+  // Deleted is always last deleted first, and Liked last liked first: no sort there.
+  $('order').parentElement!.classList.toggle('binview', binned || liking);
   $('show')
     .querySelectorAll<HTMLButtonElement>('.chip')
     .forEach((b) => {
@@ -389,6 +438,7 @@ export function showMyCircuits(account: AccountUI): void {
     b.setAttribute('role', 'radio');
     b.addEventListener('click', () => {
       show = value;
+      if (value === 'liked') loadLikes();
       render();
     });
     $('show').append(b);
@@ -405,6 +455,29 @@ export function showMyCircuits(account: AccountUI): void {
     query = (e.target as HTMLInputElement).value;
     render();
   });
+
+  // Liked is the account's: no chip for it signed out.
+  let who: string | undefined;
+  onAccountChange((a) => {
+    const id = a.session || !a.ready ? a.profile?.id : undefined;
+    $('show').querySelector<HTMLElement>('[data-show="liked"]')!.hidden = !id;
+    if (id === who) return;
+    who = id;
+    likes = null;
+    likesAsked++;
+    if (show !== 'liked') return;
+    if (id) loadLikes();
+    else show = 'all';
+    render();
+  });
+  // A liked circuit's page steps through the rest of them.
+  keepTrail(
+    $('grid'),
+    () => (show === 'liked' ? likesShown().map((l) => l.row) : []),
+    () => null,
+  );
+  // Back from one, perhaps no longer liked, to the page as the browser kept it.
+  window.addEventListener('pageshow', (e) => e.persisted && show === 'liked' && loadLikes());
 
   onCircuitsChange(render);
   startSync();
