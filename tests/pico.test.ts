@@ -386,9 +386,11 @@ describe('a played program, on a thread of its own', () => {
 
     // A part put down elsewhere: the same chip goes on, its picture kept and no sound lost.
     const menu = ram(b);
+    // Samples land a few hundred at a time, not one by one, so a short stretch can count one lump more or less: a
+    // second and a half keeps that to about 1% of what's counted, well inside what the check below lets through.
     const rate = async (): Promise<number> => {
       const [from, at] = [played(b), b.sim.time];
-      await on(b, 0.5);
+      await on(b, 1.5);
       return (played(b) - from) / (b.sim.time - at);
     };
     const steady = await rate();
