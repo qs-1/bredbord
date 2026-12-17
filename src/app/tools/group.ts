@@ -92,7 +92,7 @@ export function shiftedGroup(fit: Fit, from: GroupAsIs, dx: number, dz: number):
     const moved = pins.map(shift);
     const def = fit.partDef(id);
     // Chips and buttons straddle the channel: they keep their rows.
-    if (straddles(def) && moved.some((m, i) => m && sync.hole(m)?.row !== sync.hole(pins[i])?.row))
+    if (straddles(def) && moved.some((m, i) => m && sync.rowSeen(m) !== sync.rowSeen(pins[i])))
       reason ??= 'Chips have to stay across the centre channel';
     parts.set(id, moved as HoleRef[]);
     const world = moved.map((m) => m && sync.holeWorld(m));
@@ -139,7 +139,7 @@ export function clipGroup(fit: Fit, ids: ReadonlySet<Id>): GroupClip | null {
       doc: rest,
       def,
       at: at as THREE.Vector3[],
-      rows: p.pins.map((r) => sync.hole(r)?.row),
+      rows: p.pins.map((r) => sync.rowSeen(r)),
       keepRows: straddles(def),
     });
   }
@@ -168,7 +168,7 @@ export function pasteTarget(fit: Fit, clip: GroupClip, to: THREE.Vector3): Paste
   };
   const parts = clip.parts.map((p) => {
     const pins = p.at.map(land);
-    if (p.keepRows && pins.some((r, i) => r && fit.sync.hole(r)?.row !== p.rows[i]))
+    if (p.keepRows && pins.some((r, i) => r && fit.sync.rowSeen(r) !== p.rows[i]))
       reason ??= 'Chips have to stay across the centre channel';
     return pins as HoleRef[];
   });

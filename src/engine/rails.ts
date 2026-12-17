@@ -44,6 +44,10 @@ export function whyRailsStay(doc: CircuitDoc, id: Id): string | undefined {
   return undefined;
 }
 
+/** How far a piece's middle is from its board's, across the desk: the other way on a board that's turned. */
+export const pieceAcross = (board: BoardDoc, parent: Railed, piece: 'top' | 'bottom'): number =>
+  (board.turned ? -1 : 1) * pieceOffset(parent, piece);
+
 /**
  * Pulls a railed board apart: its body and its two rails become three boards, the rails clipped to the
  * body, all exactly where they were. What was in the rails moves to the rail boards' holes of the same
@@ -54,17 +58,26 @@ export function detachRails(doc: CircuitDoc, id: Id): { top: Id; bottom: Id } | 
   if (reason) return { reason };
   const board = doc.boards.find((b) => b.id === id)!;
   const parent = board.type as Railed;
+  const turned = board.turned ? { turned: true as const } : {};
   const top = allocId(doc, 'b');
   const bottom = allocId(doc, 'b');
   board.type = pieceType(parent, 'core');
   doc.boards.push(
-    { id: top, type: pieceType(parent, 'top'), x: board.x, z: round2(board.z + pieceOffset(parent, 'top')), on: id },
+    {
+      id: top,
+      type: pieceType(parent, 'top'),
+      x: board.x,
+      z: round2(board.z + pieceAcross(board, parent, 'top')),
+      on: id,
+      ...turned,
+    },
     {
       id: bottom,
       type: pieceType(parent, 'bottom'),
       x: board.x,
-      z: round2(board.z + pieceOffset(parent, 'bottom')),
+      z: round2(board.z + pieceAcross(board, parent, 'bottom')),
       on: id,
+      ...turned,
     },
   );
   retarget(doc, (r) =>
@@ -92,8 +105,9 @@ export function rejoinRails(doc: CircuitDoc, id: Id): boolean {
       (b) =>
         b.on === id &&
         b.type === pieceType(piece.parent, name) &&
+        !b.turned === !core.turned &&
         Math.abs(b.x - core.x) < 0.05 &&
-        Math.abs(b.z - (core.z + pieceOffset(piece.parent, name))) < 0.05,
+        Math.abs(b.z - (core.z + pieceAcross(core, piece.parent, name))) < 0.05,
     );
   const top = at('top');
   const bottom = at('bottom');

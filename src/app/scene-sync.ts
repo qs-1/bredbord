@@ -1,7 +1,7 @@
 // Keeps the 3D scene in step with the document, and answers "what's under the cursor?".
 
 import * as THREE from 'three';
-import { BOARD_HEIGHT as H, boardSpec, type Hole } from '../engine/breadboard';
+import { BOARD_HEIGHT as H, boardSpec, specOf, TERMINAL_GRID_ROW, type Hole } from '../engine/breadboard';
 import {
   occupancy,
   type BoardDoc,
@@ -66,8 +66,15 @@ export interface ItemRef {
   side?: -1 | 1;
 }
 
-/** Power modules sit at the left end of a board when plugged into the first rail holes. */
-export const powerFacing = (pins: readonly HoleRef[]): number => (pins[0]?.hole === 'T+1' ? -1 : 1);
+/** Rows a to j, counted from 0 with the channel between them. */
+const ROWS_ACROSS = TERMINAL_GRID_ROW.j;
+
+/** Which end of its board a power module is at, -1 for the left: the first rail holes are there, unless the board is turned. */
+export const powerFacing = (pins: readonly HoleRef[], boards: readonly BoardDoc[]): number => {
+  const left = pins[0]?.hole === 'T+1';
+  const turned = !!boards.find((b) => b.id === pins[0]?.board)?.turned;
+  return left !== turned ? -1 : 1;
+};
 
 interface PartEntry {
   signature: string;
@@ -192,7 +199,7 @@ export class SceneSync {
     const obstacles: Obstacle[] = [];
     const solids = new Map<Id, Obstacle[]>();
     // Where each part is and what it is, but not whether a button's pressed: what decides the holes it covers.
-    const covering = doc.boards.map((b) => `${b.type}@${b.x},${b.z}`);
+    const covering = doc.boards.map((b) => `${b.type}@${b.x},${b.z}${b.turned ? ' turned' : ''}`);
     for (const p of doc.parts) {
       const def = PARTS[p.def];
       const pins = p.pins.map((r) => this.holeWorld(r));
@@ -203,7 +210,7 @@ export class SceneSync {
         state: p.state,
         pressed: this.pressed.has(p.id),
         held: this.held.has(p.id),
-        facing: powerFacing(p.pins),
+        facing: def.kind === 'power' ? powerFacing(p.pins, doc.boards) : undefined,
       };
       const place = `${p.def}|${p.value ?? ''}|${p.state ?? ''}|${world.map((v) => `${v.x.toFixed(2)},${v.z.toFixed(2)}`).join(';')}`;
       covering.push(place);
@@ -254,7 +261,7 @@ export class SceneSync {
     // Rebuild the instanced meshes only when a board or part actually changed.
     const shown = [...parts].filter(([id]) => id !== this.hidden).map(([, e]) => e);
     const layout = [
-      ...doc.boards.map((b) => `${b.type}@${b.x},${b.z}`),
+      ...doc.boards.map((b) => `${b.type}@${b.x},${b.z}${b.turned ? ' turned' : ''}`),
       ...(doc.supplies ?? []).map((s) => `supply@${s.x},${s.z}`),
       ...(doc.meters ?? []).map((m) => `meter@${m.x},${m.z}`),
       ...(doc.scopes ?? []).map((s) => `scope@${s.x},${s.z}`),
@@ -263,7 +270,7 @@ export class SceneSync {
     if (layout !== this.layoutSignature) {
       this.layoutSignature = layout;
       this.layoutVersion++;
-      const boardPieces = doc.boards.map((b) => boardPiece(boardSpec(b.type), b.x, b.z));
+      const boardPieces = doc.boards.map((b) => boardPiece(b.type, b.x, b.z, b.turned));
       this.batcher.rebuild([...boardPieces, ...shown.flatMap((e) => e.pieces)]);
     }
 
@@ -304,7 +311,7 @@ export class SceneSync {
       return new THREE.Vector3(p.x, p.y, p.z);
     }
     const board = this.boards.get(ref.board);
-    const hole = board && boardSpec(board.type).hole(ref.hole);
+    const hole = board && specOf(board).hole(ref.hole);
     return board && hole ? new THREE.Vector3(board.x + hole.x, H, board.z + hole.z) : null;
   }
 
@@ -339,7 +346,7 @@ export class SceneSync {
   /** The hole nearest to a point on the desk, within `reach` mm, on whichever board it's over. */
   holeNear(x: number, z: number, reach = 0.5): HoleRef | null {
     for (const board of this.store.doc.boards) {
-      const hole = boardSpec(board.type).nearestHole(x - board.x, z - board.z, reach);
+      const hole = specOf(board).nearestHole(x - board.x, z - board.z, reach);
       if (hole) return { board: board.id, hole: hole.name };
     }
     return null;
@@ -354,7 +361,13 @@ export class SceneSync {
     if (this.supplyDocs.has(ref.board)) return SUPPLY_HOLES.hole(ref.hole);
     if (this.meterDocs.has(ref.board)) return METER_HOLES.hole(ref.hole);
     const board = this.boards.get(ref.board);
-    return board && boardSpec(board.type).hole(ref.hole);
+    return board && specOf(board).hole(ref.hole);
+  }
+
+  /** The row a hole is in as the board lies on the desk, counted from the back: on a turned board, a is where j was. */
+  rowSeen(ref: HoleRef): number | undefined {
+    const row = this.hole(ref)?.row;
+    return row !== undefined && this.boards.get(ref.board)?.turned ? ROWS_ACROSS - row : row;
   }
 
   /** A part's placement in the world (its pieces share it). */
@@ -480,7 +493,7 @@ export class SceneSync {
     const p = ray.intersectPlane(this.surface, new THREE.Vector3());
     if (!p) return null;
     for (const board of this.store.doc.boards) {
-      const spec = boardSpec(board.type);
+      const spec = specOf(board);
       const lx = p.x - board.x;
       const lz = p.z - board.z;
       if (Math.abs(lx) > spec.length / 2 || Math.abs(lz) > spec.width / 2) continue;

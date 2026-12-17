@@ -16,6 +16,7 @@ import {
   railStrip,
   SEAM_Z,
   type BoardSpec,
+  type BoardType,
 } from '../engine/breadboard';
 import type { Piece } from './batcher';
 import { boardTopTexture } from './textures';
@@ -338,7 +339,9 @@ function topTexture(spec: BoardSpec): THREE.Texture {
   return tex;
 }
 
-export function boardPiece(spec: BoardSpec, x: number, z: number): Piece {
+/** A board on the desk with its middle at (x, z), turned half way round or not. */
+export function boardPiece(type: BoardType, x: number, z: number, turned = false): Piece {
+  const spec = boardSpec(type);
   let geometry = geometries.get(spec.type);
   if (!geometry) {
     geometry = buildBoard(spec);
@@ -353,5 +356,6 @@ export function boardPiece(spec: BoardSpec, x: number, z: number): Piece {
     ];
     materials.set(spec.type, mats);
   }
-  return { key: `board-${spec.type}`, geometry, material: mats, matrix: new THREE.Matrix4().makeTranslation(x, 0, z) };
+  const matrix = new THREE.Matrix4().makeRotationY(turned ? Math.PI : 0).setPosition(x, 0, z);
+  return { key: `board-${spec.type}`, geometry, material: mats, matrix };
 }

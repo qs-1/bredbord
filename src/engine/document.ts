@@ -2,7 +2,7 @@
 // versions are brought up to date; anything that doesn't make sense (a part this app doesn't know,
 // a wire into a hole that isn't there) is left out with a note, rather than breaking the workbench.
 
-import { boardSpec, isBoardType, type BoardType } from './breadboard';
+import { boardSpec, canTurn, isBoardType, type BoardType } from './breadboard';
 import {
   NOTE_MAX,
   NOTE_REACH,
@@ -132,7 +132,14 @@ export function readDoc(raw: unknown): ReadResult {
       b.type = to;
     }
     if (isObject(b) && fresh(b.id) && typeof b.type === 'string' && isBoardType(b.type) && isPlace(b.x) && isPlace(b.z))
-      boards.push({ id: b.id, type: b.type as BoardType, x: b.x, z: b.z, ...(isId(b.on) ? { on: b.on } : {}) });
+      boards.push({
+        id: b.id,
+        type: b.type as BoardType,
+        x: b.x,
+        z: b.z,
+        ...(isId(b.on) ? { on: b.on } : {}),
+        ...(b.turned === true && canTurn(b.type) ? { turned: true } : {}),
+      });
     else dropped.other++;
   }
   // A rail clipped to a board that isn't there is just a rail.

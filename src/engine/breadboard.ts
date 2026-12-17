@@ -145,6 +145,8 @@ export interface BoardSpec {
   readonly rails: readonly RailName[];
   /** A rail on its own turned to run up and down (along z). */
   readonly vertical: boolean;
+  /** The board turned half way round on the desk (see `specOf`): its holes' places are turned, their names aren't. */
+  readonly turned?: true;
   readonly holes: readonly Hole[];
   readonly groups: readonly (readonly number[])[];
   hole(name: string): Hole | undefined;
@@ -516,6 +518,35 @@ export function boardSpec(type: BoardType): BoardSpec {
   if (!spec) specs.set(type, (spec = build(type)));
   return spec;
 }
+
+const turnedSpecs = new Map<BoardType, BoardSpec>();
+
+/**
+ * The layout of a board as it lies on the desk. Turned half way round, every hole keeps its name, column,
+ * row and wiring, and sits on the opposite side of the board's middle.
+ */
+export function specOf(board: { readonly type: BoardType; readonly turned?: true }): BoardSpec {
+  const base = boardSpec(board.type);
+  if (!board.turned) return base;
+  let spec = turnedSpecs.get(board.type);
+  if (!spec) {
+    const holes = base.holes.map((h) => ({ ...h, x: -h.x, z: -h.z }));
+    const there = (h: Hole | undefined): Hole | undefined => h && holes[h.index];
+    spec = {
+      ...base,
+      turned: true,
+      holes,
+      hole: (name) => there(base.hole(name)),
+      holeAt: (col, row) => there(base.holeAt(col, row)),
+      nearestHole: (x, z, maxDist) => there(base.nearestHole(-x, -z, maxDist)),
+    };
+    turnedSpecs.set(board.type, spec);
+  }
+  return spec;
+}
+
+/** Whether a board can be turned half way round: any but the old one-off buses, and rails that turn upright instead. */
+export const canTurn = (type: BoardType): boolean => !railStrip(type) && type !== 'power-rail' && type !== 'data-bus';
 
 /** Short human name for a hole: "c12", or "Top + rail". */
 export function describeHole(h: Hole): string {

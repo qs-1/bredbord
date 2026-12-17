@@ -4,16 +4,17 @@
 
 import {
   boardSpec,
+  canTurn,
   isRailStrip,
   pieceOf,
-  pieceOffset,
   pieceType,
   railStrip,
   railType,
+  specOf,
   type BoardType,
 } from '../../engine/breadboard';
 import { allocId, type CircuitDoc, type HoleRef, type Id, type ScopeDoc, type SupplyDoc } from '../../engine/circuit';
-import { clippedTo, clipTarget, rejoinRails } from '../../engine/rails';
+import { clippedTo, clipTarget, pieceAcross, rejoinRails } from '../../engine/rails';
 import { DEFAULT_TRIGGER, type ScopeTrigger } from '../../engine/scope';
 import { SUPPLY_MAX_AMPS, SUPPLY_MAX_VOLTS, SUPPLY_MIN_AMPS } from '../../engine/supply';
 import type { ItemRef } from '../scene-sync';
@@ -92,13 +93,43 @@ export function moveBoard(doc: CircuitDoc, id: Id, at: { x: number; z: number })
     mine &&
     mine.piece !== 'core' &&
     target.type === `core-${mine.parent}` &&
+    !target.turned === !b.turned &&
     Math.abs(b.x - target.x) < 3
   ) {
     b.x = target.x;
-    b.z = round2(target.z + pieceOffset(mine.parent, mine.piece));
+    b.z = round2(target.z + pieceAcross(target, mine.parent, mine.piece));
     rejoinRails(doc, target.id);
   }
   return on ?? b.id;
+}
+
+/**
+ * Turns a board half way round about its own middle, with the rails clipped to it and everything plugged
+ * in. Nothing changes holes, so nothing changes in the circuit: a hole is still a5 when it's at the
+ * other end. Bends of wires that stay on the board, and notes' labels, go round with it. Turned twice, the document is
+ * exactly what it was.
+ */
+export function turnBoard(doc: CircuitDoc, id: Id): void {
+  const b = doc.boards.find((x) => x.id === id);
+  if (!b || !canTurn(b.type)) return;
+  const pieces = [b, ...clippedTo(doc, id)];
+  const { x, z } = b;
+  // To a millionth of a millimetre, so the sums' own rounding can't build up.
+  const across = (c: number, v: number): number => Math.round((2 * c - v) * 1e6) / 1e6;
+  for (const p of pieces) {
+    if (p !== b) {
+      p.x = across(x, p.x);
+      p.z = across(z, p.z);
+    }
+    if (p.turned) delete p.turned;
+    else if (canTurn(p.type)) p.turned = true;
+  }
+  const ids = new Set(pieces.map((p) => p.id));
+  for (const w of doc.wires) {
+    if (w.points && ids.has(w.a.board) && ids.has(w.b.board))
+      w.points = w.points.map((p) => ({ x: across(x, p.x), z: across(z, p.z) }));
+  }
+  for (const n of doc.notes ?? []) if (n.off && ids.has(n.at.board)) n.off = [0 - n.off[0], 0 - n.off[1]];
 }
 
 /** Whether moving a board to `at` would change anything at all. */
@@ -178,8 +209,8 @@ export function railSizeResize(doc: CircuitDoc, id: Id, parent: 'bb830' | 'bb400
   const type = pieceType(parent, piece.piece);
   if (holesInUse(doc, id, type)) return { error: 'Those holes are in use' };
   const first = `${piece.piece === 'top' ? 'T' : 'B'}+1`;
-  const was = boardSpec(b.type).hole(first)!;
-  const now = boardSpec(type).hole(first)!;
+  const was = specOf(b).hole(first)!;
+  const now = specOf({ type, turned: b.turned }).hole(first)!;
   return { type, x: round2(b.x + was.x - now.x), z: round2(b.z + was.z - now.z) };
 }
 

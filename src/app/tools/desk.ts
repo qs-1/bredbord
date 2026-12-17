@@ -1,7 +1,7 @@
 // Where a desk object (a board, a bench supply, a meter, a scope) lands when it's dragged about:
 // lined up with what's near it and pushed clear of what it would overlap, the way drawing apps do it.
 
-import { boardSpec, type BoardType } from '../../engine/breadboard';
+import { boardSpec, specOf, type BoardType } from '../../engine/breadboard';
 import type { CircuitDoc, Id } from '../../engine/circuit';
 import { METER_SIZE } from '../../engine/meter';
 import { PARTS } from '../../engine/parts';
@@ -182,7 +182,7 @@ function powerBoxes(doc: CircuitDoc): PowerBox[] {
     if (PARTS[part.def]?.kind !== 'power') continue;
     const [first, , , last] = part.pins;
     const board = first && doc.boards.find((b) => b.id === first.board);
-    const spec = board && boardSpec(board.type);
+    const spec = board && specOf(board);
     const a = spec?.hole(first.hole);
     const d = last && spec?.hole(last.hole);
     if (!board || !a || !d) continue;

@@ -6,7 +6,7 @@ import type { SceneSync } from './app/scene-sync';
 import type { Simulation } from './app/simulation';
 import type { Store } from './app/store';
 import type { Tools } from './app/tools/tools';
-import { isRailStrip, pieceOf, RAIL_HOLES, railStrip } from './engine/breadboard';
+import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip } from './engine/breadboard';
 import type { Id } from './engine/circuit';
 import { isMeterMode, meterDisplay, METER_MODES, MODE_NAMES } from './engine/meter';
 import {
@@ -93,7 +93,7 @@ export function benchOf(kind: string, id: Id, deps: BenchDeps): BenchCard | null
         ref: '',
         reading,
         options,
-        rotate: !!strip,
+        rotate: !!strip || canTurn(type),
       };
     }
     case 'supply': {

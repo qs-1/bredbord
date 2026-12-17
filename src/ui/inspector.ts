@@ -2,7 +2,7 @@
 // about to be placed. Its title and reference name, Rotate and Delete, then rows of settings and,
 // while the circuit runs, live readings. Several things selected at once get no card.
 
-import { isRailStrip, pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
+import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
 import { WIRE_COLORS, type Id, type PartDoc } from '../engine/circuit';
 import { meterDisplay, METER_MODES, MODE_NAMES } from '../engine/meter';
 import {
@@ -384,7 +384,7 @@ export class Inspector {
     const name = isRailStrip(type) ? 'Power rail' : (BOARD_TITLE[type] ?? 'Breadboard');
     const n = doc.boards.filter((b) => !b.on).length;
     this.header(n > 1 && !isRailStrip(type) ? `${name} ${sync.boardNumber(id)}` : name, '', {
-      rotate: !!railStrip(type),
+      rotate: !!railStrip(type) || canTurn(type),
       del: true,
     });
     const strip = railStrip(type);

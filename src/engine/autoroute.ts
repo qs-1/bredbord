@@ -8,7 +8,7 @@
 // another. Once laid, a wire owns its lane: no other wire may run along it or close beside it, only
 // cross it. Each wire is laid in turn, so later ones find their way round the earlier ones.
 
-import { boardSpec, PITCH } from './breadboard';
+import { PITCH, specOf } from './breadboard';
 import { holeKey, type CircuitDoc, type DeskPoint, type HoleRef } from './circuit';
 import { dipFootprint, PARTS } from './parts';
 
@@ -171,7 +171,7 @@ export class LaneRouter {
     const zs: number[] = [];
     const holes: [HoleRef, number, number][] = [];
     for (const board of doc.boards) {
-      for (const h of boardSpec(board.type).holes) {
+      for (const h of specOf(board).holes) {
         const x = board.x + h.x;
         const z = board.z + h.z;
         xs.push(x);
