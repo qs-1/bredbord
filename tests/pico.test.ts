@@ -91,6 +91,27 @@ describe('a Pico running MicroPython in the circuit', () => {
     expect(gp15()).toBeLessThan(0.5);
   });
 
+  it('warns about 5 V on a pin, and not about 3.3 V, an open pin or 5 V through a divider', async () => {
+    const voltage = (b: Bench): string[] =>
+      b.sim
+        .snapshot()
+        .problems.map((p) => p.message)
+        .filter((m) => m.startsWith('Too much voltage'));
+    const idle = 'import time\nwhile True:\n    time.sleep(1)\n';
+    const wired = pico(idle).wire(at('VBUS', 'a'), at('GP15', 'j'));
+    await run(wired, 0.2);
+    expect(voltage(wired)).toEqual(['Too much voltage: 5.0 V on GP15, limit 3.3 V.']);
+    const safe = pico(idle)
+      .wire(at('3V3', 'a'), at('GP14', 'j'))
+      .part('r1', 'resistor', [at('VBUS', 'a'), 'a25'], { value: 1000 })
+      .part('r2', 'resistor', ['b25', 'a30'], { value: 2000 })
+      .wire('b30', at('GND', 'j'))
+      .wire('c25', at('GP13', 'j'));
+    await run(safe, 0.2);
+    expect(safe.v(at('GP13'))).toBeCloseTo(3.33, 1);
+    expect(voltage(safe)).toEqual([]);
+  });
+
   it('says on which line the code went wrong', async () => {
     const b = pico('x = 1\ny = 2\nz = not_defined + y\n');
     await run(b, 2, () => !!b.sim.snapshot().mcus.get('pico')?.error);

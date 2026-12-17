@@ -10,6 +10,7 @@ import {
   buttonPairs,
   LED_VF,
   PARTS,
+  PICO_PIN_NAMES,
   PICO_POWER,
   powerSideVolts,
   SEGMENT_PINS,
@@ -250,6 +251,10 @@ const IDLE_AMPS: Record<Family, number> = {
 };
 /** What a Nano's 3.3 V pin puts out. */
 const NANO_3V3 = 3.3;
+/** A Pico's pins that take 3.3 V at most: its GPIOs and RUN. */
+const PICO_3V3_PINS = PICO_PIN_NAMES.flatMap((name, i) => (/^(GP\d+|RUN)$/.test(name) ? [i + 1] : []));
+/** Above this a pin is being harmed: the RP2040 stands half a volt more than its 3.3 V supply. */
+const PICO_PIN_MAX = NANO_3V3 + 0.5;
 /** More events than this within a microsecond of circuit time means it's switching too fast to follow. */
 const ZENO_EVENTS = 20000;
 const noop = (): void => {};
@@ -1005,6 +1010,21 @@ export class Simulator {
             keep: vcc,
           });
         }
+      }
+      // A Pico's pins aren't 5 V tolerant. Only a real voltage counts: a pin joined to nothing has none.
+      for (const chip of this.chips) {
+        if (!chip.powered || chip.model !== PICO_MODEL) continue;
+        let worst = { pin: 0, volts: PICO_PIN_MAX };
+        for (const pin of PICO_3V3_PINS) {
+          const volts = net.volts[chip.nets[pin]] - chip.gnd;
+          if (volts > worst.volts) worst = { pin, volts };
+        }
+        if (worst.pin)
+          problems.push({
+            partId: chip.part.id,
+            message: `Too much voltage: ${worst.volts.toFixed(1)} V on ${PICO_PIN_NAMES[worst.pin - 1]}, limit 3.3 V.`,
+            keep: worst.volts,
+          });
       }
       for (const s of this.supplies) {
         const reading = {
