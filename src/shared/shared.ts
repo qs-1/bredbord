@@ -3,7 +3,7 @@
 // on its own (/embed/?play) inside a frame. Below the title: Edit on your own circuit (opens it itself
 // in the simulator) or Remix on someone else's (a credited copy in My circuits), a like with its count,
 // and copy link. The ⋯ menu holds Report (and Hide, for the admin), or on your own circuit who can see
-// it and Delete. The simulator fetches the circuit again by its code, so nothing large goes through the
+// it, Duplicate and Delete. The simulator fetches the circuit again by its code, so nothing large goes through the
 // address. Opened from a list (Community, someone's page), ‹ and ›, the arrow keys and a sideways swipe
 // step through it, drawing each circuit in place from the list's own rows (browse.ts). How it all fits
 // together: docs/COMMUNITY.md.
@@ -25,6 +25,7 @@ import { paintIcons, type PixelIcon } from '../ui/px';
 import {
   allCircuits,
   deleteCircuit,
+  duplicateCircuit,
   getCircuit,
   moveDeskOff,
   onCircuitsChange,
@@ -109,6 +110,14 @@ function menuItem(label: string, fn: () => void, iconName?: PixelIcon, bad = fal
   return b;
 }
 
+/** A copy of your own circuit in My circuits, then the copy's page, as on the phone. */
+function duplicateMine(localId: string): void {
+  void duplicateCircuit(localId).then((copy) => {
+    if (copy) location.assign(`/c/?mine=${encodeURIComponent(copy.id)}`);
+    else toast('There’s no room in this browser for a copy');
+  });
+}
+
 /** Your own circuit from this browser: the same page, with Open in simulator and nothing to share. */
 function startMine(id: string): void {
   const c = getCircuit(id);
@@ -166,6 +175,7 @@ function startMine(id: string): void {
   $('menu-more').replaceChildren(
     menuItem('Details', () => ui.openEdit(id), 'edit'),
     menuItem('Share', () => ui.openShare(id), 'share'),
+    menuItem('Duplicate', () => duplicateMine(id), 'duplicate'),
     menuItem('Delete', () => askDeleteMine(id), 'trash', true),
   );
   $('more-w').hidden = false;
@@ -803,7 +813,10 @@ function like(): void {
   });
 }
 
-/** The ⋯ menu: My circuits' actions (Details, Share, Delete) on your own circuit; Report (and Hide for the admin) on others. */
+/**
+ * The ⋯ menu: My circuits' actions (Details, Share, Duplicate, Delete) on your own circuit; Report (and
+ * Hide for the admin) on others.
+ */
 function moreMenu(c: RemoteCircuit, a: Account): void {
   const menu = $('menu-more');
   const wrap = $('more-w');
@@ -826,6 +839,7 @@ function moreMenu(c: RemoteCircuit, a: Account): void {
     kids.push(
       menuItem('Details', () => openMineDialog((id) => ui.openEdit(id)), 'edit'),
       menuItem('Share', () => openMineDialog((id) => ui.openShare(id)), 'share'),
+      menuItem('Duplicate', () => openMineDialog(duplicateMine), 'duplicate'),
       menuItem('Delete', () => confirmDelete(c), 'trash', true),
     );
   } else {

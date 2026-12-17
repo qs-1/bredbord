@@ -12,7 +12,7 @@
 
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
-import { dropPicture, keepPicture } from './pictures';
+import { dropPicture, keepPicture, readPicture } from './pictures';
 
 /** Who can open a circuit: its owner only, anyone with its link, or everyone (in Community). */
 export type Visibility = 'me' | 'link' | 'public';
@@ -302,6 +302,45 @@ export function addCircuit(doc: CircuitDoc, extra: Partial<CircuitInfo> = {}): C
   if (!set(docKey(info.id), JSON.stringify(doc))) return null;
   writeList([...all(), info]);
   return info;
+}
+
+/** A name that isn't in the list yet: `base`, then `base 2`, `base 3`… As the phone does. */
+export function freeName(base: string): string {
+  const taken = new Set(listCircuits().map((c) => c.name));
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+  return name;
+}
+
+/**
+ * A copy of one of My circuits beside it, named "Name copy", as the phone makes. The description, tags
+ * and remix credit go with it, and so does the picture kept in this browser. The copy is a new private
+ * circuit: it has no link, likes or account copy, so the next sync puts it in the account as a new one.
+ * A picture that is only in the account isn't shared with the copy (deleting the original would take
+ * it away); the desk takes a new one when the copy is opened. Null if the browser wouldn't keep it.
+ */
+export async function duplicateCircuit(id: string): Promise<CircuitInfo | null> {
+  const from = getCircuit(id);
+  const doc = from ? readCircuit(id) : null;
+  if (!from || !doc) return null;
+  const name = freeName(`${from.name.trim() || 'Untitled circuit'} copy`);
+  const copy = addCircuit(
+    { ...doc, name },
+    { description: from.description, tags: from.tags ? [...from.tags] : null, remixOf: from.remixOf ?? null },
+  );
+  if (!copy) return null;
+  const jpeg = from.picture ? await readPicture(id) : null;
+  // A picture older than the circuit's last change stays older on the copy, so it's taken again.
+  if (jpeg && (await keepPicture(copy.id, jpeg)) && getCircuit(copy.id))
+    changeCircuit(
+      copy.id,
+      {
+        picture: from.picture! >= from.changed ? Date.now() : copy.changed - 1,
+        ...(from.pictureCustom ? { pictureCustom: true } : {}),
+      },
+      false,
+    );
+  return getCircuit(copy.id) ?? copy;
 }
 
 /** The desk's circuit changed: keep it, and mark it to go up. */

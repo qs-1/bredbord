@@ -10,6 +10,7 @@ import {
   allCircuits,
   changeCircuit,
   currentId,
+  duplicateCircuit,
   fromAccount,
   getCircuit,
   isEmpty,
@@ -597,7 +598,8 @@ export class UI {
           this.keepDesk();
           const id = currentId();
           if (id) this.circuits.openShare(id);
-        } else if (what === 'add') $<HTMLInputElement>('#add-file').click();
+        } else if (what === 'duplicate') void this.duplicate();
+        else if (what === 'add') $<HTMLInputElement>('#add-file').click();
         else this.saveToFile();
       }),
     );
@@ -1066,6 +1068,19 @@ export class UI {
         }
       },
       true,
+    );
+  }
+
+  /** A copy of the desk's circuit as it is now, in My circuits. The desk stays on the one it has. */
+  private async duplicate(): Promise<void> {
+    if (this.example) this.keepExample();
+    this.keepDesk();
+    const id = currentId();
+    const copy = id ? await duplicateCircuit(id) : null;
+    this.toast(
+      copy
+        ? `Copied as “${copy.name}”, in My circuits`
+        : 'Couldn’t keep a copy in this browser: its storage is full or blocked',
     );
   }
 

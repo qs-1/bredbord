@@ -1,8 +1,9 @@
 // My circuits as cards (/mine): every one you have, kept in this browser or in your account. A card
-// opens the circuit's page; its ⋯ menu has Open (in the simulator), Edit details, Share and Delete. Edit and
-// Share are the desk's own dialogs (circuits-ui.ts). Signed in, the account's circuits come down as on
-// the desk. Deleted, the last filter, shows the bin: what was deleted in this browser in the last 30
-// days, with Restore and Delete forever. Liked (signed in) is other people's circuits you've liked.
+// opens the circuit's page; its ⋯ menu has Open (in the simulator), Edit details, Share, Duplicate
+// and Delete. Edit and Share are the desk's own dialogs (circuits-ui.ts). Signed in, the account's
+// circuits come down as on the desk. Deleted, the last filter, shows the bin: what was deleted in this
+// browser in the last 30 days, with Restore and Delete forever. Liked (signed in) is other people's
+// circuits you've liked.
 
 import { button, card as sharedCard, dialog, h, iconHTML, placeholders, showWhenLoaded, toast } from './site';
 import { keepTrail } from './browse';
@@ -14,6 +15,7 @@ import {
   BIN_DAYS,
   deleteCircuit,
   deleteForever,
+  duplicateCircuit,
   listBin,
   listCircuits,
   restoreCircuit,
@@ -176,6 +178,12 @@ export function deleteNote(c: CircuitInfo): string {
     : `${back}.`;
 }
 
+/** A copy beside it, "Name copy"; the list shows its card. */
+async function duplicate(c: CircuitInfo): Promise<void> {
+  const copy = await duplicateCircuit(c.id);
+  toast(copy ? `Duplicated as “${copy.name}”` : 'There’s no room in this browser for a copy');
+}
+
 /** "Deleted today", "Deleted 3 days ago". */
 function deletedWhen(t: number): string {
   const days = Math.floor((Date.now() - t) / 86_400_000);
@@ -291,6 +299,7 @@ function card(c: CircuitInfo): HTMLElement {
     item('launch', 'Open', () => location.assign(at(cur.id))),
     item('edit', 'Details', () => circuits.openEdit(cur.id)),
     item('share', 'Share', () => circuits.openShare(cur.id)),
+    item('duplicate', 'Duplicate', () => void duplicate(cur)),
     item('trash', 'Delete', () => askDelete(cur), true),
   );
   menu.setAttribute('role', 'menu');
