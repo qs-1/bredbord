@@ -4,6 +4,7 @@ import { benchDoc } from '../src/app/bench';
 import { BOARD_HEIGHT as H, boardSpec, PITCH } from '../src/engine/breadboard';
 import { PARTS } from '../src/engine/parts';
 import { partObstacles } from '../src/view/components';
+import { CLASSIC_BASE_HEIGHT, ClassicRouter } from '../src/view/classic-routing';
 import {
   BASE_HEIGHT,
   heightAt,
@@ -237,4 +238,10 @@ describe('wire routing', () => {
     expect(againMs).toBeLessThan(25);
     // Its all-pairs clash check is slow beside other test files; the routing itself is timed above.
   }, 20_000);
+
+  it('lays wires out each on its own in the Classic style, a wire over a wire it crosses', () => {
+    const [first, second] = new ClassicRouter().route([wire(at(0, 0), at(20, 0)), wire(at(10, -8), at(10, 8))], []);
+    expect(Math.max(...first.heights)).toBeCloseTo(CLASSIC_BASE_HEIGHT, 6);
+    expect(Math.max(...second.heights)).toBeGreaterThan(CLASSIC_BASE_HEIGHT + 0.9);
+  });
 });

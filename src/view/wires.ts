@@ -8,10 +8,37 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
 import type { HoleRef, Id, WireColor, WireDoc } from '../engine/circuit';
 import { owned, ribbon, roundCorners, tube } from './geometry';
-import { ghostify, palette, ribbonDepthMaterial, themed, tinMaterial, wireMaterial, WIRE_HEX } from './materials';
+import { CLASSIC_BASE_HEIGHT, CLASSIC_WIRE_RADIUS, ClassicRouter } from './classic-routing';
+import {
+  ghostify,
+  palette,
+  ribbonDepthMaterial,
+  setRibbonRadius,
+  themed,
+  tinMaterial,
+  wireMaterial,
+  WIRE_HEX,
+} from './materials';
 import { BASE_HEIGHT, heightAt, markAlong, Router, WIRE_RADIUS, type Obstacle, type Route } from './routing';
 
 export { WIRE_RADIUS, type Obstacle } from './routing';
+
+/**
+ * How wires are laid out. Tidy: thin wires that lie side by side in bundles, one wire high where they
+ * cross. Classic: the layout from before bundles, each wire on its own and a little thicker.
+ */
+export type WireStyle = 'tidy' | 'classic';
+const STYLE: Record<WireStyle, { radius: number; base: number; drop: number; most: number }> = {
+  tidy: { radius: WIRE_RADIUS, base: BASE_HEIGHT, drop: 0.9, most: 2.2 },
+  classic: { radius: CLASSIC_WIRE_RADIUS, base: CLASSIC_BASE_HEIGHT, drop: 1.1, most: 2.4 },
+};
+let style = STYLE.tidy;
+
+/** The style wires are first laid out in, before the desk is built (so they aren't laid out twice). */
+export function startWireStyle(s: WireStyle): void {
+  style = STYLE[s];
+  setRibbonRadius(style.radius);
+}
 
 type V = THREE.Vector3;
 
@@ -169,7 +196,8 @@ function jumperShape(a: V, b: V, route: Route, open: boolean): WireShape {
     );
   };
   // Tight bends where it comes out of its holes, a little wider the higher it has to climb.
-  const drop = (h: number): number => Math.min(0.9 + (h - BASE_HEIGHT) * 0.25, 2.2, open ? length : length / 2);
+  const drop = (h: number): number =>
+    Math.min(style.drop + (h - style.base) * 0.25, style.most, open ? length : length / 2);
   const first = heights[0];
   const last = heights[n - 1];
   const dropA = drop(first);
@@ -281,7 +309,7 @@ const endDot = new THREE.CircleGeometry(0.75, 20).rotateX(-Math.PI / 2);
 const endMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
 /** How near (mm) a ray has to pass a wire's centre line to pick it. */
-const PICK_REACH = WIRE_RADIUS + 0.35;
+const pickReach = (): number => style.radius + 0.35;
 
 function buildEntry(w: Placed, route: Route | null): Entry {
   const shape = wireShape(w.a, w.b, w.bends, route);
@@ -290,9 +318,9 @@ function buildEntry(w: Placed, route: Route | null): Entry {
     route,
     color: w.doc.color,
     shape,
-    insulation: quality.ribbon ? ribbon(shape.insulation) : tube(shape.insulation, WIRE_RADIUS, SIDES),
+    insulation: quality.ribbon ? ribbon(shape.insulation) : tube(shape.insulation, style.radius, SIDES),
     bare: bareGeometry(shape),
-    box: new THREE.Box3().setFromPoints(shape.insulation).expandByScalar(PICK_REACH),
+    box: new THREE.Box3().setFromPoints(shape.insulation).expandByScalar(pickReach()),
   };
 }
 
@@ -344,7 +372,7 @@ export class WireLayer {
   /** While wires are hidden, a dot in each wire's colour on the holes it uses. */
   private ends: THREE.InstancedMesh | null = null;
   private entries = new Map<Id, Entry>();
-  private readonly router = new Router();
+  private router: Router | ClassicRouter = style === STYLE.classic ? new ClassicRouter() : new Router();
   private placed: Placed[] = [];
   private obstacles: readonly Obstacle[] = [];
   private pending: PendingWire | null = null;
@@ -402,6 +430,19 @@ export class WireLayer {
 
   get hidden(): boolean {
     return !this.body.visible;
+  }
+
+  /** Lays every wire out again in the given style. */
+  setStyle(s: WireStyle): void {
+    if (style === STYLE[s]) return;
+    style = STYLE[s];
+    setRibbonRadius(style.radius);
+    this.router = s === 'classic' ? new ClassicRouter() : new Router();
+    for (const e of this.entries.values()) disposeEntry(e);
+    this.entries.clear();
+    for (const key of [...this.merged.keys()]) this.rebuild(key);
+    this.signature = '';
+    this.reroute();
   }
 
   /** Redraws every wire in the given quality. */
@@ -528,7 +569,7 @@ export class WireLayer {
     if (!this.group.visible || this.hidden) return null;
     let best: { id: Id; distance: number } | null = null;
     const onRay = new THREE.Vector3();
-    const reach = PICK_REACH ** 2;
+    const reach = pickReach() ** 2;
     for (const e of this.entries.values()) {
       if (!ray.intersectsBox(e.box)) continue;
       const pts = e.shape.insulation;
@@ -691,7 +732,7 @@ export class WireLayer {
     const b = wire.path[wire.path.length - 1];
     const shape = wireShape(a, b, wire.path.slice(1, -1), route, !!wire.open);
     const group = new THREE.Group();
-    group.add(new THREE.Mesh(owned(tube(shape.insulation, WIRE_RADIUS, SIDES)), ghostInsulation(wire.color)));
+    group.add(new THREE.Mesh(owned(tube(shape.insulation, style.radius, SIDES)), ghostInsulation(wire.color)));
     const bare = owned(bareGeometry(shape));
     if (bare.attributes.position) group.add(new THREE.Mesh(bare, ghostTin));
     else bare.dispose();
@@ -735,7 +776,7 @@ export class WireLayer {
       const tubes: THREE.BufferGeometry[] = [];
       for (const id of ids) {
         const e = this.entries.get(id);
-        if (e) tubes.push(tube(e.shape.insulation, WIRE_RADIUS + width, 12));
+        if (e) tubes.push(tube(e.shape.insulation, style.radius + width, 12));
       }
       const geometry = tubes.length > 1 ? mergeGeometries(tubes) : tubes[0];
       if (tubes.length > 1) for (const t of tubes) t.dispose();

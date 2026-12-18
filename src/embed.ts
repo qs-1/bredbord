@@ -106,6 +106,8 @@ export type ToDesk =
       hideWires?: boolean;
       /** Boards and instruments line up with each other when put down. */
       snapping?: boolean;
+      /** How wires are laid out: side by side in bundles (tidy, the default) or each on its own (classic). */
+      wires?: 'tidy' | 'classic';
     };
 
 export type FromDesk =
@@ -649,6 +651,7 @@ async function start(): Promise<void> {
         tools.setWiresHidden(!!m.hideWires);
         if (m.snapping !== undefined) tools.snapping = m.snapping;
         sync.wires.setQuality(m.graphics === 'low' ? 'fast' : 'smooth');
+        sync.wires.setStyle(m.wires ?? 'tidy');
         view.setLow(m.graphics === 'low');
         view.invalidateShadows();
         return;

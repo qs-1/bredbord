@@ -46,6 +46,7 @@ import { readDoc } from '../engine/document';
 import { codeFromSearch } from '../community/links';
 import { PARTS } from '../engine/parts';
 import type { View } from '../view/view';
+import type { WireStyle } from '../view/wires';
 import { earlyAccount, earlyLibrary } from './early';
 import { getAccount, onAccountChange, type Account } from '../community/account';
 import type { RemoteCircuit } from '../community/supabase';
@@ -200,6 +201,7 @@ export class UI {
     });
     this.setWiresHidden(readFlag('hideWires', false));
     this.setGraphics(readSetting('wireQuality') === 'fast' ? 'low' : 'high', false);
+    this.setWires(readSetting('wireStyle') === 'classic' ? 'classic' : 'tidy', false);
     this.view.lowResWhileMoving = false;
 
     tools.toast = (message) => this.toast(message);
@@ -631,6 +633,11 @@ export class UI {
     document
       .querySelectorAll<HTMLButtonElement>('[data-gfx]')
       .forEach((b) => b.addEventListener('click', () => this.setGraphics(b.dataset.gfx === 'low' ? 'low' : 'high')));
+    document
+      .querySelectorAll<HTMLButtonElement>('[data-wires]')
+      .forEach((b) =>
+        b.addEventListener('click', () => this.setWires(b.dataset.wires === 'classic' ? 'classic' : 'tidy')),
+      );
     $('#set-magnifier').addEventListener('click', () => {
       this.tools.magnifier = !this.tools.magnifier;
       writeFlag('magnifier', this.tools.magnifier);
@@ -938,6 +945,57 @@ export class UI {
         (_, i) => `<rect x="${12 + i * 9.2}" y="33" width="4" height="4" fill="#45423d" opacity=".55"/>`,
       ).join('') +
       px;
+    // Wires: three blue wires from one row of holes to another, past a chip. Tidy: flat and side by
+    // side. Classic: each on its own, piled up and arched over the chip.
+    const scene =
+      `<rect x="6" y="30" width="108" height="28" rx="3" fill="#f9f8f4" stroke="#d6d1c6"/>` +
+      [12, 20, 28].map((x) => hole(x + 2, 52)).join('') +
+      [88, 96, 104].map((x) => hole(x + 2, 38)).join('') +
+      `<rect x="50" y="34" width="20" height="10" rx="1.5" fill="#2b2a28"/>`;
+    const wires = (paths: string[], width: number): string =>
+      paths
+        .map(
+          (d) => `<path d="${d}" stroke="#1f56b0" stroke-width="${width + 1.2}" fill="none" stroke-linecap="round"/>`,
+        )
+        .join('') +
+      paths
+        .map(
+          (d) =>
+            `<path d="${d}" stroke="#3b7ff0" stroke-width="${width}" fill="none" stroke-linecap="round" transform="translate(-.6 -.8)"/>`,
+        )
+        .join('');
+    $('#wires-tidy').innerHTML =
+      scene +
+      wires(
+        [
+          'M14 51C16 46 22 47 34 47H86C94 47 90 40 90 38',
+          'M22 51C24 48 28 50 36 50H88C96 50 98 41 98 38',
+          'M30 51C32 52 34 53 40 53H90C100 53 106 44 106 38',
+        ],
+        2.4,
+      );
+    $('#wires-classic').innerHTML =
+      scene +
+      wires(
+        [
+          'M14 51C14 36 18 30 30 30H82C92 30 90 40 90 38',
+          'M22 51C20 28 24 21 36 21H86C98 21 98 34 98 38',
+          'M30 51C26 20 30 12 42 12H90C104 12 106 30 106 38',
+        ],
+        3.2,
+      );
+  }
+
+  /** Wires: Tidy lays them side by side in bundles; Classic lays each out on its own, as before bundles. */
+  private setWires(w: WireStyle, save = true): void {
+    this.sync.wires.setStyle(w);
+    document.querySelectorAll<HTMLButtonElement>('[data-wires]').forEach((b) => {
+      const on = b.dataset.wires === w;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    if (save) writeSetting('wireStyle', w);
+    this.view.invalidateShadows();
   }
 
   /** Graphics: High draws smoother wires at full resolution; Low uses simpler wires and fewer pixels. */

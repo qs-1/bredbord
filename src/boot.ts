@@ -9,7 +9,9 @@ import { Tools } from './app/tools/tools';
 import { UI } from './ui/ui';
 import { readSetting } from './ui/settings';
 import { View } from './view/view';
+import { startWireStyle } from './view/wires';
 
+startWireStyle(readSetting('wireStyle') === 'classic' ? 'classic' : 'tidy');
 const canvas = document.querySelector<HTMLCanvasElement>('#viewport')!;
 const view = new View(canvas, { low: readSetting('wireQuality') === 'fast' });
 // Under the loader until the circuit is in and its shaders are compiled (view.warmUp).
