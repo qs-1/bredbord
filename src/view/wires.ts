@@ -469,7 +469,8 @@ export class WireLayer {
     const routed = this.router.route(
       list.map((w) => {
         const [a, b, bends] = ends(w);
-        return { path: routePath(a, bends, b), open: pending !== null && w === pending && !!pending.open };
+        const loose = pending !== null && w === pending;
+        return { path: routePath(a, bends, b), open: loose && !!pending.open, loose };
       }),
       this.obstacles,
     );

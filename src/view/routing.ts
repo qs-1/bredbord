@@ -527,6 +527,11 @@ export interface RouteInput {
   path: readonly V[];
   /** It stops in the air at its last point, where it bends next (a wire still being drawn). */
   open?: boolean;
+  /**
+   * It is being drawn or dragged: it goes over the wires in its way but doesn't join a bundle until
+   * it is put down, so moving it doesn't spread every wire in the bundle again at each step.
+   */
+  loose?: boolean;
 }
 
 const pathKey = (w: RouteInput): string => {
@@ -607,7 +612,13 @@ export class Router {
 
     // Wires drawn along each other are moved apart to lie side by side.
     const posts = obstacles.flatMap((o) => (o.post ? [o.post] : []));
-    const offsets = this.spreader.spread(base, given, wires.map(inAir), PACK, posts);
+    const offsets = this.spreader.spread(
+      base,
+      given,
+      wires.map((w) => inAir(w) || !!w.loose),
+      PACK,
+      posts,
+    );
     const keys = given.slice();
     const marks: ({ x: number; z: number; s: number }[] | undefined)[] = new Array(n);
     const markCache = new Map<string, { x: number; z: number; s: number }[]>();

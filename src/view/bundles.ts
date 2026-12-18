@@ -34,8 +34,8 @@ const LOOK = 5;
 /** Wires sharing less than this, mm, of one line are taken as crossing there, not lying together. */
 const SHARED = 3;
 /** Rounds of pushing wires apart, then more after their fans are rounded off. */
-const ROUNDS = 60;
-const MORE = 12;
+const ROUNDS = 30;
+const MORE = 6;
 
 /** Where one wire runs alongside a later one: its points `k`, the nearest place `s` (in points) on the other, and which side of it (along its left normal) the other lies on. */
 interface PairContacts {
@@ -317,7 +317,8 @@ function contactsOf(p: Samples, np: Normals, q: Samples, nq: Normals, width: num
   for (const cp of nearQ) {
     for (const cq of nearP) {
       if (!near(cp, cq, NEAR)) continue;
-      for (let k = cp.from; k <= cp.to; k++) {
+      // Every other point is close enough to keep two wires apart, and halves the work.
+      for (let k = cp.from + (cp.from & 1); k <= cp.to; k += 2) {
         const x = p.x[k];
         const z = p.z[k];
         if (x < cq.minX - NEAR || x > cq.maxX + NEAR || z < cq.minZ - NEAR || z > cq.maxZ + NEAR) continue;
@@ -350,10 +351,7 @@ function contactsOf(p: Samples, np: Normals, q: Samples, nq: Normals, width: num
     if (!stretch.length) return;
     const side = sideOf(p, np, q, stretch, width);
     if (side !== 0) {
-      // Every other point is close enough to keep two wires apart, and halves the work.
-      for (let e = 0; e < stretch.length; e++) {
-        if (e % 2 && e !== stretch.length - 1) continue;
-        const c = stretch[e];
+      for (const c of stretch) {
         ks.push(c.k);
         ss.push(c.s);
         sides.push(side);
@@ -368,7 +366,7 @@ function contactsOf(p: Samples, np: Normals, q: Samples, nq: Normals, width: num
     const e = Math.min(q.x.length - 1, Math.round(at[k]));
     const along = Math.abs(np.x[k] * nq.x[e] + np.z[k] * nq.z[e]) >= PARALLEL;
     if (!along) continue;
-    if (stretch.length && k - stretch[stretch.length - 1].k > 2) close();
+    if (stretch.length && k - stretch[stretch.length - 1].k > 4) close();
     stretch.push({ k, s: at[k] });
   }
   close();
@@ -599,7 +597,7 @@ function relax(
   };
 
   for (let pass = 0; pass < ROUNDS; pass++) {
-    if (pass % 4 === 2) choose();
+    if (pass % 3 === 1) choose();
     push();
     round();
     shape();
