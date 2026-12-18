@@ -7,6 +7,7 @@ import { partObstacles } from '../src/view/components';
 import {
   BASE_HEIGHT,
   heightAt,
+  PACK,
   Router,
   STACK,
   WIRE_RADIUS,
@@ -48,7 +49,8 @@ describe('wire routing', () => {
   it('hops the later wire over the earlier one only where they cross', () => {
     const [first, second] = route([wire(at(0, 0), at(20, 0)), wire(at(10, -8), at(10, 8))]);
     flat(first);
-    expect(heightOver(second, at(10, 0))).toBeGreaterThanOrEqual(BASE_HEIGHT + STACK - 1e-6);
+    // Its nearest sampled point may be a hair to one side of the other wire, where it hugs it round.
+    expect(heightOver(second, at(10, 0))).toBeGreaterThanOrEqual(BASE_HEIGHT + STACK - 0.05);
     expect(heightAt(second, 0)).toBeCloseTo(BASE_HEIGHT, 6);
     expect(heightAt(second, second.plan.length)).toBeCloseTo(BASE_HEIGHT, 6);
     // It's back down on the board well before its ends.
@@ -83,13 +85,57 @@ describe('wire routing', () => {
     flat(r);
   });
 
-  it('takes a wire through an LED leg up over the LED, and only there', () => {
-    const led = partObstacles(PARTS['led-red'], [at(10, 0), at(11, 0)], { value: 5 });
-    const [r] = route([wire(at(0, 0), at(30, 0))], led);
-    // Clear of the top of its 5 mm lens (11.9 mm up).
-    expect(heightOver(r, at(10.5, 0))).toBeGreaterThan(H + 11.9 + WIRE_RADIUS);
-    expect(heightAt(r, 0)).toBeCloseTo(BASE_HEIGHT, 6);
-    expect(heightAt(r, r.plan.length)).toBeCloseTo(BASE_HEIGHT, 6);
+  it('takes a wire drawn through an LED round its legs and under its lens, not over it', () => {
+    for (const pins of [
+      [at(10, 0), at(11, 0)],
+      // Legs bent out to holes four apart, as in a row of LEDs to a rail.
+      [at(10, 0), at(10, 4)],
+    ]) {
+      const led = partObstacles(PARTS['led-red'], pins, { value: 5 });
+      const along = pins[0].x === pins[1].x;
+      const [r] = route([along ? wire(at(10, -6), at(10, 10)) : wire(at(0, 0), at(30, 0))], led);
+      flat(r);
+      // Beside each leg, touching it but not through it.
+      for (const p of pins) {
+        let d = Infinity;
+        for (let k = 0; k < r.plan.x.length; k++) d = Math.min(d, Math.hypot(r.plan.x[k] - p.x, r.plan.z[k] - p.z));
+        expect(d).toBeGreaterThan(WIRE_RADIUS + 0.2);
+      }
+    }
+  });
+
+  it('lays wires drawn along one line side by side, touching, not on top of each other', () => {
+    // Four wires drawn along one row, out of holes a row apart, and into holes a row apart.
+    const wires = [0, 1, 2, 3].map((k) => wire(at(0, k), at(4, 0), at(24, 0), at(28, k)));
+    const routes = route(wires);
+    for (const r of routes) flat(r);
+    const middle = routes.map((r) => r.plan.z[Math.round(r.plan.x.length / 2)]).sort((a, b) => a - b);
+    for (let k = 1; k < middle.length; k++) {
+      expect(middle[k] - middle[k - 1]).toBeGreaterThan(PACK - 0.1);
+      expect(middle[k] - middle[k - 1]).toBeLessThan(PACK + 0.1);
+    }
+    // Their bends are drawn where the wires are.
+    for (const r of routes) expect(r.marks).toHaveLength(4);
+  });
+
+  it('keeps two buses crossing one wire apart, not one step for each wire', () => {
+    const across = [0, 1, 2, 3, 4, 5].map((k) => wire(at(k, -6), at(k, 6)));
+    const along = [0, 1, 2, 3, 4, 5].map((k) => wire(at(-6, k * 0.5 - 1.5), at(12, k * 0.5 - 1.5)));
+    const routes = route([...across, ...along]);
+    for (const r of routes.slice(0, 6)) flat(r);
+    for (const r of routes.slice(6)) {
+      expect(highest(r)).toBeGreaterThanOrEqual(BASE_HEIGHT + STACK - 0.05);
+      expect(highest(r)).toBeLessThan(BASE_HEIGHT + STACK + 0.05);
+    }
+  });
+
+  it('passes a wire under one already held up over a part, rather than over it', () => {
+    // A wire over a tall capacitor standing on the board, and one crossing it just beside the can,
+    // where the first is still well up in the air.
+    const cap = partObstacles(PARTS['cap-electrolytic'], [at(10, 1), at(11, 1)], { value: 10e-6 });
+    const [over, under] = route([wire(at(0, 1.5), at(20, 1.5)), wire(at(12.4, -6), at(12.4, 8))], cap);
+    expect(heightOver(over, at(12.4, 1.5))).toBeGreaterThan(BASE_HEIGHT + 2 * STACK);
+    flat(under);
   });
 
   it('lets wires under a capacitor up on bent legs, but hops one standing on the board', () => {

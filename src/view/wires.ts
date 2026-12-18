@@ -9,13 +9,13 @@ import { BOARD_HEIGHT as H } from '../engine/breadboard';
 import type { HoleRef, Id, WireColor, WireDoc } from '../engine/circuit';
 import { owned, ribbon, roundCorners, tube } from './geometry';
 import { ghostify, palette, ribbonDepthMaterial, themed, tinMaterial, wireMaterial, WIRE_HEX } from './materials';
-import { BASE_HEIGHT, heightAt, Router, WIRE_RADIUS, type Obstacle, type Route } from './routing';
+import { BASE_HEIGHT, heightAt, markAlong, Router, WIRE_RADIUS, type Obstacle, type Route } from './routing';
 
 export { WIRE_RADIUS, type Obstacle } from './routing';
 
 type V = THREE.Vector3;
 
-const BARE_RADIUS = 0.31;
+const BARE_RADIUS = 0.3;
 /**
  * How far above a jumper a bench lead runs, clear of the board. A lead keeps its route's hops on
  * top of that, so two leads crossing go one over the other instead of through each other.
@@ -27,7 +27,7 @@ const HOLE_DEPTH = 3.2;
 /** The shortest run (mm) that gets a handle in its middle: about three holes, so it sits clear of the handles at its ends. */
 const MID_HANDLE_MIN_RUN = 7;
 /** Sides of a wire drawn as a round tube. */
-const SIDES = 8;
+const SIDES = 10;
 
 /**
  * How wires are drawn. Smooth: round tubes following the route closely. Fast: flat strips shaded
@@ -169,7 +169,7 @@ function jumperShape(a: V, b: V, route: Route, open: boolean): WireShape {
     );
   };
   // Tight bends where it comes out of its holes, a little wider the higher it has to climb.
-  const drop = (h: number): number => Math.min(1.1 + (h - BASE_HEIGHT) * 0.25, 2.4, open ? length : length / 2);
+  const drop = (h: number): number => Math.min(0.9 + (h - BASE_HEIGHT) * 0.25, 2.2, open ? length : length / 2);
   const first = heights[0];
   const last = heights[n - 1];
   const dropA = drop(first);
@@ -546,9 +546,12 @@ export class WireLayer {
     if (!e) return [];
     const route = e.route;
     const lift = isLead(e.a, e.b) ? LEAD_LIFT : 0;
-    return e.bends.map(
-      (p, k) => new THREE.Vector3(p.x, (route ? heightAt(route, route.plan.corners[k + 1]) : BASE_HEIGHT) + lift, p.z),
-    );
+    return e.bends.map((p, k) => {
+      // A wire in a bundle is drawn a little aside from where its bends were put.
+      const shown = route?.marks?.[k + 1];
+      const y = (route ? heightAt(route, markAlong(route, k + 1)) : BASE_HEIGHT) + lift;
+      return new THREE.Vector3(shown?.x ?? p.x, y, shown?.z ?? p.z);
+    });
   }
 
   /**
@@ -567,9 +570,14 @@ export class WireLayer {
       const p = path[k];
       const q = path[k + 1];
       if (Math.hypot(q.x - p.x, q.z - p.z) < MID_HANDLE_MIN_RUN) continue;
-      const s = route ? (route.plan.corners[k] + route.plan.corners[k + 1]) / 2 : 0;
+      const s = route ? (markAlong(route, k) + markAlong(route, k + 1)) / 2 : 0;
       const y = (route ? heightAt(route, s) : BASE_HEIGHT) + lift;
-      out.push({ at: new THREE.Vector3((p.x + q.x) / 2, y, (p.z + q.z) / 2), run: k, from: p, to: q });
+      // On the wire itself: one in a bundle lies a little aside from the line between its bends.
+      const plan = route?.marks ? route.plan : null;
+      const i = plan && plan.step > 0 ? Math.min(plan.x.length - 1, Math.round(s / plan.step)) : -1;
+      const x = plan && i >= 0 ? plan.x[i] : (p.x + q.x) / 2;
+      const z = plan && i >= 0 ? plan.z[i] : (p.z + q.z) / 2;
+      out.push({ at: new THREE.Vector3(x, y, z), run: k, from: p, to: q });
     }
     return out;
   }
