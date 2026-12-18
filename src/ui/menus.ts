@@ -135,11 +135,14 @@ function pickDD(i: number): void {
 
 const tip = document.createElement('div');
 let tipTimer = 0;
+/** What the tooltip is showing for: it goes when that leaves the page (a deleted note's ×, say). */
+let tipFor: HTMLElement | null = null;
 
 function showTip(t: HTMLElement): void {
   if (!document.body.contains(t) || !t.dataset.tip) return;
   tip.innerHTML = esc(t.dataset.tip) + (t.dataset.key ? `<kbd>${esc(t.dataset.key)}</kbd>` : '');
   tip.classList.add('show');
+  tipFor = t;
   const r = t.getBoundingClientRect();
   const w = tip.offsetWidth;
   const h = tip.offsetHeight;
@@ -153,6 +156,7 @@ function showTip(t: HTMLElement): void {
 export function hideTip(): void {
   window.clearTimeout(tipTimer);
   tip.classList.remove('show');
+  tipFor = null;
 }
 
 /** Sets up the menus, dropdowns and tooltips for the whole page. */
@@ -164,7 +168,10 @@ export function installMenus(): void {
   tip.id = 'tip';
   tip.className = 'tip';
 
-  new MutationObserver(() => enhanceSelects()).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(() => {
+    enhanceSelects();
+    if (tipFor && !tipFor.isConnected) hideTip();
+  }).observe(document.body, { childList: true, subtree: true });
   enhanceSelects();
 
   document.addEventListener(

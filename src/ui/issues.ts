@@ -1,5 +1,6 @@
 // While the power is on and something is wrong: a small "2 problems" button at the bottom left of the
-// desk. It opens a list above it; clicking a problem selects the part it's about.
+// desk. It opens a list above it; clicking a problem selects the part it's about
+// and brings it into view.
 
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
@@ -44,7 +45,7 @@ export class Issues {
         if (part || supply)
           b.addEventListener('click', () => {
             closeMenus();
-            this.tools.select({ kind: part ? 'part' : 'supply', id: id! });
+            this.tools.select({ kind: part ? 'part' : 'supply', id: id! }, true);
           });
         else b.disabled = true;
         return b;
