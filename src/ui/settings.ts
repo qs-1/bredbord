@@ -12,6 +12,7 @@ const KEYS = {
   panel: 'breadboard-sim/panel',
   helpSeen: 'breadboard-sim/help-seen',
   wireQuality: 'breadboard-sim/wire-quality',
+  wireStyle: 'bredbord/wire-style',
   lowResMoving: 'breadboard-sim/low-res-moving',
   pinNames: 'breadboard-sim/pin-names',
   magnifier: 'bredbord/magnifier',

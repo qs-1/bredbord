@@ -704,6 +704,17 @@ kbd {
 .choice[data-gfx] b {
   padding: 0;
 }
+.choice b .keycap {
+  min-width: 0;
+  height: 16px;
+  margin-left: 6px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 12px;
+  font-weight: 400;
+  color: var(--ink-2);
+  vertical-align: 1px;
+}
 .choice span {
   display: block;
   color: var(--ink-3);

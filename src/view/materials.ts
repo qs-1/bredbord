@@ -60,8 +60,13 @@ export const LIGHT_DIRECTION = new THREE.Vector3(-150, 330, 210).normalize();
 // like a round wire at any zoom for a fraction of a tube's triangles. In the shadow pass the strip
 // turns to face the light instead, so it casts a wire-wide shadow.
 
-/** Radius of the wire a ribbon draws, mm (the same as routing's WIRE_RADIUS). */
-const RIBBON_RADIUS = WIRE_RADIUS;
+/** Radius of the wire a ribbon draws, mm: the drawn wire's, shared by every ribbon so all change at once. */
+const ribbonRadius = { value: WIRE_RADIUS };
+
+/** Draws ribbons as wires of this radius (Classic wires are thicker). */
+export function setRibbonRadius(r: number): void {
+  ribbonRadius.value = r;
+}
 
 const RIBBON_HEAD = /* glsl */ `
 attribute vec3 aTangent;
@@ -85,7 +90,7 @@ vec3 wireAcross(vec3 eye) {
 
 /** The wire meshes are never moved, so a point's model space is world space. */
 function ribbonUniforms(shader: THREE.WebGLProgramParametersWithUniforms): void {
-  shader.uniforms.uWireRadius = { value: RIBBON_RADIUS };
+  shader.uniforms.uWireRadius = ribbonRadius;
   shader.uniforms.uWireToLight = { value: LIGHT_DIRECTION };
   shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\n' + RIBBON_HEAD);
 }

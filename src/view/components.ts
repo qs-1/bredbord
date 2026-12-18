@@ -68,6 +68,9 @@ function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeom
 const SEAT = 0.6;
 const BODY_H = 3.3;
 const CHIP_TOP = SEAT + BODY_H;
+/** How wide a DIP leg's shoulder is, and how high its tab out of the body comes. */
+const LEG_SHOULDER = 1.25;
+const LEG_TOP = 1.9;
 
 export function chipSize(def: DipDef): { length: number; width: number; span: number } {
   return { length: (def.pins / 2) * PITCH + 0.8, width: def.wide ? 13.2 : 6.35, span: (def.wide ? 6 : 3) * PITCH };
@@ -103,7 +106,7 @@ function chipLegs(def: DipDef): THREE.BufferGeometry {
         const z = (side * span) / 2;
         parts.push(
           new THREE.BoxGeometry(0.55, 0.26, tabLen).translate(x, 1.75, side * (half - 0.2 + tabLen / 2)),
-          new THREE.BoxGeometry(1.25, 1.5, 0.26).translate(x, 1.1, z),
+          new THREE.BoxGeometry(LEG_SHOULDER, 1.5, 0.26).translate(x, 1.1, z),
           new THREE.BoxGeometry(0.48, HOLE_DEPTH + 0.6, 0.26).translate(x, (0.6 - HOLE_DEPTH) / 2, z),
         );
       }
@@ -2148,7 +2151,7 @@ function legObstacles(pins: readonly V[], top: number, radius: number): Obstacle
   const span = legSpan(pins);
   return [pins[0], pins[1]].map((p) => {
     const leg = capsuleObstacle(p, span > PITCH + 0.01 ? mid.clone().lerp(p, PITCH / span) : p, radius, top);
-    return { ...leg, reach: LEG_REACH, key: `${leg.key}|leg` };
+    return { ...leg, reach: LEG_REACH, key: `${leg.key}|leg`, post: { x: p.x, z: p.z, r: radius } };
   });
 }
 
@@ -2177,9 +2180,14 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
     case 'dip': {
       const { length, width, span } = chipSize(def);
       const c = centroid(pins);
-      // The body and the legs coming down from its sides.
-      const half = Math.max(width, span + 0.7) / 2;
-      return [boxObstacle(c.x - length / 2, c.x + length / 2, c.z - half, c.z + half, H + CHIP_TOP)];
+      // The body, and the legs coming down from its sides only as high as their shoulders: a wire
+      // along the row beside the pins lies flat, and one crossing the chip climbs close to it.
+      const legs = ((def.pins / 2 - 1) * PITCH) / 2 + LEG_SHOULDER / 2;
+      const out = span / 2 + 0.13;
+      return [
+        boxObstacle(c.x - length / 2, c.x + length / 2, c.z - width / 2, c.z + width / 2, H + CHIP_TOP),
+        boxObstacle(c.x - legs, c.x + legs, c.z - out, c.z + out, H + LEG_TOP),
+      ];
     }
     case 'led': {
       const size = options.value ?? 5;
@@ -2234,8 +2242,14 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
       return [body, jack, ...arms, ...headers];
     }
     case 'button': {
+      // Its body and plate, the tabs of its legs out at the sides, and the cap on top in the middle.
       const c = centroid(pins);
-      return [boxObstacle(c.x - 3.2, c.x + 3.2, c.z - 3.2, c.z + 3.2, H + BUTTON_TOP + 1.4)];
+      const tab = 1.5 * PITCH + 0.15;
+      return [
+        boxObstacle(c.x - 3.1, c.x + 3.1, c.z - 3.1, c.z + 3.1, H + BUTTON_TOP),
+        boxObstacle(c.x - PITCH - 0.35, c.x + PITCH + 0.35, c.z - tab, c.z + tab, H + 1.15),
+        discObstacle(c, BUTTON_CAP_R, H + BUTTON_TOP + 1.4),
+      ];
     }
     case 'dipswitch': {
       const { length, width } = switchSize(def.positions);
@@ -2288,17 +2302,30 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
       ];
     }
     case 'slide': {
+      // Its body and plate, and the lever on top, anywhere along its travel.
       const c = pins[1];
-      return [boxObstacle(c.x - 4.4, c.x + 4.4, c.z - 1.9, c.z + 1.9, H + SLIDE_TOP + 2.7)];
+      const along = Math.abs(pins[2].x - pins[0].x) >= Math.abs(pins[2].z - pins[0].z);
+      const [a, b] = along ? [4.4, 1.9] : [1.9, 4.4];
+      const [la, lb] = along ? [2.7, 1.4] : [1.4, 2.7];
+      return [
+        boxObstacle(c.x - a, c.x + a, c.z - b, c.z + b, H + SLIDE_TOP + 0.3),
+        boxObstacle(c.x - la, c.x + la, c.z - lb, c.z + lb, H + SLIDE_TOP + 2.6),
+      ];
     }
     case 'pushswitch': {
+      // Its body, and the plunger standing out of the middle of it (out: so pushing it in, while the
+      // circuit runs, doesn't send every wire to be routed again).
       const c = centroid(pins);
       const r = PUSH_BODY / 2 + 0.2;
-      return [boxObstacle(c.x - r, c.x + r, c.z - r, c.z + r, H + PUSH_TOP + 2.4)];
+      const k = PUSH_KNOB / 2;
+      return [
+        boxObstacle(c.x - r, c.x + r, c.z - r, c.z + r, H + PUSH_TOP),
+        boxObstacle(c.x - k, c.x + k, c.z - k, c.z + k, H + PUSH_TOP + pushKnobRise(0)),
+      ];
     }
     case 'transistor': {
       const c = pins[1];
-      return [boxObstacle(c.x - 2.5, c.x + 2.5, c.z - 2.5, c.z + 2.5, H + TO92.base + TO92.height + 0.3)];
+      return [boxObstacle(c.x - 2.4, c.x + 2.4, c.z - 2.4, c.z + 2.4, H + TO92.base + TO92.height)];
     }
     case 'display': {
       const c = centroid(pins);
