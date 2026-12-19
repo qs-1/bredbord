@@ -553,6 +553,8 @@ kbd {
 /* menu items with a tick: the tick column is kept even when unticked, so labels line up */
 .mi.chk .ic svg {
   visibility: hidden;
+  /* The tick sits low in its 9 x 9 box: one pixel up centres it on the label. */
+  transform: translateY(calc(-1 * var(--u)));
 }
 .mi.chk[aria-checked='true'] .ic svg {
   visibility: visible;

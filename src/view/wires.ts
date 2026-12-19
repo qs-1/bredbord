@@ -364,10 +364,7 @@ function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor | 'leve
 
 export class WireLayer {
   readonly group = new THREE.Group();
-  /**
-   * Everything but the stripped ends in their holes: hidden while wires are held out of sight (H),
-   * so the holes they use still show tin in them.
-   */
+  /** Every wire, stripped ends and all: hidden while wires are out of sight (Hide wires, or H held). */
   private readonly body = new THREE.Group();
   /** While wires are hidden, a dot in each wire's colour on the holes it uses. */
   private ends: THREE.InstancedMesh | null = null;
@@ -396,7 +393,7 @@ export class WireLayer {
     this.group.add(this.body);
   }
 
-  /** Hides every wire but its ends in their holes, or shows them again. True if that changed anything. */
+  /** Hides every wire, leaving a dot in its colour on each hole it uses, or shows them again. True if that changed anything. */
   setHidden(on: boolean): boolean {
     if (this.body.visible === !on) return false;
     this.body.visible = !on;
@@ -715,7 +712,7 @@ export class WireLayer {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
     } else mesh = insulationMesh(geometry, key);
-    (key === 'bare' ? this.group : this.body).add(mesh);
+    this.body.add(mesh);
     this.merged.set(key, mesh);
   }
 

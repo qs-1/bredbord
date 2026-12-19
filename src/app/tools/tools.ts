@@ -1040,13 +1040,14 @@ export class Tools {
   }
 
   // ---- selection ----
-
+  /** Selects a part or wire (from outside, e.g. a problem report), and with `focus` brings it into view. */
   /** Selects a part or wire (from outside, e.g. a problem report). */
-  select(item: { kind: ItemRef['kind']; id: string }): void {
+  select(item: { kind: ItemRef['kind']; id: string }, focus = false): void {
     if (this.mode !== 'select') this.setMode('select');
     this.selection = { kind: item.kind, id: item.id };
     this.group = [];
     this.refresh();
+    if (focus) this.focus();
   }
 
   /** Selects these: one becomes the selection, several a group. */
@@ -2449,7 +2450,7 @@ export class Tools {
     if (this.mode === 'wire' && this.pending) this.refresh();
   }
 
-  /** While H is held every wire is out of sight; the holes they use still show their ends. */
+  /** While H is held every wire is out of sight; the holes they use show a dot in its colour. */
   private hideWires(on: boolean): void {
     this.wiresHeld = on;
     this.applyWiresHidden();
