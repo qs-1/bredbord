@@ -304,6 +304,10 @@ interface Entry extends Placed {
   box: THREE.Box3;
 }
 
+/** The dot marking a hidden wire's hole: about as wide as the wire, lying flat. */
+const endDot = new THREE.CircleGeometry(0.75, 20).rotateX(-Math.PI / 2);
+const endMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
 /** How near (mm) a ray has to pass a wire's centre line to pick it. */
 const pickReach = (): number => style.radius + 0.35;
 
@@ -362,6 +366,8 @@ export class WireLayer {
   readonly group = new THREE.Group();
   /** Every wire, stripped ends and all: hidden while wires are out of sight (Hide wires, or H held). */
   private readonly body = new THREE.Group();
+  /** While wires are hidden, a dot in each wire's colour on the holes it uses. */
+  private ends: THREE.InstancedMesh | null = null;
   private entries = new Map<Id, Entry>();
   private router: Router | ClassicRouter = style === STYLE.classic ? new ClassicRouter() : new Router();
   private placed: Placed[] = [];
@@ -387,11 +393,36 @@ export class WireLayer {
     this.group.add(this.body);
   }
 
-  /** Hides every wire, ends and all, or shows them again. True if that changed anything. */
+  /** Hides every wire, leaving a dot in its colour on each hole it uses, or shows them again. True if that changed anything. */
   setHidden(on: boolean): boolean {
     if (this.body.visible === !on) return false;
     this.body.visible = !on;
+    this.markEnds();
     return true;
+  }
+
+  /** Puts a dot on both ends of every wire while they're hidden, or takes the dots away. */
+  private markEnds(): void {
+    if (this.ends) {
+      this.group.remove(this.ends);
+      this.ends.dispose();
+      this.ends = null;
+    }
+    if (!this.hidden || !this.entries.size) return;
+    const mesh = new THREE.InstancedMesh(endDot, endMaterial, this.entries.size * 2);
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    let i = 0;
+    for (const e of this.entries.values()) {
+      c.setHex(WIRE_HEX[e.color]);
+      for (const p of [e.a, e.b]) {
+        mesh.setMatrixAt(i, m.makeTranslation(p.x, p.y + 0.04, p.z));
+        mesh.setColorAt(i++, c);
+      }
+    }
+    mesh.renderOrder = 2;
+    this.ends = mesh;
+    this.group.add(mesh);
   }
 
   get hidden(): boolean {
@@ -524,6 +555,7 @@ export class WireLayer {
       for (const mesh of this.merged.values()) mesh.visible = true;
     }
     this.showGhost(pending, pending ? (routes.get(pending) ?? null) : null);
+    if (this.hidden) this.markEnds();
     if (this.hoverId && !next.has(this.hoverId)) this.hoverId = null;
     for (const id of this.selected) if (!next.has(id)) this.selected.delete(id);
     this.refreshSleeves();

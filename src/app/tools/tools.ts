@@ -2450,7 +2450,7 @@ export class Tools {
     if (this.mode === 'wire' && this.pending) this.refresh();
   }
 
-  /** While H is held every wire is out of sight, ends and all. */
+  /** While H is held every wire is out of sight; the holes they use show a dot in its colour. */
   private hideWires(on: boolean): void {
     this.wiresHeld = on;
     this.applyWiresHidden();
