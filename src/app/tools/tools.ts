@@ -419,6 +419,8 @@ export class Tools {
   onNoteAdded: (at: HoleRef) => void = () => {};
   /** Shift+N: notes hidden or shown. */
   onToggleNotes: () => void = () => {};
+  /** C: shrinks the selection card to a chip with its name, or opens it again. False if there's no card to fold. */
+  onToggleCard: () => boolean = () => false;
   /** A part went into the board from the place tool, with its value (for the Recent parts). */
   onPlaced: (def: PartDef, value: number | undefined) => void = () => {};
 
@@ -2404,6 +2406,8 @@ export class Tools {
       case 'w':
         this.toggleWireTool();
         return true;
+      case 'c':
+        return this.onToggleCard();
       case 'escape':
         this.cancel();
         return true;

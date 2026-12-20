@@ -208,6 +208,7 @@ export class UI {
     this.notes.toast = (message) => this.toast(message);
     tools.onNoteAdded = (at) => this.notes.start(at);
     tools.onToggleNotes = () => this.notes.toggle();
+    tools.onToggleCard = () => this.inspector.toggleMini();
     this.notes.onHiddenChange = () => this.syncChecks();
     tools.onChange(() => this.refresh());
     store.subscribe(() => this.refresh());

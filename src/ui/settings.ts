@@ -24,6 +24,7 @@ const KEYS = {
   hideWires: 'breadboard-sim/hide-wires',
   dockHeight: 'breadboard-sim/dock-height',
   dockMin: 'breadboard-sim/dock-min',
+  cardMin: 'bredbord/card-min',
   codeTheme: 'bredbord/code-theme',
   codeWidth: 'bredbord/code-width',
 } as const;

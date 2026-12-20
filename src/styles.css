@@ -990,6 +990,50 @@ kbd {
   height: 28px;
   min-width: 28px;
 }
+/* Folded, the card is a chip with its name: click it, or press C, to open it again. Desktop only. */
+.card .hd .cfold .ic {
+  transform: rotate(180deg);
+  transition: transform 0.28s var(--ease);
+}
+.card.mini {
+  width: max-content;
+  max-width: 256px;
+}
+.card.mini:not(.folding) > :not(.hd) {
+  display: none;
+}
+.card.mini .hd {
+  padding: 4px 4px 4px 12px;
+  border-bottom-color: transparent;
+  border-radius: var(--r-card);
+  cursor: pointer;
+}
+.card.mini .hd:hover {
+  background: var(--raised);
+}
+.card.mini .hd .ib:not(.cfold) {
+  display: none;
+}
+.card.mini .hd .cfold .ic {
+  transform: none;
+}
+.card.mini .hd .cfold:hover {
+  background: none;
+}
+/* While it folds the box is cut to the size it's on its way to; what's under the title keeps its width. */
+.card.folding {
+  overflow: hidden;
+}
+.card.folding > * {
+  flex: none;
+}
+.card.folding > :not(.hd) {
+  width: var(--full);
+  transition: opacity 0.14s var(--ease);
+}
+.card.mini.folding > :not(.hd) {
+  opacity: 0;
+}
 .card .bd {
   padding: 12px;
   display: grid;
@@ -2526,6 +2570,9 @@ a.primary {
   .codep,
   .coding .parts,
   .coding:not(.code-sizing) :is(.card, .dock) {
+    transition: none;
+  }
+  .card .hd .cfold .ic {
     transition: none;
   }
   .codep > .code-view,

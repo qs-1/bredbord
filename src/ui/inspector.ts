@@ -46,7 +46,9 @@ import {
 import { openPicoScreen } from './pico-screen';
 import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText } from './dom';
 import { syncSelect } from './menus';
+import { still } from './motion';
 import { icon, paintIcons, WIRE_CSS } from './px';
+import { readFlag, writeFlag } from './settings';
 import { meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
 import { aboutPart } from './about';
@@ -154,8 +156,16 @@ const BOARD_TITLE: Partial<Record<BoardType, string>> = {
   mini: 'Mini breadboard',
 };
 
+/** The phone layout is on (see app/index.html). */
+const PHONE = document.documentElement.classList.contains('phone');
+
 export class Inspector {
   private readonly box = $('#card');
+  /**
+   * Shrunk to a chip with only its name, so it keeps out of the way of the board. A preference: every
+   * card comes up that way until it's opened again, and it's remembered. The phone's card has its own peek.
+   */
+  private mini = !PHONE && readFlag('cardMin', false);
   /** What the card shows, as text: it's only rebuilt when this changes. */
   private key = '';
   /** Readings on the card that change while the circuit runs, updated in place. */
@@ -350,7 +360,7 @@ export class Inspector {
       return;
     }
     box.append(body);
-    box.className = `card open${size ? ` ${size}` : ''}`;
+    box.className = `card open${size ? ` ${size}` : ''}${this.mini ? ' mini' : ''}`;
     paintIcons(box);
   }
 
@@ -362,13 +372,64 @@ export class Inspector {
     if (ref) tt.append(el('span', '', ref));
     hd.append(tt);
     const { tools } = this.deps;
+    if (!PHONE) {
+      hd.append(this.headButton('chev', '', 'C', () => {}, 'cfold'));
+      this.syncFold(hd);
+      // The whole title bar folds and opens it, not only its button; Rotate and Delete still do their own thing.
+      hd.addEventListener('click', (e) => {
+        const b = (e.target as Element).closest('button');
+        if (!b || b.classList.contains('cfold')) this.toggleMini();
+      });
+    }
     if (buttons.rotate) hd.append(this.headButton('rotate', 'Rotate', 'R', () => tools.rotate()));
     if (buttons.del) hd.append(this.headButton('trash', 'Delete', 'Del', () => tools.deleteSelection()));
     this.box.append(hd);
   }
 
-  private headButton(ic: 'rotate' | 'trash', tip: string, key: string, run: () => void): HTMLButtonElement {
-    const b = el('button', 'ib');
+  /** Shrinks the card to a chip, or opens it again, folding between the two. False if no card is up. */
+  toggleMini(): boolean {
+    const box = this.box;
+    if (PHONE || !box.classList.contains('open')) return false;
+    const from = box.getBoundingClientRect();
+    this.mini = !this.mini;
+    writeFlag('cardMin', this.mini);
+    box.getAnimations().forEach((a) => a.cancel());
+    box.classList.remove('folding');
+    box.classList.toggle('mini', this.mini);
+    const hd = box.querySelector<HTMLElement>('.hd');
+    if (hd) this.syncFold(hd);
+    if (still()) return true;
+    const to = box.getBoundingClientRect();
+    // While it folds, what's below the title keeps the card's full width and is cut off, rather than squeezed.
+    box.style.setProperty('--full', `${this.mini ? from.width : to.width}px`);
+    box.classList.add('folding');
+    const fold = box.animate(
+      [
+        { width: `${from.width}px`, height: `${from.height}px` },
+        { width: `${to.width}px`, height: `${to.height}px` },
+      ],
+      { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+    fold.onfinish = () => box.classList.remove('folding');
+    return true;
+  }
+
+  private syncFold(hd: HTMLElement): void {
+    const b = hd.querySelector<HTMLElement>('.cfold');
+    if (!b) return;
+    b.dataset.tip = this.mini ? 'Expand' : 'Collapse';
+    b.setAttribute('aria-label', b.dataset.tip);
+    b.setAttribute('aria-expanded', String(!this.mini));
+  }
+
+  private headButton(
+    ic: 'rotate' | 'trash' | 'chev',
+    tip: string,
+    key: string,
+    run: () => void,
+    cls = '',
+  ): HTMLButtonElement {
+    const b = el('button', cls ? `ib ${cls}` : 'ib');
     b.dataset.tip = tip;
     b.dataset.key = key;
     b.setAttribute('aria-label', tip);
