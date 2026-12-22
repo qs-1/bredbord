@@ -148,6 +148,44 @@ function blockShape(length: number, b: Block, turned: boolean): THREE.Shape {
   return s;
 }
 
+/**
+ * A block's top, `height` up: one plain rectangle where its holes are, and a border out to its outline. Left
+ * to itself three.js fans long slivers across it from every corner and notch, thinner than a pixel up
+ * close, and what's worked out per pixel (the holes' depth) goes wrong along them.
+ */
+function blockTop(length: number, b: Block, turned: boolean, height: number): THREE.BufferGeometry[] {
+  const in0 = (e: Edge): number => BEVEL + (e === 'slots' ? NOTCH.depth : b.rounded ? CORNER : 0) + 0.1;
+  const a0 = -length / 2 + BEVEL + (b.rail ? NOTCH.depth : b.rounded ? CORNER : 0) + 0.1;
+  const a1 = length / 2 - BEVEL - (b.rounded ? CORNER : 0) - 0.1;
+  const c0 = b.z0 + in0(b.top);
+  const c1 = b.z1 - in0(b.bottom);
+  const corners = [
+    [a0, c0],
+    [a1, c0],
+    [a1, c1],
+    [a0, c1],
+  ].map(([a, c]) => (turned ? new THREE.Vector2(c, -a) : new THREE.Vector2(a, -c)));
+  const border = blockShape(length, b, turned);
+  border.holes.push(new THREE.Path(corners));
+  return [border, new THREE.Shape(corners)].map((shape) => {
+    const g = new THREE.ShapeGeometry(shape, 6).rotateX(-Math.PI / 2).translate(0, height, 0);
+    const flat = groupOf(g, -1);
+    g.dispose();
+    return flat;
+  });
+}
+
+/** The triangles of a geometry that face down. */
+function underside(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const normal = geometry.getAttribute('normal');
+  const keep: number[] = [];
+  for (let i = 0; i < normal.count; i += 3) if (normal.getY(i) < 0) keep.push(i, i + 1, i + 2);
+  const g = geometry.clone().setIndex(keep);
+  const out = groupOf(g, -1);
+  g.dispose();
+  return out;
+}
+
 /** A box on the desk, x0..x1 by z0..z1, from y0 up to y1, its edges rounded by `bevel`; caps and sides in two groups. */
 function prism(
   x0: number,
@@ -286,7 +324,7 @@ function buildBoard(spec: BoardSpec): THREE.BufferGeometry {
     });
     g.rotateX(-Math.PI / 2);
     g.translate(0, B, 0);
-    caps.push(groupOf(g, 0));
+    caps.push(...blockTop(length, block, turned, H), underside(groupOf(g, 0)));
     sides.push(groupOf(g, 1));
     g.dispose();
 

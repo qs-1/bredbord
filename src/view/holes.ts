@@ -50,6 +50,7 @@ const FRAGMENT = /* glsl */ `
 uniform highp sampler2D uHoleMap;
 uniform vec2 uHoleBoard;
 uniform float uHoleDepth;
+uniform float uHoleFlat;
 varying vec2 vHole;
 varying vec3 vHoleEye;
 const float HOLE_TOP = 0.7;  // half the opening at the surface, over the chamfer
@@ -80,7 +81,7 @@ if (uHoleDepth > 0.5) {
     vec3 c = plastic;
     float light = 1.0;
     float sky = 1.0;
-    vec3 eye = normalize(vHoleEye);
+    vec3 eye = mix(normalize(vHoleEye), vec3(0.0, 0.0, 1.0), uHoleFlat);
     vec2 slide = -eye.xy / max(eye.z, 0.12);
     // The chamfer: seen where the line of sight is still outside the opening at its foot.
     vec2 lip = d + slide * HOLE_LIP;
@@ -130,7 +131,6 @@ export function withHoles(material: THREE.MeshStandardMaterial, spec: BoardSpec,
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uHoleFlat;
         varying vec2 vHole;
         varying vec3 vHoleEye;`,
       )
@@ -144,8 +144,9 @@ export function withHoles(material: THREE.MeshStandardMaterial, spec: BoardSpec,
           #ifdef USE_INSTANCING
             holeModel = modelMatrix * instanceMatrix;
           #endif
-          vec3 eye = normalize(cameraPosition - (holeModel * vec4(transformed, 1.0)).xyz);
-          eye = mix(eye, vec3(0.0, 1.0, 0.0), uHoleFlat) * mat3(holeModel);
+          // Left at its full length: that comes out right all over a long thin triangle, and one made a unit
+          // long here wouldn't.
+          vec3 eye = (cameraPosition - (holeModel * vec4(transformed, 1.0)).xyz) * mat3(holeModel);
           vHoleEye = vec3(eye.x, -eye.z, eye.y);
         }`,
       );
