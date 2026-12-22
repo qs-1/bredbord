@@ -206,22 +206,22 @@ uniform highp sampler2DShadow uProbe;
 uniform mat4 uProbeMatrix;
 uniform vec4 uRect; // x, z, width, depth
 uniform vec2 uSize;
-uniform float uBlur;
+uniform vec2 uBlur; // on the boards, and on the desk
 uniform vec4 uAdd;
-float reaches(float x, float y, float z) {
+float reaches(float x, float y, float z, float blur) {
   vec3 at = (uProbeMatrix * vec4(x, y, z, 1.0)).xyz;
   if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) return 1.0;
   float sum = 0.0;
-  sum += texture(uProbe, vec3(at.xy + vec2(-0.75, -0.25) * uBlur, at.z));
-  sum += texture(uProbe, vec3(at.xy + vec2(0.25, -0.75) * uBlur, at.z));
-  sum += texture(uProbe, vec3(at.xy + vec2(0.75, 0.25) * uBlur, at.z));
-  sum += texture(uProbe, vec3(at.xy + vec2(-0.25, 0.75) * uBlur, at.z));
+  sum += texture(uProbe, vec3(at.xy + vec2(-0.75, -0.25) * blur, at.z));
+  sum += texture(uProbe, vec3(at.xy + vec2(0.25, -0.75) * blur, at.z));
+  sum += texture(uProbe, vec3(at.xy + vec2(0.75, 0.25) * blur, at.z));
+  sum += texture(uProbe, vec3(at.xy + vec2(-0.25, 0.75) * blur, at.z));
   return sum * 0.25;
 }
 void main() {
   vec2 p = uRect.xy + gl_FragCoord.xy / uSize * uRect.zw;
-  float board = reaches(p.x, ${(H + LIFT).toFixed(2)}, p.y);
-  float desk = reaches(p.x, ${LIFT.toFixed(2)}, p.y);
+  float board = reaches(p.x, ${(H + LIFT).toFixed(2)}, p.y, uBlur.x);
+  float desk = reaches(p.x, ${LIFT.toFixed(2)}, p.y, uBlur.y);
   gl_FragColor = vec4(board, desk, board, desk) * uAdd;
 }
 `;
@@ -302,7 +302,7 @@ export class Grounding {
       uProbeMatrix: { value: new THREE.Matrix4() },
       uRect: { value: new THREE.Vector4() },
       uSize: { value: new THREE.Vector2() },
-      uBlur: { value: 0 },
+      uBlur: { value: new THREE.Vector2() },
       uAdd: { value: new THREE.Vector4() },
     },
     ...ADDING,
@@ -323,7 +323,12 @@ export class Grounding {
   private shown: THREE.WebGLRenderTarget;
   private next: THREE.WebGLRenderTarget;
   private quality: GroundingQuality;
-  private readonly directions: { dir: THREE.Vector3; add: THREE.Vector4; blur: number }[] = [];
+  /**
+   * `blur` softens a direction's shadows by that many of the shadow map's own dots. On the desk they're
+   * softened by `apart` mm too: as far as the next direction puts the shadow of a board's edge (further, the
+   * lower the light comes in), which is long and straight enough for the shadows to show one by one.
+   */
+  private readonly directions: { dir: THREE.Vector3; add: THREE.Vector4; blur: number; apart: number }[] = [];
   private bounds = new THREE.Box3();
   /** The area the picture being painted covers: x, z, width, depth. */
   private rect = new THREE.Vector4(0, 0, 1, 1);
@@ -377,6 +382,7 @@ export class Grounding {
         dir: new THREE.Vector3(x, y, z).normalize(),
         add: new THREE.Vector4(1 / q.sky, 1 / q.sky, 0, 0),
         blur: 2.2,
+        apart: Math.min(7, (H * Math.sqrt(Math.PI / q.sky)) / y ** 3),
       });
     }
     const side = new THREE.Vector3(0, 1, 0).cross(LIGHT_DIRECTION).normalize();
@@ -390,6 +396,7 @@ export class Grounding {
           .normalize(),
         add: new THREE.Vector4(0, 0, 1 / q.sun, 1 / q.sun),
         blur: 1.1,
+        apart: (H * LAMP_SPREAD * Math.sqrt(Math.PI / q.sun)) / LIGHT_DIRECTION.y ** 2,
       });
     }
     this.ready = false;
@@ -501,7 +508,7 @@ export class Grounding {
   }
 
   private draw(scene: THREE.Scene, i: number): void {
-    const { dir, add, blur } = this.directions[i];
+    const { dir, add, blur, apart } = this.directions[i];
     const r = this.renderer;
     const { probe } = this;
     const reach = this.sphere.radius + 12;
@@ -519,7 +526,9 @@ export class Grounding {
     u.uProbeMatrix.value.copy(probe.shadow.matrix);
     u.uRect.value.copy(this.rect);
     u.uSize.value.set(this.next.width, this.next.height);
-    u.uBlur.value = blur / probe.shadow.mapSize.x;
+    const across = probe.shadow.camera.right - probe.shadow.camera.left;
+    const onBoards = blur / probe.shadow.mapSize.x;
+    u.uBlur.value.set(onBoards, Math.max(onBoards, apart / across));
     u.uAdd.value.copy(add);
     r.autoClear = false;
     r.setRenderTarget(this.next);
