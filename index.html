@@ -4,7 +4,7 @@
     <meta name="google-site-verification" content="QHBnd5k_VkbEOMmylfVIssLf4325j4c-TOuZ7SrXLPc" />
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Bredbord – Free 3D Breadboard Simulator</title>
+    <title>Bredbord</title>
     <meta
       name="description"
       content="Build and simulate electronics circuits on a free 3D virtual breadboard, right in your browser."
@@ -297,71 +297,6 @@
           bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px));
         }
       }
-      /* The first screen's words, under the board: up before the board is, and gone once it starts to turn. */
-      .start {
-        position: absolute;
-        left: 0;
-        right: 0;
-        bottom: max(64px, calc(env(safe-area-inset-bottom) + 52px));
-        padding: 0 20px;
-        text-align: center;
-        transition:
-          opacity 0.3s var(--ease),
-          translate 0.45s var(--ease),
-          visibility 0s;
-      }
-      .start h1 {
-        margin: 0;
-        font-size: 22px;
-        line-height: 1.3;
-        font-weight: 600;
-        text-wrap: balance;
-      }
-      .start p {
-        margin: 16px 0 0;
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        gap: 8px;
-      }
-      .start a {
-        display: inline-flex;
-        align-items: center;
-        height: 40px;
-        padding: 0 16px;
-        border: 1px solid rgba(31, 29, 26, 0.14);
-        border-radius: 6px;
-        background: rgba(251, 250, 247, 0.92);
-        box-shadow: 0 1px 2px rgba(31, 29, 26, 0.08);
-        color: var(--ink);
-        text-decoration: none;
-        transition: background-color 0.15s var(--ease);
-      }
-      .start a:hover {
-        background: #fff;
-      }
-      .start a.go {
-        background: var(--ink);
-        border-color: var(--ink);
-        color: #fbfaf7;
-      }
-      .start a.go:hover {
-        background: #38342f;
-      }
-      .turning .start {
-        opacity: 0;
-        visibility: hidden;
-        translate: 0 -8px;
-        transition:
-          opacity 0.2s var(--ease),
-          translate 0.3s var(--ease),
-          visibility 0s 0.2s;
-      }
-      @media (max-width: 600px) {
-        .start h1 {
-          font-size: 19px;
-        }
-      }
       /* Before the first scroll: three pixels lighting up one after another, downwards, where the Try it
          button will be. */
       .scroll-hint {
@@ -443,116 +378,7 @@
           transform: none;
         }
       }
-      /* Below the board: a circuit running on the desk, with the desk lamp's switch (src/landing/lamp.ts). The
-         same picture twice, the lamp on and off, one laid over the other. */
-      .lit {
-        position: relative;
-        z-index: 1;
-        max-width: 1100px;
-        margin: 0 auto;
-        padding: 72px 24px 0;
-        pointer-events: none;
-      }
-      .lit a,
-      .lit button {
-        pointer-events: auto;
-      }
-      .lit figure {
-        position: relative;
-        margin: 0;
-        aspect-ratio: 16 / 9;
-        border-radius: 12px;
-        overflow: hidden;
-        background: #e9e7e1;
-        box-shadow:
-          0 1px 2px rgba(31, 29, 26, 0.12),
-          0 18px 48px rgba(31, 29, 26, 0.2);
-      }
-      .lit img {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-      }
-      .lit img.off {
-        opacity: 0;
-        transition: opacity 0.7s var(--ease);
-      }
-      .lit .dark img.off {
-        opacity: 1;
-      }
-      .lit button {
-        position: absolute;
-        left: 16px;
-        top: 16px;
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        height: 40px;
-        padding: 0 14px 0 12px;
-        border: 1px solid rgba(31, 29, 26, 0.14);
-        border-radius: 6px;
-        background: #fff;
-        color: var(--ink);
-        font: inherit;
-        cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
-      }
-      .lit button:hover {
-        background: #f0eee9;
-      }
-      .lit button svg {
-        width: 18px;
-        height: 18px;
-        fill: currentColor;
-      }
-      .lit figure + p {
-        margin: 20px 0 0;
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 4px 24px;
-        color: var(--ink-2);
-      }
-      .lit p a {
-        color: var(--ink);
-        text-underline-offset: 4px;
-      }
-      /* What else there is, three close looks. */
-      .looks {
-        list-style: none;
-        margin: 40px 0 0;
-        padding: 0;
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-        gap: 28px 24px;
-      }
-      .looks img {
-        position: static;
-        display: block;
-        height: auto;
-        aspect-ratio: 4 / 3;
-        border-radius: 10px;
-        background: #e9e7e1;
-        box-shadow: 0 1px 2px rgba(31, 29, 26, 0.12);
-      }
-      .looks h2 {
-        margin: 14px 0 2px;
-        font-size: 16px;
-        font-weight: 600;
-      }
-      .looks p {
-        margin: 0;
-        color: var(--ink-2);
-        text-wrap: pretty;
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .lit img.off {
-          transition: none;
-        }
-      }
-      /* Then Community (src/landing/community-strip.ts). */
+      /* Below the board: Community (src/landing/community-strip.ts). */
       /* Over the loose parts, but only the circuits and links take the pointer: elsewhere it reaches the parts. */
       .community,
       .foot {
@@ -857,78 +683,8 @@
               };
             })();
           </script>
-          <div class="start">
-            <h1>Build a circuit on a 3D breadboard and run it</h1>
-            <p><a class="go" href="/app/">Open simulator</a><a href="/app/?example=6">See an 8-bit computer</a></p>
-          </div>
           <div class="scroll-hint" aria-hidden="true"><i></i><i></i><i></i></div>
         </div>
-      </section>
-      <section class="lit" id="lit" aria-label="What it looks like">
-        <figure>
-          <img
-            src="/landing/desk-on.webp"
-            width="1600"
-            height="900"
-            loading="lazy"
-            decoding="async"
-            alt="An 8-bit computer built from logic chips on breadboards, running, with its LEDs lit"
-          />
-          <img
-            class="off"
-            src="/landing/desk-off.webp"
-            width="1600"
-            height="900"
-            loading="lazy"
-            decoding="async"
-            alt=""
-          />
-          <button type="button" aria-pressed="false">
-            <svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"></svg><span>Lights off</span>
-          </button>
-        </figure>
-        <p>
-          <span>An 8-bit computer made of logic chips, working out Fibonacci numbers.</span>
-          <a href="/app/?example=6">Open it running</a>
-        </p>
-        <ul class="looks">
-          <li>
-            <img
-              src="/landing/chips.webp"
-              width="720"
-              height="540"
-              loading="lazy"
-              decoding="async"
-              alt="A logic chip and wires on a breadboard, close up"
-            />
-            <h2>Chips that behave like the real ones</h2>
-            <p>74-series logic, 555s, memory, transistors, and what goes wrong when they’re wired wrong.</p>
-          </li>
-          <li>
-            <img
-              src="/landing/code.webp"
-              width="720"
-              height="540"
-              loading="lazy"
-              decoding="async"
-              alt="A 6502 computer with an LCD saying Hello, world!"
-            />
-            <h2>Your own code</h2>
-            <p>Arduino Nano and Raspberry Pi Pico sketches, and 6502 assembly, run on the board.</p>
-          </li>
-          <li>
-            <img
-              src="/landing/bench.webp"
-              width="720"
-              height="540"
-              loading="lazy"
-              decoding="async"
-              alt="A bench supply and an oscilloscope behind a breadboard"
-            />
-            <h2>Instruments</h2>
-            <p>A bench supply, a multimeter, a two-channel scope, and probes on any hole.</p>
-          </li>
-        </ul>
       </section>
       <section class="community" id="community" aria-labelledby="community-h">
         <h2 class="pxh" id="community-h">
@@ -953,7 +709,6 @@
     </footer>
     <!-- The footer's logo and the phone menu first: they're small, and the 3D board keeps the page busy. -->
     <script type="module" src="/src/landing/end.ts"></script>
-    <script type="module" src="/src/landing/lamp.ts"></script>
     <script type="module" src="/src/landing/landing.ts"></script>
     <script type="module" src="/src/landing/community-strip.ts"></script>
   </body>
