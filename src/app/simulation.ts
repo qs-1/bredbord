@@ -330,6 +330,10 @@ export class Simulation {
     return this.sim.time - this.poweredAt;
   }
   private poweredAt = 0;
+  /** Circuit time the power last came on, when the traces start afresh. */
+  get since(): number {
+    return this.poweredAt;
+  }
 
   get probes(): ProbeDoc[] {
     return this.store.doc.probes ?? [];

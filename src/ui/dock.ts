@@ -4,7 +4,8 @@
 //
 // Probes: one lane per probe, high and low drawn as a line with the highs shaded, a loose input dashed
 // through the middle, with the probe's hole and reading on the left. The cursor reads every lane; a click
-// drops a marker to time things against. Scroll to zoom, drag to look back.
+// drops a marker to time things against. Scroll to zoom, drag to look back. Under a wire that carries messages
+// (I2C, SPI, serial, LED colours) is what they say.
 
 import { canvasFont } from '../fonts';
 import type { SceneSync } from '../app/scene-sync';
@@ -13,6 +14,7 @@ import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import { BusTrace, type BusViewMode } from '../engine/busview';
 import { holeKey, type Id, type ProbeDoc } from '../engine/circuit';
+import { Decoder, READS, roleAt, type Piece, type Role } from '../engine/decode';
 import { CHIP_MODELS, LOGIC_HIGH, LOGIC_LOW, type BusRecord } from '../engine/sim/chips';
 import { PROBE_COLORS } from '../view/markers';
 import { arrived, FOLLOWING, scrolled, type Follow } from './busfollow';
@@ -27,6 +29,8 @@ const probeCss = (i: number): string => `#${PROBE_COLORS[i % PROBE_COLORS.length
 
 const RULER = 22;
 const LANE = 40;
+/** The strip under a lane with what's read off it. */
+const SAYS = 22;
 const MIN_SPAN = 1e-6;
 const MAX_SPAN = 10;
 const DRAG_START = 3;
@@ -47,6 +51,14 @@ export function formatSpan(t: number): string {
   return `${+t.toPrecision(4)} s`;
 }
 
+/** A time on the ruler, to as many places as tell it from the next tick, `step` on. */
+export function formatTick(t: number, step: number): string {
+  const [unit, name] = t < 1e-6 ? [1e-9, 'ns'] : t < 1e-3 ? [1e-6, 'µs'] : t < 1 ? [1e-3, 'ms'] : [1, 's'];
+  if (t === 0) return '0 s';
+  const places = Math.max(0, -Math.floor(Math.log10(step / unit) + 1e-6));
+  return `${(t / unit).toFixed(places)} ${name}`;
+}
+
 /** What a trace read at time `t` (NaN before it starts). */
 function valueAt(trace: Trace, t: number): number {
   let lo = 0;
@@ -57,6 +69,52 @@ function valueAt(trace: Trace, t: number): number {
     else hi = mid;
   }
   return lo > 0 ? trace.v[lo - 1] : NaN;
+}
+
+/** What a wire can be read as, for the menu in its lane: worked out by itself, or picked. */
+const READ_AS: readonly (readonly [Role | 'auto' | 'none', string])[] = [
+  ['auto', 'Auto'],
+  ['serial', 'Serial'],
+  ['sda', 'I2C data'],
+  ['scl', 'I2C clock'],
+  ['mosi', 'SPI data'],
+  ['sck', 'SPI clock'],
+  ['cs', 'SPI select'],
+  ['pixels', 'LED colours'],
+  ['none', 'Nothing'],
+];
+const SPEAKS: Partial<Record<Role, string>> = {
+  sda: 'I2C',
+  mosi: 'SPI',
+  miso: 'SPI, back',
+  serial: 'Serial',
+  pixels: 'LED colours',
+};
+/** A wire somebody still has to put a probe on before a message can be read. */
+const MISSING: Partial<Record<Role, string>> = {
+  scl: 'Put a probe on SCL too, to read what this says',
+  sck: 'Put a probe on the clock too, to read what this says',
+};
+
+/** A probe's lane: where it is, and what's read off its wire, if anything is. */
+interface Lane {
+  top: number;
+  role: Role | null;
+  decoder: Decoder | null;
+  /** The other wires it's read with, or the one that isn't probed. */
+  wires: { role: Role; id: Id }[];
+  missing: Role | null;
+}
+
+/** The first piece that ends after `t`; they come in order. */
+function firstEnding(pieces: readonly Piece[], t: number): number {
+  let [lo, hi] = [0, pieces.length];
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (pieces[mid].to < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 type Tab = 'probes' | 'bus';
@@ -85,8 +143,11 @@ export class Dock {
   private readonly lsvg = el('div', 'lsvg');
   private readonly canvas = el('canvas');
   private readonly g = this.canvas.getContext('2d')!;
-  private readonly labels: { value: HTMLElement }[] = [];
+  private readonly labels: { value: HTMLElement; says: HTMLElement }[] = [];
   private rowsKey = '';
+  private rows: Lane[] = [];
+  /** What people picked for a probe to be read as. */
+  private readonly readAs = new Map<Id, Role | 'auto' | 'none'>();
   private span = 1;
   private frozenAt: number | null = null;
   private hoverX: number | null = null;
@@ -485,6 +546,7 @@ export class Dock {
     if (this.marker !== null && this.marker > this.sim.time) this.marker = null;
     if (this.frozenAt !== null && this.frozenAt > this.sim.time) this.frozenAt = null;
     this.syncRows(probes);
+    this.decode();
     const at = this.cursorTime();
     probes.forEach((p, i) => {
       const trace = this.sim.traces.get(p.id);
@@ -497,15 +559,51 @@ export class Dock {
         text = Number.isFinite(v) ? `${v.toFixed(2)} V, ${levelOf(v).words}` : 'Floating';
       }
       setText(label.value, text);
+      const { role, decoder } = this.rows[i];
+      if (role && decoder) setText(label.says, `${SPEAKS[role]}${decoder.baud ? `, ${decoder.baud} baud` : ''}`);
     });
     this.paint(probes);
   }
 
+  /** Works out what each probe's wire is for, and which are read together. */
+  private syncReaders(probes: readonly ProbeDoc[]): void {
+    const { doc } = this.store;
+    const roles = probes.map((p): Role | null => {
+      const as = this.readAs.get(p.id) ?? 'auto';
+      return as === 'none' ? null : as === 'auto' ? roleAt(doc, this.sync.connectivity, p.at) : as;
+    });
+    let top = RULER;
+    this.rows = roles.map((role, i) => {
+      const read = role && READS[role];
+      const row: Lane = { top, role, decoder: null, wires: [], missing: null };
+      top += LANE + (read ? SAYS : 0);
+      if (!role || !read) return row;
+      row.wires = [{ role, id: probes[i].id }];
+      for (const other of [...read.with, ...read.also]) {
+        const k = roles.indexOf(other);
+        if (k >= 0) row.wires.push({ role: other, id: probes[k].id });
+        else if (read.with.includes(other)) row.missing = other;
+      }
+      if (!row.missing) row.decoder = new Decoder(role);
+      return row;
+    });
+  }
+
+  private decode(): void {
+    for (const { decoder, wires } of this.rows) {
+      const traces = wires.map(({ role, id }) => [role, this.sim.traces.get(id)] as const);
+      if (decoder && traces.every(([, trace]) => trace)) decoder.update(traces as [Role, Trace][], this.sim.time);
+    }
+  }
+
   /** One label per probe: a dot in its colour in a column of its own, then its name, its hole (cut short if it must) and its reading. */
   private syncRows(probes: readonly ProbeDoc[]): void {
-    const key = probes.map((p) => `${p.id}@${holeKey(p.at)}`).join(';') + `|${this.store.doc.boards.length}`;
+    // What a wire is for goes by everything on it, so any edit looks again; and each run's traces start afresh.
+    const run = this.sim.since;
+    const key = `${probes.map((p) => `${p.id}@${holeKey(p.at)}=${this.readAs.get(p.id)}`).join(';')}|${run}|${this.wiring()}`;
     if (key === this.rowsKey) return;
     this.rowsKey = key;
+    this.syncReaders(probes);
     this.labels.length = 0;
     this.lcol.replaceChildren(el('div', 'lsp'));
     probes.forEach((p, i) => {
@@ -521,17 +619,43 @@ export class Dock {
       top.append(el('b', '', probeRef(this.store.doc, p.id)), hole);
       const value = el('em');
       text.append(top, value);
+      const { role, decoder, missing } = this.rows[i];
+      const says = el('div', 'lsays');
+      const pick = el('select', 'sel');
+      const as = this.readAs.get(p.id) ?? 'auto';
+      for (const [v, name] of READ_AS) pick.append(new Option(name, v, v === as, v === as));
+      pick.setAttribute('aria-label', 'Read this wire as');
+      pick.addEventListener('change', () => {
+        this.readAs.set(p.id, pick.value as Role);
+        this.draw();
+      });
       const remove = el('button', 'ib');
       remove.dataset.tip = 'Remove this probe';
       remove.setAttribute('aria-label', 'Remove this probe');
       remove.append(icon('close', true));
       remove.addEventListener('click', () => this.tool.removeProbe(p.id));
-      row.append(dot, text, remove);
+      row.append(dot, text, pick, remove);
       this.lcol.append(row);
-      this.labels.push({ value });
+      if (decoder || missing) {
+        if (role) says.textContent = SPEAKS[role]!;
+        this.lcol.append(says);
+      }
+      this.labels.push({ value, says });
     });
     paintIcons(this.lcol);
   }
+
+  /** Changes whenever parts or wires do, which can change what a wire is for. */
+  private wiring(): number {
+    const { doc } = this.store;
+    if (doc !== this.wiredDoc || this.sync.connectivity !== this.wiredBy) this.wired++;
+    this.wiredDoc = doc;
+    this.wiredBy = this.sync.connectivity;
+    return this.wired;
+  }
+  private wired = 0;
+  private wiredDoc: unknown = null;
+  private wiredBy: unknown = null;
 
   /** A probe's hole, as its lane is labelled. */
   private where(at: ProbeDoc['at']): string {
@@ -618,7 +742,8 @@ export class Dock {
   private paint(probes: readonly ProbeDoc[]): void {
     const ratio = window.devicePixelRatio || 1;
     const w = this.lsvg.clientWidth;
-    const h = RULER + probes.length * LANE;
+    const last = this.rows[this.rows.length - 1];
+    const h = last.top + LANE + (last.decoder || last.missing ? SAYS : 0);
     if (!w) return;
     if (this.canvas.width !== Math.round(w * ratio) || this.canvas.height !== Math.round(h * ratio)) {
       this.canvas.width = Math.round(w * ratio);
@@ -644,15 +769,22 @@ export class Dock {
       g.fillStyle = 'rgba(31,29,26,.06)';
       g.fillRect(x - 0.5, 16, 1, h - 16);
       g.fillStyle = '#7b756b';
-      if (t >= 0) g.fillText(formatSpan(+t.toPrecision(6)), x + 4, 15);
+      if (t >= 0) g.fillText(formatTick(+t.toPrecision(12), step), x + 4, 15);
     }
     g.fillStyle = 'rgba(31,29,26,.10)';
     g.fillRect(0, RULER, w, 1);
 
     probes.forEach((p, i) => {
-      const top = RULER + i * LANE;
+      const { top, decoder, missing } = this.rows[i];
+      const below = top + LANE + (decoder || missing ? SAYS : 0);
       g.fillStyle = 'rgba(31,29,26,.10)';
-      g.fillRect(0, top + LANE, w, 1);
+      g.fillRect(0, below, w, 1);
+      if (decoder) this.says(decoder.pieces, start, end, xOf, top + LANE - 3, probeCss(i));
+      else if (missing) {
+        g.font = canvasFont('ui', 400, 11);
+        g.fillStyle = '#7b756b';
+        g.fillText(MISSING[missing]!, 8, top + LANE + 11);
+      }
       const trace = this.sim.traces.get(p.id);
       if (trace?.t.length) this.trace(trace, start, end, xOf, top + 9, top + 31, top + 20, probeCss(i));
     });
@@ -660,7 +792,7 @@ export class Dock {
       g.font = canvasFont('ui', 400, 12.5);
       g.fillStyle = '#7b756b';
       g.textAlign = 'center';
-      g.fillText('Turn the power on to see what each probe sees', w / 2, RULER + (probes.length * LANE) / 2 + 4);
+      g.fillText('Turn the power on to see what each probe sees', w / 2, (RULER + h) / 2 + 4);
       g.textAlign = 'start';
     }
 
@@ -700,6 +832,76 @@ export class Dock {
     g.fill();
     g.fillStyle = '#fff';
     g.fillText(label, lx + 6, 14);
+  }
+
+  /** What was read off a wire, each piece under where it came: as much of it as there's room for. */
+  private says(
+    pieces: readonly Piece[],
+    start: number,
+    end: number,
+    xOf: (t: number) => number,
+    top: number,
+    color: string,
+  ): void {
+    const g = this.g;
+    const height = 16;
+    g.font = canvasFont('code', 400, 11);
+    g.textAlign = 'center';
+    const wide = (s: string): number => s.length * this.codeWidth();
+    let k = firstEnding(pieces, start);
+    const box = (a: number, b: number, bad: boolean): void => {
+      g.fillStyle = bad ? '#e2362a26' : `${color}26`;
+      g.fillRect(a, top, Math.max(1, b - a - 1), height);
+    };
+    const write = (text: string, a: number, b: number, bad: boolean): void => {
+      g.fillStyle = bad ? '#b3261c' : '#1f1d1a';
+      // Kept in view while its piece runs off the edge.
+      const [x0, x1] = [Math.max(a, 0), Math.min(b, g.canvas.clientWidth)];
+      if (x1 - x0 >= wide(text)) g.fillText(text, (x0 + x1) / 2, top + 12);
+    };
+    for (; k < pieces.length && pieces[k].from <= end; k++) {
+      const piece = pieces[k];
+      const [a, b] = [xOf(piece.from), xOf(piece.to)];
+      if (piece.kind === 'mark') {
+        // Starts and stops are a line, with their letter where nothing's in the way.
+        g.fillStyle = color;
+        g.fillRect(Math.round(a), top, 1, height);
+        continue;
+      }
+      const bad = piece.kind === 'bad';
+      // Letters too narrow to read one by one are read as a line of text.
+      let [text, to] = [piece.text, b];
+      if (piece.char && b - a < wide(text) + 4) {
+        text = '';
+        let j = k;
+        for (; j < pieces.length && pieces[j].char && pieces[j].from <= end; j++) {
+          // A rest longer than a few letters starts another line of text.
+          if (j > k && pieces[j].from - pieces[j - 1].to > 3 * (piece.to - piece.from)) break;
+          text += pieces[j].text === '␣' ? ' ' : pieces[j].text;
+          to = xOf(pieces[j].to);
+        }
+        k = j - 1;
+        box(a, to, false);
+        const room = Math.floor((to - Math.max(a, 0) - 4) / this.codeWidth());
+        if (room < text.length) text = room > 2 ? `${text.slice(0, room - 1)}…` : '';
+        write(text, a, to, false);
+        continue;
+      }
+      // Many in one pixel are drawn as one.
+      while (b - a < 1 && k + 1 < pieces.length && pieces[k + 1].from <= end && xOf(pieces[k + 1].to) - a < 1) k++;
+      box(a, b, bad);
+      if (piece.long && b - a > wide(piece.long) + 6) text = piece.long;
+      write(text, a, b, bad);
+    }
+    g.textAlign = 'start';
+  }
+
+  private charWidth = 0;
+  /** How wide a letter of the code font is at 11 px, measured once it's loaded. */
+  private codeWidth(): number {
+    if (!this.charWidth || !document.fonts.check(canvasFont('code', 400, 11)))
+      this.charWidth = this.g.measureText('0').width;
+    return this.charWidth;
   }
 
   /** A lane in its probe's colour: high at the top, low at the bottom, in between half way, highs shaded, loose dashed through the middle. */

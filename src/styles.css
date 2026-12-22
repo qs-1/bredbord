@@ -2380,6 +2380,8 @@ a.primary {
   line-height: 16px;
   color: var(--ink-2);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .lname .ib {
   height: 24px;
@@ -2388,6 +2390,30 @@ a.primary {
 }
 .lname:hover .ib {
   visibility: visible;
+}
+/* what to read it as, out of the way until it's wanted */
+.lname .sel.dd {
+  flex: none;
+  width: 84px;
+  height: 24px;
+  font-size: 12px;
+  display: none;
+}
+.lname:hover .sel.dd,
+.lname .sel.dd[aria-expanded='true'] {
+  display: flex;
+}
+/* what its messages are, level with them under the trace */
+.lsays {
+  height: 22px;
+  margin-top: -1px;
+  padding: 1px 12px 0 32px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bar);
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  position: relative;
 }
 .lsvg {
   flex: 1;
