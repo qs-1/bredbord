@@ -191,12 +191,7 @@ export class Desk {
           float shadow = shadowUv.x < 0.0 || shadowUv.x > 1.0 || shadowUv.y < 0.0 || shadowUv.y > 1.0 ? 1.0 : texture2D(uDeskShadow, shadowUv).r;
           // The painted picture has a softer shadow, and how much of the sky gets here.
           vec2 groundSpot = groundUv(vDeskWorld);
-          // The desk is a long way under the light directions the ground map is made of, so each one's shadow
-          // stands apart; four more looks round about run them together.
-          vec2 near = 3.5 * uGroundRect.zw;
-          vec4 ground = 0.2 * (groundAt(groundSpot)
-            + groundAt(groundSpot + near * vec2(0.92, 0.38)) + groundAt(groundSpot + near * vec2(-0.38, 0.92))
-            + groundAt(groundSpot - near * vec2(0.92, 0.38)) + groundAt(groundSpot - near * vec2(-0.38, 0.92)));
+          vec4 ground = groundAt(groundSpot);
           float sky = ground.g;
           shadow = uGroundOn > 0.5 ? ground.a : shadow;
           vec2 place = deskViewToTable(normalize(cameraPosition - vDeskWorld)) * (DESK_TABLE - 1.0) + 0.5;
