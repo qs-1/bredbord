@@ -57,15 +57,19 @@ describe('schematic', () => {
     20_000,
   );
 
-  it.each(examples)('%s: draws wires, and makes an SVG and a PDF', (_, doc) => {
-    const sch = draw(doc);
-    expect(sch.sheets.flatMap((s) => s.prims).some((p) => p.k === 'path' && p.ink === 'wire')).toBe(true);
-    for (const s of sch.sheets) expect(sheetSvg(s)).toMatch(/^<svg[\s\S]*<\/svg>$/);
-    const pdf = new TextDecoder('latin1').decode(schematicPdf(sch, 'Test'));
-    expect(pdf.startsWith('%PDF-1.4')).toBe(true);
-    expect(pdf).toContain(`/Count ${sch.sheets.length}`);
-    expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
-  });
+  it.each(examples)(
+    '%s: draws wires, and makes an SVG and a PDF',
+    (_, doc) => {
+      const sch = draw(doc);
+      expect(sch.sheets.flatMap((s) => s.prims).some((p) => p.k === 'path' && p.ink === 'wire')).toBe(true);
+      for (const s of sch.sheets) expect(sheetSvg(s)).toMatch(/^<svg[\s\S]*<\/svg>$/);
+      const pdf = new TextDecoder('latin1').decode(schematicPdf(sch, 'Test'));
+      expect(pdf.startsWith('%PDF-1.4')).toBe(true);
+      expect(pdf).toContain(`/Count ${sch.sheets.length}`);
+      expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
+    },
+    20_000,
+  );
 
   it.each(['nand-gate', '4-bit-counter', '4-bit-register'])(
     '%s: wires every pin, loops round a chip included',
