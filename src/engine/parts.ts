@@ -217,6 +217,28 @@ export interface AmpDef extends PartBase {
   readonly pinNames: readonly string[];
 }
 
+/**
+ * A module on a single row of header pins: a chip or a sensor on a small board of its own. What's round it for a
+ * sensor to notice (how far off the wall is, how warm the room) is set on its card and kept in the part's `around`.
+ */
+export interface ModuleDef extends PartBase {
+  readonly kind: 'module';
+  readonly pinNames: readonly string[];
+  readonly senses?: readonly Sense[];
+}
+
+/** Something a sensor can notice, as a slider on its card. */
+export interface Sense {
+  readonly key: string;
+  readonly label: string;
+  readonly unit: string;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  /** What it is until someone sets it. */
+  readonly usual: number;
+}
+
 /** Pico pins 1–40, counted like a DIP from GP0 at the USB end. */
 export const PICO_PIN_NAMES: readonly string[] = [
   'GP0',
@@ -322,7 +344,8 @@ export type PartDef =
   | LcdDef
   | PicoDef
   | TftDef
-  | AmpDef;
+  | AmpDef
+  | ModuleDef;
 
 /**
  * Where each LED colour starts to conduct, volts; on top of this its series resistance adds about
@@ -940,6 +963,13 @@ export const PART_LIST: readonly PartDef[] = [
     subtitle: 'MAX98357A, with a speaker',
     pinNames: AMP_PIN_NAMES,
   },
+  {
+    kind: 'module',
+    id: 'oled-ssd1306',
+    title: 'OLED screen',
+    subtitle: '0.96" 128 × 64, SSD1306',
+    pinNames: ['GND', 'VCC', 'SCL', 'SDA'],
+  },
 ];
 
 export const PARTS: Readonly<Record<string, PartDef>> = Object.fromEntries(PART_LIST.map((p) => [p.id, p]));
@@ -995,6 +1025,8 @@ export function pinCount(def: PartDef): number {
       return 8;
     case 'amp':
       return 7;
+    case 'module':
+      return def.pinNames.length;
     case 'button':
     case 'power':
       return 4;

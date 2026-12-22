@@ -14,12 +14,14 @@
 
 import type { Id, PartDoc } from '../../circuit';
 import { PICO_PIN_NAMES, PICO_POWER } from '../../parts';
-import type { BusLink, ChipIO, ChipModel } from '../chips';
+import type { BusLink, ChipIO, ChipModel, I2cBus } from '../chips';
+import type { I2cTarget } from '../i2c';
 import type { Jit } from 'rp2040-wasm/jit';
 import type { FromPico, PicoPicture, ToPico } from './apart';
 import {
   BYTE,
   makePico,
+  PINS,
   picoSerialOut,
   powerPico,
   PULLS,
@@ -128,6 +130,18 @@ const MAIN_LINE = /File "main\.py", line (\d+)/g;
  */
 type Saving = { step: 'boot' | 'raw' | 'write' | 'reboot'; heard: string; since: number };
 
+/** An I2C bus it works by itself (see I2cBus): its GPIOs, how they stand, and since when, µs. */
+interface OwnBus {
+  bus: I2cBus;
+  ports: I2cTarget[];
+  sda: number;
+  scl: number;
+  levels: [number, number];
+  since: [number, number];
+  rises: [number, number];
+  low: [number, number];
+}
+
 export class PicoRun {
   /** What it has printed on its USB serial port. */
   serial = '';
@@ -168,6 +182,12 @@ export class PicoRun {
   private wired = -1;
   private tapped = 0;
   private links: readonly BusLink[] = [];
+  private i2c: readonly I2cBus[] = [];
+  private buses: OwnBus[] = [];
+  /** The GPIOs of those buses, as a mask, and the levels on them. */
+  private own = 0;
+  private ownLevels = 0;
+  private memory: Uint32Array | null = null;
   private wiredAs = '';
   private inputs = -1;
   private volts = [NaN, NaN, NaN];
@@ -266,12 +286,95 @@ export class PicoRun {
     const hz = x.rp_clk_sys() || 12e6;
     // Nothing on its pins changes before the next thing due in the circuit, unless it's the chip's own doing.
     const horizon = this.wired ? ((io.horizon?.() ?? Infinity) - this.start) * 1e6 - now : AHEAD;
-    x.rp_run(Math.max(1, Math.round((Math.min(AHEAD, horizon) * hz) / 1e6)));
-    this.jit!.pump();
+    const until = now + Math.min(AHEAD, horizon);
+    for (const b of this.buses) b.ports = b.bus.ports();
+    do {
+      x.rp_run(Math.max(1, Math.round(((until - x.rp_now_us()) * hz) / 1e6)));
+      this.jit!.pump();
+    } while (this.own && this.answerOwn() && x.rp_now_us() < until);
+    this.tallyOwn();
     const changes = takeChanges(x);
     if (changes) this.queue.push({ ...changes, wirings: this.wirings });
     this.listen(picoSerialOut(x));
     return this.next(now, this.land(now));
+  }
+
+  /**
+   * After it has stopped at a change on a bus of its own: the parts on it answer there and then. True if that was
+   * all that changed, so it can go straight on.
+   */
+  private answerOwn(): boolean {
+    const x = this.x!;
+    const n = x.rp_rec_n();
+    if (!n) return false;
+    if (this.memory?.buffer !== x.memory.buffer) this.memory = new Uint32Array(x.memory.buffer);
+    const words = this.memory!;
+    const { own, pins } = this;
+    const from = x.rp_recs() >> 2;
+    let alone = true;
+    for (let r = from; r < from + n * 8; r += 8) {
+      const [out, oe, kind] = [words[r + 3], words[r + 4], words[r + 5]];
+      if (kind === BYTE || kind === SAMPLE) {
+        alone = false;
+        continue;
+      }
+      if (kind !== PINS || ((out ^ pins.out) & oe & ~own) | ((oe ^ pins.oe) & ~own)) alone = false;
+      this.stepOwn(out, oe);
+      if (!alone) continue;
+      pins.out = out;
+      pins.oe = oe;
+    }
+    if (alone) x.rp_rec_clear();
+    return alone;
+  }
+
+  /** Works out the levels on its own buses with it driving them so, and what the parts there make of them. */
+  private stepOwn(out: number, oe: number): void {
+    const x = this.x!;
+    const t = x.rp_now_us();
+    const now = this.start + t / 1e6;
+    let levels = 0;
+    for (const b of this.buses) {
+      const { ports } = b;
+      const held = (g: number): boolean => !!((oe >> g) & 1) && !((out >> g) & 1);
+      const scl = held(b.scl) ? 0 : 1;
+      let sda = 0;
+      // A part's answer changes SDA, which the others hear too.
+      for (let i = 0; i < 3; i++) {
+        const next = held(b.sda) || ports.some((p) => p.low) ? 0 : 1;
+        if (i && next === sda) break;
+        sda = next;
+        for (const p of ports) p.step(sda, scl, now);
+      }
+      [sda, scl].forEach((level, line) => {
+        if (level === b.levels[line]) return;
+        if (level) {
+          b.rises[line]++;
+          b.low[line] += (t - b.since[line]) / 1e6;
+        }
+        b.levels[line] = level;
+        b.since[line] = t;
+      });
+      levels |= (sda << b.sda) | (scl << b.scl);
+    }
+    this.ownLevels = levels;
+    this.setInputs((this.inputs & ~this.own) | levels);
+  }
+
+  private tallyOwn(): void {
+    for (const b of this.buses) {
+      if (!b.rises[0] && !b.rises[1]) continue;
+      b.bus.tally({ rises: b.rises[0], low: b.low[0] }, { rises: b.rises[1], low: b.low[1] });
+      b.rises = [0, 0];
+      b.low = [0, 0];
+    }
+  }
+
+  private setInputs(v: number): void {
+    if (v === this.inputs) return;
+    this.inputs = v;
+    if (this.x) this.x.rp_set_inputs(v >>> 0);
+    else this.tell.inputs = v;
   }
 
   /** On its own thread: lands what it has done by `now` (µs), and lets it go further. */
@@ -413,8 +516,10 @@ export class PicoRun {
     let wired = 0;
     for (const g of HEADER_GPIOS) if (io.connected?.(PICO_GPIO_PIN[g])) wired |= 1 << g;
     const links = io.links ?? [];
-    if (wired === this.wired && links === this.links) return this.watchScreens();
+    const i2c = (this.x && io.i2c) || [];
+    if (wired === this.wired && links === this.links && i2c === this.i2c) return this.watchScreens();
     this.links = links;
+    this.i2c = i2c;
     let tapped = 0;
     const gpio = (pin: number): number => PICO_GPIO_PIN.indexOf(pin);
     const taps = links.map(({ mode, clock, data, select }): PicoTap => {
@@ -423,13 +528,31 @@ export class PicoRun {
       return tap;
     });
     tapped &= wired;
-    const seen = wired & ~tapped;
+    const was = this.buses;
+    this.buses = i2c.map((bus) => {
+      const [sda, scl] = [gpio(bus.sda), gpio(bus.scl)];
+      const before = was.find((b) => b.sda === sda && b.scl === scl);
+      return {
+        ports: [],
+        levels: [1, 1],
+        since: [0, 0],
+        rises: [0, 0],
+        low: [0, 0],
+        ...before,
+        bus,
+        sda,
+        scl,
+      } as OwnBus;
+    });
+    this.own = this.buses.reduce((mask, b) => mask | (1 << b.sda) | (1 << b.scl), 0);
+    this.ownLevels = this.buses.reduce((mask, b) => mask | (b.levels[0] << b.sda) | (b.levels[1] << b.scl), 0);
+    const seen = wired & ~tapped & ~this.own;
     const screens = links.map(
       ({ screen, select }) =>
         screen && { reset: gpio(screen.reset), command: gpio(screen.command), select: gpio(select) },
     );
     // The circuit is put together again at every edit and press of a button, mostly with these wires as they were.
-    const as = JSON.stringify([wired, taps, screens]);
+    const as = JSON.stringify([wired, taps, screens, this.own]);
     const same = this.wired !== -1 && as === this.wiredAs;
     this.wiredAs = as;
     this.wired = wired;
@@ -439,7 +562,7 @@ export class PicoRun {
       // It stops where a change could come back to it, so it reads the answer.
       let stop = 0;
       for (const g of HEADER_GPIOS) if ((seen >> g) & 1 && io.answers?.(PICO_GPIO_PIN[g]) !== false) stop |= 1 << g;
-      watchPico(x, taps, seen, stop);
+      watchPico(x, taps, seen | this.own, stop | this.own);
       x.rp_pins_ext((wired | (1 << VBUS_SENSE)) >>> 0);
       // It's ahead of the circuit, which goes on from the last change that has landed unless the wires are others.
       if (!same)
@@ -479,7 +602,7 @@ export class PicoRun {
   /** Puts its pins on the circuit as it drives them, and its pulls too if they've changed. */
   private drive(pulls: boolean): void {
     const { io, pins } = this;
-    const seen = this.wired & ~this.tapped;
+    const seen = this.wired & ~this.tapped & ~this.own;
     for (const g of HEADER_GPIOS) {
       const on = (seen >> g) & 1;
       if (!on && !pulls) continue;
@@ -499,11 +622,7 @@ export class PicoRun {
     const { io, x } = this;
     let v = 1 << VBUS_SENSE;
     for (const g of HEADER_GPIOS) if ((this.wired >> g) & 1 && io.get(PICO_GPIO_PIN[g])) v |= 1 << g;
-    if (v !== this.inputs) {
-      this.inputs = v;
-      if (x) x.rp_set_inputs(v >>> 0);
-      else this.tell.inputs = v;
-    }
+    this.setInputs((v & ~this.own) | this.ownLevels);
     for (let ch = 0; ch < 3; ch++) {
       const pin = PICO_GPIO_PIN[ADC_GPIO + ch];
       const at = (this.wired >> (ADC_GPIO + ch)) & 1 ? io.volts(pin) : NaN;
@@ -512,7 +631,8 @@ export class PicoRun {
       this.volts[ch] = volts;
       const steady = io.steady(pin);
       const heading = Number.isFinite(steady) ? Math.max(0, Math.min(3.3, steady)) : volts;
-      if (x) x.rp_adc_input(ch, volts, heading, 0);
+      const rate = io.rate?.(pin) ?? 0;
+      if (x) x.rp_adc_input(ch, volts, heading, rate ? 1e6 / rate : 0);
       else (this.tell.adc ??= []).push([ch, volts, heading]);
     }
   }

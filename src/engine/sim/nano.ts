@@ -287,6 +287,7 @@ export const NANO_MODEL: ChipModel = {
   inputs: [...HEADER, ...RESET],
   outputs: HEADER,
   clocked: true,
+  taps: true,
   eeprom: EEPROM_BYTES,
   eval(io, s) {
     for (const pin of RESET) io.pull?.(pin, true);

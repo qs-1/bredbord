@@ -36,12 +36,14 @@ import {
   type Drive,
   type Family,
   type FamilyTraits,
+  type I2cBus,
 } from './chips';
 import { Network } from './electrical';
 import { AMP_MODEL, type AmpState } from './amp';
 import { NANO_LED_HEADER, NANO_MODEL, NANO_POWER } from './nano';
 import { PICO_MODEL } from './pico/chip';
 import { TFT_MODEL, type TftState } from './tft';
+import { MODULE_MODELS } from './modules';
 import { LCD_BACKLIGHT, LCD_MODEL, LCD_V0, lcdReading, type LcdReading } from './lcd';
 
 export { decodeBytes, encodeBytes };
@@ -363,6 +365,8 @@ export interface SimResult {
   tfts: Map<Id, TftState>;
   /** I2S amplifiers that are powered, and what they've played. */
   amps: Map<Id, AmpState>;
+  /** Modules that are powered: what each one's model keeps (sim/modules/). */
+  modules: Map<Id, object>;
   problems: Problem[];
   settled: boolean;
 }
@@ -395,6 +399,7 @@ class ChipRun implements ChipIO {
   readonly pulldowns: Uint8Array;
   readonly bias: ({ volts: (vcc: number) => number; g: number } | undefined)[] = [];
   links: BusLink[] = [];
+  i2c: I2cBus[] = [];
 
   constructor(
     readonly part: PartDoc,
@@ -450,6 +455,11 @@ class ChipRun implements ChipIO {
   steady(pin: number): number {
     const n = this.nets[pin];
     return n < 0 ? NaN : this.network.steady[n] - this.gnd;
+  }
+
+  rate(pin: number): number {
+    const n = this.nets[pin];
+    return n < 0 ? 0 : this.network.rateAt(n, this.now);
   }
 
   set(pin: number, value: Drive): void {
@@ -512,7 +522,7 @@ const BOARD_MODELS: Partial<Record<PartDef['kind'], ChipModel>> = {
 };
 const modelOf = (part: PartDoc): ChipModel | undefined => {
   const kind = PARTS[part.def]?.kind;
-  return (kind && BOARD_MODELS[kind]) || CHIP_MODELS[part.def];
+  return (kind && BOARD_MODELS[kind]) || CHIP_MODELS[part.def] || MODULE_MODELS[part.def];
 };
 
 export const memoryField = (part: PartDoc): 'data' | 'eeprom' => (modelOf(part)?.eeprom ? 'eeprom' : 'data');
@@ -781,6 +791,11 @@ export class Simulator {
         case 'amp':
           this.addChip(part, BOARD_MODELS[def.kind]!, nets);
           break;
+        case 'module': {
+          const model = MODULE_MODELS[def.id];
+          if (model) this.addChip(part, model, nets);
+          break;
+        }
         case 'lcd': {
           this.addChip(part, LCD_MODEL, nets);
           // The backlight: an LED behind the module's own resistor, lit or not whatever the controller does.
@@ -820,6 +835,8 @@ export class Simulator {
       }
     }
 
+    this.partNets = partNets;
+    this.doc = doc;
     this.linkBuses();
     this.joinGroups(doc, partNets);
     net.compile(this.time);
@@ -831,6 +848,19 @@ export class Simulator {
     net.predict(this.time, this.thresholdsOf);
     this.resetWindow();
     this.watcher?.();
+  }
+
+  /** Holes someone is watching (a probe, a scope's leads): the nets they're on show every edge. */
+  private watching: readonly HoleRef[] = [];
+  private doc: CircuitDoc | null = null;
+  private partNets: number[][] = [];
+
+  /** Says which holes are being watched. A bus on one of them is played out edge by edge, however slow that is. */
+  lookAt(holes: readonly HoleRef[]): void {
+    const key = (refs: readonly HoleRef[]): string => refs.map((r) => `${r.board}:${r.hole}`).join();
+    if (key(holes) === key(this.watching)) return;
+    this.watching = [...holes];
+    if (this.net) this.linkBuses();
   }
 
   /** Called whenever something switches (and after every rebuild), at that moment's circuit time. */
@@ -1001,6 +1031,7 @@ export class Simulator {
     const lcds = new Map<Id, LcdReading>();
     const tfts = new Map<Id, TftState>();
     const amps = new Map<Id, AmpState>();
+    const modules = new Map<Id, object>();
     if (net) {
       this.lights.forEach((light, i) => {
         const current = this.average ? this.average[i] : net.diodeCurrent(light.diode);
@@ -1126,6 +1157,7 @@ export class Simulator {
         if (!chip.powered) continue;
         if (chip.state?.tft) tfts.set(chip.part.id, chip.state.tft);
         if (chip.state?.amp) amps.set(chip.part.id, chip.state.amp);
+        if (chip.state?.module) modules.set(chip.part.id, chip.state.module);
       }
       for (const chip of this.chips) {
         const lcd = chip.model === LCD_MODEL && chip.powered ? chip.state?.lcd : undefined;
@@ -1177,6 +1209,7 @@ export class Simulator {
       lcds,
       tfts,
       amps,
+      modules,
       problems,
       settled: !this.oscillating && !this.tooFast,
     };
@@ -1354,6 +1387,11 @@ export class Simulator {
    * words. Its clock and data (and an I2S word select) must each be on a net of just the two pins.
    */
   private linkBuses(): void {
+    const watched = new Set(this.watching.map((ref) => this.netOf(ref)));
+    for (const chip of this.chips) {
+      chip.links = [];
+      chip.i2c = [];
+    }
     const at = new Map<number, { chip: ChipRun; pin: number }[]>();
     for (const chip of this.chips)
       chip.nets.forEach((n, pin) => {
@@ -1362,6 +1400,7 @@ export class Simulator {
         if (!list) at.set(n, (list = []));
         list.push({ chip, pin });
       });
+    this.linkI2c(at, watched);
     for (const reader of this.chips) {
       const reads = reader.model.reads;
       if (!reads || !reader.model.word) continue;
@@ -1379,6 +1418,9 @@ export class Simulator {
       const mcu = clock.chip;
       if (reads.mode === 'i2s' && select?.chip !== mcu) continue;
       if (mcu.links.length >= 4) continue;
+      // A Pico's go too fast to follow at all; a Nano's can be, for someone who wants to see them.
+      if (mcu.model !== PICO_MODEL && (watched.has(reader.nets[reads.clock]) || watched.has(reader.nets[reads.data])))
+        continue;
       mcu.links.push({
         mode: reads.mode,
         clock: clock.pin,
@@ -1388,6 +1430,57 @@ export class Simulator {
           if (reader.powered && reader.state) reader.model.word!(reader, reader.state, value, channel, bits, at);
         },
         screen: this.screenOn(reader, mcu, reads, select?.chip === mcu ? other : null),
+      });
+    }
+  }
+
+  /** Finds the I2C buses a microcontroller can work by itself: see I2cBus. */
+  private linkI2c(at: ReadonlyMap<number, { chip: ChipRun; pin: number }[]>, watched: ReadonlySet<number>): void {
+    // Pull-ups are all that may be on one besides: resistors from it to a rail, with nothing on the way.
+    const pulls = new Map<number, number>();
+    this.doc?.parts.forEach((part, k) => {
+      const [a, b] = this.partNets[k];
+      if (PARTS[part.def]?.kind !== 'resistor' || a < 0 || b < 0) return;
+      for (const [n, to] of [
+        [a, b],
+        [b, a],
+      ])
+        if ((this.fixed.get(to) ?? 0) > LOGIC_HIGH) pulls.set(n, (pulls.get(n) ?? 0) + 1);
+    });
+    const found = new Set<string>();
+    for (const first of this.chips) {
+      const port = first.model.i2c;
+      if (!port) continue;
+      const [sda, scl] = [first.nets[port.sda], first.nets[port.scl]];
+      const key = `${sda}|${scl}`;
+      if (sda < 0 || scl < 0 || sda === scl || found.has(key) || watched.has(sda) || watched.has(scl)) continue;
+      found.add(key);
+      const on = [at.get(sda) ?? [], at.get(scl) ?? []];
+      const parts = on[0].flatMap(({ chip, pin }) => (chip.model.i2c?.sda === pin ? [chip] : []));
+      const mcus = on.map((list) => list.filter(({ chip }) => chip.model.taps));
+      const [data, clock] = [mcus[0][0], mcus[1][0]];
+      if (!data || data.chip !== clock?.chip || mcus.some((list) => list.length !== 1)) continue;
+      // Each part has both its pins on it, does nothing else a bus would have to wait for, and nothing else is there.
+      const alone = parts.every(
+        ({ model, nets }) =>
+          nets[model.i2c!.scl] === scl && model.outputs.every((p) => p === model.i2c!.sda || this.users[nets[p]] < 2),
+      );
+      const users = (n: number): number => this.users[n] - (pulls.get(n) ?? 0);
+      if (!alone || users(sda) !== parts.length + 1 || users(scl) !== parts.length + 1) continue;
+      data.chip.i2c.push({
+        sda: data.pin,
+        scl: clock.pin,
+        ports: () => parts.flatMap((p) => (p.powered && p.state ? [p.model.i2c!.port(p.state)] : [])),
+        tally: (onSda, onScl) => {
+          for (const [n, { rises, low }] of [
+            [sda, onSda],
+            [scl, onScl],
+          ] as const) {
+            if (rises) this.lastRise[n] = this.time;
+            this.rises[n] += rises;
+            this.highTotal[n] -= low;
+          }
+        },
       });
     }
   }
@@ -1716,7 +1809,7 @@ export class Simulator {
     for (const chip of this.chips) {
       const def = PARTS[chip.part.def];
       const reading = readings.get(chip.part.id)!;
-      if (def?.kind !== 'dip' && def?.kind !== 'nano' && def?.kind !== 'lcd') continue;
+      if (def?.kind !== 'dip' && def?.kind !== 'nano' && def?.kind !== 'lcd' && def?.kind !== 'module') continue;
       if (!chip.powered) {
         const { vcc: plus, gnd: minus } = chip.model;
         const [plusName, minusName] = [plus, minus].map((pin) => def.pinNames[pin - 1]);
@@ -1732,7 +1825,7 @@ export class Simulator {
         problems.push({ partId: chip.part.id, message: msg, ...(backwards ? { keep: -across } : {}) });
         continue;
       }
-      if (def.kind === 'lcd') continue;
+      if (def.kind === 'lcd' || def.kind === 'module') continue;
       if (def.kind === 'dip' && !chip.fam.input && chip.model.family !== 'NE555') {
         const floating = chip.model.inputs.filter(
           (pin) => chip.drives[pin] < 0 && !Number.isFinite(volts[chip.nets[pin]]),

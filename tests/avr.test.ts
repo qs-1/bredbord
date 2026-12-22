@@ -70,8 +70,13 @@ describe('AVR firmware', () => {
     go(run, io);
     expect(drives[16]).toBe(0);
     levels[5] = 1;
-    go(run, io);
-    expect(drives[16]).toBe(1);
+    // It goes on setting the pin and clearing it, so what counts is that it's ever high.
+    const seen = new Set<number>();
+    for (let i = 0; i < 40; i++) {
+      go(run, io, 0.7e-6);
+      seen.add(drives[16]);
+    }
+    expect([...seen].sort()).toEqual([0, 1]);
     expect(pulls[5]).toBe(0);
   });
 

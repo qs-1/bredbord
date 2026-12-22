@@ -3,6 +3,7 @@
 
 import type { PartDoc } from '../circuit';
 import { Cpu65, FLAG } from './cpu65';
+import type { I2cTarget } from './i2c';
 import type { LcdState } from './lcd';
 import type { AmpState } from './amp';
 import type { PicoRun } from './pico/chip';
@@ -149,6 +150,8 @@ export interface ChipIO {
   volts(pin: number): number;
   /** Where the pin's voltage is heading, ignoring capacitors that are still charging. */
   steady(pin: number): number;
+  /** How quickly it's going there: 1 / its time constant, or 0 if it's holding still. */
+  rate?(pin: number): number;
   set(pin: number, value: Drive): void;
   pull?(pin: number, enabled: boolean): void;
   /** A pull-down, for chips that have them; with a pull-up as well it holds the pin as it is (a bus keeper). */
@@ -165,6 +168,8 @@ export interface ChipIO {
   connected?(pin: number): boolean;
   /** Buses from this chip's pins to a part that reads them whole (see `ChipModel.reads`). */
   readonly links?: readonly BusLink[];
+  /** I2C buses this chip can work without the circuit's help. */
+  readonly i2c?: readonly I2cBus[];
   /** Memory that keeps its contents without power (an EEPROM) was written. */
   wrote(): void;
 }
@@ -195,6 +200,8 @@ export interface ChipState {
   tft?: TftState;
   /** An I2S amplifier's sound. */
   amp?: AmpState;
+  /** A module's own state (sim/modules/), of whatever kind its model keeps. */
+  module?: object;
 }
 
 /** How a part reads a bus: words clocked in on the rising edge (serial, 8 bits, while `select` is low), or I2S. */
@@ -235,6 +242,20 @@ export interface BusLink {
     /** Its state as the circuit has it: another one once its power has been off, null while it is. */
     readonly state: ChipState | null;
   };
+}
+
+/**
+ * An I2C bus with nothing on it but one microcontroller, parts with a port on it and their pull-ups, and nobody
+ * looking at its wires: the microcontroller works the ports itself, and the wires stay at rest.
+ */
+export interface I2cBus {
+  /** The microcontroller's pins. */
+  sda: number;
+  scl: number;
+  /** The ports of the parts on it that have power. */
+  ports(): I2cTarget[];
+  /** How often its wires would have gone high, and how long they'd have been low, for whoever asks how they switch. */
+  tally(sda: { rises: number; low: number }, scl: { rises: number; low: number }): void;
 }
 
 /** Which pins make up a CPU's bus, so the simulator can log it for the bus trace panel. */
@@ -327,7 +348,9 @@ export interface ChipModel {
   word?(io: ChipIO, s: ChipState, value: number, channel: number, bits: number, at: number): void;
   /** A screen's state, from a microcontroller that has run its controller for it (see BusLink.screen). */
   show?(s: ChipState, tft: TftState): void;
-  /** A microcontroller that can hand such a bus over (it's given `io.links`). */
+  /** Its port on an I2C bus (see i2c.ts). */
+  i2c?: { sda: number; scl: number; port(s: ChipState): I2cTarget };
+  /** A microcontroller that can hand such a bus over (it's given `io.links` and `io.i2c`). */
   taps?: boolean;
 }
 
