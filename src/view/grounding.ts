@@ -92,6 +92,13 @@ const READ: Record<GroundMode, string> = {
     float spillFacing = 0.35;`,
 };
 
+/** Every lit material in something standing on the desk: shade where it stands, and the LEDs' light on it. */
+export function groundAll(root: THREE.Object3D, mode: GroundMode = 'foot'): void {
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh) for (const m of [o.material].flat() as THREE.Material[]) grounded(m, mode);
+  });
+}
+
 /** Makes a lit material read the light that reaches the spot it's drawn at. Once per material. */
 export function grounded<M extends THREE.Material>(material: M, mode: GroundMode = 'part'): M {
   if (!(material instanceof THREE.MeshStandardMaterial) || material.userData.grounded) return material;

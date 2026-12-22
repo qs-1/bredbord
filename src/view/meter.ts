@@ -26,6 +26,7 @@ import {
   type MeterMode,
 } from '../engine/meter';
 import { boxObstacle, type Obstacle } from './routing';
+import { groundAll } from './grounding';
 
 /** Slices along its length that a meter's sloping top is stepped into, for wires to keep out of. */
 const SLICES = 8;
@@ -715,6 +716,7 @@ class MeterModel {
     tilted.add(this.dial);
 
     this.setDisplay(null);
+    groundAll(this.root);
   }
 
   setMode(mode: MeterDoc['mode']): void {

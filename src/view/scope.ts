@@ -33,6 +33,7 @@ import {
   type ScopeTrigger,
 } from '../engine/scope';
 import { knobCap, knobCapMaterial, knobMark, knobMaterial, knurledKnob, markMaterial } from './supply';
+import { groundAll } from './grounding';
 
 const FRONT = S.z / 2;
 /** Corner radius of the case. */
@@ -691,6 +692,7 @@ class ScopeModel {
       this.root.add(jack);
     }
     this.render();
+    groundAll(this.root);
   }
 
   set(doc: ScopeDoc): void {

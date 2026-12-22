@@ -15,6 +15,7 @@ import {
   SUPPLY_TERMINALS,
   type TerminalName,
 } from '../engine/supply';
+import { groundAll } from './grounding';
 
 const FRONT = S.z / 2;
 /** Corner radius of the case. */
@@ -289,6 +290,7 @@ class SupplyModel {
     }
     this.led = add(g.led, ledOff);
     this.led.position.set(LED_AT.x, LED_AT.y, FRONT + 0.4);
+    groundAll(this.group);
   }
 
   place(doc: SupplyDoc): void {
