@@ -6,6 +6,7 @@ import { Cpu65, FLAG } from './cpu65';
 import type { LcdState } from './lcd';
 import type { AmpState } from './amp';
 import type { PicoRun } from './pico/chip';
+import type { OpenReads } from './reads';
 import type { TftState } from './tft';
 
 export type Bit = 0 | 1;
@@ -24,11 +25,21 @@ export interface FamilyTraits {
    * Above 1.6 V the junction is reverse-biased, so only a tiny leak current flows.
    */
   input: { volts: number; g: number; leak: number } | null;
-  /** Input switching point, volts above the chip's ground. */
-  threshold: number;
+  /** Input switching point for a given supply voltage, volts above the chip's ground. */
+  threshold: (vcc: number) => number;
   /** Internal pull resistors, ohms; pull-ups go to the high output level. */
   pull: number;
+  /**
+   * The least supply it works from, volts: what its datasheet asks for, and where it goes off here. Parts
+   * made for 5 V are let off a little: they carry on a bit under what they're guaranteed at.
+   */
+  supply: { min: number; off: number };
 }
+
+/** Inputs that switch at the same voltage whatever the supply (TTL, and parts made to be driven by it). */
+const at = (volts: number) => (): number => volts;
+/** CMOS inputs, which switch at about half the supply. */
+const half = (vcc: number): number => vcc / 2;
 
 export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   LS: {
@@ -37,18 +48,93 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
     vol: 0.12,
     rol: 25,
     input: { volts: 1.6, g: 1 / 4000, leak: 1 / 200000 },
-    threshold: 1.3,
+    threshold: at(1.3),
     pull: 20000,
+    supply: { min: 4.75, off: 4 },
   },
-  HC: { voh: (vcc) => vcc, roh: 45, vol: 0, rol: 30, input: null, threshold: 2.5, pull: 20000 },
-  CMOS: { voh: (vcc) => vcc, roh: 100, vol: 0, rol: 50, input: null, threshold: 1.4, pull: 20000 },
-  NE555: { voh: (vcc) => vcc - 1.7, roh: 12, vol: 0.1, rol: 8, input: null, threshold: 2.5, pull: 20000 },
-  AVR: { voh: (vcc) => vcc, roh: 25, vol: 0, rol: 25, input: null, threshold: 2.5, pull: 35000 },
+  HC: {
+    voh: (vcc) => vcc,
+    roh: 45,
+    vol: 0,
+    rol: 30,
+    input: null,
+    threshold: half,
+    pull: 20000,
+    supply: { min: 2, off: 2 },
+  },
+  // The memories: 5 V parts with inputs a 74LS can drive.
+  CMOS: {
+    voh: (vcc) => vcc,
+    roh: 100,
+    vol: 0,
+    rol: 50,
+    input: null,
+    threshold: at(1.4),
+    pull: 20000,
+    supply: { min: 4.5, off: 4 },
+  },
+  NE555: {
+    voh: (vcc) => vcc - 1.7,
+    roh: 12,
+    vol: 0.1,
+    rol: 8,
+    input: null,
+    threshold: half,
+    pull: 20000,
+    supply: { min: 4.5, off: 4 },
+  },
+  // The ATmega328P at a Nano's 16 MHz.
+  AVR: {
+    voh: (vcc) => vcc,
+    roh: 25,
+    vol: 0,
+    rol: 25,
+    input: null,
+    threshold: half,
+    pull: 35000,
+    supply: { min: 4.5, off: 4 },
+  },
   // The W65C02S: rail to rail, with outputs a little weaker than an HC gate's.
-  C02: { voh: (vcc) => vcc, roh: 60, vol: 0, rol: 40, input: null, threshold: 2.5, pull: 20000 },
+  C02: {
+    voh: (vcc) => vcc,
+    roh: 60,
+    vol: 0,
+    rol: 40,
+    input: null,
+    threshold: half,
+    pull: 20000,
+    supply: { min: 1.8, off: 1.8 },
+  },
   // The RP2040's pads run from the Pico's own 3.3 V, whatever its supply: 4 mA drive, 50 kΩ pulls.
-  RP2040: { voh: () => 3.3, roh: 75, vol: 0, rol: 60, input: null, threshold: 1.65, pull: 50000 },
+  RP2040: {
+    voh: () => 3.3,
+    roh: 75,
+    vol: 0,
+    rol: 60,
+    input: null,
+    threshold: at(1.65),
+    pull: 50000,
+    supply: { min: 4.5, off: 4 },
+  },
 };
+
+/** The least supply a chip works from, volts: its own, or its family's (see FamilyTraits.supply). */
+export const supplyOf = (model: ChipModel): FamilyTraits['supply'] =>
+  model.minVcc === undefined ? FAMILIES[model.family].supply : { min: model.minVcc, off: model.minVcc };
+
+/**
+ * What counts as high and low on a wire, volts, for everything that shows or counts levels. A 74LS output
+ * lighting an LED straight off it only gets to about 1.8 V, and it's high; an open 74LS input sits at 1.6 V,
+ * and it's neither.
+ */
+export const LOGIC_HIGH = 1.7;
+export const LOGIC_LOW = 0.8;
+
+/** How a voltage reads, everywhere one is shown: on wires, pins, probes and cards. */
+export function logicLevel(v: number): 'high' | 'low' | 'between' | 'floating' {
+  if (!Number.isFinite(v)) return 'floating';
+  return v >= LOGIC_HIGH ? 'high' : v <= LOGIC_LOW ? 'low' : 'between';
+}
 
 export interface ChipIO {
   readonly vcc: number;
@@ -182,6 +268,8 @@ export interface SketchRun {
   progress?: number;
   /** Circuit time its TX light stays on until. */
   txUntil: number;
+  /** The pins it has read with nothing holding them. */
+  readonly open: OpenReads;
 }
 
 /** A compiled AVR program attached to a clocked chip. */
@@ -189,6 +277,7 @@ export interface AvrRun {
   key: string;
   serial: string;
   txUntil: number;
+  readonly open: OpenReads;
   progress?: number;
   /** How long until it next does something, seconds. */
   step(io: ChipIO): number;
@@ -228,7 +317,7 @@ export interface ChipModel {
   clocked?: boolean;
   /** A CPU: which pins to log in the bus trace panel. */
   bus?: BusTap;
-  /** Below this supply, volts, it's off (default 4). */
+  /** The least supply it works from, volts, if that isn't its family's (see `supplyOf`). */
   minVcc?: number;
   /**
    * A bus it can take whole: when only a microcontroller's pins are on the other end of its wires, it's
@@ -317,7 +406,10 @@ function triple(
   };
 }
 
-/** 7447 segment patterns for BCD 0–15 as the segments that light (a–g). 10–15 are the chip's odd shapes. */
+/**
+ * 74LS47 segment patterns for BCD 0–15 as the segments that light (a–g). Its 6 and 9 have no tails (TI's
+ * 74LS247 is the one that draws them), and 10–15 are the chip's odd shapes.
+ */
 const SEGMENTS_47 = [
   'abcdef',
   'bc',
@@ -325,10 +417,10 @@ const SEGMENTS_47 = [
   'abcdg',
   'bcfg',
   'acdfg',
-  'acdefg',
+  'cdefg',
   'abc',
   'abcdefg',
-  'abcdfg',
+  'abcfg',
   'deg',
   'cdg',
   'bfg',

@@ -1,10 +1,18 @@
-// Light from things that are on. A lit LED keeps its glossy lens but glows from inside: an emissive
-// body, a hot core where the chip is, a soft halo, and a pool of its colour on the board around it.
+// Light from things that are on. A lit LED keeps its glossy lens but glows from inside, white-hot
+// where the chip is, with a soft halo and its colour thrown on what's around it.
 // Display segments light flat, the way a diffused segment does.
 
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
-import { ledCoreGeometry, ledLensGeometry, litBarGeometry, litSegmentGeometry, powerLedGeometry } from './components';
+import { setSpillLights, spillsRead, type SpillLight } from './grounding';
+import {
+  ledDome,
+  ledLensGeometry,
+  litBarGeometry,
+  litSegmentGeometry,
+  POWER_LED,
+  powerLedGeometry,
+} from './components';
 
 export interface GlowItem {
   /** A 5 mm or 3 mm LED, a little surface-mount LED (power module, Nano), one segment of a display, or a display's halo. */
@@ -72,25 +80,66 @@ const spillMaterial = softLight(false);
 const haloGeometry = new THREE.PlaneGeometry(1, 1);
 
 const lensMaterials = new Map<string, THREE.MeshStandardMaterial>();
-/** A glossy lens glowing in its colour at a given brightness step. */
-function litLens(color: number, step: number): THREE.MeshStandardMaterial {
-  const key = `${color}-${step}`;
+/**
+ * A glossy lens lit from inside at a given brightness step. The light comes from `at`, a point in the lens's
+ * own frame: white-hot where you look straight through that point, its own full colour further out, and
+ * deeper towards the edges, which is what tells a lit lens from a bright sticker.
+ */
+function litLens(color: number, step: number, at: THREE.Vector3, radius: number): THREE.MeshStandardMaterial {
+  const key = `${color}-${step}-${radius}`;
   let m = lensMaterials.get(key);
   if (!m) {
     const c = new THREE.Color(color);
     m = new THREE.MeshStandardMaterial({
-      color: c.clone().multiplyScalar(0.7),
+      color: c.clone().multiplyScalar(0.25),
       emissive: c,
-      emissiveIntensity: 0.9 + (2.1 * step) / STEPS,
-      roughness: 0.12,
+      roughness: 0.1,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       toneMapped: false,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
+    const own = { uLampAt: { value: at }, uLampR: { value: radius }, uLampLevel: { value: step / STEPS } };
+    m.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, own);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uLampAt;\nvarying vec3 vLamp;')
+        .replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>
+          vec4 lampAt = vec4(uLampAt, 1.0);
+          #ifdef USE_INSTANCING
+            lampAt = instanceMatrix * lampAt;
+          #endif
+          vLamp = (modelViewMatrix * lampAt).xyz;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uLampR;\nuniform float uLampLevel;\nvarying vec3 vLamp;',
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `{
+            // How near the line of sight passes to the light.
+            vec3 look = normalize(vViewPosition);
+            vec3 off = -vViewPosition - vLamp;
+            off -= look * dot(off, look);
+            float d2 = dot(off, off) / (uLampR * uLampR);
+            float hot = exp(-1.7 * d2) * uLampLevel;
+            float body = 1.0 + 0.75 * exp(-0.4 * d2);
+            float edge = 1.0 - abs(dot(normal, look));
+            vec3 glow = emissive * body * (1.0 - 0.3 * edge * edge) * (0.5 + 0.62 * uLampLevel);
+            glow = mix(glow, mix(emissive, vec3(1.0), 0.86), 0.92 * hot);
+            outgoingLight = glow + 0.5 * (reflectedLight.directSpecular + reflectedLight.indirectSpecular);
+          }
+          #include <opaque_fragment>`,
+        );
+    };
+    m.customProgramCacheKey = () => 'lit-lens';
     lensMaterials.set(key, m);
   }
   return m;
@@ -108,7 +157,9 @@ export class Glow {
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
-  private readonly core = new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, depthWrite: false });
+
+  /** `throws`: whether what it lights falls on the things round it (there's one lot of that light, the desk's). */
+  constructor(private readonly throws = true) {}
 
   update(items: readonly GlowItem[]): void {
     for (const o of this.parts) {
@@ -151,25 +202,13 @@ export class Glow {
     }
     for (const [key, list] of groups) {
       const [size, hex, step] = key.split('|').map(Number);
-      instanced(ledLensGeometry(size), litLens(hex, step), list);
-    }
-    for (const size of [5, 3]) {
-      instanced(
-        ledCoreGeometry(size),
-        this.core,
-        leds.filter((i) => (i.size ?? 5) === size),
-        (item) =>
-          color
-            .setHex(item.color)
-            .lerp(WHITE, 0.2 + 0.25 * item.level)
-            .multiplyScalar(0.5 + 0.5 * item.level),
-      );
+      instanced(ledLensGeometry(size), litLens(hex, step, ledDome(size), size === 3 ? 1.35 : 2.2), list);
     }
     const small = lit.filter((i) => i.kind === 'small');
     for (const hex of new Set(small.map((i) => i.color)))
       instanced(
         powerLedGeometry(),
-        litLens(hex, STEPS),
+        litLens(hex, STEPS, POWER_LED, 0.8),
         small.filter((i) => i.color === hex),
       );
     for (let s = 0; s < 8; s++) {
@@ -199,6 +238,7 @@ export class Glow {
     // A soft halo around each light, and its colour thrown onto the board around it.
     const halos: [THREE.Vector3, number, THREE.Color][] = [];
     const spills: [THREE.Vector3, number, THREE.Color][] = [];
+    const thrown: SpillLight[] = [];
     for (const item of lit) {
       if (item.kind === 'segment' || item.kind === 'bar') continue;
       const scale = item.kind === 'led' ? (item.size ?? 5) / 5 : 1;
@@ -210,6 +250,15 @@ export class Glow {
           (item.kind === 'halo' ? 0.2 : item.kind === 'small' ? 0.26 : 0.38) * item.level,
         ),
       ]);
+      thrown.push({
+        // From just over the face it shines out of, or what it's in would keep it all to itself.
+        at: item.center.clone().setY(item.center.y + (item.kind === 'halo' ? 4 : item.kind === 'small' ? 1 : 0)),
+        clear: item.kind === 'led' ? 3 * scale : 1,
+        color: new THREE.Color(item.color).multiplyScalar(
+          (item.kind === 'small' ? 0.35 : item.kind === 'halo' ? 0.9 : 1.5 * scale) * item.level,
+        ),
+        reach: item.kind === 'small' ? 26 : item.kind === 'halo' ? 90 : 76 * scale,
+      });
       if (item.kind === 'small') continue;
       const reach = (item.kind === 'halo' ? 30 : 18) * scale;
       spills.push([
@@ -219,7 +268,10 @@ export class Glow {
       ]);
     }
     this.lights(haloGeometry, haloMaterial, halos, 7, add);
-    this.lights(spillGeometry, spillMaterial, spills, 5, add);
+    // Where the materials read the light themselves it falls on wires, chips and the desk too; elsewhere
+    // (the landing page) it's laid over the board.
+    if (this.throws) setSpillLights(thrown);
+    if (!spillsRead()) this.lights(spillGeometry, spillMaterial, spills, 5, add);
   }
 
   private lights(

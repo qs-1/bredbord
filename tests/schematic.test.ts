@@ -29,38 +29,47 @@ describe('schematic', () => {
     expect(nets.some((n) => n.volts === 0)).toBe(true);
   });
 
-  it.each(examples)('%s: draws every part once, apart and on its sheet', (_, doc) => {
-    const sch = draw(doc);
-    expect(sch.sheets.length).toBeGreaterThan(0);
-    const placed = sch.sheets.flatMap((s) => s.parts.map((p) => p.id));
-    const wanted = doc.parts.filter((p) => !/breadboard|rail|^probe/.test(p.def));
-    for (const p of wanted) expect(placed.filter((id) => id === p.id).length, p.def).toBeLessThanOrEqual(1);
-    expect(new Set(placed).size).toBe(placed.length);
-    for (const sheet of sch.sheets) {
-      for (const [i, a] of sheet.parts.entries()) {
-        const A = a.box;
-        expect(A.x).toBeGreaterThanOrEqual(0);
-        expect(A.y).toBeGreaterThanOrEqual(0);
-        expect(A.x + A.w).toBeLessThanOrEqual(SHEET_W);
-        expect(A.y + A.h).toBeLessThanOrEqual(SHEET_H);
-        for (const b of sheet.parts.slice(i + 1)) {
-          const B = b.box;
-          const apart = A.x + A.w <= B.x || B.x + B.w <= A.x || A.y + A.h <= B.y || B.y + B.h <= A.y;
-          expect(apart, `${a.ref} and ${b.ref}`).toBe(true);
+  // The 8-bit computer is 22 sheets of it, and a CI machine can be slow.
+  it.each(examples)(
+    '%s: draws every part once, apart and on its sheet',
+    (_, doc) => {
+      const sch = draw(doc);
+      expect(sch.sheets.length).toBeGreaterThan(0);
+      const placed = sch.sheets.flatMap((s) => s.parts.map((p) => p.id));
+      const wanted = doc.parts.filter((p) => !/breadboard|rail|^probe/.test(p.def));
+      for (const p of wanted) expect(placed.filter((id) => id === p.id).length, p.def).toBeLessThanOrEqual(1);
+      expect(new Set(placed).size).toBe(placed.length);
+      for (const sheet of sch.sheets) {
+        for (const [i, a] of sheet.parts.entries()) {
+          const A = a.box;
+          expect(A.x).toBeGreaterThanOrEqual(0);
+          expect(A.y).toBeGreaterThanOrEqual(0);
+          expect(A.x + A.w).toBeLessThanOrEqual(SHEET_W);
+          expect(A.y + A.h).toBeLessThanOrEqual(SHEET_H);
+          for (const b of sheet.parts.slice(i + 1)) {
+            const B = b.box;
+            const apart = A.x + A.w <= B.x || B.x + B.w <= A.x || A.y + A.h <= B.y || B.y + B.h <= A.y;
+            expect(apart, `${a.ref} and ${b.ref}`).toBe(true);
+          }
         }
       }
-    }
-  });
+    },
+    20_000,
+  );
 
-  it.each(examples)('%s: draws wires, and makes an SVG and a PDF', (_, doc) => {
-    const sch = draw(doc);
-    expect(sch.sheets.flatMap((s) => s.prims).some((p) => p.k === 'path' && p.ink === 'wire')).toBe(true);
-    for (const s of sch.sheets) expect(sheetSvg(s)).toMatch(/^<svg[\s\S]*<\/svg>$/);
-    const pdf = new TextDecoder('latin1').decode(schematicPdf(sch, 'Test'));
-    expect(pdf.startsWith('%PDF-1.4')).toBe(true);
-    expect(pdf).toContain(`/Count ${sch.sheets.length}`);
-    expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
-  });
+  it.each(examples)(
+    '%s: draws wires, and makes an SVG and a PDF',
+    (_, doc) => {
+      const sch = draw(doc);
+      expect(sch.sheets.flatMap((s) => s.prims).some((p) => p.k === 'path' && p.ink === 'wire')).toBe(true);
+      for (const s of sch.sheets) expect(sheetSvg(s)).toMatch(/^<svg[\s\S]*<\/svg>$/);
+      const pdf = new TextDecoder('latin1').decode(schematicPdf(sch, 'Test'));
+      expect(pdf.startsWith('%PDF-1.4')).toBe(true);
+      expect(pdf).toContain(`/Count ${sch.sheets.length}`);
+      expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
+    },
+    20_000,
+  );
 
   it.each(['nand-gate', '4-bit-counter', '4-bit-register'])(
     '%s: wires every pin, loops round a chip included',

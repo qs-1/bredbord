@@ -10,13 +10,16 @@ import {
   allCircuits,
   changeCircuit,
   currentId,
+  docHash,
   duplicateCircuit,
   fromAccount,
   getCircuit,
   isEmpty,
+  isWhole,
   listCircuits,
   onCircuitDocChange,
   onCircuitsChange,
+  openCircuit,
   readCircuit,
   renameCircuit,
   saveCircuit,
@@ -35,6 +38,8 @@ import {
   whenOwnerChanges,
   whenSyncFails,
 } from '../community/sync';
+import { DeskKeeper } from '../app/desk-keeper';
+import { Settle } from '../app/settle';
 import { SaveNote } from './save-note';
 import { CircuitsUI } from './circuits-ui';
 import type { SceneSync } from '../app/scene-sync';
@@ -201,6 +206,13 @@ export class UI {
     });
     this.setWiresHidden(readFlag('hideWires', false));
     this.setGraphics(readSetting('wireQuality') === 'fast' ? 'low' : 'high', false);
+    // Nobody has chosen, and this computer can't keep up on High: Low from now on, and it says so.
+    if (readSetting('wireQuality') === null)
+      view.onSlow = () => {
+        if (readSetting('wireQuality') !== null) return;
+        this.setGraphics('low');
+        this.toast('Graphics are on Low now, to keep up. Settings has High.', 6000);
+      };
     this.setWires(readSetting('wireStyle') === 'classic' ? 'classic' : 'tidy', false);
     this.view.lowResWhileMoving = false;
 
@@ -219,13 +231,26 @@ export class UI {
     this.syncViewButtons();
 
     // Autosave problems are worth reading, so these stay up longer than the usual note.
-    store.onSaveFailed = () =>
-      this.toast('Couldn’t save in this browser: its storage is full or blocked. Save to file keeps your work', 12000);
-    if (store.loadProblem)
-      this.toast(
-        `${store.loadProblem}. It’s kept as it was, so changes aren’t saved in the browser until you start a new circuit or open one`,
-        15000,
-      );
+    store.onSaveFailed = () => this.sayNotSaved();
+    this.keeper = new DeskKeeper(
+      store,
+      {
+        kept: () => {
+          this.saveNote?.kept();
+          this.pictureSoon();
+        },
+        failed: () => {
+          this.sayNotSaved();
+          this.saveNote?.failed();
+        },
+        copied: (name) => {
+          this.toast(`Your changes are in a copy, “${name}”. The original stays as it was`, 9000);
+          this.saveNote?.kept();
+          this.pictureSoon();
+        },
+      },
+      () => this.swapping > 0 || this.example,
+    );
     if (location.hash.includes('debug')) this.startPerfReadout();
     this.startCircuits();
     const code =
@@ -258,42 +283,51 @@ export class UI {
     this.opened = code
       ? Promise.race([this.openShared(code).catch(() => undefined), new Promise<void>((r) => setTimeout(r, 15000))])
       : askedExample
-        ? this.openExample(askedExample)
+        ? // A link to an example is a link to something working, so it arrives running.
+          this.openExample(askedExample).then(() => {
+            if (this.example && !this.sim.isOn) this.tools.toggleRunning();
+          })
         : here;
   }
 
   // ---- My circuits: the desk's circuit is one of a list, kept in the account when signed in ----
 
   private readonly circuits: CircuitsUI;
-  /** The desk's document as last kept in the list, to tell real changes from redraws. */
-  private keptJson = '';
+  /** Keeps the desk's circuit in the list. While another is on its way, or an example is there, it waits. */
+  private readonly keeper: DeskKeeper;
   /**
    * Set while an example is on the desk unchanged: it isn't one of My circuits yet (the list's current
    * circuit is still the one from before), and becomes one on its first edit. Running it, flipping its
    * switches or looking around doesn't count.
    */
   private example = false;
+  /** It was changed and there's no room for it. */
+  private exampleUnkept = false;
   /**
    * Circuits on their way onto the desk (the loader shows for a frame first): until they're there, the
    * desk still holds the one before, so nothing is kept or pictured, as it would go under the wrong one.
    */
   private swapping = 0;
-  private keepTimer = 0;
+  private readonly keepSoon = new Settle(() => this.keepDesk(), 600);
+  private retryTimer = 0;
   private saveNote: SaveNote | null = null;
 
   private startCircuits(): void {
     const id = startCircuits(this.store.doc);
-    const picked = id ? readCircuit(id) : null;
-    // The list's copy is the circuit: the desk's autosave is shared by every tab, so it may hold
-    // another tab's circuit.
-    if (picked && JSON.stringify(picked) !== JSON.stringify(this.store.doc)) {
-      this.keptJson = JSON.stringify(picked);
-      void this.swapIn(picked);
-    } else this.keptJson = JSON.stringify(this.store.doc);
-    this.store.subscribe(() => {
-      window.clearTimeout(this.keepTimer);
-      this.keepTimer = window.setTimeout(() => this.keepDesk(), 600);
-    });
+    this.store.subscribe(() => this.keepSoon.soon());
+    const turn = this.keeper.start(id);
+    // The autosave had changes the list still has no room for: it goes on trying.
+    if (this.keeper.failing) this.keepDesk();
+    if (turn && 'doc' in turn) void this.swapIn(turn.doc).then(() => this.sayPartial());
+    else if (turn) {
+      // It stays in the list as it is, and the desk starts on an empty one.
+      this.toast(`Couldn’t open your last circuit (${turn.error})`, 9000);
+      void this.placeNew(emptyDoc());
+    } else if (this.store.loadProblem)
+      this.toast(
+        `${this.store.loadProblem}. It’s kept as it was, so changes aren’t saved in the browser until you start a new circuit or open one`,
+        15000,
+      );
     window.addEventListener('pagehide', () => this.keepDesk());
     // Leaving the tab: the picture is taken now, while the page can still keep it.
     document.addEventListener('visibilitychange', () => {
@@ -303,14 +337,18 @@ export class UI {
     });
     followDesk(() => (this.example ? null : currentId()));
     this.pictureSoon(2500);
-    whenDeskUpdated((id) => {
-      const doc = readCircuit(id);
-      if (!doc) return;
-      // Changed here and not kept yet: this browser's edit is the newest, so it stays and goes up.
-      if (JSON.stringify(this.store.doc) !== this.keptJson) return this.keepDesk();
-      this.keptJson = JSON.stringify(doc);
-      void this.swapIn(doc).then(() => this.toast('Updated with the newer version from your account'));
-    });
+    whenDeskUpdated((id) =>
+      this.onceThere(id, () => {
+        const turn = this.keeper.changedUnder(id);
+        if (!turn) return;
+        if ('error' in turn)
+          this.toast(`A newer version is in your account, but this page can’t open it (${turn.error})`, 9000);
+        else
+          void this.swapIn(turn.doc).then(() => {
+            if (!this.sayPartial()) this.toast('Updated with the newer version from your account');
+          });
+      }),
+    );
     whenOwnerChanges((uid) => {
       this.keepDesk();
       if (this.example) return;
@@ -321,23 +359,15 @@ export class UI {
       else void this.placeNew(emptyDoc());
     });
     // The same circuit open in another tab or window: its changes show here too, as it keeps them.
-    onCircuitDocChange((changed) => {
-      if (this.example || this.swapping || changed !== currentId()) return;
-      const doc = readCircuit(changed);
-      if (!doc) return;
-      const json = JSON.stringify(doc);
-      const here = JSON.stringify(this.store.doc);
-      if (json === here) {
-        this.keptJson = json;
-        return;
-      }
-      // Changed here too and not kept yet: this edit is the newer one, so it's kept over the other.
-      if (here !== this.keptJson) return this.keepDesk();
-      this.tools.powerOff();
-      this.tools.dropUnfinished();
-      this.keptJson = json;
-      this.store.replace(doc);
-    });
+    onCircuitDocChange((id) =>
+      this.onceThere(id, () => {
+        const turn = this.keeper.changedUnder(id);
+        if (!turn || 'error' in turn) return;
+        this.tools.powerOff();
+        this.tools.dropUnfinished();
+        this.store.replace(turn.doc);
+      }),
+    );
     // Deleted in another tab (from My circuits) while it's on this desk: the desk moves on, as there.
     onCircuitsChange(() => {
       const cur = currentId();
@@ -350,8 +380,29 @@ export class UI {
     whenSyncFails((text) => this.toast(text, 9000));
     whenKeptAsCopy((name) => this.toast(`Also changed on another device. That version is kept as “${name}”`, 9000));
     const note = document.getElementById('saved');
-    if (note) this.saveNote = new SaveNote(note, () => !this.example && this.hasSomething());
+    if (note)
+      this.saveNote = new SaveNote(
+        note,
+        () => !this.example && this.hasSomething(),
+        () => this.keeper.failing,
+      );
+    if (this.keeper.failing) this.saveNote?.failed();
     startSync();
+  }
+
+  /**
+   * Runs `then` with circuit `id` on the desk and everything changed in it so far in the document: after
+   * one that's still on its way is there, and with the last words typed in the Code panel put in.
+   */
+  private onceThere(id: string, then: () => void): void {
+    void this.swap
+      .catch(() => undefined)
+      .then(() => {
+        if (this.example || id !== currentId()) return;
+        if (this.swapping) return this.onceThere(id, then);
+        if (this.code.isOpen) this.code.open();
+        then();
+      });
   }
 
   /**
@@ -424,51 +475,80 @@ export class UI {
     });
   }
 
-  /** Keeps the desk's circuit in the list if it changed since it was last kept. */
-  private keepDesk(): void {
-    window.clearTimeout(this.keepTimer);
-    if (this.swapping) return;
-    if (this.example) {
-      if (this.store.changed) this.keepExample();
-      return;
-    }
+  /**
+   * Keeps the desk's circuit in the list if it changed since it was last kept. False when it couldn't be:
+   * it tries again every few seconds, as there may be room once something is deleted in another tab.
+   */
+  private keepDesk(): boolean {
+    this.keepSoon.stop();
+    window.clearTimeout(this.retryTimer);
+    if (this.swapping) return true;
+    const kept = this.example ? !this.store.changed || this.keepExample() : this.keeper.keep();
+    if (!kept) this.retryTimer = window.setTimeout(() => this.keepDesk(), 10_000);
+    return kept;
+  }
+
+  private sayNotSaved(): void {
+    this.toast('Couldn’t save in this browser: its storage is full or blocked. Save to file keeps your work', 12000);
+  }
+
+  /** Says so when something in the circuit on the desk can't be shown. Whether it did. */
+  private sayPartial(): boolean {
     const id = currentId();
-    const json = JSON.stringify(this.store.doc);
-    if (!id || json === this.keptJson) return;
-    if (saveCircuit(id, this.store.doc)) {
-      this.keptJson = json;
-      this.saveNote?.kept();
-      this.pictureSoon();
-    }
+    if (!id || isWhole(id)) return false;
+    this.toast(
+      'Some of this circuit can’t be shown on this page, so changes you make go into a copy and the original stays as it is',
+      12000,
+    );
+    return true;
+  }
+
+  /**
+   * Before another circuit takes the desk: goes on once this one is kept. When it can't be, the desk is
+   * the only place with the last changes, so it asks first, with a file as the way to keep them.
+   */
+  private leaveDesk(go: () => Promise<boolean>): Promise<boolean> {
+    if (this.keepDesk() || !this.store.changed) return go();
+    const n = this.store.doc.name?.trim() || 'Untitled circuit';
+    setText($('#ask-t'), `Save “${n}” to a file first?`);
+    setText($('#ask-p'), 'There’s no room for it in this browser, so its last changes aren’t saved.');
+    this.openAsk('save', () => void go());
+    return Promise.resolve(false);
   }
 
   /**
    * The example on the desk becomes one of My circuits, as it is now. An empty circuit from before is
-   * reused rather than left behind.
+   * reused rather than left behind. False if the browser wouldn't keep it.
    */
-  private keepExample(): void {
+  private keepExample(): boolean {
     const doc = this.store.doc;
     const cur = currentId();
     const before = cur && getCircuit(cur) ? readCircuit(cur) : null;
     let id: string | null = null;
-    if (cur && before && isEmpty(before)) {
+    if (cur && before && isEmpty(before) && isWhole(cur)) {
       if (saveCircuit(cur, doc)) id = cur;
     } else id = addCircuit(doc)?.id ?? null;
     if (!id) {
-      this.toast('Couldn’t keep it in this browser: its storage is full or blocked. Save your circuit to a file');
-      return;
+      // Once, not every time it's tried again.
+      if (!this.exampleUnkept)
+        this.toast('Couldn’t keep it in this browser: its storage is full or blocked. Save your circuit to a file');
+      this.exampleUnkept = true;
+      return false;
     }
     this.example = false;
+    this.exampleUnkept = false;
     setCurrent(id);
+    this.keeper.took(id, doc);
     this.store.hold(false, true);
-    this.keptJson = JSON.stringify(doc);
     this.saveNote?.kept();
     this.pictureSoon();
+    return true;
   }
 
   /** Back from looking at an example: autosave goes on, as whatever is put on the desk next is kept. */
   private leaveExample(): void {
     this.example = false;
+    this.exampleUnkept = false;
     this.store.hold(false);
   }
 
@@ -490,50 +570,59 @@ export class UI {
     const c = id ? getCircuit(id) : null;
     if (!id || !c || this.example || this.swapping || c.pictureCustom || this.tools.playOnly || !this.hasSomething())
       return;
+    // One that can't all be shown keeps the picture it has.
+    if (!isWhole(id)) return;
     if (c.picture && c.picture >= c.changed) return;
     void setLocalPicture(id, this.view.pictureAbove(this.sync.boardsBox()));
   }
 
-  /** Puts one of My circuits on the desk. */
-  /** Settles once it's on the desk. */
+  /** Puts one of My circuits on the desk. Settles once it's there, or once it's asked about this one. */
   private switchTo(id: string): Promise<void> {
-    this.keepDesk();
-    this.takePicture();
-    const doc = readCircuit(id);
-    if (!doc) {
-      this.toast('Couldn’t open that circuit');
-      return Promise.resolve();
-    }
-    setCurrent(id);
-    this.keptJson = JSON.stringify(doc);
-    return this.swapIn(doc, () => this.leaveExample());
+    return this.leaveDesk(async () => {
+      this.takePicture();
+      const got = openCircuit(id);
+      if (!got || 'error' in got) {
+        this.toast(`Couldn’t open that circuit${got ? ` (${got.error})` : ''}`, 6000);
+        return false;
+      }
+      setCurrent(id);
+      this.keeper.took(id, got.doc);
+      await this.swapIn(got.doc, () => this.leaveExample());
+      this.sayPartial();
+      return true;
+    }).then(() => undefined);
   }
 
   /**
    * Puts a circuit on the desk as a new one in My circuits, so nothing that was there is lost. An
-   * empty desk is reused rather than leaving an empty circuit behind.
+   * empty desk is reused rather than leaving an empty circuit behind. False if it isn't on the desk.
    */
-  private placeNew(doc: CircuitDoc): Promise<void> {
-    this.keepDesk();
-    this.takePicture();
-    const cur = currentId();
-    // An example only looked at isn't something on the desk: the circuit from before is what's there.
-    const blank = this.example ? isEmpty(readCircuit(cur ?? '') ?? emptyDoc()) : !this.hasSomething();
-    if (cur && getCircuit(cur) && blank) {
-      if (!saveCircuit(cur, doc)) {
-        this.toast('Couldn’t keep it in this browser: its storage is full or blocked');
-        return Promise.resolve();
+  private placeNew(doc: CircuitDoc, extra: Partial<CircuitInfo> = {}): Promise<boolean> {
+    return this.leaveDesk(async () => {
+      this.takePicture();
+      const cur = currentId();
+      // An example only looked at isn't something on the desk: the circuit from before is what's there.
+      const blank = this.example ? isEmpty(readCircuit(cur ?? '') ?? emptyDoc()) : !this.hasSomething();
+      let id = cur;
+      if (cur && getCircuit(cur) && blank && isWhole(cur)) {
+        if (!saveCircuit(cur, doc)) {
+          this.toast('Couldn’t keep it in this browser: its storage is full or blocked');
+          return false;
+        }
+        if (Object.keys(extra).length) changeCircuit(cur, extra);
+      } else {
+        const info = addCircuit(doc, extra);
+        if (!info) {
+          this.toast('Couldn’t keep it in this browser: its storage is full or blocked. Save your circuit to a file');
+          return false;
+        }
+        setCurrent(info.id);
+        id = info.id;
       }
-    } else {
-      const info = addCircuit(doc);
-      if (!info) {
-        this.toast('Couldn’t keep it in this browser: its storage is full or blocked. Save your circuit to a file');
-        return Promise.resolve();
-      }
-      setCurrent(info.id);
-    }
-    this.keptJson = JSON.stringify(doc);
-    return this.swapIn(doc, () => this.leaveExample());
+      this.keeper.took(id!, doc);
+      await this.swapIn(doc, () => this.leaveExample());
+      return true;
+    });
   }
 
   // ---- bar 1: the name, running, the menu ----
@@ -1057,8 +1146,13 @@ export class UI {
    */
   /** Off to the My circuits page; a moment's wait, so a file being saved isn't cut off by leaving. */
   private toMine(): void {
-    this.keepDesk();
-    this.saveFirst(() => setTimeout(() => location.assign('/mine'), 300));
+    const go = (): void => void setTimeout(() => location.assign('/mine'), 300);
+    void this.leaveDesk(() => {
+      // Asked about it already, when it couldn't be kept.
+      if (this.keeper.failing) go();
+      else this.saveFirst(go);
+      return Promise.resolve(true);
+    });
   }
 
   private saveFirst(then: () => void): void {
@@ -1148,9 +1242,9 @@ export class UI {
   private newCircuit(): Promise<void> {
     // An example only looked at is left, not kept.
     const had = this.hasSomething() && (!this.example || this.store.changed);
-    return this.placeNew(emptyDoc()).then(() =>
-      this.toast(had ? 'New circuit. The other one is in My circuits' : 'New circuit'),
-    );
+    return this.placeNew(emptyDoc()).then((there) => {
+      if (there) this.toast(had ? 'New circuit. The other one is in My circuits' : 'New circuit');
+    });
   }
 
   /**
@@ -1161,7 +1255,7 @@ export class UI {
     this.tools.powerOff();
     this.tools.dropUnfinished();
     this.swapping++;
-    return whileBusy($('#desk'), 'Opening the circuit', () => {
+    this.swap = whileBusy($('#desk'), 'Opening the circuit', () => {
       try {
         swapping?.();
         this.store.replace(doc);
@@ -1171,7 +1265,10 @@ export class UI {
       // A phone starts from straight above, as the app does.
       this.view.fit(this.sync.boardsBox(), false, PHONE || undefined);
     }).then(() => this.pictureSoon(2500));
+    return this.swap;
   }
+  /** Settles once the last circuit on its way is on the desk. */
+  private swap: Promise<void> = Promise.resolve();
 
   /**
    * An example goes on the desk to look at and run, and joins My circuits only once it's edited (see
@@ -1179,15 +1276,15 @@ export class UI {
    */
   private openExample(example: (typeof EXAMPLES)[number]): Promise<void> {
     return Promise.resolve(example.make()).then(
-      (doc) => {
-        this.keepDesk();
-        this.takePicture();
-        return this.swapIn(doc, () => {
-          this.example = true;
-          this.store.hold(true);
-          this.keptJson = JSON.stringify(doc);
-        });
-      },
+      (doc) =>
+        this.leaveDesk(async () => {
+          this.takePicture();
+          await this.swapIn(doc, () => {
+            this.example = true;
+            this.store.hold(true);
+          });
+          return true;
+        }).then(() => undefined),
       () => this.toast('Couldn’t load that example. Check the connection and try again'),
     );
   }
@@ -1235,7 +1332,9 @@ export class UI {
     // "Copy of …", as Tinkercad does, so it's plainly yours and not the original.
     const doc = { ...read.doc, name: `Copy of ${title}` };
     const go = (): Promise<void> =>
-      this.remix(doc, c.id).then(() => this.toast(`Remixed “${title}”${by ? ` by ${by}` : ''}. It’s in My circuits`));
+      this.placeNew(doc, { remixOf: c.id }).then((there) => {
+        if (there) this.toast(`Remixed “${title}”${by ? ` by ${by}` : ''}. It’s in My circuits`);
+      });
     if (read.notes.length) this.confirmPartial(title, read.notes, () => void go());
     else await go();
   }
@@ -1264,22 +1363,17 @@ export class UI {
           remixOf: c.remix_of,
           parts: c.parts ?? {},
           synced: c.updated_at,
+          base: docHash(c.doc),
           owner: uid,
           created: new Date(c.created_at).getTime(),
           changed: new Date(c.updated_at).getTime(),
         },
-        { ...read.doc, name: c.title },
+        { ...(c.doc as object), name: c.title },
       );
+      if (!id) return this.toast('Couldn’t keep it in this browser: its storage is full or blocked');
       here = getCircuit(id) ?? undefined;
     }
     if (here) void this.switchTo(here.id);
-  }
-
-  /** A credited copy in My circuits. */
-  private async remix(doc: CircuitDoc, original: string): Promise<void> {
-    await this.placeNew(doc);
-    const id = currentId();
-    if (id) changeCircuit(id, { remixOf: original });
   }
 
   private saveToFile(): void {
@@ -1307,7 +1401,10 @@ export class UI {
           if (add) {
             this.tools.addCircuit(read.doc, 'right');
             this.toast(`Added ${file.name}. Drag it into place`);
-          } else void this.placeNew(read.doc).then(() => this.toast(`Opened ${file.name}`));
+          } else
+            void this.placeNew(read.doc).then((there) => {
+              if (there) this.toast(`Opened ${file.name}`);
+            });
         };
         if (read.notes.length) this.confirmPartial(file.name, read.notes, go);
         else go();

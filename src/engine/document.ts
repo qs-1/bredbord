@@ -1,6 +1,11 @@
 // Reading a saved circuit: from this browser's autosave, a file, and later a shared link. Older
 // versions are brought up to date; anything that doesn't make sense (a part this app doesn't know,
 // a wire into a hole that isn't there) is left out with a note, rather than breaking the workbench.
+//
+// A circuit may come from a newer version of the app than this one (another device, another tab). A
+// field this version doesn't know stays where it was, so saving writes it back. What can't be kept
+// that way makes the result not `whole`: saving it over the original would lose something, so My
+// circuits keeps changes to it as a copy (app/desk-keeper.ts).
 
 import { boardSpec, canTurn, isBoardType, type BoardType } from './breadboard';
 import {
@@ -43,7 +48,11 @@ export const DOC_VERSION = 1;
  */
 const UPGRADES: Record<number, (doc: Record<string, unknown>) => void> = {};
 
-export type ReadResult = { doc: CircuitDoc; notes: string[] } | { error: string };
+/**
+ * `notes` say what was left out. `whole` is false when the document here holds less than the one it was
+ * read from (something in the notes, or a word this version doesn't know read as another).
+ */
+export type ReadResult = { doc: CircuitDoc; notes: string[]; whole: boolean } | { error: string };
 
 const EDGES = ['rise', 'fall', 'any'] as const;
 
@@ -67,6 +76,65 @@ const isImage = (x: unknown): x is string => typeof x === 'string' && x.length <
 const OHMS: readonly [number, number] = [0.001, 1e12];
 const FARADS: readonly [number, number] = [1e-15, 100];
 const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+// The fields this version knows, by what they're on. Written as records so the compiler asks for a new
+// field here too: one missing would be taken for a newer version's and pass unchecked.
+type Fields<T> = Record<keyof Required<T>, true>;
+const KNOWN = {
+  doc: {
+    version: true,
+    name: true,
+    boards: true,
+    wires: true,
+    parts: true,
+    probes: true,
+    notes: true,
+    supplies: true,
+    meters: true,
+    scopes: true,
+    nextId: true,
+  } satisfies Fields<CircuitDoc>,
+  board: { id: true, type: true, x: true, z: true, on: true, turned: true } satisfies Fields<BoardDoc>,
+  wire: { id: true, a: true, b: true, color: true, points: true } satisfies Fields<WireDoc>,
+  part: {
+    id: true,
+    def: true,
+    pins: true,
+    value: true,
+    state: true,
+    data: true,
+    initialMemory: true,
+    firmware: true,
+    eeprom: true,
+    firmwareName: true,
+    source: true,
+  } satisfies Fields<PartDoc>,
+  supply: { id: true, x: true, z: true, volts: true, limit: true, off: true } satisfies Fields<SupplyDoc>,
+  meter: { id: true, x: true, z: true, mode: true } satisfies Fields<MeterDoc>,
+  scope: {
+    id: true,
+    x: true,
+    z: true,
+    timebase: true,
+    voltsPerDiv: true,
+    voltsPerDiv2: true,
+    offset1: true,
+    offset2: true,
+    off1: true,
+    off2: true,
+    ac1: true,
+    ac2: true,
+    trigger: true,
+  } satisfies Fields<ScopeDoc>,
+  probe: { id: true, at: true, break: true } satisfies Fields<ProbeDoc>,
+  note: { id: true, at: true, text: true, off: true } satisfies Fields<NoteDoc>,
+};
+
+/** Copies onto `to` the fields of `from` this version doesn't know: a newer one put them there. */
+function carryOver<T extends object>(to: T, from: Loose, known: object): T {
+  for (const k of Object.keys(from)) if (!Object.hasOwn(known, k) && k !== '__proto__') (to as Loose)[k] = from[k];
+  return to;
+}
 
 /** A saved scope's settings, each put back on one of its knob's steps; anything unreadable is left at its default. */
 function readScope(s: Loose, id: string, x: number, z: number): ScopeDoc {
@@ -109,6 +177,14 @@ export function readDoc(raw: unknown): ReadResult {
 
   const dropped = { parts: 0, wires: 0, other: 0 };
   let cutCode = false;
+  /** Something was read as other than what it said, without being left out. */
+  let misread = false;
+  /** A word from a list this version knows, or not: one it doesn't is a newer version's. */
+  const knows = (x: unknown, words: readonly string[]): boolean => {
+    const known = words.includes(x as string);
+    if (!known && typeof x === 'string') misread = true;
+    return known;
+  };
   const ids = new Set<string>();
   /** The first `max` items of a list; any past that are counted under `what` and left out. */
   const upTo = (x: unknown, max: number, what: keyof typeof dropped): unknown[] => {
@@ -132,14 +208,20 @@ export function readDoc(raw: unknown): ReadResult {
       b.type = to;
     }
     if (isObject(b) && fresh(b.id) && typeof b.type === 'string' && isBoardType(b.type) && isPlace(b.x) && isPlace(b.z))
-      boards.push({
-        id: b.id,
-        type: b.type as BoardType,
-        x: b.x,
-        z: b.z,
-        ...(isId(b.on) ? { on: b.on } : {}),
-        ...(b.turned === true && canTurn(b.type) ? { turned: true } : {}),
-      });
+      boards.push(
+        carryOver<BoardDoc>(
+          {
+            id: b.id,
+            type: b.type as BoardType,
+            x: b.x,
+            z: b.z,
+            ...(isId(b.on) ? { on: b.on } : {}),
+            ...(b.turned === true && canTurn(b.type) ? { turned: true } : {}),
+          },
+          b,
+          KNOWN.board,
+        ),
+      );
     else dropped.other++;
   }
   // A rail clipped to a board that isn't there is just a rail.
@@ -147,26 +229,38 @@ export function readDoc(raw: unknown): ReadResult {
   const supplies: SupplyDoc[] = [];
   for (const s of upTo(doc.supplies, MAX.instruments, 'other')) {
     if (isObject(s) && fresh(s.id) && isPlace(s.x) && isPlace(s.z)) {
-      supplies.push({
-        id: s.id,
-        x: s.x,
-        z: s.z,
-        volts: clamp(isNumber(s.volts) ? s.volts : 5, 0, SUPPLY_MAX_VOLTS),
-        limit: clamp(isNumber(s.limit) ? s.limit : 1, SUPPLY_MIN_AMPS, SUPPLY_MAX_AMPS),
-        ...(s.off === true ? { off: true } : {}),
-      });
+      supplies.push(
+        carryOver<SupplyDoc>(
+          {
+            id: s.id,
+            x: s.x,
+            z: s.z,
+            volts: clamp(isNumber(s.volts) ? s.volts : 5, 0, SUPPLY_MAX_VOLTS),
+            limit: clamp(isNumber(s.limit) ? s.limit : 1, SUPPLY_MIN_AMPS, SUPPLY_MAX_AMPS),
+            ...(s.off === true ? { off: true } : {}),
+          },
+          s,
+          KNOWN.supply,
+        ),
+      );
     } else dropped.other++;
   }
   const meters: MeterDoc[] = [];
   for (const m of upTo(doc.meters, MAX.instruments, 'other')) {
     if (isObject(m) && fresh(m.id) && isPlace(m.x) && isPlace(m.z)) {
-      meters.push({ id: m.id, x: m.x, z: m.z, mode: isMeterMode(m.mode) ? m.mode : 'dcv' });
+      const mode = isMeterMode(m.mode) ? m.mode : 'dcv';
+      if (typeof m.mode === 'string' && m.mode !== mode) misread = true;
+      meters.push(carryOver<MeterDoc>({ id: m.id, x: m.x, z: m.z, mode }, m, KNOWN.meter));
     } else dropped.other++;
   }
   const scopes: ScopeDoc[] = [];
   for (const s of upTo(doc.scopes, MAX.instruments, 'other')) {
     if (isObject(s) && fresh(s.id) && isPlace(s.x) && isPlace(s.z)) {
-      scopes.push(readScope(s, s.id, s.x, s.z));
+      scopes.push(carryOver(readScope(s, s.id, s.x, s.z), s, KNOWN.scope));
+      const t = isObject(s.trigger) ? s.trigger : {};
+      knows(t.source, ['CH1', 'CH2']);
+      knows(t.edge, ['rise', 'fall']);
+      knows(t.mode, ['auto', 'normal', 'single']);
     } else dropped.other++;
   }
 
@@ -213,16 +307,17 @@ export function readDoc(raw: unknown): ReadResult {
       else if (p.value > 0) part.value = clamp(p.value, range[0], range[1]);
     }
     if (isNumber(p.state)) part.state = p.state;
-    if (isImage(p.data)) part.data = p.data;
-    if (isImage(p.initialMemory)) part.initialMemory = p.initialMemory;
-    if (isImage(p.firmware)) part.firmware = p.firmware;
-    if (isImage(p.eeprom)) part.eeprom = p.eeprom;
+    for (const field of ['data', 'initialMemory', 'firmware', 'eeprom'] as const) {
+      const image = p[field];
+      if (isImage(image)) part[field] = image;
+      else if (typeof image === 'string') misread = true;
+    }
     if (typeof p.firmwareName === 'string') part.firmwareName = p.firmwareName.slice(0, 200);
     if (typeof p.source === 'string') {
       part.source = p.source.slice(0, SOURCE_MAX);
       cutCode ||= p.source.length > SOURCE_MAX;
     }
-    parts.push(part);
+    parts.push(carryOver(part, p, KNOWN.part));
   }
 
   const wires: WireDoc[] = [];
@@ -236,13 +331,13 @@ export function readDoc(raw: unknown): ReadResult {
       id: w.id,
       a: ends[0],
       b: ends[1],
-      color: WIRE_COLORS.includes(w.color as WireDoc['color']) ? (w.color as WireDoc['color']) : 'red',
+      color: knows(w.color, WIRE_COLORS) ? (w.color as WireDoc['color']) : 'red',
     };
     const points = list(w.points)
       .slice(0, MAX.bends)
       .filter((p): p is DeskPoint => isObject(p) && isPlace(p.x) && isPlace(p.z));
     if (points.length) wire.points = points.map((p) => ({ x: p.x, z: p.z }));
-    wires.push(wire);
+    wires.push(carryOver(wire, w, KNOWN.wire));
   }
 
   const probes: ProbeDoc[] = [];
@@ -253,8 +348,8 @@ export function readDoc(raw: unknown): ReadResult {
       continue;
     }
     const probe: ProbeDoc = { id: p.id, at };
-    if (EDGES.includes(p.break as ProbeDoc['break'] & string)) probe.break = p.break as ProbeDoc['break'];
-    probes.push(probe);
+    if (knows(p.break, EDGES)) probe.break = p.break as ProbeDoc['break'];
+    probes.push(carryOver(probe, p, KNOWN.probe));
   }
 
   const labels: NoteDoc[] = [];
@@ -270,7 +365,7 @@ export function readDoc(raw: unknown): ReadResult {
     const off = n.off;
     if (Array.isArray(off) && off.length === 2 && off.every((v) => isNumber(v) && Math.abs(v) <= NOTE_REACH))
       note.off = [off[0], off[1]];
-    labels.push(note);
+    labels.push(carryOver(note, n, KNOWN.note));
   }
 
   // New ids carry on past every id in use, whatever the saved counter says.
@@ -287,11 +382,12 @@ export function readDoc(raw: unknown): ReadResult {
   if (supplies.length) out.supplies = supplies;
   if (meters.length) out.meters = meters;
   if (scopes.length) out.scopes = scopes;
+  carryOver(out, doc, KNOWN.doc);
 
   const notes: string[] = [];
   if (dropped.parts) notes.push(`Skipped ${plural(dropped.parts, 'unknown or misplaced part')}`);
   if (dropped.wires) notes.push(`Skipped ${plural(dropped.wires, 'wire')} to missing holes`);
   if (dropped.other) notes.push(`Skipped ${plural(dropped.other, 'invalid item')}`);
   if (cutCode) notes.push(`Cut code longer than ${SOURCE_MAX.toLocaleString('en')} characters`);
-  return { doc: out, notes };
+  return { doc: out, notes, whole: !notes.length && !misread };
 }

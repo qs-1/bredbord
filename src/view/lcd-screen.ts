@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { Id } from '../engine/circuit';
 import { LCD_COLS, LCD_ROWS, type LcdReading } from '../engine/sim/lcd';
 import { LCD_SCREEN } from './components';
+import { screenLights, setSpillLights, type SpillLight } from './grounding';
 
 /** Canvas pixels per millimetre of glass. */
 const PX = 12;
@@ -42,6 +43,8 @@ interface Screen {
 }
 
 let geometry: THREE.BufferGeometry | null = null;
+/** From the middle of the glass to near one end of it. */
+const ALONG = new THREE.Vector3(LCD_SCREEN.length * 0.34, 0, 0);
 
 export class LcdScreens {
   readonly group = new THREE.Group();
@@ -51,8 +54,19 @@ export class LcdScreens {
   update(items: readonly ScreenItem[]): boolean {
     let changed = false;
     const seen = new Set<Id>();
+    const lights: SpillLight[] = [];
     for (const item of items) {
       seen.add(item.id);
+      if (item.backlight > 0.03)
+        lights.push(
+          ...screenLights(
+            item.matrix,
+            LCD_SCREEN.center,
+            ALONG,
+            GLASS_LIT.clone().multiplyScalar(1.15 * item.backlight),
+            95,
+          ),
+        );
       let screen = this.screens.get(item.id);
       if (!screen) {
         screen = this.make();
@@ -86,6 +100,7 @@ export class LcdScreens {
       this.screens.delete(id);
       changed = true;
     }
+    if (changed) setSpillLights(lights, 'lcd');
     return changed;
   }
 

@@ -9,6 +9,11 @@
 // Several tabs can be open at once, all on this one store: the list is read afresh whenever another
 // tab has changed it, so no tab writes back an old copy over another's changes, and each tab's desk
 // has its own current circuit, so one tab never saves into the circuit another tab has open.
+//
+// Nobody loses a circuit: what's written over is always something the writer had seen (`over` in
+// saveCircuit), another version found there is kept as a copy first (keepTheirs), and a circuit with
+// parts only a newer version of the app knows is stored as it came and never saved over from what this
+// version could read of it (isWhole).
 
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
@@ -90,10 +95,11 @@ export const newId = (): string =>
     ? crypto.randomUUID()
     : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
 
-/** How many of each part, by its id. */
-export function partsOf(doc: CircuitDoc): Record<string, number> {
+/** How many of each part, by its id. Of any document, one this version can't open too. */
+export function partsOf(doc: unknown): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const p of doc.parts) out[p.def] = (out[p.def] ?? 0) + 1;
+  const parts = (doc as { parts?: { def?: unknown }[] } | null)?.parts;
+  if (Array.isArray(parts)) for (const p of parts) if (typeof p?.def === 'string') out[p.def] = (out[p.def] ?? 0) + 1;
   return out;
 }
 
@@ -144,6 +150,33 @@ export function docHash(doc: unknown): string {
   return `${(h >>> 0).toString(36)}.${text.length}`;
 }
 
+/** What a stored text says, or null: nothing there, or it's damaged. */
+function parse(text: string | null): unknown {
+  try {
+    return text === null ? null : (JSON.parse(text) as unknown);
+  } catch {
+    return null;
+  }
+}
+
+/** What changes in a part as the circuit runs: its switches, and what it writes in its memories. */
+const RUNNING = { state: undefined, data: undefined, eeprom: undefined };
+
+/**
+ * The same circuit in two stored texts, whatever it's called in each: a new name isn't another version.
+ * With `running`, what changes in it while it runs doesn't count either.
+ */
+export function sameCircuit(a: string, b: string, running = false): boolean {
+  if (a === b) return true;
+  const [x, y] = [a, b].map((text) => {
+    const doc = parse(text) as { parts?: object[] } | null;
+    if (!doc || typeof doc !== 'object') return null;
+    const parts = running && Array.isArray(doc.parts) ? doc.parts.map((p) => ({ ...p, ...RUNNING })) : doc.parts;
+    return docHash({ ...doc, parts, name: undefined });
+  });
+  return x !== null && x === y;
+}
+
 const listeners = new Set<() => void>();
 export function onCircuitsChange(fn: () => void): () => void {
   listeners.add(fn);
@@ -166,11 +199,14 @@ function all(): CircuitInfo[] {
   }
   return cache;
 }
-function writeList(list: CircuitInfo[]): void {
+/** False when the browser wouldn't keep it: the list is then what it was before. */
+function writeList(list: CircuitInfo[]): boolean {
   const raw = JSON.stringify(list);
-  cache = list;
-  cacheRaw = set(LIST, raw) ? raw : null;
+  const done = set(LIST, raw);
+  cache = done ? list : null;
+  cacheRaw = done ? raw : null;
   listeners.forEach((fn) => fn());
+  return done;
 }
 
 /** Called with its id when another tab keeps a circuit's document (the desk's, say). */
@@ -203,15 +239,38 @@ export const listCircuits = (): CircuitInfo[] =>
 export const allCircuits = (): CircuitInfo[] => all();
 export const getCircuit = (id: string): CircuitInfo | null => all().find((c) => c.id === id) ?? null;
 
+/** The last stored text found to be whole, so the desk's circuit isn't read again at every save of it. */
+let known: string | null = null;
+
 export function readCircuit(id: string): CircuitDoc | null {
-  const raw = get(docKey(id));
-  if (!raw) return null;
-  try {
-    const r = readDoc(JSON.parse(raw));
-    return 'error' in r ? null : r.doc;
-  } catch {
-    return null;
-  }
+  const got = openCircuit(id);
+  return got && !('error' in got) ? got.doc : null;
+}
+
+/**
+ * A circuit as this version can show it, whether that's all of it, and the text it's stored as; or why
+ * it can't be shown. Null when it isn't here.
+ */
+export type Opened = { doc: CircuitDoc; whole: boolean; text: string } | { error: string; text: string };
+export function openCircuit(id: string): Opened | null {
+  const text = get(docKey(id));
+  if (!text) return null;
+  const raw = parse(text);
+  const read = raw === null ? { error: 'It’s damaged' } : readDoc(raw);
+  if (!('error' in read) && read.whole) known = text;
+  return { ...read, text };
+}
+
+/** The text it's stored as ('' when it isn't here), and what that says, with anything in it this version doesn't know. */
+export const circuitText = (id: string): string => get(docKey(id)) ?? '';
+export const rawCircuit = (id: string): unknown => parse(get(docKey(id)));
+
+/** This version can read everything in the circuit, so saving over it loses nothing. */
+export function isWhole(id: string): boolean {
+  const text = get(docKey(id));
+  if (!text || text === known) return true;
+  const got = openCircuit(id);
+  return !!got && 'doc' in got && got.whole;
 }
 
 /**
@@ -253,7 +312,7 @@ const DESK = 'breadboard-sim/doc';
  */
 export function moveDeskOff(id: string): void {
   if (currentId() !== id && get(CURRENT) !== id) return;
-  const next = listCircuits()[0];
+  const next = listCircuits().find((c) => isWhole(c.id));
   const doc = next ? get(docKey(next.id)) : null;
   if (next && doc) {
     setCurrent(next.id);
@@ -271,20 +330,67 @@ export function moveDeskOff(id: string): void {
 }
 
 /** A new name, given away from the desk (on the My circuits page); the desk's autosave follows. */
-export function renameCircuit(id: string, name: string): void {
-  const doc = readCircuit(id);
-  if (!doc) return;
-  doc.name = name;
-  saveCircuit(id, doc);
-  if (currentId() === id) set(DESK, JSON.stringify(doc));
+export function renameCircuit(id: string, name: string): boolean {
+  if (!nameDoc(id, name)) return false;
+  changeCircuit(id, { name: name.trim() || 'Untitled circuit', changed: Date.now() });
+  const text = get(docKey(id));
+  if (currentId() === id && text && isWhole(id)) set(DESK, text);
+  return true;
 }
 
-/** A new circuit in the list (the signed-in account's, if any). False if the browser wouldn't keep it. */
+/** Puts a name in a stored document and leaves the rest of it as it is, known to this version or not. */
+function nameDoc(id: string, name: string): boolean {
+  const raw = rawCircuit(id);
+  if (!raw || typeof raw !== 'object') return false;
+  const whole = isWhole(id);
+  const text = JSON.stringify({ ...raw, name });
+  if (!set(docKey(id), text)) return false;
+  if (whole) known = text;
+  return true;
+}
+
+// ---------- The desk's autosave, against the list ----------
+
+/**
+ * Which circuit the autosave is, and the list's copy it was built on. Every tab's desk autosaves to the
+ * one place, so without this nobody could say whose it is, or whether the list has caught up with it.
+ */
+const DESK_OF = 'breadboard-sim/doc-of';
+
+/** A short fingerprint of a stored text. */
+function textHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return `${(h >>> 0).toString(36)}.${text.length}`;
+}
+
+/** The desk just autosaved `text`: it's `id`, changed from the list's copy as it was in `over`. */
+export function noteAutosave(text: string, id: string, over: string): void {
+  set(DESK_OF, JSON.stringify({ id, text: textHash(text), over: textHash(over) }));
+}
+
+/**
+ * The autosave has changes to `id` that never reached the list (storage was full, or the page went
+ * before they did), and the list's copy hasn't changed since they were made.
+ */
+export function autosaveIsNewer(id: string): boolean {
+  const of = parse(get(DESK_OF)) as { id?: unknown; text?: unknown; over?: unknown } | null;
+  const desk = get(DESK);
+  const there = get(docKey(id));
+  if (!of || of.id !== id || !desk || !there || desk === there) return false;
+  return of.text === textHash(desk) && of.over === textHash(there);
+}
+
+/** A new circuit in the list (the signed-in account's, if any). Null if the browser wouldn't keep it. */
 export function addCircuit(doc: CircuitDoc, extra: Partial<CircuitInfo> = {}): CircuitInfo | null {
+  return addRaw(doc, { name: doc.name?.trim() || 'Untitled circuit', ...extra });
+}
+
+/** The same for a document this version may not be able to read all of: it's kept as it is. */
+function addRaw(doc: unknown, extra: Partial<CircuitInfo> & { name: string }): CircuitInfo | null {
   const now = Date.now();
   const info: CircuitInfo = {
     id: newId(),
-    name: doc.name?.trim() || 'Untitled circuit',
     description: '',
     tags: null,
     visibility: 'me',
@@ -300,8 +406,43 @@ export function addCircuit(doc: CircuitDoc, extra: Partial<CircuitInfo> = {}): C
     ...extra,
   };
   if (!set(docKey(info.id), JSON.stringify(doc))) return null;
-  writeList([...all(), info]);
-  return info;
+  if (writeList([...all(), info])) return info;
+  // The circuit fitted and its line in the list didn't: nothing would ever show it.
+  remove(docKey(info.id));
+  return null;
+}
+
+/** Called with the copy's name when another version of a circuit was kept as a copy. */
+let onKeptTheirs: (name: string) => void = () => undefined;
+export const whenKeptAsCopy = (fn: (name: string) => void): void => void (onKeptTheirs = fn);
+
+/**
+ * Another device's version of a circuit, kept beside it as a private copy before it's written over:
+ * just as it is, even if this version of the app can't open it. False if the browser wouldn't keep it,
+ * and then it mustn't be written over.
+ */
+export function keepTheirs(title: string, raw: unknown, whose: string | null = owner): boolean {
+  if (raw === null || raw === undefined) return true;
+  // A circuit running on two devices writes its memories on both, over and over. The copy already made
+  // of it takes the newest, rather than another being made each time.
+  const text = JSON.stringify(raw);
+  const before = all().find((c) => {
+    if (c.owner !== whose || !c.name.startsWith(`${title} (other device`)) return false;
+    const there = get(docKey(c.id));
+    return there !== null && sameCircuit(there, text, true);
+  });
+  if (before) {
+    if (!set(docKey(before.id), JSON.stringify({ ...raw, name: before.name }))) return false;
+    changeCircuit(before.id, { changed: Date.now() });
+    return true;
+  }
+  const taken = new Set(all().map((c) => c.name));
+  let name = `${title} (other device)`;
+  for (let n = 2; taken.has(name); n++) name = `${title} (other device ${n})`;
+  const doc = typeof raw === 'object' && !Array.isArray(raw) ? { ...raw, name } : raw;
+  if (!addRaw(doc, { name, owner: whose })) return false;
+  onKeptTheirs(name);
+  return true;
 }
 
 /** A name that isn't in the list yet: `base`, then `base 2`, `base 3`… As the phone does. */
@@ -321,12 +462,12 @@ export function freeName(base: string): string {
  */
 export async function duplicateCircuit(id: string): Promise<CircuitInfo | null> {
   const from = getCircuit(id);
-  const doc = from ? readCircuit(id) : null;
+  const doc = from ? rawCircuit(id) : null;
   if (!from || !doc) return null;
   const name = freeName(`${from.name.trim() || 'Untitled circuit'} copy`);
-  const copy = addCircuit(
+  const copy = addRaw(
     { ...doc, name },
-    { description: from.description, tags: from.tags ? [...from.tags] : null, remixOf: from.remixOf ?? null },
+    { name, description: from.description, tags: from.tags ? [...from.tags] : null, remixOf: from.remixOf ?? null },
   );
   if (!copy) return null;
   const jpeg = from.picture ? await readPicture(id) : null;
@@ -343,12 +484,22 @@ export async function duplicateCircuit(id: string): Promise<CircuitInfo | null> 
   return getCircuit(copy.id) ?? copy;
 }
 
-/** The desk's circuit changed: keep it, and mark it to go up. */
-export function saveCircuit(id: string, doc: CircuitDoc): boolean {
+/**
+ * The desk's circuit changed: keep it, and mark it to go up. `over` is the stored text the desk's
+ * changes were made to: if something else is there by now (another device's version that came down,
+ * another tab's), that's kept as a copy first. False when it wasn't saved: no room, or what's there has
+ * something in it this version can't read.
+ */
+export function saveCircuit(id: string, doc: CircuitDoc, over?: string): boolean {
   const info = getCircuit(id);
-  if (!info) return false;
-  if (!set(docKey(id), JSON.stringify(doc))) return false;
-  writeList(
+  if (!info || !isWhole(id)) return false;
+  const text = JSON.stringify(doc);
+  const there = get(docKey(id));
+  const theirs = over !== undefined && there && !sameCircuit(there, over) && !sameCircuit(there, text);
+  if (theirs && !keepTheirs(info.name, parse(there), info.owner)) return false;
+  if (!set(docKey(id), text)) return false;
+  known = text;
+  return writeList(
     all().map((c) =>
       c.id === id
         ? {
@@ -362,7 +513,6 @@ export function saveCircuit(id: string, doc: CircuitDoc): boolean {
         : c,
     ),
   );
-  return true;
 }
 
 export function changeCircuit(id: string, change: Partial<CircuitInfo>, markDirty = true): void {
@@ -502,19 +652,41 @@ export function dropDeletedElsewhere(id: string): void {
   writeList(all().filter((c) => c.id !== id));
 }
 
-/** The account's copy, new or newer: into the list. Returns the local id. */
+/**
+ * The account's copy, new or newer: into the list, just as the account has it (`raw`), so what this
+ * version doesn't know in it stays. Returns the local id, or null if the browser wouldn't keep it: the
+ * circuit here is then as it was, and still known to be older.
+ */
 export function fromAccount(
   id: string | null,
   info: Omit<CircuitInfo, 'id' | 'dirty' | 'rev'>,
-  doc: CircuitDoc,
-): string {
+  raw: unknown,
+): string | null {
   const local = id ?? newId();
-  set(docKey(local), JSON.stringify(doc));
+  if (!set(docKey(local), JSON.stringify(raw))) return null;
   // Newer than this browser's picture of it: the account's shows until the desk takes another.
   if (id) dropPicture(id);
   const entry: CircuitInfo = { ...info, id: local, dirty: false, rev: 0 };
-  writeList(id ? all().map((c) => (c.id === id ? { ...entry, rev: c.rev } : c)) : [...all(), entry]);
-  return local;
+  if (writeList(id ? all().map((c) => (c.id === id ? { ...entry, rev: c.rev } : c)) : [...all(), entry])) return local;
+  if (!id) remove(docKey(local));
+  return null;
+}
+
+/**
+ * The account's row moved on and the circuit in it didn't (someone liked it, or it got a new title or
+ * tags on another device): only what's round the circuit is taken, and the document stays as it is,
+ * but for its name. True when the name is new, so the desk can show it.
+ */
+export function detailsFromAccount(id: string, details: Partial<CircuitInfo> & { name: string }): boolean {
+  const was = getCircuit(id);
+  if (!was) return false;
+  // The account cuts a long title, and that isn't a new name.
+  const renamed = details.name !== (was.name.slice(0, 60) || 'Untitled circuit') && nameDoc(id, details.name);
+  // A picture framed by hand is always in the account, so this browser's may be an older one.
+  const picture = details.pictureCustom || was.pictureCustom ? { picture: undefined, pictureUp: undefined } : {};
+  if ('picture' in picture) dropPicture(id);
+  changeCircuit(id, { ...details, ...picture, name: renamed ? details.name : was.name }, false);
+  return renamed;
 }
 
 /** Circuits made while signed out join the account that signs in. */
@@ -550,6 +722,17 @@ export function startCircuits(desk: CircuitDoc): string {
     remove(KEPT);
   } catch {
     // Nothing kept.
+  }
+  // An autosave with things in it this version can't read goes in as it is.
+  const raw = parse(get(DESK));
+  const read = raw === null ? null : readDoc(raw);
+  if (raw && typeof raw === 'object' && read && ('error' in read ? 'version' in raw : !read.whole)) {
+    const name = 'name' in raw && typeof raw.name === 'string' ? raw.name.trim() : '';
+    const kept = addRaw(raw, { name: name || 'Untitled circuit' });
+    if (kept) {
+      setCurrent(kept.id);
+      return kept.id;
+    }
   }
   const mine = listCircuits()[0];
   const info = isEmpty(desk) && mine ? mine : addCircuit(isEmpty(desk) ? emptyDoc() : desk);

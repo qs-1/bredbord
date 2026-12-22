@@ -5,6 +5,7 @@
 // theme changes) and each pixel looks them up: little more work than drawing the texture alone.
 
 import * as THREE from 'three';
+import { GROUND_GLSL, groundUniforms } from './grounding';
 import type { Theme } from './materials';
 import { deskTexture } from './textures';
 
@@ -156,7 +157,7 @@ export class Desk {
       uShadowLift: { value: key.shadow.normalBias },
     };
     this.material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, this.uniforms);
+      Object.assign(shader.uniforms, this.uniforms, groundUniforms);
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -178,6 +179,7 @@ export class Desk {
           '#include <common>',
           `#include <common>
           ${TABLE_GLSL}
+          ${GROUND_GLSL}
           uniform sampler2D uDeskShadow;
           uniform sampler2D uDeskLight;
           varying vec3 vDeskWorld;
@@ -187,10 +189,15 @@ export class Desk {
           'vec3 outgoingLight = reflectedLight.indirectDiffuse;',
           `vec2 shadowUv = vDeskShadow.xy / vDeskShadow.w;
           float shadow = shadowUv.x < 0.0 || shadowUv.x > 1.0 || shadowUv.y < 0.0 || shadowUv.y > 1.0 ? 1.0 : texture2D(uDeskShadow, shadowUv).r;
+          // The painted picture has a softer shadow, and how much of the sky gets here.
+          vec2 groundSpot = groundUv(vDeskWorld);
+          vec4 ground = groundAt(groundSpot);
+          float sky = ground.g;
+          shadow = uGroundOn > 0.5 ? ground.a : shadow;
           vec2 place = deskViewToTable(normalize(cameraPosition - vDeskWorld)) * (DESK_TABLE - 1.0) + 0.5;
           vec4 diffuseLight = texture2D(uDeskLight, place / vec2(2.0 * DESK_TABLE, DESK_TABLE));
           vec4 specularLight = texture2D(uDeskLight, (place + vec2(DESK_TABLE, 0.0)) / vec2(2.0 * DESK_TABLE, DESK_TABLE));
-          vec3 outgoingLight = diffuseColor.rgb * (diffuseLight.rgb + shadow * diffuseLight.a) + specularLight.rgb + shadow * specularLight.a;`,
+          vec3 outgoingLight = diffuseColor.rgb * (diffuseLight.rgb * sky + shadow * diffuseLight.a + spillAt(groundSpot, 2.0) * 0.4) + specularLight.rgb * sky + shadow * specularLight.a;`,
         );
     };
     this.material.customProgramCacheKey = () => 'desk';

@@ -1,14 +1,15 @@
 // The quiet word after the circuit's name in the bar: "Saving…" while a change hasn't reached the
 // account, "Saved" once it has (or, signed out, once it's in this browser), fading after a moment,
-// and "Offline" while the account can't be reached. The tooltip says where it's kept. Nothing shows
-// until something changes, and nothing moves on a loop.
+// and "Offline" while the account can't be reached. "Not saved" stays for as long as this browser has no
+// room for the circuit. The tooltip says where it's kept. Nothing shows until something changes, and
+// nothing moves on a loop.
 
 import { currentId, getCircuit, onCircuitsChange } from '../app/circuits';
 import { getAccount, onAccountChange } from '../community/account';
 import { syncTrouble, whenSyncTroubleChanges } from '../community/sync';
 import { icon } from './px';
 
-type Shown = 'none' | 'saving' | 'saved' | 'local' | 'offline';
+type Shown = 'none' | 'saving' | 'saved' | 'local' | 'offline' | 'failed';
 
 export class SaveNote {
   private shown: Shown = 'none';
@@ -18,6 +19,8 @@ export class SaveNote {
     private readonly el: HTMLElement,
     /** Whether the desk has anything on it: an empty circuit isn't sent to the account. */
     private readonly hasSomething: () => boolean,
+    /** Whether the desk's last changes couldn't be kept in this browser. */
+    private readonly notKept: () => boolean = () => false,
   ) {
     onCircuitsChange(() => this.paint());
     onAccountChange(() => this.paint());
@@ -29,7 +32,14 @@ export class SaveNote {
     this.paint(true);
   }
 
+  /** It couldn't be kept in this browser. */
+  failed(): void {
+    this.paint();
+  }
+
   private paint(justKept = false): void {
+    if (this.notKept()) return this.show('failed');
+    if (this.shown === 'failed') this.show('none');
     const c = getCircuit(currentId() ?? '');
     const { session, profile } = getAccount();
     const uid = session && profile ? session.user.id : null;
@@ -58,6 +68,7 @@ export class SaveNote {
     if (next === 'saving') el.append('Saving…');
     else if (next === 'saved' || next === 'local') el.append(icon('check', true), 'Saved');
     else if (next === 'offline') el.append('Offline');
+    else if (next === 'failed') el.append('Not saved');
     el.dataset.tip =
       next === 'saved'
         ? 'Saved to your account'
@@ -65,7 +76,9 @@ export class SaveNote {
           ? 'Saved in this browser'
           : next === 'offline'
             ? 'Offline. Saved in this browser, and saved to your account when you’re back'
-            : '';
+            : next === 'failed'
+              ? 'This browser’s storage is full or blocked. Save to file keeps your work'
+              : '';
     // Done: it fades after a moment. Still waiting on the account: it stays.
     if (next === 'saved' || (next === 'local' && syncTrouble() !== 'refused'))
       this.fadeTimer = window.setTimeout(() => {

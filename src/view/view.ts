@@ -3,10 +3,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Desk } from './desk';
 import { FlatCamera } from './flat-camera';
+import { Grounding, GROUNDING, groundUniforms } from './grounding';
+import { holeFlat, setHoleDepth } from './holes';
 import { LIGHT_DIRECTION, type Theme } from './materials';
+import { disposeStudio, studio } from './studio';
 import { setMaxAnisotropy } from './textures';
 
 const ANGLED = new THREE.Vector3(0, 0.82, 0.57).normalize();
@@ -29,9 +31,16 @@ const SCENE_THEMES: Record<
 > = {
   // Mostly one strong light from above, little fill: shapes get shading and shadows, and lit LEDs
   // and segments stand out against a scene that isn't evenly bright all over.
-  light: { background: 0xe9e7e1, sky: 0xffffff, ground: 0xcfcac0, hemi: 0.28, env: 0.32, key: 1.6 },
+  light: { background: 0xe9e7e1, sky: 0xffffff, ground: 0xcfcac0, hemi: 0.1, env: 0.56, key: 1.62 },
   dark: { background: 0x132a24, sky: 0xeeeeee, ground: 0x12201c, hemi: 0.28, env: 0.34, key: 1.85 },
 };
+
+/**
+ * The room with the desk lamp off: enough light left to see the parts by, so what's lit on the board is
+ * what lights it. How much of each light stays, and how much further the LEDs' own light goes.
+ */
+const LAMP_OFF = { background: 0x353230, hemi: 0.35, env: 0.17, key: 0.06, spill: 1.9 };
+const LAMP_MS = 520;
 
 /**
  * While the camera moves, a scene too big for the graphics to keep up with is drawn at a lower
@@ -40,6 +49,9 @@ const SCENE_THEMES: Record<
 const MIN_MOTION_SCALE = 0.55;
 /** How long after the camera's last move it counts as still. */
 const STILL_MS = 350;
+/** Moving frames timed before the view is called slow, and how long the middle one of them has to take, ms. */
+const SLOW_FRAMES = 50;
+const SLOW_MS = 42;
 /** Frames timed before deciding whether to draw moving frames coarser or finer. */
 const TIMED_FRAMES = 10;
 
@@ -54,6 +66,8 @@ export interface ViewOptions {
   interactive?: boolean;
   /** Low graphics: simpler wires and never more than one pixel drawn per screen pixel. */
   low?: boolean;
+  /** Draw nothing until warmUp: start-up builds the desk under the loader. */
+  held?: boolean;
 }
 
 interface Point {
@@ -91,9 +105,16 @@ export class View {
   private readonly hemi = new THREE.HemisphereLight();
   private readonly background = new THREE.Color();
   private readonly desk: Desk | null;
+  /** Soft shadows and the LEDs' light, painted ahead; not on the landing page, whose board turns over. */
+  private readonly grounding: Grounding | null;
   private dirty = true;
   private continuous = 0;
   private tween: Tween | null = null;
+  private theme: Theme = 'light';
+  /** How far on the desk lamp is, 0 to 1, and where it's heading. */
+  private lamp = 1;
+  private lampTo = 1;
+  private lampAt = 0;
   /** While a picture is being taken from above: the camera moves, but nothing is told. */
   private capturing = false;
   /** While a picture is being framed: the area to frame is the 4:3 middle of the canvas, with no panels over it. */
@@ -109,6 +130,9 @@ export class View {
   private lastMove = -Infinity;
   private lastFrameAt = 0;
   private timed: number[] = [];
+  private pace: number[] = [];
+  /** Called once if the view can't keep up while it moves on High. */
+  onSlow: (() => void) | null = null;
   /** No going finer again before this, after having to go coarser. */
   private holdScaleUntil = 0;
   private readonly cameraListeners = new Set<() => void>();
@@ -119,7 +143,9 @@ export class View {
     options: ViewOptions = {},
   ) {
     const transparent = options.transparent ?? false;
+    this.held = options.held ?? false;
     this.maxRatio = options.low ? 1 : 2;
+    setHoleDepth(!options.low);
     // Keep edge smoothing on even when Low was saved. A WebGL context cannot enable it later, so otherwise
     // switching back to High leaves the editor jagged until the next reload.
     const r = new THREE.WebGLRenderer({
@@ -132,7 +158,7 @@ export class View {
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.NeutralToneMapping;
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap;
     // The light never moves, so shadows only need redrawing when the circuit changes.
     r.shadowMap.autoUpdate = false;
     this.renderer = r;
@@ -148,6 +174,7 @@ export class View {
     canvas.addEventListener('webglcontextrestored', () => {
       this.bakeEnvironment();
       this.desk?.redrawAll();
+      this.grounding?.lost();
       this.invalidateShadows();
     });
 
@@ -170,6 +197,8 @@ export class View {
     } else {
       this.desk = new Desk(r, s, this.key, this.hemi);
     }
+    const grounding = transparent ? null : new Grounding(r, s, GROUNDING[options.low ? 'low' : 'high']);
+    this.grounding = grounding?.works ? grounding : null;
     s.add(this.world, this.overlay);
     this.setTheme('light');
 
@@ -216,15 +245,38 @@ export class View {
   }
 
   setTheme(theme: Theme): void {
-    const t = SCENE_THEMES[theme];
-    this.background.setHex(t.background);
-    (this.scene.fog as THREE.Fog).color.setHex(t.background);
-    this.hemi.color.setHex(t.sky);
-    this.hemi.groundColor.setHex(t.ground);
-    this.hemi.intensity = t.hemi;
-    this.key.intensity = t.key;
-    this.scene.environmentIntensity = t.env;
+    this.theme = theme;
+    this.hemi.color.setHex(SCENE_THEMES[theme].sky);
+    this.hemi.groundColor.setHex(SCENE_THEMES[theme].ground);
     this.desk?.setTheme(theme);
+    this.light();
+  }
+
+  get lampOn(): boolean {
+    return this.lampTo === 1;
+  }
+
+  /** Switches the desk lamp. It fades, unless `now` or the reader has asked for less motion. */
+  setLamp(on: boolean, now = false): void {
+    this.lampTo = on ? 1 : 0;
+    this.lampAt = performance.now();
+    if (now || matchMedia('(prefers-reduced-motion: reduce)').matches) this.lamp = this.lampTo;
+    this.light();
+  }
+
+  /** Sets every light in the scene for how far on the lamp is. */
+  private light(): void {
+    const t = SCENE_THEMES[this.theme];
+    // Light is added up in even steps but seen in ratios, so the fade is squared to look steady.
+    const k = this.lamp * this.lamp;
+    const at = (off: number): number => off + (1 - off) * k;
+    this.background.setHex(LAMP_OFF.background).lerp(new THREE.Color(t.background), k);
+    (this.scene.fog as THREE.Fog).color.copy(this.background);
+    this.hemi.intensity = t.hemi * at(LAMP_OFF.hemi);
+    this.key.intensity = t.key * at(LAMP_OFF.key);
+    this.scene.environmentIntensity = t.env * at(LAMP_OFF.env);
+    groundUniforms.uSpill.value = LAMP_OFF.spill + (1 - LAMP_OFF.spill) * k;
+    this.desk?.redrawAll();
     this.invalidate();
   }
 
@@ -232,7 +284,9 @@ export class View {
   private bakeEnvironment(): void {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const old = this.scene.environment;
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room = studio();
+    this.scene.environment = pmrem.fromScene(room, 0.02).texture;
+    disposeStudio(room);
     old?.dispose();
     pmrem.dispose();
   }
@@ -243,6 +297,7 @@ export class View {
     const ratio = this.renderer.getPixelRatio();
     const full = Math.min(window.devicePixelRatio, 2);
     if (ratio < full) this.renderer.setPixelRatio(full);
+    this.grounding?.step(this.scene, true);
     this.draw();
     if (ratio < full) {
       // The canvas keeps the full-size drawing until the next frame; copy it before shrinking back.
@@ -281,6 +336,10 @@ export class View {
     const position = this.camera.position.clone();
     const target = this.controls.target.clone();
     const tween = this.tween;
+    // A circuit's own picture is always taken with the lamp on, so a page of them matches.
+    const lamp = this.lamp;
+    this.lamp = 1;
+    this.light();
     this.tween = null;
     this.capturing = true;
     this.framing = true;
@@ -289,12 +348,14 @@ export class View {
       return this.picture();
     } finally {
       this.framing = false;
+      this.lamp = lamp;
+      this.light();
       this.camera.position.copy(position);
       this.controls.target.copy(target);
       this.controls.update();
       this.capturing = false;
       this.tween = tween;
-      this.invalidateShadows();
+      this.invalidate();
     }
   }
 
@@ -306,7 +367,13 @@ export class View {
   /** Ask for the shadow map to be redrawn too (after the circuit changed). */
   invalidateShadows(): void {
     this.renderer.shadowMap.needsUpdate = true;
+    this.grounding?.invalidate();
     this.dirty = true;
+  }
+
+  /** A different circuit is on the desk now, not the old one changed. */
+  newCircuit(): void {
+    this.grounding?.forget();
   }
 
   onCameraChange(fn: () => void): void {
@@ -403,6 +470,7 @@ export class View {
     if (!nearMoved && !focusMoved && flat === cam.flat) return;
     if (nearMoved) cam.near = near;
     cam.flat = flat;
+    holeFlat.value = flat;
     cam.focus = distance;
     cam.updateProjectionMatrix();
   }
@@ -494,6 +562,7 @@ export class View {
     cam.updateProjectionMatrix();
     this.key.target.position.copy(sphere.center);
     this.key.position.copy(sphere.center).addScaledVector(LIGHT_DIRECTION, 800);
+    this.grounding?.setBounds(box);
     this.invalidateShadows();
   }
 
@@ -679,11 +748,6 @@ export class View {
     if (!on) this.invalidate();
   }
 
-  /** Nothing is drawn until warmUp: start-up builds the desk under the loader. */
-  hold(): void {
-    this.held = true;
-  }
-
   /**
    * Compiles every shader the scene needs, off the page's own thread where the browser can (as the
    * landing page does), then lets the desk be drawn. Compiling them on the first frame instead stalls
@@ -697,6 +761,18 @@ export class View {
     } finally {
       this.held = false;
       this.invalidate();
+    }
+  }
+
+  /**
+   * Compiles the shaders for things that aren't in the scene yet, lit as they would be there. Browsers do it
+   * off the page's own thread, so the desk can be used meanwhile.
+   */
+  async precompile(things: THREE.Object3D): Promise<void> {
+    try {
+      await this.renderer.compileAsync(things, this.camera, this.scene);
+    } catch {
+      // They're compiled when they're first drawn instead.
     }
   }
 
@@ -722,11 +798,20 @@ export class View {
       moving = true;
     }
     if (moving) this.lastMove = now;
+    if (this.lamp !== this.lampTo) {
+      const step = Math.min(1, Math.max(0, now - this.lampAt) / LAMP_MS);
+      this.lampAt = now;
+      this.lamp += Math.sign(this.lampTo - this.lamp) * Math.min(step, Math.abs(this.lampTo - this.lamp));
+      this.light();
+    }
     const inMotion = this.lowResWhileMoving && now - this.lastMove < STILL_MS;
     if (this.setScale(inMotion ? this.motionScale : 1)) this.dirty = true;
+    // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.
+    if (this.grounding?.step(this.scene, false, moving)) this.dirty = true;
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
     if (inMotion) this.timeMovingFrame(now);
+    if (this.onSlow && this.maxRatio > 1) this.watchPace(now, moving);
     this.lastFrameAt = now;
     this.draw();
     this.stats.calls = this.renderer.info.render.calls;
@@ -743,6 +828,8 @@ export class View {
   /** Low graphics draws one pixel per screen pixel at most (a phone's screen has two or three). */
   setLow(on: boolean): void {
     this.maxRatio = on ? 1 : 2;
+    setHoleDepth(!on);
+    this.grounding?.setQuality(GROUNDING[on ? 'low' : 'high']);
     if (this.setScale(1)) this.resize();
     this.invalidate();
   }
@@ -775,6 +862,23 @@ export class View {
     }
   }
 
+  /**
+   * Whether this graphics card keeps up. Only frames drawn one straight after another as the view moves
+   * count, and not while shadows are being painted, which takes some of each frame for a moment.
+   */
+  private watchPace(now: number, moving: boolean): void {
+    const gap = now - this.lastFrameAt;
+    if (!moving || gap > 250 || this.grounding?.busy) return;
+    this.pace.push(gap);
+    if (this.pace.length < SLOW_FRAMES) return;
+    const middle = this.pace.sort((a, b) => a - b)[SLOW_FRAMES >> 1];
+    this.pace = [];
+    if (middle < SLOW_MS) return;
+    const tell = this.onSlow;
+    this.onSlow = null;
+    tell?.();
+  }
+
   private resize(): void {
     const parent = this.canvas.parentElement!;
     const w = parent.clientWidth;
@@ -783,12 +887,14 @@ export class View {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.draw();
+    // Straight away, as a canvas is blank once its size changes; but not while the loader covers it.
+    if (!this.held) this.draw();
     this.invalidate();
   }
 
   private draw(): void {
     this.desk?.prepare(this.scene);
+    this.grounding?.paintSpill();
     this.uploadScreens();
     if (this.loupe?.at) this.drawLoupe(this.loupe.canvas, this.loupe.at);
     this.renderer.render(this.scene, this.camera);

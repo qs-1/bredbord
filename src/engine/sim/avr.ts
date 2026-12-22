@@ -4,6 +4,7 @@
 
 import {
   adcConfig,
+  ADCMuxInputType,
   AVRADC,
   AVRClock,
   AVREEPROM,
@@ -30,6 +31,7 @@ import {
   watchdogConfig,
 } from 'avr8js';
 import type { AvrRun, ChipIO } from './chips';
+import { OpenReads } from './reads';
 
 export const CPU_HZ = 16_000_000;
 export const FLASH_BYTES = 32 * 1024;
@@ -46,6 +48,10 @@ const ROUNDING = 0.02;
 const PIN_REGISTERS = [portBConfig.PIN, portCConfig.PIN, portDConfig.PIN];
 const EIMSK = 0x3d;
 const PCICR = 0x68;
+/** Which of ports B, C and D's pins interrupt it on a change, a register for each. */
+const PCMSK = [0x6b, 0x6c, 0x6d];
+/** While pins can interrupt it, how often it's noted whether anything holds them, seconds. */
+const NOTE_EVERY = 1e-3;
 const RETI = 0x9518;
 
 /** For each word of a program, as an instruction: 1 if it reads a port's pins, 2 if it may, through a pointer. */
@@ -127,11 +133,27 @@ function* once(act: () => void): Wave {
 
 const bitAt = (value: number, bit: number): 0 | 1 => ((value >> bit) & 1) as 0 | 1;
 
+/** The bits of register `from` that instruction `code` picks out, or 0 if it does something else. */
+function picks(code: number, from: number, registers: Uint8Array): number {
+  const d = (code >> 4) & 31;
+  // ANDI; AND with a mask either way round; SBRC, SBRS and BST.
+  if ((code & 0xf000) === 0x7000) return 16 + (d & 15) === from ? ((code >> 4) & 0xf0) | (code & 15) : 0;
+  if ((code & 0xfc00) === 0x2000) {
+    const r = ((code >> 5) & 16) | (code & 15);
+    return d === r ? 0 : d === from ? registers[r] : r === from ? registers[d] : 0;
+  }
+  if ((code & 0xfc08) === 0xfc00 || (code & 0xfe08) === 0xfa00) return d === from ? 1 << (code & 7) : 0;
+  return 0;
+}
+
 export class AvrFirmwareRun implements AvrRun {
   readonly cpu: CPU;
   readonly ports: Record<PortName, AVRIOPort>;
   serial = '';
   txUntil = 0;
+  readonly open = new OpenReads();
+  /** Circuit time the pins that can interrupt it were last noted. */
+  private noted = -Infinity;
 
   private readonly usart: AVRUSART;
   private readonly spi: AVRSPI;
@@ -204,6 +226,9 @@ export class AvrFirmwareRun implements AvrRun {
     const convert = adc.onADCRead;
     const sample = (input: Parameters<typeof convert>[0]): void => {
       const volts = (pin: number): number => this.io.volts(pin);
+      // Reading a pin that has nothing on it is how a sketch gets a random number, so that's no mistake.
+      const pin = input.type === ADCMuxInputType.SingleEnded ? pins.adc[input.channel] : undefined;
+      if (pin !== undefined && this.io.connected?.(pin)) this.open.note(pin, volts(pin), this.io.now);
       pins.adc.forEach((pin, channel) => (adc.channelValues[channel] = volts(pin) || 0));
       adc.avcc = this.io.vcc;
       adc.aref = volts(pins.aref) > 0.5 ? volts(pins.aref) : adc.avcc;
@@ -299,6 +324,8 @@ export class AvrFirmwareRun implements AvrRun {
     const until = Math.min(from + most, ...this.waves.map((w) => w.at));
     const { looks } = this;
     this.halt = false;
+    if (looks[cpu.pc] && this.readsPins()) this.noteReads();
+    if (watching && this.io.now - this.noted > NOTE_EVERY) this.noteInterrupts();
     // What it looks at first is as it is now.
     do {
       // Once they're let in, and after a RETI, an interrupt waits for one more instruction. Compiled code counts on
@@ -311,18 +338,58 @@ export class AvrFirmwareRun implements AvrRun {
 
   /** Whether the next instruction reads a port's pins. */
   private readsPins(): boolean {
-    const { cpu } = this;
-    if (this.looks[cpu.pc] === 1) return true;
-    const code = cpu.progMem[cpu.pc];
-    const pointer = (register: number): number => cpu.data[register] | (cpu.data[register + 1] << 8);
+    return this.looks[this.cpu.pc] === 1 || PIN_REGISTERS.includes(this.pointedAt(this.cpu.progMem[this.cpu.pc]));
+  }
+
+  /** The address `code`, a load through a pointer, reads. */
+  private pointedAt(code: number): number {
+    const { data } = this.cpu;
+    const pointer = (register: number): number => data[register] | (data[register + 1] << 8);
     // LD through X, or through Y or Z with an offset; the ones that count down first.
-    const address =
-      (code & 0xfe0c) === 0x900c
-        ? pointer(26) - ((code & 3) === 2 ? 1 : 0)
-        : (code & 0xfe00) === 0x9000
-          ? pointer(code & 8 ? 28 : 30) - ((code & 3) === 2 ? 1 : 0)
-          : pointer(code & 8 ? 28 : 30) + ((code & 7) | ((code >> 7) & 0x18) | ((code >> 8) & 0x20));
-    return PIN_REGISTERS.includes(address);
+    return (code & 0xfe0c) === 0x900c
+      ? pointer(26) - ((code & 3) === 2 ? 1 : 0)
+      : (code & 0xfe00) === 0x9000
+        ? pointer(code & 8 ? 28 : 30) - ((code & 3) === 2 ? 1 : 0)
+        : pointer(code & 8 ? 28 : 30) + ((code & 7) | ((code >> 7) & 0x18) | ((code >> 8) & 0x20));
+  }
+
+  /**
+   * Notes whether anything holds the pins the next instruction reads. It takes a port whole, so which pins the
+   * program is after shows in what it picks out of it next, as digitalRead does; if that isn't plain, none are.
+   */
+  private noteReads(): void {
+    const { pc, progMem, data } = this.cpu;
+    const code = progMem[pc];
+    let address: number;
+    let mask: number;
+    if ((code & 0xfd00) === 0x9900) {
+      address = ((code >> 3) & 31) + 0x20;
+      mask = 1 << (code & 7);
+    } else {
+      const whole = (code & 0xfe0f) === 0x9000;
+      address = whole
+        ? progMem[pc + 1]
+        : (code & 0xf800) === 0xb000
+          ? (((code >> 5) & 0x30) | (code & 15)) + 0x20
+          : this.pointedAt(code);
+      mask = picks(progMem[pc + (whole ? 2 : 1)], (code >> 4) & 31, data);
+    }
+    this.note(PIN_REGISTERS.indexOf(address), mask);
+  }
+
+  /** The same for the pins that can interrupt it, which it's always looking at. */
+  private noteInterrupts(): void {
+    const { data } = this.cpu;
+    this.noted = this.io.now;
+    this.note(2, (data[EIMSK] & 3) << 2);
+    PCMSK.forEach((mask, port) => bitAt(data[PCICR], port) && this.note(port, data[mask]));
+  }
+
+  /** `port` is 0 for B, 1 for C and 2 for D. */
+  private note(port: number, mask: number): void {
+    const { io, open } = this;
+    for (const p of this.pins.ports)
+      if (p.port === 'bcd'[port] && bitAt(mask, p.bit)) open.note(p.pin, io.volts(p.pin), io.now);
   }
 
   /** Reads the circuit into the ports. */

@@ -7,6 +7,7 @@ import type { Tools } from '../app/tools/tools';
 import type { BoardType } from '../engine/breadboard';
 import { PARTS, type LedColor, type PartDef } from '../engine/parts';
 import { CATALOGUE, SECTIONS, type Section } from './catalogue';
+import { colorIn, searchParts } from './part-search';
 import { $ } from './dom';
 import { closeMenus } from './menus';
 import { pictureSVG, type PictureName } from './pictures';
@@ -176,6 +177,9 @@ export class Library {
 
   private render(): void {
     const q = this.search.value.trim().toLowerCase();
+    const found = searchParts(this.entries, q);
+    // "Blue LED" brings out a blue one.
+    this.ledColor = colorIn(q) ?? this.ledColor;
     let html = '';
     if (!q && this.section === 'All parts' && this.recent.length)
       html += `<div class="sect"><h3>Recent</h3><div class="grid">${this.recent
@@ -185,14 +189,15 @@ export class Library {
         .join('')}</div></div>`;
     for (const name of SECTIONS) {
       if (!q && this.section !== 'All parts' && this.section !== name) continue;
-      const hits = this.entries.filter(
-        (x) => x.section === name && (!q || `${x.name} ${x.sub} ${x.keywords}`.toLowerCase().includes(q)),
-      );
+      const hits = found.filter((x) => x.section === name);
       if (!hits.length) continue;
       html += `<div class="sect"><h3>${name}</h3><div class="grid">${hits.map((x) => this.tileHTML(x)).join('')}</div></div>`;
     }
     const safe = q.replace(/[<>&"]/g, '');
-    this.list.innerHTML = html || `<div class="none">Nothing called “${safe}”</div>`;
+    // Wires aren't a part to pick up, so looking for one here says where they are.
+    const wire = /^(jumper|wire|cable|dupont)/.test(q);
+    this.list.innerHTML =
+      html || `<div class="none">${wire ? 'Wires come from the Wire tool (W)' : `Nothing called “${safe}”`}</div>`;
     this.activeKey = '\0';
     this.refresh();
   }

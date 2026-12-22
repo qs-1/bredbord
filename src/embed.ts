@@ -10,6 +10,7 @@
 // The website's circuit page (/c/<code>) plays a circuit in it too, as /embed/?play inside a frame:
 // run only (see Tools.playOnly), told what to show the same way, and answering its page in
 // postMessage.
+import { logicLevel } from './engine/sim/chips';
 import './embed.css';
 import { EXAMPLES } from './app/example';
 import { SceneSync } from './app/scene-sync';
@@ -21,7 +22,8 @@ import { emptyDoc, WIRE_COLORS, type CircuitDoc, type WireColor } from './engine
 import { readDoc } from './engine/document';
 import { displayId, PARTS, type LedColor } from './engine/parts';
 import { LED_COLORS, optionsOf, pinsOf, subtitleOf, type DeskOption, type DeskPins } from './embed-options';
-import { partRef, supplyRef } from './ui/refs';
+import { partRef, supplyRef, wireRef } from './ui/refs';
+import type { Problem } from './engine/sim/simulator';
 import { PROBE_COLORS } from './view/markers';
 import { applyBench, benchOf } from './embed-bench';
 import { sketchOf } from './engine/sim/nano';
@@ -32,13 +34,21 @@ import { CodeSession } from './code/session';
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
+import { DeskDocs } from './embed-docs';
 import { GameScreen } from './embed-game';
 import { NoteLayer } from './ui/notes';
 import { aboutPart } from './ui/about';
 import { READING_MS } from './ui/card';
 
 export type ToDesk =
-  | { type: 'load'; doc: unknown }
+  /**
+   * A circuit to put on the desk. `key` comes back in 'loaded'. With `after`, it's a newer version of the
+   * one already here, to take only if that hasn't changed since: `after` is the `n` of the last 'doc' the
+   * app has saved.
+   */
+  | { type: 'load'; doc: unknown; key?: number; after?: number }
+  /** The app is about to leave the desk: anything not sent yet comes now, and then 'finished'. */
+  | { type: 'finish' }
   /** A circuit from a file, put on the desk beside this one (the website's Add from file). */
   | { type: 'add'; doc: unknown; name: string }
   /** One of the built-in examples, by its place in the list; the desk answers with its 'doc'. */
@@ -112,7 +122,8 @@ export type ToDesk =
 
 export type FromDesk =
   | { type: 'ready' }
-  | { type: 'doc'; doc: CircuitDoc }
+  /** The circuit as it is now, a moment after it changed, the `n`th one sent. */
+  | { type: 'doc'; doc: CircuitDoc; n: number }
   | {
       type: 'state';
       /** What's selected: its title, reference ("U3") and a line about it ("Timer"), or how many things. */
@@ -162,8 +173,15 @@ export type FromDesk =
        */
       play: { name: string; keys: { code: string; does: string }[] } | null;
     }
-  /** A circuit was opened: its document as it now stands (how the app learns an example's parts). */
-  | { type: 'loaded'; doc: CircuitDoc }
+  /**
+   * A circuit was opened: its document as it now stands (how the app learns an example's parts). When
+   * it's not `whole`, something in it couldn't be read here, and mustn't be lost by saving over it.
+   */
+  | { type: 'loaded'; doc: CircuitDoc; key?: number; whole: boolean }
+  /** The circuit with this key couldn't be opened at all, and why. The desk still has what it had. */
+  | { type: 'unopened'; key: number; error: string }
+  /** The answer to 'finish'. */
+  | { type: 'finished' }
   /** Circuit time since the power went on, as the website's clock shows it, a few times a second while it's on. */
   | { type: 'clock'; text: string }
   /** What the Code editor is to show, while it's open. */
@@ -179,6 +197,8 @@ export type FromDesk =
   /** The picture asked for, with which kind it is. */
   | { type: 'picture'; jpeg: string; view: 'top' | 'current' }
   | { type: 'toast'; text: string }
+  /** This phone can't keep up with High graphics. Said once. */
+  | { type: 'slow' }
   /** Esc pressed in a frame: the page around it may be showing it full window. */
   | { type: 'escape' };
 
@@ -209,6 +229,7 @@ async function start(): Promise<void> {
   if (playing) tools.playOnly = true;
   else tools.touching = true;
   tools.toast = (text) => post({ type: 'toast', text });
+  view.onSlow = () => post({ type: 'slow' });
   // Notes on the board: read only in the circuit page's player; in the app, typed into on the desk.
   const notes = new NoteLayer(document.body, view, store, sync, playing);
   notes.toast = tools.toast;
@@ -255,8 +276,9 @@ async function start(): Promise<void> {
 
   /** What's wrong, while the power's on, as the website's problems button lists it. */
   const problemsNow = () => (sim.isOn ? sim.result.problems : []);
-  const ownerOf = (partId: string | undefined): string => {
+  const ownerOf = ({ partId, wireId }: Problem): string => {
     const doc = store.doc;
+    if (wireId && doc.wires.some((x) => x.id === wireId)) return wireRef(doc, wireId);
     const part = partId ? doc.parts.find((x) => x.id === partId) : undefined;
     if (part) {
       const def = PARTS[part.def];
@@ -349,7 +371,7 @@ async function start(): Promise<void> {
               .map((p) => p.message)
               .join('. ')
           : '',
-      problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p.partId) })),
+      problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p) })),
       selecting: tools.selecting,
       play: many === 1 && part ? playOf(part.id) : null,
     };
@@ -366,7 +388,7 @@ async function start(): Promise<void> {
   let tracesOn = false;
   let traceSpan = 1;
   const COLUMNS = 240;
-  const letter = (v: number): string => (!Number.isFinite(v) ? 'z' : v >= 2 ? 'h' : v <= 0.8 ? 'l' : 'm');
+  const letter = (v: number): string => ({ floating: 'z', high: 'h', low: 'l', between: 'm' })[logicLevel(v)];
   const sendTraces = (): void => {
     const now = sim.time;
     const from = now - traceSpan;
@@ -424,7 +446,7 @@ async function start(): Promise<void> {
   view.onCameraChange(state);
 
   // The app saves what it's sent: the whole circuit, a moment after it last changed.
-  let timer = 0;
+  const docs = new DeskDocs((n) => post({ type: 'doc', doc: store.doc, n }));
   let loading = false;
   store.subscribe(() => {
     // Loading swaps the whole circuit in as one change that's then wiped from the history: saying so
@@ -434,24 +456,22 @@ async function start(): Promise<void> {
     code.refresh();
     // Not for every word typed.
     if (!code.isOpen) post({ type: 'bump' });
-    window.clearTimeout(timer);
-    timer = window.setTimeout(sendDoc, 400);
+    docs.changed();
   });
-  const sendDoc = (): void => {
-    timer = 0;
-    post({ type: 'doc', doc: store.doc });
-  };
-  /** Sends a change still waiting its turn, when there may not be a later. */
-  const sendDocNow = (): void => {
-    if (!timer) return;
-    window.clearTimeout(timer);
-    sendDoc();
-  };
-  document.addEventListener('visibilitychange', () => document.hidden && sendDocNow());
+  document.addEventListener('visibilitychange', () => document.hidden && docs.sendNow());
 
-  const load = (raw: unknown): void => {
+  const load = (raw: unknown, key?: number, after?: number): void => {
+    // The last words typed in the Code editor go in the circuit first: they're a change too.
+    if (code.isOpen) code.open();
+    if (after !== undefined && docs.changedSince(after)) return;
     const read = readDoc(raw);
-    if ('error' in read) return post({ type: 'toast', text: `This circuit couldn't be opened (${read.error})` });
+    if ('error' in read) {
+      // In the app there's no page to reload.
+      const error = host ? read.error.replace('Reload the page to update', 'Update the app to open it') : read.error;
+      if (key !== undefined) return post({ type: 'unopened', key, error });
+      return post({ type: 'toast', text: `This circuit couldn't be opened (${error})` });
+    }
+    docs.drop();
     loading = true;
     tools.powerOff();
     tools.dropUnfinished();
@@ -460,7 +480,7 @@ async function start(): Promise<void> {
     // In the app a circuit opens seen from straight above, the easiest view to work in on a phone.
     view.fit(sync.boardsBox(), false, playing ? undefined : true);
     state();
-    post({ type: 'loaded', doc: store.doc });
+    post({ type: 'loaded', doc: store.doc, key, whole: read.whole });
   };
 
   /** A setting chosen in the app's card, for the one selected part. */
@@ -509,7 +529,11 @@ async function start(): Promise<void> {
   const handle = (m: ToDesk): void => {
     switch (m.type) {
       case 'load':
-        return load(m.doc);
+        return load(m.doc, m.key, m.after);
+      case 'finish':
+        if (code.isOpen) code.open();
+        docs.sendNow();
+        return post({ type: 'finished' });
       case 'add': {
         const read = readDoc(m.doc);
         if ('error' in read) return post({ type: 'toast', text: read.error });
@@ -526,7 +550,7 @@ async function start(): Promise<void> {
         if (!example) return;
         // Only looked at, an example isn't the user's circuit yet: the app hears of its document when
         // it's first changed, like any other edit.
-        void Promise.resolve(example.make()).then(load);
+        void Promise.resolve(example.make()).then((doc) => load(doc));
         return;
       }
       case 'place': {
@@ -577,6 +601,8 @@ async function start(): Promise<void> {
         return state();
       case 'problem': {
         const p = problemsNow()[m.index];
+        if (p?.wireId && store.doc.wires.some((x) => x.id === p.wireId))
+          return tools.select({ kind: 'wire', id: p.wireId });
         const id = p?.partId;
         if (!id) return;
         if (store.doc.parts.some((x) => x.id === id)) tools.select({ kind: 'part', id });
@@ -592,7 +618,7 @@ async function start(): Promise<void> {
         if (m.on) code.open(tools.selection?.kind === 'part' ? tools.selection.id : undefined);
         else {
           code.close();
-          sendDocNow();
+          docs.sendNow();
         }
         return;
       case 'code':

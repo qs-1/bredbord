@@ -116,7 +116,7 @@ function build(): CatalogueEntry[] {
     sub: '3 or 5 mm',
     section: 'Basics',
     pic: 'led',
-    keywords: 'light diode',
+    keywords: 'light diode red green blue yellow white',
     pick: { kind: 'led' },
   });
   part('cap-ceramic', 'Capacitor', 'Ceramic', 'Basics', 'cer', 'disc');

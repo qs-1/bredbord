@@ -1,13 +1,13 @@
-// A bench oscilloscope on the desk, laid out like a small digital scope: a light case with a dark
-// front panel, a large screen on the left, and on the right the run buttons, the time and trigger
-// knobs, a volts-per-division knob over each input, and the inputs themselves. The knobs are
-// endless encoders, as on digital scopes: the screen says what they're set to.
+// A bench oscilloscope on the desk, laid out like a small two-channel digital scope (a Siglent SDS1202X-E is
+// the one it follows): a large screen on the left with soft keys under it for the menu along the screen's
+// foot, and on the right the run keys, the time and trigger knobs, and for each channel its scale knob, its
+// key and its position knob, joined by a line in its colour, over its input. The knobs are endless encoders:
+// the screen says what they're set to.
 //
 // The screen is drawn into a canvas (the 3D screen's texture), which the inspector also shows large.
 
 import * as THREE from 'three';
 import { canvasFont } from '../fonts';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Id, ScopeDoc } from '../engine/circuit';
 import {
@@ -32,73 +32,109 @@ import {
   type ScopeTerminalName,
   type ScopeTrigger,
 } from '../engine/scope';
-import { knobCap, knobCapMaterial, knobMark, knobMaterial, knurledKnob, markMaterial } from './supply';
+import { grounded, groundAll } from './grounding';
+import {
+  displayWindow,
+  instrumentCase,
+  keyGeometry,
+  keyLegend,
+  KEYS,
+  knobLine,
+  knobMarkMaterial,
+  knobMaterial,
+  PANEL_INK,
+  panelOf,
+  panelText,
+  printedPanel,
+  ribbedKnob,
+} from './instrument';
 
 const FRONT = S.z / 2;
-/** Corner radius of the case. */
-const CASE_R = 4.5;
-/** The panel on the flat of the case front, clear of its rounded edges. */
-const PANEL = { w: S.x - 2 * CASE_R - 2, h: S.y - 2 * CASE_R - 2, y: S.y / 2 + 2, r: 3 };
-const PX = 10;
+const PANEL = panelOf(S);
 
 // Front panel positions are x across from the centre and y up from the desk, mm.
-const RIGHT = PANEL.w / 2;
 const TOP = PANEL.y + PANEL.h / 2;
-const BOTTOM = PANEL.y - PANEL.h / 2;
 
-/** How far a knob stands out of the panel. */
-const KNOB_DEPTH = 6;
-/** How far a button stands out. */
-const BUTTON_DEPTH = 2.2;
+/** How far the big knobs stand out of the panel, and the small ones. */
+const KNOB_DEPTH = 6.5;
+const SMALL_DEPTH = 5;
+/** How far a key stands out. */
+const BUTTON_DEPTH = 1.8;
 
-export type ScopeKnob = 'time' | 'level' | 'volts1' | 'volts2';
-export type ScopeButton = 'run' | 'single' | 'auto';
+export type ScopeKnob = 'time' | 'level' | 'volts1' | 'volts2' | 'position1' | 'position2';
+/** The soft keys under the screen, left to right: each steps the setting the menu over it shows. */
+export const SOFT_KEYS = ['source', 'slope', 'mode', 'coupling1', 'coupling2'] as const;
+export type SoftKey = (typeof SOFT_KEYS)[number];
+export type ScopeButton = 'run' | 'single' | 'auto' | 'channel1' | 'channel2' | SoftKey;
 export type ScopeControl = ScopeKnob | ScopeButton;
 
-/** The control column: centre of the column, and the knobs and buttons in it. */
-const COLUMN_X = RIGHT - 27;
-// The four knobs in a grid, all one size: time and level in a row, each over a volts knob, which
-// is over its input.
-export const SCOPE_KNOBS: Record<ScopeKnob, { x: number; y: number; r: number }> = {
-  time: { x: SCOPE_TERMINALS.CH1.x, y: TOP - 34.5, r: 5.6 },
-  level: { x: SCOPE_TERMINALS.CH2.x, y: TOP - 34.5, r: 5.6 },
-  volts1: { x: SCOPE_TERMINALS.CH1.x, y: TOP - 57.5, r: 5.6 },
-  volts2: { x: SCOPE_TERMINALS.CH2.x, y: TOP - 57.5, r: 5.6 },
-};
-export const SCOPE_BUTTONS: Record<ScopeButton, { x: number; y: number; w: number; h: number }> = {
-  run: { x: COLUMN_X - 15, y: TOP - 13.5, w: 12, h: 6.5 },
-  single: { x: COLUMN_X, y: TOP - 13.5, w: 12, h: 6.5 },
-  auto: { x: COLUMN_X + 15, y: TOP - 13.5, w: 12, h: 6.5 },
-};
+/** The display, and the black glass round it. */
+const DISPLAY = { x: -28, y: 61, w: 103, h: 64 };
+const GLASS = { x: -28, y: 61, w: 111, h: 71 };
 
-/** The display: from near the panel's left edge to the control column, nearly top to bottom. */
-const DISPLAY = (() => {
-  const x0 = -PANEL.w / 2 + 4;
-  const x1 = COLUMN_X - 27;
-  const y0 = BOTTOM + 4.5;
-  const y1 = TOP - 4.5;
-  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
-})();
+// Two columns of controls, each over its channel's input.
+const LEFT = SCOPE_TERMINALS.CH1.x;
+const RIGHT = SCOPE_TERMINALS.CH2.x;
+const MIDDLE = (LEFT + RIGHT) / 2;
+const ROW = { keys: TOP - 5.8, sweep: 75.4, volts: 55.8, channel: 46, position: 36.6 };
+export const SCOPE_KNOBS: Record<ScopeKnob, { x: number; y: number; r: number }> = {
+  time: { x: LEFT, y: ROW.sweep, r: 5 },
+  level: { x: RIGHT, y: ROW.sweep, r: 3.7 },
+  volts1: { x: LEFT, y: ROW.volts, r: 5 },
+  volts2: { x: RIGHT, y: ROW.volts, r: 5 },
+  position1: { x: LEFT, y: ROW.position, r: 3.7 },
+  position2: { x: RIGHT, y: ROW.position, r: 3.7 },
+};
+const soft = (k: number): { x: number; y: number; w: number; h: number } => ({
+  x: DISPLAY.x + DISPLAY.w * ((k + 0.5) / SOFT_KEYS.length - 0.5),
+  y: 19.6,
+  w: 13,
+  h: 4.6,
+});
+export const SCOPE_BUTTONS: Record<ScopeButton, { x: number; y: number; w: number; h: number }> = {
+  run: { x: MIDDLE - 16, y: ROW.keys, w: 13.5, h: 6.6 },
+  single: { x: MIDDLE, y: ROW.keys, w: 13.5, h: 6.6 },
+  auto: { x: MIDDLE + 16, y: ROW.keys, w: 13.5, h: 6.6 },
+  channel1: { x: LEFT, y: ROW.channel, w: 8, h: 4.8 },
+  channel2: { x: RIGHT, y: ROW.channel, w: 8, h: 4.8 },
+  source: soft(0),
+  slope: soft(1),
+  mode: soft(2),
+  coupling1: soft(3),
+  coupling2: soft(4),
+};
+/** What's on the keys that have something printed on them: the text and its height, mm. */
+const LEGENDS: Partial<Record<ScopeButton, [string, number]>> = {
+  run: ['Run\nStop', 2],
+  single: ['Single', 2.1],
+  auto: ['Auto\nSetup', 2],
+  channel1: ['1', 3.1],
+  channel2: ['2', 3.1],
+};
+const depthOf = (knob: ScopeKnob): number => (SCOPE_KNOBS[knob].r > 4.5 ? KNOB_DEPTH : SMALL_DEPTH);
 
 /* --------------------------------------------------------------------------- screen --- */
 
-const SCREEN_PX = 8;
+const SCREEN_PX = 9;
 const IMAGE_W = Math.round(DISPLAY.w * SCREEN_PX);
 const IMAGE_H = Math.round(DISPLAY.h * SCREEN_PX);
-/** Status line along the top and channel readouts along the bottom; the graticule between. */
-const TOP_BAR = 62;
-const BOTTOM_BAR = 124;
-const SIDE = 18;
+/** Status along the top, the soft keys' menu along the bottom, the channels down the right; the graticule between. */
+const TOP_BAR = 38;
+const MENU = 66;
+const SIDE_W = 176;
+const EDGE = 26;
 const GRID = (() => {
-  const w = Math.floor((IMAGE_W - 2 * SIDE) / SCOPE_DIV_X) * SCOPE_DIV_X;
-  const h = Math.floor((IMAGE_H - TOP_BAR - BOTTOM_BAR) / SCOPE_DIV_Y) * SCOPE_DIV_Y;
-  return { x: Math.round((IMAGE_W - w) / 2), y: TOP_BAR, w, h };
+  const w = Math.floor((IMAGE_W - SIDE_W - EDGE - 8) / SCOPE_DIV_X) * SCOPE_DIV_X;
+  const h = Math.floor((IMAGE_H - TOP_BAR - MENU - 14) / SCOPE_DIV_Y) * SCOPE_DIV_Y;
+  return { x: EDGE, y: TOP_BAR + 4, w, h };
 })();
 
 /** Each trace is the colour of its input. */
-const TRACE: Record<ScopeChannel, string> = { CH1: '#ffc94d', CH2: '#4dc3ff' };
-const INK = '#e6ece9';
-const DIM = '#7f8a86';
+const TRACE: Record<ScopeChannel, string> = { CH1: '#ffd92e', CH2: '#4dc3ff' };
+const INK = '#eef0f1';
+const DIM = '#8d949a';
+const BAR = '#3b3e42';
+const CYAN = '#1fb6ea';
 
 export interface ScopeShown {
   on: boolean;
@@ -212,60 +248,69 @@ function wave(
   g.restore();
 }
 
-/** The graticule: a fine grid, brighter centre axes with sub-division ticks, and a frame. */
+/** The graticule: dotted lines, five dots a division, a tick at each along the centre axes, and a frame. */
 function graticule(g: CanvasRenderingContext2D): void {
   const { x, y, w, h } = GRID;
-  g.lineWidth = 1;
-  g.strokeStyle = '#1c2724';
-  g.beginPath();
-  for (let i = 1; i < SCOPE_DIV_X; i++) {
-    const px = x + (i * w) / SCOPE_DIV_X + 0.5;
-    g.moveTo(px, y);
-    g.lineTo(px, y + h);
-  }
-  for (let i = 1; i < SCOPE_DIV_Y; i++) {
-    const py = y + (i * h) / SCOPE_DIV_Y + 0.5;
-    g.moveTo(x, py);
-    g.lineTo(x + w, py);
-  }
-  g.stroke();
-  g.strokeStyle = '#2f413b';
-  g.beginPath();
-  g.moveTo(x, y + h / 2 + 0.5);
-  g.lineTo(x + w, y + h / 2 + 0.5);
-  g.moveTo(x + w / 2 + 0.5, y);
-  g.lineTo(x + w / 2 + 0.5, y + h);
-  g.stroke();
-  // Five ticks per division along both centre axes.
-  g.fillStyle = '#3a5048';
-  for (let i = 0; i <= SCOPE_DIV_X * 5; i++)
-    g.fillRect(x + (i * w) / (SCOPE_DIV_X * 5) - 0.5, y + h / 2 - (i % 5 ? 3 : 5), 1, i % 5 ? 6 : 10);
-  for (let i = 0; i <= SCOPE_DIV_Y * 5; i++)
-    g.fillRect(x + w / 2 - (i % 5 ? 3 : 5), y + (i * h) / (SCOPE_DIV_Y * 5) - 0.5, i % 5 ? 6 : 10, 1);
-  g.strokeStyle = '#2f413b';
+  g.fillStyle = '#4b5054';
+  for (let i = 1; i < SCOPE_DIV_X; i++)
+    for (let k = 0; k <= SCOPE_DIV_Y * 5; k++)
+      g.fillRect(x + (i * w) / SCOPE_DIV_X - 0.75, y + (k * h) / 40 - 0.75, 1.5, 1.5);
+  for (let i = 1; i < SCOPE_DIV_Y; i++)
+    for (let k = 0; k <= SCOPE_DIV_X * 5; k++)
+      g.fillRect(x + (k * w) / 50 - 0.75, y + (i * h) / SCOPE_DIV_Y - 0.75, 1.5, 1.5);
+  g.fillStyle = '#6a7075';
+  for (let i = 0; i <= SCOPE_DIV_X * 5; i++) g.fillRect(x + (i * w) / 50 - 0.75, y + h / 2 - 4, 1.5, 8);
+  for (let i = 0; i <= SCOPE_DIV_Y * 5; i++) g.fillRect(x + w / 2 - 4, y + (i * h) / 40 - 0.75, 8, 1.5);
+  g.strokeStyle = '#6a7075';
   g.lineWidth = 1.5;
-  g.strokeRect(x + 0.5, y + 0.5, w, h);
+  g.strokeRect(x, y, w, h);
 }
 
 /** A small flag on the graticule's edge: a channel's 0 V line on the left, the trigger level on the right. */
 function flag(g: CanvasRenderingContext2D, side: 'left' | 'right', y: number, color: string, text: string): void {
-  const clamped = Math.max(GRID.y + 13, Math.min(GRID.y + GRID.h - 13, y));
-  const x = side === 'left' ? GRID.x : GRID.x + GRID.w;
-  const dir = side === 'left' ? 1 : -1;
+  const at = Math.max(GRID.y + 9, Math.min(GRID.y + GRID.h - 9, y));
   g.fillStyle = color;
   g.beginPath();
-  g.moveTo(x - dir * 18, clamped - 13);
-  g.lineTo(x - dir * 1, clamped - 13);
-  g.lineTo(x + dir * 11, clamped);
-  g.lineTo(x - dir * 1, clamped + 13);
-  g.lineTo(x - dir * 18, clamped + 13);
+  if (side === 'left') {
+    const x = GRID.x;
+    g.moveTo(x - 24, at - 10);
+    g.lineTo(x - 9, at - 10);
+    g.lineTo(x, at);
+    g.lineTo(x - 9, at + 10);
+    g.lineTo(x - 24, at + 10);
+  } else {
+    const x = GRID.x + GRID.w;
+    g.moveTo(x + 1, at);
+    g.lineTo(x + 13, at - 10);
+    g.lineTo(x + 13, at + 10);
+  }
   g.closePath();
   g.fill();
-  g.fillStyle = '#0c0e0d';
-  g.font = canvasFont('label', 700, 20);
+  if (!text) return;
+  g.fillStyle = '#000000';
+  g.font = canvasFont('label', 700, 19);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(text, x - dir * 7, clamped + 1);
+  g.fillText(text, GRID.x - 15, at + 1);
+}
+
+/** Which way the trigger's edge goes: a step up or down, 20 px across, its middle at `x`, `y`. */
+function edgeSign(g: CanvasRenderingContext2D, x: number, y: number, rise: boolean, color: string): void {
+  const k = rise ? 1 : -1;
+  g.strokeStyle = g.fillStyle = color;
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(x - 10, y + 8 * k);
+  g.lineTo(x, y + 8 * k);
+  g.lineTo(x, y - 8 * k);
+  g.lineTo(x + 10, y - 8 * k);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(x - 5, y + 3 * k);
+  g.lineTo(x + 5, y + 3 * k);
+  g.lineTo(x, y - 5 * k);
+  g.closePath();
+  g.fill();
 }
 
 /** Everything the screen shows, drawn into `g` (IMAGE_W × IMAGE_H). */
@@ -277,7 +322,7 @@ function drawScreen(
   view: { end: number; triggered: boolean; level: number },
   channels: Channel[],
 ): void {
-  g.fillStyle = '#0c0e0d';
+  g.fillStyle = '#000000';
   g.fillRect(0, 0, IMAGE_W, IMAGE_H);
   graticule(g);
   const span = doc.timebase;
@@ -289,10 +334,10 @@ function drawScreen(
       if (!ch.on || !ch.trace) continue;
       const shift = ch.ac && ch.m ? ch.m.mean : 0;
       // A soft glow under a crisp line.
-      g.globalAlpha = 0.2;
-      wave(g, ch, view.end, span, shift, TRACE[ch.name], 7);
+      g.globalAlpha = 0.16;
+      wave(g, ch, view.end, span, shift, TRACE[ch.name], 9);
       g.globalAlpha = 1;
-      wave(g, ch, view.end, span, shift, TRACE[ch.name], 2.4);
+      wave(g, ch, view.end, span, shift, TRACE[ch.name], 2.8);
     }
   }
   for (const ch of channels)
@@ -303,99 +348,138 @@ function drawScreen(
       'right',
       vertical(source).zero - (view.level - (source.ac && source.m ? source.m.mean : 0)) * vertical(source).perVolt,
       TRACE[source.name],
-      'T',
+      '',
     );
+  // Along the top: whose it is, the run state, the time base, and how fast the trigger's signal is.
+  const text = (s: string, x: number, y: number, color: string, size = 23, align: CanvasTextAlign = 'left'): void => {
+    g.font = canvasFont('label', 600, size);
+    g.fillStyle = color;
+    g.textAlign = align;
+    g.textBaseline = 'middle';
+    g.fillText(s, x, y);
+  };
+  g.fillStyle = BAR;
+  g.fillRect(0, 0, IMAGE_W, TOP_BAR);
+  const midY = TOP_BAR / 2 + 1;
+  g.font = canvasFont('label', 800, 25);
+  g.fillStyle = '#ffffff';
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.fillText('BREDBORD', 12, midY);
+  let x = 12 + g.measureText('BREDBORD').width + 16;
+  const state = !s.on
+    ? 'Off'
+    : run === 'stop'
+      ? 'Stop'
+      : run === 'single'
+        ? 'Wait'
+        : s.paused
+          ? 'Hold'
+          : view.triggered
+            ? 'Trig’d'
+            : trigger.mode === 'normal'
+              ? 'Wait'
+              : 'Auto';
+  const stateColor =
+    !s.on || state === 'Stop'
+      ? '#f0473b'
+      : state === 'Wait' || state === 'Hold'
+        ? '#ffb52e'
+        : state === 'Auto'
+          ? '#7dea5a'
+          : CYAN;
+  g.font = canvasFont('label', 600, 23);
+  const sw = g.measureText(state).width + 18;
+  g.fillStyle = stateColor;
+  g.fillRect(x, 5, sw, TOP_BAR - 10);
+  text(state, x + sw / 2, midY, '#06202b', 23, 'center');
+  x += sw + 16;
+  text(`M ${formatTime(span / SCOPE_DIV_X)}/`, x, midY, INK);
+  if (source.on && source.m && Number.isFinite(source.m.frequency))
+    text(`f = ${formatFrequency(source.m.frequency)}`, IMAGE_W - 12, midY, TRACE[source.name], 23, 'right');
   // The trigger point, at the middle of the screen.
-  g.fillStyle = '#ff8a3d';
+  g.fillStyle = CYAN;
   g.beginPath();
-  g.moveTo(GRID.x + GRID.w / 2 - 9, GRID.y - 12);
-  g.lineTo(GRID.x + GRID.w / 2 + 9, GRID.y - 12);
-  g.lineTo(GRID.x + GRID.w / 2, GRID.y - 1);
+  g.moveTo(GRID.x + GRID.w / 2 - 10, TOP_BAR);
+  g.lineTo(GRID.x + GRID.w / 2 + 10, TOP_BAR);
+  g.lineTo(GRID.x + GRID.w / 2, TOP_BAR + 13);
   g.closePath();
   g.fill();
 
-  // Status line: run state, time base, trigger.
-  g.textBaseline = 'middle';
-  const midY = TOP_BAR / 2 - 3;
-  const state = !s.on
-    ? 'OFF'
-    : run === 'stop'
-      ? 'STOP'
-      : run === 'single'
-        ? 'WAIT'
-        : s.paused
-          ? 'HOLD'
-          : view.triggered
-            ? "TRIG'D"
-            : trigger.mode === 'normal'
-              ? 'WAIT'
-              : 'AUTO';
-  const stateColor =
-    !s.on || run === 'stop'
-      ? '#ff5a52'
-      : run === 'single' || state === 'WAIT' || state === 'HOLD'
-        ? '#ffb84d'
-        : '#4dff88';
-  g.font = canvasFont('label', 700, 28);
-  const sw = g.measureText(state).width + 24;
-  g.fillStyle = stateColor;
-  g.beginPath();
-  g.roundRect(SIDE, midY - 20, sw, 40, 7);
-  g.fill();
-  g.fillStyle = '#0c0e0d';
-  g.textAlign = 'center';
-  g.fillText(state, SIDE + sw / 2, midY + 1);
-  g.textAlign = 'left';
-  g.font = canvasFont('mono', 600, 30);
-  g.fillStyle = INK;
-  g.fillText(`${formatTime(span / SCOPE_DIV_X)}/div`, SIDE + sw + 22, midY + 1);
-  // Trigger: the source's colour, which way, the level, and the mode in grey after it.
-  const mode = trigger.mode === 'auto' ? 'Auto' : trigger.mode === 'normal' ? 'Norm' : 'Single';
-  g.textAlign = 'right';
-  g.font = canvasFont('label', 600, 24);
-  g.fillStyle = DIM;
-  g.fillText(mode, IMAGE_W - SIDE, midY + 1);
-  const modeW = g.measureText(mode).width + 16;
-  g.font = canvasFont('mono', 600, 30);
-  g.fillStyle = TRACE[trigger.source];
-  g.fillText(
-    `${trigger.source}${trigger.edge === 'rise' ? '↑' : '↓'}${formatVolts(view.level)}`,
-    IMAGE_W - SIDE - modeW,
-    midY + 1,
-  );
-
-  // A readout for each channel along the bottom: its scale, then its frequency and swing.
-  const gap = 14;
-  const half = (IMAGE_W - 2 * SIDE - gap) / 2;
-  channels.forEach((ch, k) => {
-    const x = SIDE + k * (half + gap);
-    const y = GRID.y + GRID.h + 10;
-    const h = BOTTOM_BAR - 16;
-    g.fillStyle = '#151a18';
+  // Down the right: the trigger, then each channel's scale and what's measured of it.
+  const left = IMAGE_W - SIDE_W + 8;
+  const right = IMAGE_W - 10;
+  const box = (y: number, h: number): void => {
+    g.fillStyle = '#26292c';
+    g.fillRect(left - 6, y, SIDE_W - 2, h);
+  };
+  const chip = (label: string, y: number, color: string, on = true): void => {
+    g.font = canvasFont('label', 700, 21);
+    const w = Math.max(34, g.measureText(label).width + 14);
     g.beginPath();
-    g.roundRect(x, y, half, h, 7);
+    g.roundRect(right - w, y - 13, w, 26, 6);
+    if (on) {
+      g.fillStyle = color;
+      g.fill();
+    } else {
+      g.strokeStyle = DIM;
+      g.lineWidth = 1.5;
+      g.stroke();
+    }
+    text(label, right - w / 2, y + 1, on ? '#000000' : DIM, 21, 'center');
+  };
+  let y = TOP_BAR + 4;
+  const tint = TRACE[trigger.source];
+  box(y, 100);
+  text('Trigger', left, y + 20, tint);
+  chip(trigger.source, y + 20, tint);
+  edgeSign(g, left + 12, y + 50, trigger.edge === 'rise', tint);
+  text(trigger.mode === 'normal' ? 'Normal' : 'Auto', right, y + 50, tint, 22, 'right');
+  text('L', left, y + 80, tint);
+  text(formatVolts(view.level), right, y + 80, tint, 23, 'right');
+  y += 108;
+  for (const ch of channels) {
+    const h = 154;
+    const color = ch.on ? TRACE[ch.name] : DIM;
+    box(y, h);
+    text(ch.name, left, y + 20, color);
+    chip(ch.on ? (ch.ac ? 'AC' : 'DC') : 'Off', y + 20, color, ch.on);
+    if (ch.on) {
+      text(`${formatVolts(ch.voltsPerDiv)}/`, right, y + 50, INK, 23, 'right');
+      const rows: [string, string][] = !ch.wired
+        ? [['Not connected', '']]
+        : !s.on || !ch.m
+          ? []
+          : [
+              ['Vpp', formatVolts(ch.m.pp)],
+              Number.isFinite(ch.m.frequency)
+                ? ['Freq', formatFrequency(ch.m.frequency)]
+                : ['Mean', formatVolts(ch.m.mean)],
+            ];
+      rows.forEach(([name, value], i) => {
+        text(name, left, y + 92 + i * 32, DIM, 21);
+        text(value, right, y + 92 + i * 32, INK, 23, 'right');
+      });
+    }
+    y += h + 8;
+  }
+
+  // Along the bottom, what each soft key under the screen changes and what it's set to.
+  const menu: [string, string][] = [
+    ['Trigger on', trigger.source],
+    ['Slope', trigger.edge === 'rise' ? 'Rising' : 'Falling'],
+    ['Mode', trigger.mode === 'normal' ? 'Normal' : 'Auto'],
+    ['CH1 coupling', doc.ac1 ? 'AC' : 'DC'],
+    ['CH2 coupling', doc.ac2 ? 'AC' : 'DC'],
+  ];
+  const cell = IMAGE_W / menu.length;
+  menu.forEach(([name, value], i) => {
+    g.fillStyle = BAR;
+    g.beginPath();
+    g.roundRect(i * cell + 3, IMAGE_H - MENU + 2, cell - 6, MENU - 4, 5);
     g.fill();
-    g.globalAlpha = ch.on ? 1 : 0.4;
-    g.fillStyle = TRACE[ch.name];
-    g.fillRect(x, y, 7, h);
-    g.textAlign = 'left';
-    g.font = canvasFont('label', 700, 28);
-    g.fillText(ch.name, x + 20, y + h * 0.3);
-    g.font = canvasFont('mono', 600, 28);
-    g.fillStyle = INK;
-    g.fillText(`${formatVolts(ch.voltsPerDiv)}/div${ch.ac ? ' AC' : ''}`, x + 92, y + h * 0.3);
-    let line = '';
-    if (!ch.on) line = 'off';
-    else if (!ch.wired) line = 'not connected';
-    else if (!s.on) line = '';
-    else if (ch.m)
-      line = Number.isFinite(ch.m.frequency)
-        ? `${formatFrequency(ch.m.frequency)}  ${formatVolts(ch.m.pp)}pp`
-        : `${formatVolts(ch.m.mean)} avg`;
-    g.font = canvasFont('mono', 600, 28);
-    g.fillStyle = line === 'not connected' || line === 'off' ? DIM : INK;
-    g.fillText(line, x + 20, y + h * 0.74);
-    g.globalAlpha = 1;
+    text(name, (i + 0.5) * cell, IMAGE_H - MENU + 21, INK, 21, 'center');
+    text(value, (i + 0.5) * cell, IMAGE_H - MENU + 47, CYAN, 23, 'center');
   });
 
   // What's missing, in the middle of the screen.
@@ -413,7 +497,7 @@ function drawScreen(
     g.beginPath();
     g.roundRect(GRID.x + (GRID.w - w) / 2, GRID.y + GRID.h / 2 - 30, w, 60, 8);
     g.fill();
-    g.fillStyle = s.on ? '#ffb84d' : DIM;
+    g.fillStyle = s.on ? '#ffb52e' : INK;
     g.textAlign = 'center';
     g.fillText(note, GRID.x + GRID.w / 2, GRID.y + GRID.h / 2 + 1);
   }
@@ -421,126 +505,97 @@ function drawScreen(
 
 /* ----------------------------------------------------------------------------- parts --- */
 
-const caseMaterial = new THREE.MeshStandardMaterial({ color: 0xdedcd6, roughness: 0.55 });
-const footMaterial = new THREE.MeshStandardMaterial({ color: 0x1d1e20, roughness: 0.9 });
-const ventMaterial = new THREE.MeshStandardMaterial({ color: 0xa9a7a1, roughness: 0.8 });
-const glassMaterial = new THREE.MeshStandardMaterial({
-  color: 0x0b0c0d,
-  roughness: 0.08,
-  metalness: 0.2,
-  transparent: true,
-  opacity: 0.3,
-});
-const buttonMaterial = new THREE.MeshStandardMaterial({ color: 0x8d939b, roughness: 0.5 });
-const lit: Record<'green' | 'red' | 'amber' | 'off', THREE.Material> = {
-  green: new THREE.MeshBasicMaterial({ color: 0x4dff88, toneMapped: false }),
-  red: new THREE.MeshBasicMaterial({ color: 0xff4a40, toneMapped: false }),
-  amber: new THREE.MeshBasicMaterial({ color: 0xffb03a, toneMapped: false }),
-  off: new THREE.MeshStandardMaterial({ color: 0x55595f, roughness: 0.45 }),
-};
 const bncMetal = new THREE.MeshStandardMaterial({ color: 0xd6d9de, metalness: 0.92, roughness: 0.24 });
 const bncPin = new THREE.MeshStandardMaterial({ color: 0xd6c48a, metalness: 1, roughness: 0.3 });
-const bncInsulator: Record<ScopeTerminalName, THREE.MeshStandardMaterial> = {
-  GND: new THREE.MeshStandardMaterial({ color: 0x2b2e32, roughness: 0.55 }),
-  CH1: new THREE.MeshStandardMaterial({ color: 0xdea228, roughness: 0.45 }),
-  CH2: new THREE.MeshStandardMaterial({ color: 0x36a2e8, roughness: 0.45 }),
+const bncInsulator = new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.55 });
+const jackMaterial = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.45 });
+const portMaterial = new THREE.MeshStandardMaterial({ color: 0x101113, roughness: 0.7 });
+/** A channel's key is lit in its colour while it's shown. */
+const channelKey: Record<ScopeChannel, THREE.MeshStandardMaterial> = {
+  CH1: new THREE.MeshStandardMaterial({ color: 0xffd42a, roughness: 0.45, emissive: 0xffd42a, emissiveIntensity: 0.4 }),
+  CH2: new THREE.MeshStandardMaterial({ color: 0x46b6f2, roughness: 0.45, emissive: 0x46b6f2, emissiveIntensity: 0.4 }),
 };
-/** Printed label colours, matching each input's insulator. */
-const LABEL: Record<ScopeTerminalName, string> = { GND: '#9ca1a8', CH1: TRACE.CH1, CH2: TRACE.CH2 };
+for (const m of [...Object.values(KEYS), ...Object.values(channelKey)]) grounded(m, 'foot');
+/** The colour each channel is printed in on the panel. */
+const PRINT: Record<ScopeChannel, string> = { CH1: '#f0c400', CH2: '#2b9be0' };
 
 let shared: {
-  body: THREE.BufferGeometry;
-  panel: THREE.BufferGeometry;
-  panelMaterial: THREE.MeshStandardMaterial;
-  feet: THREE.BufferGeometry;
-  vents: THREE.BufferGeometry;
-  knobs: Record<ScopeKnob, THREE.BufferGeometry>;
-  knobCaps: Record<ScopeKnob, THREE.BufferGeometry>;
-  marks: Record<ScopeKnob, THREE.BufferGeometry>;
-  button: THREE.BufferGeometry;
-  buttonLight: THREE.BufferGeometry;
+  bigKnob: THREE.BufferGeometry;
+  smallKnob: THREE.BufferGeometry;
+  bigMark: THREE.BufferGeometry;
+  smallMark: THREE.BufferGeometry;
+  keys: Map<string, THREE.BufferGeometry>;
   bnc: THREE.BufferGeometry;
   bncInsulator: THREE.BufferGeometry;
   bncPin: THREE.BufferGeometry;
-  screen: THREE.BufferGeometry;
+  jack: THREE.BufferGeometry;
+  jackRing: THREE.BufferGeometry;
+  port: THREE.BufferGeometry;
+  portShell: THREE.BufferGeometry;
 } | null = null;
 
-/** The front panel's printing: control names, input labels, and a frame around the display. */
-function panelTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = PANEL.w * PX;
-  canvas.height = PANEL.h * PX;
-  const g = canvas.getContext('2d')!;
-  const X = (x: number): number => (x + PANEL.w / 2) * PX;
-  const Y = (y: number): number => (PANEL.y + PANEL.h / 2 - y) * PX;
-  const font = (weight: number, mm: number): string => canvasFont('label', weight, mm * PX);
-  g.fillStyle = '#26282c';
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  const label = (text: string, x: number, y: number, color = '#b4b9c0', mm = 2.1): void => {
-    g.fillStyle = color;
-    g.font = font(700, mm);
-    g.fillText(text, X(x), Y(y));
+/** The front panel's printing: the shaded groups of controls, each channel's line, and names. */
+function print(g: CanvasRenderingContext2D, X: (x: number) => number, Y: (y: number) => number, px: number): void {
+  const area = (x0: number, x1: number, y0: number, y1: number): void => {
+    g.fillStyle = PANEL_INK.area;
+    g.beginPath();
+    g.roundRect(X(x0), Y(y1), (x1 - x0) * px, (y1 - y0) * px, 1.6 * px);
+    g.fill();
   };
-  label('RUN/STOP', SCOPE_BUTTONS.run.x, SCOPE_BUTTONS.run.y + 5.6, '#b4b9c0', 1.7);
-  label('SINGLE', SCOPE_BUTTONS.single.x, SCOPE_BUTTONS.single.y + 5.6, '#b4b9c0', 1.7);
-  label('AUTO', SCOPE_BUTTONS.auto.x, SCOPE_BUTTONS.auto.y + 5.6, '#b4b9c0', 1.7);
-  label('TIME/DIV', SCOPE_KNOBS.time.x, SCOPE_KNOBS.time.y + SCOPE_KNOBS.time.r + 3.2);
-  label('LEVEL', SCOPE_KNOBS.level.x, SCOPE_KNOBS.level.y + SCOPE_KNOBS.level.r + 3.2);
-  label('PUSH 50%', SCOPE_KNOBS.level.x, SCOPE_KNOBS.level.y - SCOPE_KNOBS.level.r - 2.6, '#80858c', 1.5);
-  label(
-    'VOLTS/DIV',
-    (SCOPE_KNOBS.volts1.x + SCOPE_KNOBS.volts2.x) / 2,
-    SCOPE_KNOBS.volts1.y + SCOPE_KNOBS.volts1.r + 6.4,
-  );
-  label('1', SCOPE_KNOBS.volts1.x, SCOPE_KNOBS.volts1.y + SCOPE_KNOBS.volts1.r + 2.6, LABEL.CH1);
-  label('2', SCOPE_KNOBS.volts2.x, SCOPE_KNOBS.volts2.y + SCOPE_KNOBS.volts2.r + 2.6, LABEL.CH2);
-  for (const [name, t] of Object.entries(SCOPE_TERMINALS) as [ScopeTerminalName, { x: number; y: number }][])
-    label(name, t.x, t.y + 6.2, LABEL[name], 2);
-  // A thin rule boxing the controls off from the screen.
-  g.strokeStyle = '#3a3d42';
-  g.lineWidth = 0.35 * PX;
-  g.beginPath();
-  g.roundRect(X(COLUMN_X - 23.5), Y(TOP - 2.2), 47 * PX, (PANEL.h - 4.4) * PX, 1.5 * PX);
-  g.stroke();
-  // A raised frame around the display.
-  g.fillStyle = '#1a1b1e';
-  const pad = 1.4;
-  g.beginPath();
-  g.roundRect(
-    X(DISPLAY.x - DISPLAY.w / 2 - pad),
-    Y(DISPLAY.y + DISPLAY.h / 2 + pad),
-    (DISPLAY.w + 2 * pad) * PX,
-    (DISPLAY.h + 2 * pad) * PX,
-    1.6 * PX,
-  );
-  g.fill();
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-/** The front panel: a rounded rectangle, its UVs spanning the printed texture. */
-function panelGeometry(): THREE.BufferGeometry {
-  const { w, h, r } = PANEL;
-  const shape = new THREE.Shape();
-  shape.moveTo(-w / 2 + r, -h / 2);
-  shape.lineTo(w / 2 - r, -h / 2);
-  shape.quadraticCurveTo(w / 2, -h / 2, w / 2, -h / 2 + r);
-  shape.lineTo(w / 2, h / 2 - r);
-  shape.quadraticCurveTo(w / 2, h / 2, w / 2 - r, h / 2);
-  shape.lineTo(-w / 2 + r, h / 2);
-  shape.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - r);
-  shape.lineTo(-w / 2, -h / 2 + r);
-  shape.quadraticCurveTo(-w / 2, -h / 2, -w / 2 + r, -h / 2);
-  const geometry = new THREE.ShapeGeometry(shape, 8);
-  // A shape's UVs are its own millimetres: bring them to 0..1.
-  const pos = geometry.attributes.position;
-  const uv = geometry.attributes.uv;
-  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / w + 0.5, pos.getY(i) / h + 0.5);
-  return geometry.translate(0, PANEL.y, FRONT + 0.05);
+  const label = (text: string, x: number, y: number, mm = 1.9, color: string = PANEL_INK.text): void =>
+    panelText(g, text, X(x), Y(y), mm, color);
+  const edge = 14.5;
+  area(LEFT - edge, MIDDLE - 0.5, 67.6, 87.2);
+  area(MIDDLE + 0.5, RIGHT + edge, 67.6, 87.2);
+  area(LEFT - edge, RIGHT + edge, 29.6, 66.6);
+  label('Horizontal', LEFT, 84.8, 2.2);
+  label('Trigger', RIGHT, 84.8, 2.2);
+  label('Vertical', MIDDLE, 64.2, 2.2);
+  // Which way each knob goes: coarse on the left, fine on the right.
+  const scale = (x: number, y: number, a: string, b: string): void => {
+    label(a, x - 8.6, y, 1.7);
+    label(b, x + 8.6, y, 1.7);
+  };
+  scale(LEFT, 80.4, 's', 'µs');
+  scale(LEFT, 61, 'V', 'mV');
+  scale(RIGHT, 61, 'V', 'mV');
+  label('Level', RIGHT - 9, ROW.sweep, 1.7);
+  label('Push 50%', RIGHT, 69.4, 1.5);
+  label('Scale', MIDDLE, ROW.volts, 1.7);
+  label('Position', MIDDLE, ROW.position, 1.7);
+  label('Push zero', LEFT, 31, 1.5);
+  label('Push zero', RIGHT, 31, 1.5);
+  // A channel's knobs, key and input, joined up in its colour.
+  for (const [name, x] of [
+    ['CH1', LEFT],
+    ['CH2', RIGHT],
+  ] as const) {
+    g.fillStyle = g.strokeStyle = PRINT[name];
+    g.lineWidth = 1.3 * px;
+    g.beginPath();
+    g.moveTo(X(x), Y(ROW.volts));
+    g.lineTo(X(x), Y(ROW.position));
+    g.stroke();
+    for (const [y, r] of [
+      [ROW.volts, 6.4],
+      [ROW.position, 4.9],
+    ]) {
+      g.beginPath();
+      g.arc(X(x), Y(y), r * px, 0, 2 * Math.PI);
+      g.fill();
+    }
+    g.beginPath();
+    g.ellipse(X(x), Y(ROW.channel), 5 * px, 3.3 * px, 0, 0, 2 * Math.PI);
+    g.fill();
+    g.fillRect(X(x - 5), Y(28.4), 10 * px, 0.9 * px);
+    label(name, x, 25.6, 2.2);
+  }
+  label('GND', MIDDLE, 25.6, 2.2);
+  // Whose it is, under the screen.
+  g.textAlign = 'left';
+  label('BREDBORD', -66, 11.4, 3.4);
+  label('Two-channel digital oscilloscope', -48.4, 11.3, 1.9, PANEL_INK.soft);
+  g.textAlign = 'center';
 }
 
 /** A BNC socket's metal, at about two thirds the size of a real one: hex nut, hollow barrel and bayonet studs. */
@@ -559,49 +614,42 @@ function bncBody(): THREE.BufferGeometry {
   const studs = new THREE.CylinderGeometry(0.6, 0.6, 11.4, 8).rotateZ(Math.PI / 2).translate(0, 0, 4.2);
   return mergeGeometries([nut, barrel, studs])!.scale(BNC_SCALE, BNC_SCALE, BNC_SCALE);
 }
-const BNC_SCALE = 0.62;
+const BNC_SCALE = 0.8;
 
 function geometries(): NonNullable<typeof shared> {
   if (shared) return shared;
-  const feet = [
-    [-1, -1],
-    [1, -1],
-    [-1, 1],
-    [1, 1],
-  ].map(([x, z]) => new THREE.CylinderGeometry(5, 5.5, 2, 20).translate(x * (S.x / 2 - 9), 1, z * (S.z / 2 - 10)));
-  const vents = Array.from({ length: 9 }, (_, k) =>
-    new THREE.BoxGeometry(S.x * 0.42, 0.3, 1.1).translate(0, S.y + 2.0, -S.z / 2 + 20 + k * 4.5),
-  );
-  const per = <T>(make: (k: ScopeKnob, r: number) => T): Record<ScopeKnob, T> => ({
-    time: make('time', SCOPE_KNOBS.time.r),
-    level: make('level', SCOPE_KNOBS.level.r),
-    volts1: make('volts1', SCOPE_KNOBS.volts1.r),
-    volts2: make('volts2', SCOPE_KNOBS.volts2.r),
-  });
+  const keys = new Map<string, THREE.BufferGeometry>();
+  for (const { w, h } of Object.values(SCOPE_BUTTONS))
+    if (!keys.has(`${w} ${h}`)) keys.set(`${w} ${h}`, keyGeometry(w, h, BUTTON_DEPTH));
+  const along = (g: THREE.BufferGeometry, z: number): THREE.BufferGeometry => g.rotateX(Math.PI / 2).translate(0, 0, z);
+  const ring = [
+    [1.3, 1],
+    [2, 1],
+    [2, 4],
+    [1.3, 4],
+    [1.3, 1],
+  ].map(([r, h]) => new THREE.Vector2(r, h));
   shared = {
-    body: new RoundedBoxGeometry(S.x, S.y, S.z, 5, CASE_R).translate(0, S.y / 2 + 2, 0),
-    panel: panelGeometry(),
-    panelMaterial: new THREE.MeshStandardMaterial({ map: panelTexture(), roughness: 0.62 }),
-    feet: mergeGeometries(feet)!,
-    vents: mergeGeometries(vents)!,
-    // The same knurled metal knobs as the bench supply's.
-    knobs: per((_, r) => knurledKnob(r, KNOB_DEPTH)),
-    knobCaps: per((_, r) => knobCap(r, KNOB_DEPTH)),
-    marks: per((_, r) => knobMark(r, KNOB_DEPTH)),
-    button: new RoundedBoxGeometry(SCOPE_BUTTONS.run.w, SCOPE_BUTTONS.run.h, BUTTON_DEPTH, 2, 1).translate(
-      0,
-      0,
-      BUTTON_DEPTH / 2,
-    ),
-    buttonLight: new THREE.BoxGeometry(SCOPE_BUTTONS.run.w - 5, 1.4, 0.3).translate(0, 0, BUTTON_DEPTH + 0.1),
+    bigKnob: ribbedKnob(5, KNOB_DEPTH),
+    smallKnob: ribbedKnob(3.7, SMALL_DEPTH),
+    bigMark: knobLine(5, KNOB_DEPTH),
+    smallMark: knobLine(3.7, SMALL_DEPTH),
+    keys,
     bnc: bncBody(),
-    bncInsulator: new THREE.CylinderGeometry(2.7 * BNC_SCALE, 2.7 * BNC_SCALE, 1, 24)
-      .rotateX(Math.PI / 2)
-      .translate(0, 0, 3.1 * BNC_SCALE),
-    bncPin: new THREE.CylinderGeometry(0.75 * BNC_SCALE, 0.75 * BNC_SCALE, 2.2 * BNC_SCALE, 12)
-      .rotateX(Math.PI / 2)
-      .translate(0, 0, 4.6 * BNC_SCALE),
-    screen: new THREE.PlaneGeometry(DISPLAY.w, DISPLAY.h),
+    bncInsulator: along(new THREE.CylinderGeometry(2.7 * BNC_SCALE, 2.7 * BNC_SCALE, 1, 24), 3.1 * BNC_SCALE),
+    bncPin: along(new THREE.CylinderGeometry(0.75 * BNC_SCALE, 0.75 * BNC_SCALE, 2.2 * BNC_SCALE, 12), 4.6 * BNC_SCALE),
+    // Ground is a plain 4 mm socket.
+    jack: mergeGeometries([
+      along(new THREE.CylinderGeometry(4.2, 4.5, 1.2, 32), 0.6),
+      along(new THREE.CylinderGeometry(3, 3.2, 3.6, 32), 1.8),
+    ])!,
+    jackRing: new THREE.LatheGeometry(ring, 28).rotateX(Math.PI / 2),
+    port: new THREE.BoxGeometry(11.4, 4, 0.5).translate(0, 0, 0.35),
+    portShell: mergeGeometries([
+      ...[-1, 1].map((k) => new THREE.BoxGeometry(12.6, 0.5, 1).translate(0, k * 2.3, 0.5)),
+      ...[-1, 1].map((k) => new THREE.BoxGeometry(0.5, 5.1, 1).translate(k * 6.1, 0, 0.5)),
+      new THREE.BoxGeometry(9.6, 1.3, 0.7).translate(0, 0.7, 0.45),
+    ])!,
   };
   return shared;
 }
@@ -613,12 +661,12 @@ class ScopeModel {
   readonly root = new THREE.Group();
   readonly knobs = {} as Record<ScopeKnob, THREE.Group>;
   readonly buttons = {} as Record<ScopeButton, THREE.Mesh>;
+  /** Its power light. */
+  private readonly power: THREE.Mesh;
   /** The screen's picture, also shown large in the inspector. */
   readonly canvas: HTMLCanvasElement;
   private readonly context: CanvasRenderingContext2D;
   private readonly texture: THREE.CanvasTexture;
-  private readonly screenMaterial: THREE.MeshBasicMaterial;
-  private readonly lights = {} as Record<ScopeButton, THREE.Mesh>;
   private doc: ScopeDoc = { id: '', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2 };
   private last: ScopeShown = { on: false, paused: false, time: 0 };
   run: ScopeRun = 'run';
@@ -645,10 +693,7 @@ class ScopeModel {
       parent.add(mesh);
       return mesh;
     };
-    add(g.body, caseMaterial);
-    add(g.panel, g.panelMaterial);
-    add(g.feet, footMaterial);
-    add(g.vents, ventMaterial);
+    this.root.add(instrumentCase(S, true), printedPanel(S, print));
 
     this.canvas = document.createElement('canvas');
     this.canvas.width = IMAGE_W;
@@ -657,40 +702,49 @@ class ScopeModel {
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 8;
-    this.screenMaterial = new THREE.MeshBasicMaterial({ map: this.texture, toneMapped: false });
-    const screen = new THREE.Mesh(g.screen, this.screenMaterial);
-    screen.position.set(DISPLAY.x, DISPLAY.y, FRONT + 0.15);
-    this.root.add(screen);
-    const glass = new THREE.Mesh(g.screen, glassMaterial);
-    glass.position.set(DISPLAY.x, DISPLAY.y, FRONT + 0.3);
-    this.root.add(glass);
+    this.root.add(displayWindow(GLASS, DISPLAY, this.texture, FRONT));
 
     for (const k of Object.keys(SCOPE_KNOBS) as ScopeKnob[]) {
       const group = new THREE.Group();
-      add(g.knobs[k], knobMaterial, group);
-      add(g.knobCaps[k], knobCapMaterial, group);
-      add(g.marks[k], markMaterial, group);
+      const big = depthOf(k) === KNOB_DEPTH;
+      add(big ? g.bigKnob : g.smallKnob, knobMaterial, group);
+      add(big ? g.bigMark : g.smallMark, knobMarkMaterial, group);
       group.position.set(SCOPE_KNOBS[k].x, SCOPE_KNOBS[k].y, FRONT);
       this.root.add(group);
       this.knobs[k] = group;
     }
+    const key = (at: { x: number; y: number; w: number; h: number }, material: THREE.Material): THREE.Mesh => {
+      const mesh = add(g.keys.get(`${at.w} ${at.h}`)!, material);
+      mesh.position.set(at.x, at.y, FRONT);
+      return mesh;
+    };
     for (const b of Object.keys(SCOPE_BUTTONS) as ScopeButton[]) {
-      const mesh = add(g.button, buttonMaterial);
-      mesh.position.set(SCOPE_BUTTONS[b].x, SCOPE_BUTTONS[b].y, FRONT);
-      this.buttons[b] = mesh;
-      const light = add(g.buttonLight, lit.off);
-      light.position.set(SCOPE_BUTTONS[b].x, SCOPE_BUTTONS[b].y + 1.6, FRONT);
-      this.lights[b] = light;
+      const at = SCOPE_BUTTONS[b];
+      this.buttons[b] = key(at, b === 'auto' ? KEYS.blue : b === 'single' ? KEYS.off : KEYS.plain);
+      const legend = LEGENDS[b];
+      if (legend)
+        this.buttons[b].add(
+          keyLegend(legend[0], at.w, at.h, BUTTON_DEPTH, legend[1], b === 'auto' ? '#ffffff' : PANEL_INK.text),
+        );
     }
+    this.power = key({ x: -76, y: 11.4, w: 8, h: 4.8 }, KEYS.off);
+    add(g.port, portMaterial).position.set(19.5, 11.4, FRONT);
+    add(g.portShell, bncMetal).position.set(19.5, 11.4, FRONT);
     for (const [name, t] of Object.entries(SCOPE_TERMINALS) as [ScopeTerminalName, { x: number; y: number }][]) {
       const jack = new THREE.Group();
-      add(g.bnc, bncMetal, jack);
-      add(g.bncInsulator, bncInsulator[name], jack);
-      add(g.bncPin, bncPin, jack);
+      if (name === 'GND') {
+        add(g.jack, jackMaterial, jack);
+        add(g.jackRing, bncPin, jack);
+      } else {
+        add(g.bnc, bncMetal, jack);
+        add(g.bncInsulator, bncInsulator, jack);
+        add(g.bncPin, bncPin, jack);
+      }
       jack.position.set(t.x, t.y, FRONT);
       this.root.add(jack);
     }
     this.render();
+    groundAll(this.root);
   }
 
   set(doc: ScopeDoc): void {
@@ -702,6 +756,8 @@ class ScopeModel {
     this.knobs.volts1.rotation.z = -turn(SCOPE_VOLTS_PER_DIV, doc.voltsPerDiv);
     this.knobs.volts2.rotation.z = -turn(SCOPE_VOLTS_PER_DIV, doc.voltsPerDiv2 ?? doc.voltsPerDiv);
     this.knobs.level.rotation.z = -(doc.trigger?.level ?? 0) * 0.6;
+    this.knobs.position1.rotation.z = -(doc.offset1 ?? 0) * 0.7;
+    this.knobs.position2.rotation.z = -(doc.offset2 ?? 0) * 0.7;
     // A turned knob changes the picture even if no new samples arrive.
     this.render();
   }
@@ -806,14 +862,20 @@ class ScopeModel {
     this.measured = { CH1: channels[0].m, CH2: channels[1].m };
     drawScreen(this.context, s, this.doc, this.run, view, channels);
     this.texture.needsUpdate = true;
-    this.lights.run.material = !s.on ? lit.off : this.run === 'stop' ? lit.red : lit.green;
-    this.lights.single.material = s.on && this.run === 'single' ? lit.amber : lit.off;
+    this.buttons.run.material = !s.on ? KEYS.off : this.run === 'stop' ? KEYS.red : KEYS.green;
+    this.buttons.single.material = s.on && this.run === 'single' ? KEYS.amber : KEYS.off;
+    this.buttons.channel1.material = channels[0].on ? channelKey.CH1 : KEYS.off;
+    this.buttons.channel2.material = channels[1].on ? channelKey.CH2 : KEYS.off;
+    this.power.material = s.on ? KEYS.green : KEYS.off;
     this.onDraw?.();
   }
 
   dispose(): void {
     this.texture.dispose();
-    this.screenMaterial.dispose();
+    this.root.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshBasicMaterial && o.material.map === this.texture)
+        o.material.dispose();
+    });
   }
 }
 

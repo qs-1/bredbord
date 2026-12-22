@@ -4,9 +4,9 @@ A free 3D breadboard simulator that runs in the browser.
 
 **Try it:** [bredbord](https://bredbord.vercel.app/)
 
-![The 4-bit counter example running, with the app around it](media/bredbord.gif)
+![An 8-bit computer on fourteen breadboards, counting through the Fibonacci numbers](media/bredbord.gif)
 
-Ben Eater's breadboard computer [videos](https://www.youtube.com/playlist?list=PLowKtXNTBypGqImE405J2565dvjafglHU) were a huge inspiration for this. Most of the chips from his 8-bit and 6502 builds are here. There are probably some issues so beware. Full builds might still be laggy, trying to improve performance.
+Ben Eater's breadboard computer [videos](https://www.youtube.com/playlist?list=PLowKtXNTBypGqImE405J2565dvjafglHU) were a huge inspiration for this. Most of the chips from his 8-bit and 6502 builds are here, and a whole [8-bit computer](https://bredbord.vercel.app/app/?example=6) is one of the examples. There are probably some issues so beware.
 
 There's also an Android app, with the same simulator and Community: [bredbord-app](https://github.com/qs-1/bredbord-app).
 
@@ -24,6 +24,7 @@ On a phone, the site opens the app's own screens in the browser.
 - 74LS00, 02, 04, 08, 10, 11, 14, 27, 32, 47, 74, 76, 86, 107, 125, 138, 139, 157, 161, 173, 189, 193, 245, 273, 283, 74HC153, 165, 595, NE555
 - 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU
 - Arduino Nano (Arduino C++ compiled in the browser, or ATmega328P `.hex` files)
+- A bench supply, a multimeter, a two-channel oscilloscope and logic probes
 - Raspberry Pi Pico (MicroPython, or any RP2040 `.uf2`; Doom comes with it), 1.8" ST7735 TFT, MAX98357A I2S amplifier
 
 ![The 6502 Hello world example: a W65C02S, an EEPROM holding its program and an LCD that types Hello, world!](media/6502.gif)

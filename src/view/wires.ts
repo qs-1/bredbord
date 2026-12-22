@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
 import type { HoleRef, Id, WireColor, WireDoc } from '../engine/circuit';
 import { owned, ribbon, roundCorners, tube } from './geometry';
+import { grounded } from './grounding';
 import { CLASSIC_BASE_HEIGHT, CLASSIC_WIRE_RADIUS, ClassicRouter } from './classic-routing';
 import {
   ghostify,
@@ -57,6 +58,13 @@ const HOLE_DEPTH = 3.2;
 const MID_HANDLE_MIN_RUN = 7;
 /** Sides of a wire drawn as a round tube. */
 const SIDES = 12;
+/**
+ * The same with a great many wires, which are seen from further off: a third less to draw. It changes at one
+ * count going up and another coming down, so the wires aren't all made again with every one put in and out.
+ */
+const SIDES_MANY = 8;
+const MANY = 300;
+const NOT_MANY = 240;
 
 /**
  * How wires are drawn. Smooth: round tubes following the route closely. Fast: flat strips shaded
@@ -313,14 +321,14 @@ const endMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
 /** How near (mm) a ray has to pass a wire's centre line to pick it. */
 const pickReach = (): number => style.radius + 0.35;
 
-function buildEntry(w: Placed, route: Route | null): Entry {
+function buildEntry(w: Placed, route: Route | null, sides: number): Entry {
   const shape = wireShape(w.a, w.b, w.bends, route);
   return {
     ...w,
     route,
     color: w.doc.color,
     shape,
-    insulation: quality.ribbon ? ribbon(shape.insulation) : tube(shape.insulation, style.radius, SIDES),
+    insulation: quality.ribbon ? ribbon(shape.insulation) : tube(shape.insulation, style.radius, sides),
     bare: bareGeometry(shape),
     box: new THREE.Box3().setFromPoints(shape.insulation).expandByScalar(pickReach()),
   };
@@ -353,7 +361,7 @@ const LEVEL_COLORS: Record<WireLevel, THREE.Color> = {
 
 /** A mesh of wires' insulation; ribbons turn to face the light when they cast their shadows. */
 function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor | 'levels'): THREE.Mesh {
-  const mesh = new THREE.Mesh(geometry, wireMaterial(color, quality.ribbon));
+  const mesh = new THREE.Mesh(geometry, grounded(wireMaterial(color, quality.ribbon)));
   if (quality.ribbon) {
     mesh.customDepthMaterial = ribbonDepthMaterial;
     // Its bounds are worked out from the centre lines, a wire's radius short of its edges.
@@ -361,6 +369,8 @@ function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor | 'leve
   }
   mesh.castShadow = true;
   mesh.receiveShadow = true;
+  // LEDs' light gets round a wire (see grounding.ts).
+  mesh.userData.thin = true;
   return mesh;
 }
 
@@ -392,6 +402,8 @@ export class WireLayer {
   private levelsOn = false;
   /** What the wires were last laid out from: their ends, bends and colours in order, and the parts in their way. */
   private signature = '';
+  /** How round the wires are drawn just now. */
+  private sides = SIDES;
 
   constructor() {
     this.group.add(this.body);
@@ -438,20 +450,23 @@ export class WireLayer {
     if (style === STYLE[s]) return;
     startWireStyle(s);
     this.router = s === 'classic' ? new ClassicRouter() : new Router();
+    this.remake();
+    this.signature = '';
+    this.reroute();
+  }
+
+  /** Lets go of every wire drawn, so the next reroute makes them all again. */
+  private remake(): void {
     for (const e of this.entries.values()) disposeEntry(e);
     this.entries.clear();
     for (const key of [...this.merged.keys()]) this.rebuild(key);
-    this.signature = '';
-    this.reroute();
   }
 
   /** Redraws every wire in the given quality. */
   setQuality(q: WireQuality): void {
     if (quality === QUALITY[q]) return;
     quality = QUALITY[q];
-    for (const e of this.entries.values()) disposeEntry(e);
-    this.entries.clear();
-    for (const key of [...this.merged.keys()]) this.rebuild(key);
+    this.remake();
     this.reroute();
   }
 
@@ -486,6 +501,12 @@ export class WireLayer {
       return;
     }
     this.signature = signature;
+    const count = this.placed.length;
+    const sides = count > MANY ? SIDES_MANY : count < NOT_MANY ? SIDES : this.sides;
+    if (sides !== this.sides) {
+      this.sides = sides;
+      this.remake();
+    }
     this.reroute();
   }
 
@@ -549,7 +570,7 @@ export class WireLayer {
         disposeEntry(old);
       }
       dirty.add(w.doc.color).add('bare');
-      next.set(w.doc.id, buildEntry(w, route));
+      next.set(w.doc.id, buildEntry(w, route, this.sides));
     }
     for (const [id, e] of this.entries) {
       if (next.has(id)) continue;
@@ -720,7 +741,7 @@ export class WireLayer {
     if (!geometry) return;
     let mesh: THREE.Mesh;
     if (key === 'bare') {
-      mesh = new THREE.Mesh(geometry, tinMaterial);
+      mesh = new THREE.Mesh(geometry, grounded(tinMaterial));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
     } else mesh = insulationMesh(geometry, key);

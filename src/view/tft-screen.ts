@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { Id } from '../engine/circuit';
 import { TFT_H as SCREEN_H, TFT_W as SCREEN_W } from '../engine/sim/tft';
 import { tftScreenGeometry } from './components';
+import { screenLights, setSpillLights, type SpillLight } from './grounding';
 
 export interface TftItem {
   id: Id;
@@ -23,6 +24,21 @@ interface Screen {
 }
 
 let geometry: THREE.BufferGeometry | null = null;
+const TFT_MIDDLE = new THREE.Vector3(0, 6.5, 22.5);
+const ALONG = new THREE.Vector3(0, 0, 11);
+
+/** The colour a picture throws on what's round it, from a sprinkling of its pixels. */
+function average(rgba: Uint8Array, backlight: number): THREE.Color {
+  let [r, g, b, n] = [0, 0, 0, 0];
+  for (let i = 0; i < rgba.length; i += 4 * 97) {
+    r += rgba[i];
+    g += rgba[i + 1];
+    b += rgba[i + 2];
+    n++;
+  }
+  const k = 1 / (255 * n);
+  return new THREE.Color().setRGB(r * k, g * k, b * k, THREE.SRGBColorSpace).multiplyScalar(1.1 * backlight);
+}
 
 export class TftScreens {
   readonly group = new THREE.Group();
@@ -32,8 +48,11 @@ export class TftScreens {
   update(items: readonly TftItem[]): boolean {
     let changed = false;
     const seen = new Set<Id>();
+    const lights: SpillLight[] = [];
     for (const item of items) {
       seen.add(item.id);
+      if (item.backlight > 0.03 && item.frame)
+        lights.push(...screenLights(item.matrix, TFT_MIDDLE, ALONG, average(item.frame.rgba, item.backlight), 80));
       let screen = this.screens.get(item.id);
       if (!screen) {
         screen = this.make();
@@ -67,6 +86,7 @@ export class TftScreens {
         this.screens.delete(id);
         changed = true;
       }
+    if (changed) setSpillLights(lights, 'tft');
     return changed;
   }
 

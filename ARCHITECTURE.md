@@ -32,7 +32,8 @@ sit, and what the simulator works out are all computed from it.
 `store.update(doc => ...)`, which records an undo step (unless asked not to, as for a turned knob),
 notifies subscribers and autosaves to `localStorage`. `readDoc` (`src/engine/document.ts`) loads
 saved or opened files. It upgrades old versions and leaves out anything it can't make sense of,
-with a note, rather than failing.
+with a note, rather than failing. It also says whether that was all of it (`whole`): a circuit with parts
+this version doesn't know can be looked at and run, but is never saved over.
 
 ## Drawing the desk
 
@@ -47,10 +48,27 @@ with a note, rather than failing.
 - Wires (`src/view/wires.ts`, `routing.ts`) are laid in straight lanes, side by side in bundles
   (`harness.ts`, with `separate.ts` to space them), and hop over whatever they cross.
 - The renderer (`src/view/view.ts`) only draws when something has changed, so an idle workbench
-  uses no GPU time. Low graphics (a setting, from the next load) draws one pixel per screen pixel
-  with no edge smoothing and simpler wires; pictures of a circuit are still taken at full detail.
-- Chips and DIP switches cast a soft contact shadow (`contactShadow` in `components.ts`): a blurred
-  patch drawn on the board, never into the shadow map.
+  uses no GPU time. Low graphics (a setting) draws one pixel per screen pixel with simpler wires,
+  coarser shadows and flat holes; pictures of a circuit are still taken at full detail. On a computer
+  that can't keep up, the desk moves itself to Low once, unless someone has picked High (`onSlow`).
+- **Shade and light** (`src/view/grounding.ts`). The soft shadow under and between things is painted
+  into one picture seen from above: how much of the sky each spot sees, and how much of the lamp. It
+  adds up a shadow map drawn from many directions, a few each frame at the pace the graphics card
+  keeps, and only when something has moved. A second small picture holds the coloured light thrown by
+  LEDs and screens. Every material on the desk reads both (`grounded`), so a frame costs the same
+  however much is lit.
+- What metal and plastic reflect is a small painted room (`studio.ts`). The board's holes are flat,
+  with their depth worked out per pixel (`holes.ts`).
+- An LED's light is another small picture (`paintSpill` in `grounding.ts`), painted when what's lit
+  changes: how much of it reaches the boards, the tops of things and the desk. It's stopped by what
+  stands in its way, found from a map of how high everything is. Wires, bare legs and clear plastic
+  don't stop it.
+- The scope and the bench supply (`scope.ts`, `supply.ts`) are built from the same pieces
+  (`instrument.ts`) and follow real ones. A control on their front panels has to do something.
+- The desk lamp (`src/ui/lamp.ts`, the O key) turns everything down but what glows. It's kept in the
+  browser, not in the circuit.
+- Shaders for things that aren't on the desk yet are compiled from a sample of everything
+  (`sample.ts`) while the page is idle. A new kind of material should be in it.
 
 ## Tools
 
@@ -159,10 +177,16 @@ circuit changes or the power goes off, so a problem that only happens while a bl
 doesn't flicker. Output and supply currents are judged once capacitors have charged, so the moment
 one charges doesn't count.
 
+**Hints** (`src/engine/check.ts`) are for a circuit that does nothing with nothing wrong in any part: an
+LED in backwards, a wire one hole off, a rail that isn't connected, an input nothing holds high or low. They're
+listed after the problems once they've held for 2 seconds with the power on, and not while a part or
+a wire is being moved. A hint has to be right to be worth showing, so when in doubt it says nothing.
+
 `Simulation` (`src/app/simulation.ts`) drives all of this in real time. It rebuilds the circuit
-when the document changes, advances circuit time each frame (or slower, at a chosen speed), and
-averages LED brightness over each frame. Fast blinking therefore looks dimmer, and multiplexed
-displays look steady.
+when something the simulator reads changes (`electricalKey`), so a new name or a bent wire is nothing
+to a running program, and a rebuilt circuit carries on from where it was. It advances circuit time each
+frame (or slower, at a chosen speed), and averages LED brightness over each frame. Fast blinking
+therefore looks dimmer, and multiplexed displays look steady.
 
 ## The Code panel
 
@@ -307,8 +331,8 @@ the phone's `mobile/src/community.ts`.
   One of your own that isn't shared has the same page at `/c/?mine=<id>`, drawn from this browser:
   Edit, and ⋯ with Edit details, Share and Delete (no like or link to copy). My circuits' cards open
   a circuit's page; their ⋯ has Open (the simulator), Edit details, Share and Delete.
-- **Play, Edit and Remix** follow one model, written out in `docs/COMMUNITY.md` (as Tinkercad does
-  it): the simulator only ever shows your own circuits.
+- **Play, Edit and Remix** follow one model, as Tinkercad's do: the simulator only ever shows your own
+  circuits.
   - **Play** (over the picture) runs the circuit right on its page, in the desk on its own
     (`/embed/?play`) in a frame: Power, and full window (Esc puts it back). Nothing can be changed.
     Old `/app/?play=<code>` links go to the circuit's page.
@@ -332,7 +356,10 @@ the phone's `mobile/src/community.ts`.
   with its reasons; Dismiss or Hide) and hidden circuits (Unhide).
 - **My circuits.** The site keeps a list of circuits in the browser (`src/app/circuits.ts`, the same
   shape and rules as the phone's `mobile/src/circuits.ts`), and the desk works on one of them at a
-  time. The store's autosave works as before; the list follows it (`keepDesk` in `ui.ts`). New
+  time. The store's autosave works as before; the list follows it (`src/app/desk-keeper.ts`), which
+  remembers the version the desk's changes were made to. If another one is there by now (another
+  tab's, another device's), that's kept as a copy first; changes to a circuit from a newer version of
+  Bredbord go into a copy; and a save the browser refuses is said ("Not saved") and tried again. New
   circuit, Open file, the examples and shared links each open as a new circuit in the list, so
   nothing on the desk is lost and they no longer ask to save first. My circuits (`/mine`) lists
   them all, private ones too, to open, edit, share or delete, signed in or not. Signed in, its Liked
@@ -349,7 +376,8 @@ the phone's `mobile/src/community.ts`.
   tab comes back to the front. The newest edit wins: a circuit changed here and not yet saved keeps
   this browser's version; if the account's copy was changed on another device meanwhile (told by a
   fingerprint of the circuit as it last matched, `docHash`, since likes move `updated_at` too), that
-  version is kept as a private copy first. Failed saves try again every half minute and when the
+  version is kept as a private copy first. Circuits go up and come down as they're stored, never as
+  this version reads them, so nothing a newer version put in one is dropped. Failed saves try again every half minute and when the
   browser is back online. Deleting in one place deletes everywhere (deletions made offline wait in a
   queue). Signing in, circuits made while signed out join the account; signing out, the account's
   circuits stay in the browser, out of sight, until it signs in again, and the desk moves to one of
@@ -377,12 +405,13 @@ the phone's `mobile/src/community.ts`.
   the site works as before and links say shared circuits aren't available; without the Google client
   ID the Sign in button isn't shown.
 
-Not done yet: descriptions and tags can't be edited on the site (ones set on the phone are kept); link previews in
-chats (every link shows the same Bredbord preview, because the pages are static). Changing who can see a circuit or deleting it from its page goes
-straight to the account; a browser with that circuit changed and not yet saved puts its own version
-back (the newest edit wins). The app's Play
-still opens someone else's circuit on the workbench, where it can be changed; it should run only, as
-on the website.
+A link to a shared circuit shows that circuit in a chat (its name, maker, description and picture):
+`middleware.ts` puts the tags in the page for programs that read links, and nobody else.
+
+Changing who can see a circuit or deleting it from its page goes straight to the account; a browser with
+that circuit changed and not yet saved puts its own version back (the newest edit wins). The app's Play
+still opens someone else's circuit on the workbench, where it can be changed; it should run only, as on
+the website.
 
 ## Tests and CI
 

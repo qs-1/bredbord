@@ -18,6 +18,7 @@ const KEYS = {
   magnifier: 'bredbord/magnifier',
   selectFirst: 'bredbord/select-first',
   polarityOnHover: 'breadboard-sim/polarity-on-hover',
+  lampOff: 'bredbord/lamp-off',
   recentParts: 'breadboard-sim/recent-parts',
   probeMode: 'breadboard-sim/probe-mode',
   folded: 'breadboard-sim/folded',

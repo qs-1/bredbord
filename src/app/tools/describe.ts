@@ -1,6 +1,7 @@
 // What the status bar says about what's under the pointer, and the labels drawn over the view:
 // + and − on a polarised part's legs, and the names of a chip's pins.
 
+import { logicLevel } from '../../engine/sim/chips';
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H, describeHole, isRailStrip } from '../../engine/breadboard';
 import { holeKey, type Id, type PartDoc } from '../../engine/circuit';
@@ -39,8 +40,8 @@ export function describeSwitching(s: Switching): string {
 
 export function describeVolts(v: number): string {
   if (!Number.isFinite(v)) return 'Floating';
-  const level = v >= 2 ? 'high' : v <= 0.8 ? 'low' : 'invalid';
-  return `${v.toFixed(2)} V ${level}`;
+  const level = logicLevel(v);
+  return `${v.toFixed(2)} V ${level === 'between' ? 'invalid' : level}`;
 }
 
 const mA = (amps: number, digits = 1): string => `${(amps * 1000).toFixed(digits)} mA`;
@@ -192,6 +193,24 @@ function describeScope(d: Describing, item: ItemRef): string[] {
       return ['Single', 'Catch one trigger, then stop'];
     case 'auto':
       return ['Auto', 'Set up for what’s on the inputs'];
+    case 'position1':
+      return ['CH1 position', `${s.offset1 ?? 0} div`];
+    case 'position2':
+      return ['CH2 position', `${s.offset2 ?? 0} div`];
+    case 'channel1':
+      return ['Channel 1', s.off1 ? 'Off' : 'On'];
+    case 'channel2':
+      return ['Channel 2', s.off2 ? 'Off' : 'On'];
+    case 'source':
+      return ['Trigger on', s.trigger?.source ?? 'CH1'];
+    case 'slope':
+      return ['Slope', s.trigger?.edge === 'fall' ? 'Falling' : 'Rising'];
+    case 'mode':
+      return ['Mode', s.trigger?.mode === 'normal' ? 'Normal: wait for a trigger' : 'Auto: keep drawing'];
+    case 'coupling1':
+      return ['CH1 coupling', s.ac1 ? 'AC' : 'DC'];
+    case 'coupling2':
+      return ['CH2 coupling', s.ac2 ? 'AC' : 'DC'];
   }
   return [
     'Oscilloscope',

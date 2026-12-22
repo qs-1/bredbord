@@ -3,13 +3,13 @@
 // scrolling turns it over, exactly as far as you've scrolled. Drawn only when something changes.
 
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import Lenis from 'lenis';
 import { boardSpec, gridZ, RAIL_GRID_ROW, SEAM_Z } from '../engine/breadboard';
 import '../fonts.css';
 import { canvasFont, loadFonts } from '../fonts';
+import { disposeStudio, studio } from '../view/studio';
 import { Clock } from './clock';
 import { outsideSoon, Strays, type View } from './strays';
 import { tryButton } from './try';
@@ -488,9 +488,11 @@ async function main(): Promise<void> {
 
   const scene = new THREE.Scene();
   const pmrem = new THREE.PMREMGenerator(r);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const room = studio();
+  scene.environment = pmrem.fromScene(room, 0.03).texture;
+  disposeStudio(room);
   pmrem.dispose();
-  scene.environmentIntensity = 0.22;
+  scene.environmentIntensity = 0.36;
   const sky = new THREE.HemisphereLight(0xfff8ee, 0xb8b0a2, 0.7);
   scene.add(sky);
   const key = new THREE.DirectionalLight(0xffeedb, 1.7);
@@ -550,7 +552,8 @@ async function main(): Promise<void> {
   });
   let offset = NaN;
   const follow = (): void => {
-    const s = scrolled();
+    // Before it turns, the board sits a little higher, leaving room under it for the first screen's words.
+    const s = scrolled() + (cam.aspect > 0.8 ? 0.105 : 0.05) * canvas.clientHeight * (1 - progress());
     if (s === offset && cam.view?.fullHeight === canvas.clientHeight) return;
     offset = s;
     cam.setViewOffset(canvas.clientWidth, canvas.clientHeight, 0, s, canvas.clientWidth, canvas.clientHeight);

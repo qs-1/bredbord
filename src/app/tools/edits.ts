@@ -244,6 +244,30 @@ export function setSupplySettings(s: SupplyDoc, change: Partial<Pick<SupplyDoc, 
 
 export type ScopeChange = Partial<Omit<ScopeDoc, 'id' | 'x' | 'z' | 'trigger'>> & { trigger?: Partial<ScopeTrigger> };
 
+/** The scope's keys that change its settings: one for each channel, and the soft keys under its screen. */
+export type ScopeKey = 'channel1' | 'channel2' | 'source' | 'slope' | 'mode' | 'coupling1' | 'coupling2';
+
+/** What pressing one of them changes: each goes to the other of its two settings. */
+export function scopeKeyChange(s: Omit<ScopeDoc, 'id' | 'x' | 'z'> | undefined, key: ScopeKey): ScopeChange {
+  const trigger = s?.trigger ?? DEFAULT_TRIGGER;
+  switch (key) {
+    case 'channel1':
+      return { off1: !s?.off1 };
+    case 'channel2':
+      return { off2: !s?.off2 };
+    case 'source':
+      return { trigger: { source: trigger.source === 'CH1' ? 'CH2' : 'CH1' } };
+    case 'slope':
+      return { trigger: { edge: trigger.edge === 'rise' ? 'fall' : 'rise' } };
+    case 'mode':
+      return { trigger: { mode: trigger.mode === 'normal' ? 'auto' : 'normal' } };
+    case 'coupling1':
+      return { ac1: !s?.ac1 };
+    case 'coupling2':
+      return { ac2: !s?.ac2 };
+  }
+}
+
 /** Changes a scope's settings. Defaults aren't saved: a channel on, DC, its 0 V line in the middle. */
 export function setScopeSettings(s: ScopeDoc, change: ScopeChange): void {
   const { trigger, ...rest } = change;

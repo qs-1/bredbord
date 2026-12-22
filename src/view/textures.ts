@@ -264,7 +264,7 @@ export function boardTopTexture(spec: BoardSpec): THREE.CanvasTexture {
 
 const chipTextures = new Map<string, THREE.CanvasTexture>();
 
-/** Top marking of a DIP package: notch and pin-1 dimple on the left, part number in the middle. */
+/** Top marking of a DIP package: the pin-1 dimple on the left (the notch is moulded, see chip-model.ts), part number in the middle. */
 export function chipTopTexture(label: string, lengthMm: number, widthMm: number): THREE.CanvasTexture {
   const key = `${label}|${lengthMm}|${widthMm}`;
   const cached = chipTextures.get(key);
@@ -274,19 +274,9 @@ export function chipTopTexture(label: string, lengthMm: number, widthMm: number)
   const [canvas, g] = canvas2d(lengthMm * PX, widthMm * PX);
   const w = canvas.width;
   const h = canvas.height;
-  g.fillStyle = '#1e1f22';
+  g.fillStyle = '#2b2c2f';
   g.fillRect(0, 0, w, h);
   speckle(g, w, h, Math.round(w * h * 0.004), 'rgba(0,0,0,0.25)', 'rgba(255,255,255,0.035)');
-
-  const notch = Math.min(1.05, widthMm * 0.17) * PX;
-  const shade = g.createRadialGradient(0, h / 2, 0, 0, h / 2, notch);
-  shade.addColorStop(0, '#0b0b0c');
-  shade.addColorStop(0.8, '#121214');
-  shade.addColorStop(1, '#2a2b2f');
-  g.fillStyle = shade;
-  g.beginPath();
-  g.arc(0, h / 2, notch, -Math.PI / 2, Math.PI / 2);
-  g.fill();
 
   const dot = g.createRadialGradient(1.5 * PX, h - 1.45 * PX, 0, 1.5 * PX, h - 1.45 * PX, 0.5 * PX);
   dot.addColorStop(0, '#151517');
@@ -637,4 +627,49 @@ export function picoTopTexture(
   g.fillText('BOOTSEL', X(-14.5), Z(-0.2));
   picoTexture = toTexture(canvas);
   return picoTexture;
+}
+
+/** The print on the power module's board: what each jumper does, the rings round its capacitors, and its name. */
+export function powerTopTexture(lengthMm: number, widthMm: number): THREE.CanvasTexture {
+  const PX = 24;
+  const [canvas, g] = canvas2d(lengthMm * PX, widthMm * PX);
+  // From the module's own mm (see components.ts): its body runs from x = -24 to -6.4, its middle at z = 0.
+  const X = (x: number): number => (x + 15.2) * PX + canvas.width / 2;
+  const Z = (z: number): number => z * PX + canvas.height / 2;
+  g.fillStyle = '#b81c22';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  // Copper under the solder mask: a shade lighter, in broad tracks.
+  g.strokeStyle = 'rgba(255, 120, 90, 0.16)';
+  g.lineWidth = 1.5 * PX;
+  g.lineJoin = 'round';
+  for (const [x0, z0, x1, z1] of [
+    [-20, -10, -20, 9],
+    [-9, -18, -9, 18],
+    [-20, 9, -9, 14],
+  ]) {
+    g.beginPath();
+    g.moveTo(X(x0), Z(z0));
+    g.lineTo(X(x1), Z(z1));
+    g.stroke();
+  }
+  g.strokeStyle = g.fillStyle = '#f4ece4';
+  g.lineWidth = 0.18 * PX;
+  for (const z of [-8.6, 7.4]) {
+    g.strokeRect(X(-14 - 3.7), Z(z - 3.7), 7.4 * PX, 7.4 * PX);
+  }
+  g.strokeRect(X(-21.6), Z(10.2), 4.2 * PX, 2.8 * PX);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = canvasFont('label', 600, 1.35 * PX);
+  for (const side of [-1, 1]) {
+    ['5', '0', '3.3'].forEach((t, i) => g.fillText(t, X(-8.4 - 2.54 * i), Z(side * 18.4)));
+  }
+  g.save();
+  g.translate(X(-21.6), Z(-3.5));
+  g.rotate(-Math.PI / 2);
+  g.font = canvasFont('label', 700, 1.9 * PX);
+  g.fillText('BREDBORD', 0, 0);
+  g.restore();
+  const tex = toTexture(canvas);
+  return tex;
 }

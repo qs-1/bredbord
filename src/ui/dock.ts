@@ -13,7 +13,7 @@ import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import { BusTrace, type BusViewMode } from '../engine/busview';
 import { holeKey, type Id, type ProbeDoc } from '../engine/circuit';
-import { CHIP_MODELS, type BusRecord } from '../engine/sim/chips';
+import { CHIP_MODELS, LOGIC_HIGH, LOGIC_LOW, type BusRecord } from '../engine/sim/chips';
 import { PROBE_COLORS } from '../view/markers';
 import { arrived, FOLLOWING, scrolled, type Follow } from './busfollow';
 import { $, el, setText } from './dom';
@@ -715,7 +715,7 @@ export class Dock {
   ): void {
     const g = this.g;
     const { t, v } = trace;
-    const yOf = (x: number): number => (x >= 2 ? yh : x <= 0.8 ? yl : ym);
+    const yOf = (x: number): number => (x >= LOGIC_HIGH ? yh : x <= LOGIC_LOW ? yl : ym);
     let k = 0;
     while (k + 1 < t.length && t[k + 1] <= start) k++;
     if (t[k] > end) return;
@@ -723,7 +723,7 @@ export class Dock {
     // Highs shaded, and the line drawn, in the probe's colour.
     g.fillStyle = `${color}1f`;
     for (let j = k; j < t.length && t[j] <= end; j++) {
-      if (!(v[j] >= 2)) continue;
+      if (!(v[j] >= LOGIC_HIGH)) continue;
       const a = Math.max(0, xOf(t[j]));
       const b = Math.min(xOf(end), j + 1 < t.length ? xOf(t[j + 1]) : xOf(end));
       if (b > a) g.fillRect(a, yh, b - a, yl - yh);

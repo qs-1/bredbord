@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import { CATALOGUE } from '../src/ui/catalogue';
+import { colorIn, searchParts } from '../src/ui/part-search';
+
+const find = (q: string): string[] => searchParts(CATALOGUE, q).map((t) => t.id);
+
+describe('searching the parts panel', () => {
+  it('finds a part by its words in any order', () => {
+    expect(find('red led')).toEqual(['led']);
+    expect(find('led green')).toEqual(['led']);
+    expect(find('555 timer')).toEqual(['NE555']);
+    expect(find('timer 555')).toEqual(['NE555']);
+    expect(find('nand gate')).toContain('74LS00');
+    expect(find('nand gate')).not.toContain('74LS08');
+  });
+
+  it('takes a logic chip in any family for the one there is', () => {
+    for (const q of ['7400', '74hc00', '74HCT00', 'SN74LS00N', '74ls00']) expect(find(q)).toEqual(['74LS00']);
+    expect(find('7404')).toEqual(['74LS04']);
+    expect(find('6502')).toContain('W65C02S');
+  });
+
+  it('knows the other names for things', () => {
+    expect(find('seven segment')).toContain('7seg-cc');
+    expect(find('battery')).toContain('supply');
+    expect(find('knob')).toContain('pot');
+    expect(find('buzzer')).toContain('i2s-amp');
+    expect(find('mux')).toContain('74LS157');
+    expect(find('arduino')).toContain('nano');
+    expect(find('leds')).toContain('led');
+  });
+
+  it('shows what fits best when not every word does', () => {
+    expect(find('10k resistor')).toContain('resistor');
+    expect(find('arduino uno')).toContain('nano');
+  });
+
+  it('forgives one slip, but not in a part number', () => {
+    expect(find('resitor')).toContain('resistor');
+    expect(find('capcitor')).toContain('cap-ceramic');
+    expect(find('swtich')).toContain('slide-switch');
+    expect(find('74999')).toEqual([]);
+    expect(find('zzzz')).toEqual([]);
+  });
+
+  it('shows everything with nothing typed', () => {
+    expect(find('')).toHaveLength(CATALOGUE.length);
+  });
+
+  it('every tile is found by its own name', () => {
+    for (const t of CATALOGUE) expect(find(t.name), t.name).toContain(t.id);
+  });
+
+  it('reads an LED colour out of what was typed', () => {
+    expect(colorIn('blue led')).toBe('blue');
+    expect(colorIn('reduce')).toBeUndefined();
+  });
+});

@@ -231,7 +231,8 @@ describe('Logic chips', () => {
 
     it('draws the decimal digits, a lit segment sinking current', () => {
       const chip = new Pins('74LS47');
-      const expected = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg', 'acdefg', 'abc', 'abcdefg', 'abcdfg'];
+      // 6 and 9 have no tails: those are the 74LS247's.
+      const expected = ['abcdef', 'bc', 'abdeg', 'abcdg', 'bcfg', 'acdfg', 'cdefg', 'abc', 'abcdefg', 'abcfg'];
       expected.forEach((segments, n) => expect(lit(chip.apply(digit(n))), `digit ${n}`).toBe(segments));
     });
 

@@ -19,6 +19,8 @@ import {
   type BoardType,
 } from '../engine/breadboard';
 import type { Piece } from './batcher';
+import { withHoles } from './holes';
+import { LIGHT_DIRECTION } from './materials';
 import { boardTopTexture } from './textures';
 
 /** Rounding on every block's edges; small, so a seam between two blocks reads as a fine line. */
@@ -144,6 +146,44 @@ function blockShape(length: number, b: Block, turned: boolean): THREE.Shape {
     else s.lineTo(...xy(p));
   }
   return s;
+}
+
+/**
+ * A block's top, `height` up: one plain rectangle where its holes are, and a border out to its outline. Left
+ * to itself three.js fans long slivers across it from every corner and notch, thinner than a pixel up
+ * close, and what's worked out per pixel (the holes' depth) goes wrong along them.
+ */
+function blockTop(length: number, b: Block, turned: boolean, height: number): THREE.BufferGeometry[] {
+  const in0 = (e: Edge): number => BEVEL + (e === 'slots' ? NOTCH.depth : b.rounded ? CORNER : 0) + 0.1;
+  const a0 = -length / 2 + BEVEL + (b.rail ? NOTCH.depth : b.rounded ? CORNER : 0) + 0.1;
+  const a1 = length / 2 - BEVEL - (b.rounded ? CORNER : 0) - 0.1;
+  const c0 = b.z0 + in0(b.top);
+  const c1 = b.z1 - in0(b.bottom);
+  const corners = [
+    [a0, c0],
+    [a1, c0],
+    [a1, c1],
+    [a0, c1],
+  ].map(([a, c]) => (turned ? new THREE.Vector2(c, -a) : new THREE.Vector2(a, -c)));
+  const border = blockShape(length, b, turned);
+  border.holes.push(new THREE.Path(corners));
+  return [border, new THREE.Shape(corners)].map((shape) => {
+    const g = new THREE.ShapeGeometry(shape, 6).rotateX(-Math.PI / 2).translate(0, height, 0);
+    const flat = groupOf(g, -1);
+    g.dispose();
+    return flat;
+  });
+}
+
+/** The triangles of a geometry that face down. */
+function underside(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const normal = geometry.getAttribute('normal');
+  const keep: number[] = [];
+  for (let i = 0; i < normal.count; i += 3) if (normal.getY(i) < 0) keep.push(i, i + 1, i + 2);
+  const g = geometry.clone().setIndex(keep);
+  const out = groupOf(g, -1);
+  g.dispose();
+  return out;
 }
 
 /** A box on the desk, x0..x1 by z0..z1, from y0 up to y1, its edges rounded by `bevel`; caps and sides in two groups. */
@@ -284,7 +324,7 @@ function buildBoard(spec: BoardSpec): THREE.BufferGeometry {
     });
     g.rotateX(-Math.PI / 2);
     g.translate(0, B, 0);
-    caps.push(groupOf(g, 0));
+    caps.push(...blockTop(length, block, turned, H), underside(groupOf(g, 0)));
     sides.push(groupOf(g, 1));
     g.dispose();
 
@@ -349,11 +389,10 @@ export function boardPiece(type: BoardType, x: number, z: number, turned = false
   }
   let mats = materials.get(spec.type);
   if (!mats) {
-    mats = [
-      new THREE.MeshStandardMaterial({ map: topTexture(spec), color: IVORY, roughness: 0.78 }),
-      sideMaterial,
-      floorMaterial,
-    ];
+    const top = new THREE.MeshStandardMaterial({ map: topTexture(spec), color: IVORY, roughness: 0.62 });
+    // (The old four-track rail has round holes of its own.)
+    if (spec.type !== 'power-rail') withHoles(top, spec, LIGHT_DIRECTION);
+    mats = [top, sideMaterial, floorMaterial];
     materials.set(spec.type, mats);
   }
   const matrix = new THREE.Matrix4().makeRotationY(turned ? Math.PI : 0).setPosition(x, 0, z);

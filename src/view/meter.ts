@@ -26,6 +26,8 @@ import {
   type MeterMode,
 } from '../engine/meter';
 import { boxObstacle, type Obstacle } from './routing';
+import { groundAll } from './grounding';
+import { fillPoly, segments, SEGMENTS } from './instrument';
 
 /** Slices along its length that a meter's sloping top is stepped into, for wires to keep out of. */
 const SLICES = 8;
@@ -471,67 +473,6 @@ const LCD_LIT_BG = '#9fe0d2';
 const LCD_LIT_GHOST = '#94d4c6';
 const LCD_INK = '#1a231a';
 
-const SEGMENTS: Record<string, string> = {
-  '0': 'abcdef',
-  '1': 'bc',
-  '2': 'abdeg',
-  '3': 'abcdg',
-  '4': 'bcfg',
-  '5': 'acdfg',
-  '6': 'acdefg',
-  '7': 'abc',
-  '8': 'abcdefg',
-  '9': 'abcdfg',
-  L: 'def',
-  O: 'abcdef',
-  '-': 'g',
-  ' ': '',
-};
-
-type Pts = [number, number][];
-
-function hSeg(x0: number, x1: number, y: number, t: number): Pts {
-  return [
-    [x0, y + t / 2],
-    [x0 + t / 2, y],
-    [x1 - t / 2, y],
-    [x1, y + t / 2],
-    [x1 - t / 2, y + t],
-    [x0 + t / 2, y + t],
-  ];
-}
-function vSeg(x: number, y0: number, y1: number, t: number): Pts {
-  return [
-    [x, y0 + t / 2],
-    [x + t / 2, y0],
-    [x + t, y0 + t / 2],
-    [x + t, y1 - t / 2],
-    [x + t / 2, y1],
-    [x, y1 - t / 2],
-  ];
-}
-
-function segments(x: number, y: number, w: number, h: number, t: number): Record<string, Pts> {
-  const gap = 1.5;
-  const yc = y + h / 2;
-  return {
-    a: hSeg(x + gap, x + w - gap, y, t),
-    g: hSeg(x + gap, x + w - gap, yc - t / 2, t),
-    d: hSeg(x + gap, x + w - gap, y + h - t, t),
-    f: vSeg(x, y + gap, yc - gap, t),
-    b: vSeg(x + w - t, y + gap, yc - gap, t),
-    e: vSeg(x, yc + gap, y + h - gap, t),
-    c: vSeg(x + w - t, yc + gap, y + h - gap, t),
-  };
-}
-
-function fillPoly(g: CanvasRenderingContext2D, pts: Pts): void {
-  g.beginPath();
-  pts.forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py)));
-  g.closePath();
-  g.fill();
-}
-
 function drawLcd(g: CanvasRenderingContext2D, d: MeterDisplay | null, lit: boolean): void {
   g.setTransform(1, 0, 0, 1, 0, 0);
   // The backlight only works while the meter is on.
@@ -715,6 +656,7 @@ class MeterModel {
     tilted.add(this.dial);
 
     this.setDisplay(null);
+    groundAll(this.root);
   }
 
   setMode(mode: MeterDoc['mode']): void {

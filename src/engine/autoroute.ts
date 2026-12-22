@@ -34,6 +34,25 @@ const OVER_LEAD = 40;
 const HISTORY = 150;
 /** What squeezing into a lane another wire already owns costs: only when there's no other way at all. */
 const SQUEEZE = 2000;
+/** How much nearer than a lane's width, as a part of it, a filler lane may lie to another. */
+const FILL_SLACK = 0.15 / PITCH;
+
+/** How wires are laid, where it isn't the usual way. */
+export interface LaneOptions {
+  /** What crossing another wire costs, in mm of extra wire. */
+  cross?: number;
+  /** What a bend costs, in mm of extra wire. */
+  bend?: number;
+  /**
+   * Lanes to a hole pitch. One is a jumper to every row and column of holes; three packs wires side by side
+   * into ribbons, as the desk draws them (see LANE in view/harness.ts), for a build too full for the rest.
+   */
+  perPitch?: 1 | 3;
+  /** What a mm of wire costs lying right beside another going the same way (1: no less than on its own). */
+  beside?: number;
+  /** What a mm costs right beside a hole with a lead in it, on top of its length (three lanes to a pitch only). */
+  brush?: number;
+}
 
 export interface LaidWire {
   a: HoleRef;
@@ -49,7 +68,7 @@ export interface LaidWire {
  * too close to those, then fillers a pitch apart in the gaps. A few odd holes, like the bus
  * board's, sit between lanes: they use the nearest one, and wires to them bend onto them at the end.
  */
-function lanes(values: number[], from: number, to: number): Float64Array {
+function lanes(values: number[], from: number, to: number, spacing: number, gap: number): Float64Array {
   values.sort((p, q) => p - q);
   const runs: { at: number; holes: number }[] = [];
   for (let k = 0; k < values.length;) {
@@ -61,10 +80,13 @@ function lanes(values: number[], from: number, to: number): Float64Array {
   }
   const kept: number[] = [];
   const clear = (v: number, gap: number): boolean => kept.every((m) => Math.abs(m - v) >= gap);
-  for (const run of runs.sort((p, q) => q.holes - p.holes)) if (clear(run.at, LANE_GAP)) kept.push(run.at);
-  for (let v = from; v <= to; v += PITCH) if (clear(v, PITCH - 0.15)) kept.push(v);
+  for (const run of runs.sort((p, q) => q.holes - p.holes)) if (clear(run.at, gap)) kept.push(run.at);
+  for (let v = from; v <= to; v += spacing) if (clear(v, spacing - FILL_SLACK * spacing)) kept.push(v);
   return Float64Array.from(kept.sort((p, q) => p - q));
 }
+
+/** The smallest of a list too long to spread into Math.min. */
+const least = (values: readonly number[]): number => values.reduce((a, b) => Math.min(a, b), Infinity);
 
 /** The lanes within `gap` of each lane, itself included. */
 function neighbours(line: Float64Array, gap: number): number[][] {
@@ -162,11 +184,20 @@ export class LaneRouter {
   /** The grid before any wire was laid, to start again from. */
   private base: { blocked: Uint8Array; taken: Set<number> } | null = null;
 
-  /** What crossing another wire costs here (CROSS unless the caller asks for fewer crossings). */
+  /** What crossing another wire and bending cost here (CROSS and BEND unless the caller asks otherwise). */
   private readonly cross: number;
+  private readonly bend: number;
+  private readonly beside: number;
+  private readonly brush: number;
 
-  constructor(doc: CircuitDoc, options: { cross?: number } = {}) {
+  constructor(doc: CircuitDoc, options: LaneOptions = {}) {
     this.cross = options.cross ?? CROSS;
+    this.bend = options.bend ?? BEND;
+    this.beside = options.beside ?? 1;
+    this.brush = options.brush ?? 0;
+    const spacing = PITCH / (options.perPitch ?? 1);
+    // Three to a pitch, wires in lanes next to each other just touch.
+    const gap = options.perPitch === 3 ? spacing - 0.1 : LANE_GAP;
     const xs: number[] = [];
     const zs: number[] = [];
     const holes: [HoleRef, number, number][] = [];
@@ -180,10 +211,10 @@ export class LaneRouter {
       }
     }
     const margin = 10 * PITCH;
-    this.xs = lanes(xs, Math.min(...xs) - margin, Math.max(...xs) + margin);
-    this.zs = lanes(zs, Math.min(...zs) - margin, Math.max(...zs) + margin);
-    this.nearX = neighbours(this.xs, LANE_GAP);
-    this.nearZ = neighbours(this.zs, LANE_GAP);
+    this.xs = lanes(xs, least(xs) - margin, -least(xs.map((v) => -v)) + margin, spacing, gap);
+    this.zs = lanes(zs, least(zs) - margin, -least(zs.map((v) => -v)) + margin, spacing, gap);
+    this.nearX = neighbours(this.xs, gap);
+    this.nearZ = neighbours(this.zs, gap);
     this.nx = this.xs.length;
     const size = this.nx * this.zs.length;
     this.body = new Float32Array(size);
@@ -276,10 +307,11 @@ export class LaneRouter {
 
   /**
    * Keeps wires out of a stretch of the desk (mm, x0–x1 across, z0–z1 back to front) unless there's no
-   * other way: under a display that has to stay clear, or off the edge of the boards.
+   * other way: under a display that has to stay clear, or off the edge of the boards. A `cost` lower than
+   * the usual, per mm on top of a wire's length, only makes them rather go another way.
    */
-  avoid(x0: number, x1: number, z0: number, z1: number): void {
-    this.overBox(x0, x1, z0, z1, AVOID);
+  avoid(x0: number, x1: number, z0: number, z1: number, cost = AVOID): void {
+    this.overBox(x0, x1, z0, z1, cost);
   }
 
   /** Marks holes the caller has filled itself (parts placed after the router was made). */
@@ -309,6 +341,15 @@ export class LaneRouter {
     return this.crowdedBy(m);
   }
 
+  /** What a mm costs coming into `m` going way `e`: less beside another wire, more beside a lead in a hole. */
+  private alongside(m: number, e: number): number {
+    if (this.beside === 1 && !this.brush) return 1;
+    const [step, way] = e < 2 ? [this.nx, ALONG_X] : [1, ALONG_Z];
+    const beside = (this.use[m - step] | this.use[m + step]) & way;
+    const lead = this.blocked[m - step] || this.blocked[m + step];
+    return (beside ? this.beside : 1) + (lead ? this.brush : 0);
+  }
+
   // Search state, kept between wires: cost and way in for each (node, direction), valid for one search.
   private cost = new Float64Array(0);
   private came = new Int32Array(0);
@@ -329,6 +370,64 @@ export class LaneRouter {
   }
 
   /**
+   * Lays a wire the caller has drawn itself: from `a` through its bends to `b`, square to the board. It has
+   * its lanes as one of `lay`'s does, and `relieve` never moves it.
+   */
+  draw(a: HoleRef, b: HoleRef, points: readonly DeskPoint[]): LaidWire {
+    this.base ??= { blocked: this.blocked.slice(), taken: new Set(this.holeTaken) };
+    const ends = [a, b].map((r) => this.where.get(holeKey(r)));
+    if (ends.some((n) => n === undefined || this.holeTaken.has(n)))
+      throw new Error(`${holeKey(a)} to ${holeKey(b)}: one end isn't a free hole`);
+    const corners = [ends[0]!, ...points.map((p) => this.node(p.x, p.z)), ends[1]!];
+    const path = [corners[0]];
+    const dirs: number[] = [];
+    for (let k = 1; k < corners.length; k++) {
+      const to = corners[k];
+      const [di, dj] = [
+        (to % this.nx) - (path[path.length - 1] % this.nx),
+        Math.floor(to / this.nx) - Math.floor(path[path.length - 1] / this.nx),
+      ];
+      if (di && dj) throw new Error(`${holeKey(a)} to ${holeKey(b)}: a run isn't square to the board`);
+      const d = di > 0 ? 0 : di < 0 ? 1 : dj > 0 ? 2 : 3;
+      const step = Math.sign(di) + Math.sign(dj) * this.nx;
+      for (let n = path[path.length - 1]; n !== to;) {
+        path.push((n += step));
+        dirs.push(d);
+      }
+    }
+    dirs.unshift(dirs[0]);
+    const wire: Laid = {
+      from: [a],
+      to: [b],
+      length: 0,
+      path,
+      dirs,
+      ends: [a, b],
+      squeezed: [],
+      under: new Set(),
+      cost: 0,
+      fixed: true,
+    };
+    this.sit(wire);
+    this.laid.push(wire);
+    this.claim(wire, this.laid.length);
+    return this.result(wire);
+  }
+
+  /** Notes where `wire` lies along others on the grid as it stands. */
+  private sit(wire: Laid): void {
+    wire.squeezed = [];
+    wire.under = new Set();
+    for (let k = 1; k < wire.path.length; k++) {
+      const other = this.lyingOn(wire.path[k], wire.dirs[k]);
+      if (other) {
+        wire.squeezed.push(wire.path[k]);
+        wire.under.add(other);
+      }
+    }
+  }
+
+  /**
    * Untangles the wires laid so far, a round at a time: every wire lying along another is taken
    * up together with the wires it lies on, the spots where they met are made dearer, and they're
    * laid again, longest first. Stops when no wire lies along another, or after `rounds`, keeping
@@ -344,6 +443,7 @@ export class LaneRouter {
         for (const n of w.squeezed) this.history[n] += HISTORY;
         for (const id of w.under) if (id > 0) redo.add(id - 1);
       });
+      for (const k of redo) if (this.laid[k].fixed) redo.delete(k);
       this.rebuild((k) => !redo.has(k));
       for (const k of [...redo].sort((a, b) => this.laid[b].length - this.laid[a].length)) {
         if (!this.find(this.laid[k])) throw new Error('A wire lost its free holes while being laid again');
@@ -467,12 +567,12 @@ export class LaneRouter {
         if (ii < 0 || ii >= nx || jj < 0 || jj >= nz) continue;
         const m = jj * nx + ii;
         const len = e < 2 ? Math.abs(xs[ii] - xs[i]) : Math.abs(zs[jj] - zs[j]);
-        let step = len * (1 + (this.body[n] + this.body[m]) / 2) + history[m];
+        let step = len * (this.alongside(m, e) + (this.body[n] + this.body[m]) / 2) + history[m];
         if (this.blocked[m] && !ends.has(m)) step += OVER_LEAD;
         // Running along another wire, through its bend, or right beside it means lying on it.
         if (this.lyingOn(m, e)) step += SQUEEZE;
         else if (this.use[m]) step += this.cross;
-        if (e !== d && !start) step += this.use[n] ? SQUEEZE : BEND; // never turn on top of another wire
+        if (e !== d && !start) step += this.use[n] ? SQUEEZE : this.bend; // never turn on top of another wire
         if (visit(m * 4 + e, g + step, state)) heap.push(m * 4 + e, g + step + h(m) * GREED);
       }
     }
@@ -492,15 +592,7 @@ export class LaneRouter {
     wire.ends = [holeAt.get(path[0])!, holeAt.get(path[path.length - 1])!];
     wire.cost = cost[goal];
     wire.length ||= h(path[0]);
-    wire.squeezed = [];
-    wire.under = new Set();
-    for (let k = 1; k < path.length; k++) {
-      const other = this.lyingOn(path[k], dirs[k]);
-      if (other) {
-        wire.squeezed.push(path[k]);
-        wire.under.add(other);
-      }
-    }
+    this.sit(wire);
     return true;
   }
 
@@ -554,6 +646,8 @@ interface Laid {
   squeezed: number[];
   under: Set<number>;
   cost: number;
+  /** Drawn by the caller: it stays where it is. */
+  fixed?: true;
 }
 
 const round = (v: number): number => Math.round(v * 100) / 100;
