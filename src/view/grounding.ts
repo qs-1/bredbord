@@ -186,7 +186,7 @@ let spillVersion = 0;
 const spillSources = new Map<string, readonly SpillLight[]>();
 
 /** What's lit now among the LEDs or the screens. The picture of it all is painted just before the next frame. */
-export function setSpillLights(lights: readonly SpillLight[], from: 'leds' | 'lcd' | 'tft' = 'leds'): void {
+export function setSpillLights(lights: readonly SpillLight[], from: 'leds' | 'lcd' | 'tft' | 'modules' = 'leds'): void {
   if (!lights.length && !spillSources.get(from)?.length) return;
   spillSources.set(from, lights);
   spillLights = [...spillSources.values()].flat();

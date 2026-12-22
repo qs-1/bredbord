@@ -62,6 +62,7 @@ import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../../engine/supply';
 import { writeFlag } from '../../ui/settings';
 import type { ScreenTag } from '../../ui/tags';
 import { buildPart, buttonCapAt, potKnobAt, powerJumperAt, pushKnobAt, slideLeverAt } from '../../view/components';
+import { moduleControlAt } from '../../view/modules';
 import { owned, tube } from '../../view/geometry';
 import { Markers, MAX_PROBES, ProbePins, type MarkerTone } from '../../view/markers';
 import { ghostify } from '../../view/materials';
@@ -329,7 +330,7 @@ function placingName(def: PartDef): string {
   if (def.kind === 'nano') return 'Arduino Nano';
   if (def.kind === 'lcd') return 'LCD';
   if (def.kind === 'pico') return 'Raspberry Pi Pico';
-  if (def.kind === 'tft' || def.kind === 'amp') return def.title;
+  if (def.kind === 'tft' || def.kind === 'amp' || def.kind === 'module') return def.title;
   if (def.kind === 'display') return '7-segment display';
   if (def.kind === 'diode' || def.kind === 'transistor') return def.title;
   const t = def.title;
@@ -447,6 +448,15 @@ export class Tools {
     const part = this.fit.part(id);
     const pins = part?.pins.map((r) => this.sync.holeWorld(r));
     return !!pins && pins.every((p) => !!p) && buttonCapAt(pins as THREE.Vector3[], this.view.rayFrom(this.ndc));
+  }
+
+  /** What the pointer is on of module `id` that can be pressed (a keypad's key), as Simulation.press takes it. */
+  private moduleControl(id: Id): string | null {
+    const def = this.fit.partDef(id);
+    const pins = this.fit.part(id)?.pins.map((r) => this.sync.holeWorld(r));
+    if (def?.kind !== 'module' || !pins || !pins.every((p) => !!p)) return null;
+    const name = moduleControlAt(def, pins as THREE.Vector3[], this.view.rayFrom(this.ndc));
+    return name && `${id}:${name}`;
   }
 
   /** Whether the pointer is on potentiometer `id`'s knob, rather than its body. */
@@ -1876,6 +1886,16 @@ export class Tools {
       else {
         this.gesture = { kind: 'button', id: item.id };
         this.sim.press(item.id);
+      }
+      return;
+    }
+    const control = def?.kind === 'module' ? this.moduleControl(item.id) : null;
+    if (control) {
+      if (this.sim.isHeld(control)) this.sim.unhold(control);
+      else if (e.shiftKey) this.sim.hold(control);
+      else {
+        this.gesture = { kind: 'button', id: control };
+        this.sim.press(control);
       }
       return;
     }
@@ -3382,6 +3402,7 @@ export class Tools {
     if (this.jumperAt(item)) return 'pointer';
     const kind = item.kind === 'part' ? this.fit.partDef(item.id)?.kind : undefined;
     if (kind === 'button' && this.onButtonCap(item.id)) return 'pointer';
+    if (kind === 'module' && this.moduleControl(item.id)) return 'pointer';
     if (kind === 'slide' && this.onSlideLever(item.id)) return 'pointer';
     if (kind === 'pushswitch' && this.onPushKnob(item.id)) return 'pointer';
     if (kind === 'pot' && this.onPotKnob(item.id)) return 'pointer';

@@ -258,6 +258,7 @@ async function start(): Promise<void> {
       const pico = sim.picoOf(id);
       return sim.moduleFaults(id).join('. ') || (pico ? sim.picoStatus(pico) : 'On');
     }
+    if (kind === 'module') return sim.moduleSays(id);
     if (kind === 'nano') {
       const mcu = sim.result.mcus.get(id);
       const part = store.doc.parts.find((p) => p.id === id);
@@ -491,6 +492,7 @@ async function start(): Promise<void> {
     const def = part && PARTS[part.def];
     if (!part || !def) return;
     const n = Number(value);
+    if (id.startsWith('around:')) return sim.setAround(part.id, id.slice(7), n);
     switch (id) {
       case 'color': {
         const color = LED_COLORS.find((c) => c === value) as LedColor | undefined;

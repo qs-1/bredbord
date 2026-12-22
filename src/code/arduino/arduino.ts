@@ -80,6 +80,8 @@ const OBJECTS = list(`
   EEPROM: Memory kept without power
 `);
 const HEADERS = list(`
+  Adafruit_GFX.h: Lines, shapes and text on a screen
+  Adafruit_SSD1306.h: OLED screens
   EEPROM.h: Memory kept without power
   LiquidCrystal.h: Character LCDs
   Servo.h: Servo motors
@@ -157,6 +159,23 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     noBlink: Stop blinking
     scrollDisplayLeft: Move it all left
     scrollDisplayRight: Move it all right
+    ${PRINTING}
+  `),
+  Adafruit_SSD1306: list(`
+    begin: Start, with SSD1306_SWITCHCAPVCC and the address, 0x3C
+    display: Send the picture to the screen
+    clearDisplay: Empty the picture
+    setCursor: Where text goes, in dots
+    setTextSize: 1 is 6 × 8 dots a letter
+    setTextColor: SSD1306_WHITE, or black on white with two
+    drawPixel: One dot
+    drawLine: From one dot to another
+    drawRect: A box's outline
+    fillRect: A solid box
+    drawCircle: Its middle and radius
+    fillCircle: A solid circle
+    drawBitmap: A picture from PROGMEM
+    invertDisplay: Black on white
     ${PRINTING}
   `),
   Servo: list(`

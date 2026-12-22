@@ -5,7 +5,7 @@
 import { specOf } from '../breadboard';
 import type { CircuitDoc, HoleRef } from '../circuit';
 import { Connectivity } from '../netlist';
-import { buttonPairs, PARTS, powerSideVolts, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
+import { buttonPairs, PARTS, PICO_POWER, powerSideVolts, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
 import { CHIP_MODELS } from '../sim/chips';
 import { NANO_POWER } from '../sim/nano';
 import { splitBars } from './text';
@@ -36,6 +36,7 @@ export function pinNames(def: PartDef): string[] {
     case 'pico':
     case 'tft':
     case 'amp':
+    case 'module':
       return [...def.pinNames];
     case 'display': {
       const names: string[] = Array.from({ length: 10 }, () => (def.common === 'cathode' ? 'CC' : 'CA'));
@@ -84,6 +85,9 @@ function insideJoins(def: PartDef, pins: readonly HoleRef[]): [number, number][]
         [NANO_POWER.gnd[0] - 1, NANO_POWER.gnd[1] - 1],
         [2, 27],
       ];
+    case 'pico':
+      // Every GND pin is the one ground.
+      return PICO_POWER.gnd.slice(1).map((pin) => [PICO_POWER.gnd[0] - 1, pin - 1]);
     case 'power':
       // The module's two − pins are one ground.
       return [[1, 3]];
@@ -156,6 +160,10 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
       fix(pinNode.get(key(p.id, NANO_POWER.v5 - 1)), 5);
       fix(pinNode.get(key(p.id, NANO_POWER.v3 - 1)), 3.3);
       for (const g of NANO_POWER.gnd) fix(pinNode.get(key(p.id, g - 1)), 0);
+    } else if (def?.kind === 'pico') {
+      fix(pinNode.get(key(p.id, PICO_POWER.vbus - 1)), 5);
+      fix(pinNode.get(key(p.id, PICO_POWER.v3 - 1)), 3.3);
+      for (const g of PICO_POWER.gnd) fix(pinNode.get(key(p.id, g - 1)), 0);
     }
   }
   // Bench supplies: their terminals are holes, so a net reaches them through wires.
@@ -236,7 +244,7 @@ function pinNetName(doc: CircuitDoc, net: SchNet, refOf: (id: string) => string)
     if (!def) continue;
     const names = pinNames(def);
     const model = def.kind === 'dip' ? CHIP_MODELS[def.id] : undefined;
-    const chip = def.kind === 'dip' || def.kind === 'nano' || def.kind === 'lcd';
+    const chip = 'pinNames' in def;
     const output = model ? model.outputs.includes(pin + 1) && !model.inputs.includes(pin + 1) : false;
     const score = (output ? 4 : 0) + (chip ? 2 : 0);
     const name = `${refOf(part)}_${splitBars(names[pin]).text.replace(/\//g, '_')}${splitBars(names[pin]).barred.some(Boolean) ? 'N' : ''}`;

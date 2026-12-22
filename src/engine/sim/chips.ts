@@ -166,6 +166,12 @@ export interface ChipIO {
   answers?(pin: number): boolean;
   /** Whether anything but this pin is on its net: another part's pin. */
   connected?(pin: number): boolean;
+  /** Sets link `k` of its model's `joins`: how well it conducts, siemens (0 is open), and the volts in it. */
+  join?(k: number, siemens: number, volts?: number): void;
+  /** The current through link `k`, amps, from its first pin to its second. */
+  amps?(k: number): number;
+  /** Whether a button on the part itself (a keypad's key) is being pressed, by its name (see ModuleModel.controls). */
+  pressed?(control: string): boolean;
   /** Buses from this chip's pins to a part that reads them whole (see `ChipModel.reads`). */
   readonly links?: readonly BusLink[];
   /** I2C buses this chip can work without the circuit's help. */
@@ -348,6 +354,21 @@ export interface ChipModel {
   word?(io: ChipIO, s: ChipState, value: number, channel: number, bits: number, at: number): void;
   /** A screen's state, from a microcontroller that has run its controller for it (see BusLink.screen). */
   show?(s: ChipState, tft: TftState): void;
+  /**
+   * A part with no supply of its own, such as a motor or a light sensor: it goes whenever anything has power, and
+   * reads voltages from 0 V. Its `vcc` and `gnd` are 0. It's evaluated again whenever the voltage on one of its
+   * `inputs` moves.
+   */
+  passive?: boolean;
+  /**
+   * Links between two of its pins that current flows through, set with `io.join`: a relay's contacts, a motor's
+   * winding, a resistance that follows the light. Without power they're open, or as `rest` leaves them.
+   */
+  joins?: readonly (readonly [number, number])[];
+  /** Sets its `joins` as they are without power: the contact a relay rests on. */
+  rest?(io: ChipIO): void;
+  /** LEDs of its own straight across two of its pins; what each gives is in `SimResult.segments`, in this order. */
+  leds?: readonly { anode: number; cathode: number; vf: number; ohms: number }[];
   /** Its port on an I2C bus (see i2c.ts). */
   i2c?: { sda: number; scl: number; port(s: ChipState): I2cTarget };
   /** A microcontroller that can hand such a bus over (it's given `io.links` and `io.i2c`). */

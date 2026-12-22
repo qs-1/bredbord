@@ -27,6 +27,7 @@ import {
   type PartDef,
 } from './parts';
 import { CHIP_MODELS } from './sim/chips';
+import { MODULE_MODELS } from './sim/modules';
 import { NANO_POWER } from './sim/nano';
 import type { Problem, SimResult } from './sim/simulator';
 
@@ -113,6 +114,8 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
     }
     case 'dipswitch':
       return Array.from({ length: def.positions }, (_, s) => [s, 2 * def.positions - 1 - s, 0]);
+    case 'module':
+      return (MODULE_MODELS[def.id]?.joins ?? []).map(([a, b]) => [a - 1, b - 1, 0]);
     default:
       return [];
   }
@@ -133,6 +136,7 @@ function lampsOf(def: PartDef): [number, number][] {
 function drives({ def, i }: Pin): boolean {
   if (def.kind === 'dip') return !!CHIP_MODELS[def.id]?.outputs.includes(i + 1);
   if (def.kind === 'nano') return /^[DA]\d/.test(NANO_PIN_NAMES[i]);
+  if (def.kind === 'module') return !!MODULE_MODELS[def.id]?.outputs.includes(i + 1);
   return def.kind === 'pico' && PICO_PIN_NAMES[i].startsWith('GP');
 }
 

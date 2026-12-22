@@ -4,6 +4,7 @@ import makeAs from './kit/as.mjs';
 import makeCc1plus from './kit/cc1plus.mjs';
 import makeLd from './kit/ld.mjs';
 import kit from './kit/kit.json';
+import { libraryFiles } from './libraries';
 import { SKETCH, toCpp } from './sketch';
 import { compile, type Compiled, type Tool, type Toolchain, type ToolName } from './toolchain';
 
@@ -58,9 +59,10 @@ async function load(base: string, progress: (got: number) => void): Promise<Tool
   const [cc1plus, as, ld, packed] = await Promise.all([tool('cc1plus'), tool('as'), tool('ld'), unpacked('files.bin')]);
   const modules = { cc1plus, as, ld };
   return {
-    files: new Map(
-      Object.entries(kit.files).map(([path, [at, size]]) => [path, new Uint8Array(packed, at, size)] as const),
-    ),
+    files: new Map([
+      ...Object.entries(kit.files).map(([path, [at, size]]) => [path, new Uint8Array(packed, at, size)] as const),
+      ...libraryFiles(),
+    ]),
     commands: kit.commands,
     start: (name, print) =>
       TOOLS[name]({

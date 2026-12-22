@@ -1,6 +1,8 @@
 // The small pictures on the parts panel's tiles, 64 × 48, drawn flat in the bench's colours. Chips
 // share one drawing, sized to their pin count and labelled with their number.
 
+import { MODULE_PICTURES, type ModulePictureName } from './module-pictures';
+
 const MONO = 'Atkinson Hyperlegible Mono,monospace';
 
 const sq = (x: number, y: number, s = 1.1, c = '#5a5650'): string =>
@@ -191,8 +193,16 @@ export const PICTURES = {
 
 export type PictureName = keyof typeof PICTURES;
 
-/** A tile's picture as SVG markup: one of the drawings, or a chip by its label and pin count. */
-export function pictureSVG(pic: PictureName | { chip: string; pins: number }): string {
-  const body = typeof pic === 'string' ? PICTURES[pic] : chipPicture(pic.chip, pic.pins);
+/** What a tile shows: one of the drawings, a chip by its label and pin count, or a module by its id. */
+export type TilePicture = PictureName | { chip: string; pins: number } | { module: ModulePictureName };
+
+/** A tile's picture as SVG markup. */
+export function pictureSVG(pic: TilePicture): string {
+  const body =
+    typeof pic === 'string'
+      ? PICTURES[pic]
+      : 'module' in pic
+        ? MODULE_PICTURES[pic.module]
+        : chipPicture(pic.chip, pic.pins);
   return `<svg viewBox="0 0 64 48" aria-hidden="true">${body}</svg>`;
 }

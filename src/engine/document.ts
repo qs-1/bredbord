@@ -108,6 +108,7 @@ const KNOWN = {
     eeprom: true,
     firmwareName: true,
     source: true,
+    around: true,
   } satisfies Fields<PartDoc>,
   supply: { id: true, x: true, z: true, volts: true, limit: true, off: true } satisfies Fields<SupplyDoc>,
   meter: { id: true, x: true, z: true, mode: true } satisfies Fields<MeterDoc>,
@@ -316,6 +317,16 @@ export function readDoc(raw: unknown): ReadResult {
     if (typeof p.source === 'string') {
       part.source = p.source.slice(0, SOURCE_MAX);
       cutCode ||= p.source.length > SOURCE_MAX;
+    }
+    if (isObject(p.around)) {
+      const around: Record<string, number> = {};
+      // One this version doesn't know is a newer one's: kept as it is.
+      const senses = def.kind === 'module' ? (def.senses ?? []) : [];
+      for (const [name, value] of Object.entries(p.around).slice(0, 32)) {
+        const sense = senses.find((s) => s.key === name);
+        if (isNumber(value) && name !== '__proto__') around[name] = sense ? clamp(value, sense.min, sense.max) : value;
+      }
+      if (Object.keys(around).length) part.around = around;
     }
     parts.push(carryOver(part, p, KNOWN.part));
   }

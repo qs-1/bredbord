@@ -101,6 +101,8 @@ export function describePin(part: PartDoc, pin: number): string {
       return `TFT pin ${pin + 1} (${def.pinNames[pin]})`;
     case 'amp':
       return `Amplifier pin ${pin + 1} (${def.pinNames[pin]})`;
+    case 'module':
+      return `${def.title} pin ${pin + 1} (${def.pinNames[pin]})`;
   }
 }
 
@@ -283,6 +285,10 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
     case 'tft':
     case 'amp':
       return [def.title, def.subtitle, ...(live ? sim.moduleFaults(p.id).slice(0, 1) : [])];
+    case 'module': {
+      const says = sim.moduleSays(p.id);
+      return [def.title, ...(says ? [says] : [def.subtitle])];
+    }
   }
 }
 
@@ -346,7 +352,7 @@ export function pinTags(def: PartDef, at: readonly THREE.Vector3[]): ScreenTag[]
   return at.map((w, i) => {
     const out = across.clone();
     // An LCD's one row of pins: away from the screen, which reaches out over the other side.
-    if (def.kind === 'lcd' || def.kind === 'tft' || def.kind === 'amp') out.negate();
+    if (def.kind === 'lcd' || def.kind === 'tft' || def.kind === 'amp' || def.kind === 'module') out.negate();
     else if (at.length > 3) out.multiplyScalar(Math.sign(w.clone().sub(centre).dot(across)) || 1);
     else if (out.z < 0) out.negate();
     out.multiplyScalar(1.5);

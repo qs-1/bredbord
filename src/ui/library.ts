@@ -10,7 +10,7 @@ import { CATALOGUE, SECTIONS, type Section } from './catalogue';
 import { colorIn, searchParts } from './part-search';
 import { $ } from './dom';
 import { closeMenus } from './menus';
-import { pictureSVG, type PictureName } from './pictures';
+import { pictureSVG, type TilePicture } from './pictures';
 import { readJson, writeJson } from './settings';
 
 const RECENT_MAX = 6;
@@ -27,7 +27,7 @@ interface Entry {
   name: string;
   sub: string;
   section: Section;
-  pic: PictureName | { chip: string; pins: number };
+  pic: TilePicture;
   keywords: string;
   pick: Pick;
 }

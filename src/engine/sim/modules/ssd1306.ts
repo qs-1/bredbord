@@ -198,6 +198,11 @@ export class Ssd1306 implements I2cModule {
     return (bit === 1) !== this.inverted;
   }
 
+  says(): string {
+    if (!this.on) return 'Waiting for a program to switch it on';
+    return this.pump ? 'On' : 'Its charge pump is off, so nothing lights';
+  }
+
   /** How brightly its dots light, 0–1: 0 while it's off. */
   get glow(): number {
     return this.on && this.pump ? 0.35 + (0.65 * this.contrast) / 255 : 0;

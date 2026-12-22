@@ -65,6 +65,8 @@ export interface PartDoc {
   firmwareName?: string;
   /** The code written for it in the Code editor, as last typed: what the part holds may be older. */
   source?: string;
+  /** What's round a sensor for it to notice, by `Sense.key` (parts.ts), where someone has set it. */
+  around?: Record<string, number>;
 }
 
 /** What a part holds and how it's set, apart from where it is. */

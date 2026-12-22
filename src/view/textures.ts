@@ -41,21 +41,28 @@ export function setMaxAnisotropy(n: number): void {
   maxAnisotropy = n;
 }
 
-function canvas2d(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+export function canvas2d(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width);
   canvas.height = Math.round(height);
   return [canvas, canvas.getContext('2d')!];
 }
 
-function toTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+export function toTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAnisotropy;
   return tex;
 }
 
-function speckle(g: CanvasRenderingContext2D, w: number, h: number, count: number, dark: string, light: string): void {
+export function speckle(
+  g: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  count: number,
+  dark: string,
+  light: string,
+): void {
   for (let i = 0; i < count; i++) {
     g.fillStyle = i % 2 ? dark : light;
     g.fillRect(Math.random() * w, Math.random() * h, 2, 2);

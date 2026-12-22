@@ -1,6 +1,7 @@
 // The app's side of the Picos on the desk: where the RP2040 core and the programs a Pico comes with are
 // fetched from, what a program says about itself, the keys typed to one, and the sound its amplifiers play.
 
+import { driversFor } from '../../code/pico/drivers';
 import type { PartDoc } from '../../engine/circuit';
 import coreUrl from 'rp2040-wasm/rp2040.wasm?url';
 import romUrl from 'rp2040-wasm/bootrom-b2.bin?url';
@@ -44,6 +45,7 @@ function fetchFirmware(name: PicoFirmware): Promise<Uint8Array> {
 }
 
 setPicoFiles({
+  drivers: driversFor,
   core: () =>
     (core ??= get(coreUrl)
       .then((bytes) => WebAssembly.compile(bytes))

@@ -3,7 +3,8 @@
 
 import type { StreamParser } from '@codemirror/language';
 import { python } from '@codemirror/legacy-modes/mode/python';
-import type { Example, Language, Suggestion } from './language';
+import { byName, type Example, type Language, type Suggestion } from './language';
+import { driverNames } from './pico/drivers';
 
 /** `name: what it does`, a line each. */
 const list = (text: string): Suggestion[] =>
@@ -31,7 +32,7 @@ const MODULES = list(`
   json: Text to data and back
   asyncio: Doing things side by side
   _thread: The second core
-`);
+`).concat(driverNames().map((label) => ({ label, detail: 'A driver, saved with your program' })));
 const BUILTINS = list(`
   print: Text to the serial monitor
   input: A line from the serial monitor
@@ -212,6 +213,19 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     PERIODIC: Again and again
     ONE_SHOT: Once
   `),
+  SSD1306_I2C: list(`
+    show: Send the picture to the screen
+    fill: All one colour
+    text: Text, 8 pixels high
+    pixel: One pixel
+    line: A line
+    rect: A rectangle; filled if asked
+    ellipse: An ellipse; filled if asked
+    contrast: How bright, 0 to 255
+    invert: Black on white
+    poweroff: Switch it off
+    poweron: And on again
+  `),
   FrameBuffer: list(`
     fill: All one colour
     pixel: One pixel
@@ -226,7 +240,7 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
   `),
 };
 /** Classes of objects people make; what's made from each one is found in the code. */
-const CLASSES = new Set(['Pin', 'PWM', 'ADC', 'UART', 'SPI', 'I2C', 'I2S', 'Timer', 'FrameBuffer']);
+const CLASSES = new Set(['Pin', 'PWM', 'ADC', 'UART', 'SPI', 'I2C', 'I2S', 'Timer', 'FrameBuffer', 'SSD1306_I2C']);
 
 const GLOBAL: readonly Suggestion[] = [...BUILTINS, ...WORDS, ...MODULES];
 const KNOWN = new Set(GLOBAL.map((s) => s.label));
@@ -269,6 +283,9 @@ function suggest(before: string, source: () => string): { word: string; options:
     .map(([label]) => ({ label }));
   return { word, options: [...GLOBAL, ...own] };
 }
+
+// One for each kind of part, named after it.
+const programs = import.meta.glob<string>('./pico/programs/*.py', { query: '?raw', import: 'default', eager: true });
 
 const EXAMPLES: readonly Example[] = [
   {
@@ -409,6 +426,7 @@ while True:
         tone(hz, 250)
 `,
   },
+  ...byName(programs),
 ];
 
 const grammar: StreamParser<unknown> = { ...python, name: 'micropython' };

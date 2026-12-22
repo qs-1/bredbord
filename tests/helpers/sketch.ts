@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import kit from '../../src/code/arduino/kit/kit.json';
+import { libraryFiles } from '../../src/code/arduino/libraries';
 import { toCpp } from '../../src/code/arduino/sketch';
 import { compile, type Compiled, type Tool, type Toolchain } from '../../src/code/arduino/toolchain';
 import { encodeBytes } from '../../src/engine/sim/simulator';
@@ -18,7 +19,10 @@ export function compileSketch(sketch: string): Promise<Compiled> {
     const wasm = Object.fromEntries(Object.keys(kit.commands).map((t) => [t, unpacked(`${t}.wasm`)]));
     chain = {
       commands: kit.commands,
-      files: new Map(Object.entries(kit.files).map(([path, [at, size]]) => [path, packed.subarray(at, at + size)])),
+      files: new Map([
+        ...Object.entries(kit.files).map(([path, [at, size]]) => [path, packed.subarray(at, at + size)] as const),
+        ...libraryFiles(),
+      ]),
       async start(tool, print) {
         const { default: make } = (await import(`../../src/code/arduino/kit/${tool}.mjs`)) as {
           default: (options: object) => Promise<Tool>;

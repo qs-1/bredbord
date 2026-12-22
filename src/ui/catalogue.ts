@@ -3,13 +3,15 @@
 
 import type { BoardType } from '../engine/breadboard';
 import { PART_LIST, PARTS, type PartDef } from '../engine/parts';
-import type { PictureName } from './pictures';
+import type { ModulePictureName } from './module-pictures';
+import type { PictureName, TilePicture } from './pictures';
 
 export const SECTIONS = [
   'Boards and power',
   'Instruments',
   'Basics',
   'Switches and displays',
+  'Sensors and motors',
   'Logic chips',
   'Memory and CPU',
 ] as const;
@@ -69,7 +71,7 @@ export interface CatalogueEntry {
   name: string;
   sub: string;
   section: Section;
-  pic: PictureName | { chip: string; pins: number };
+  pic: TilePicture;
   keywords: string;
   pick: CataloguePick;
 }
@@ -157,6 +159,10 @@ function build(): CatalogueEntry[] {
     'amp',
     'sound audio max98357 i2s loudspeaker buzzer music',
   );
+
+  const module = (id: ModulePictureName, name: string, sub: string, section: Section, keywords: string) =>
+    part(id, name, sub, section, { module: id }, keywords);
+  module('oled-ssd1306', 'OLED screen', '128 × 64 dots, I2C', 'Switches and displays', 'ssd1306 i2c 0.96 display');
 
   const chips = PART_LIST.filter((d): d is Extract<PartDef, { kind: 'dip' }> => d.kind === 'dip');
   for (const d of chips.filter((c) => !MEMORY_ORDER.includes(c.id)))

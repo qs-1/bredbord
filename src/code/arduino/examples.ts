@@ -1,7 +1,7 @@
 // Sketches to start from. The EEPROM ones are for Ben Eater's programmer: two 74HC595s for the address.
 
 import { hexDigitRom } from '../../engine/roms';
-import type { Example } from '../language';
+import { byName, type Example } from '../language';
 
 const BLINK = `void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
@@ -183,12 +183,16 @@ void loop() {
 `;
 }
 
+// One for each kind of part, named after it.
+const sketches = import.meta.glob<string>('./sketches/*.ino', { query: '?raw', import: 'default', eager: true });
+
 export const EXAMPLES: readonly Example[] = [
   { title: 'Blink', source: BLINK },
   { title: 'Button', source: BUTTON },
   { title: 'Fade', source: FADE },
   { title: 'Read a voltage', source: KNOB },
   { title: 'LCD', source: LCD },
+  ...byName(sketches),
   { title: 'EEPROM programmer', source: programmer(hexDigitRom().subarray(0, 16)) },
   { title: 'EEPROM reader', source: READER },
 ];

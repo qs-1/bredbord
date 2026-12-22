@@ -26,7 +26,8 @@ export interface DeskOption {
    * What it sets: 'color' (an LED's or a display's colour), 'size' (an LED's), 'value' (resistance or
    * capacitance), 'def' (which kind: diode, transistor, display), 'held' (a push button), 'switch' (a
    * slide or push switch, or one of a DIP switch's), 'jumper0' / 'jumper1' (a power module's sides),
-   * 'image' (what an Arduino Nano's EEPROM programmer writes); and a board's or an instrument's (see embed-bench.ts).
+   * 'image' (what an Arduino Nano's EEPROM programmer writes), 'around:…' (what's round a sensor to notice, by its
+   * key); and a board's or an instrument's (see embed-bench.ts).
    */
   id: string;
   label: string;
@@ -205,6 +206,18 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
       }
       return out;
     }
+    case 'module':
+      return (def.senses ?? []).map((sense): DeskOption => {
+        const { key, label, min, max, step, unit, usual, choices } = sense;
+        const value = part.around?.[key] ?? usual;
+        return {
+          id: `around:${key}`,
+          label,
+          ...(choices ? {} : { look: 'number' as const, number: { value, min, max, step, unit } }),
+          choices: (choices ?? []).map(([v, text]) => ({ value: String(v), label: text })),
+          current: String(value),
+        };
+      });
     default:
       return [];
   }
@@ -212,12 +225,11 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
 
 /** The line under a part's name: what a chip is ("Timer"); nothing where the name says it already. */
 export function subtitleOf(def: PartDef | undefined): string {
-  return def && (def.kind === 'dip' || def.kind === 'nano' || def.kind === 'lcd') ? def.subtitle : '';
+  return def && 'pinNames' in def ? def.subtitle : '';
 }
 
 export function pinsOf(def: PartDef | undefined): DeskPins | null {
   if (!def) return null;
   if (def.kind === 'dip') return { names: [...def.pinNames], layout: 'dip' };
-  if (def.kind === 'nano' || def.kind === 'lcd') return { names: [...def.pinNames], layout: 'list' };
-  return null;
+  return 'pinNames' in def ? { names: [...def.pinNames], layout: 'list' } : null;
 }

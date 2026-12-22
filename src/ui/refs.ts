@@ -13,6 +13,7 @@ export function refPrefix(def: PartDef): string {
     case 'pico':
     case 'tft':
     case 'amp':
+    case 'module':
       return 'U';
     case 'resistor':
       return 'R';

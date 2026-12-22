@@ -66,6 +66,8 @@ export interface PicoFiles {
   core(): Promise<WebAssembly.Module>;
   rom(): Promise<Uint8Array>;
   firmware(name: PicoFirmware): Promise<Uint8Array>;
+  /** The files a program needs saved beside it: the drivers it imports, by name. */
+  drivers?(code: string): ReadonlyMap<string, string>;
   /** A thread that runs worker.ts, where there are such. */
   thread?(): PicoThread | null;
 }
@@ -720,7 +722,10 @@ export class PicoRun {
       s.step = 'write';
       s.heard = '';
       const main = picoMain(this.part) ?? '';
-      send(`f=open('main.py','w')\nf.write(${JSON.stringify(main)})\nf.close()\n\x04`);
+      const all = [...(files?.drivers?.(main) ?? []), ['main.py', main]];
+      send(
+        `${all.map(([name, text]) => `f=open('${name}','w')\nf.write(${JSON.stringify(text)})\nf.close()\n`).join('')}\x04`,
+      );
       this.progress = 0.5;
     } else if (s.step === 'write') {
       // OK, nothing printed, Ctrl-D, its errors, Ctrl-D, ">".

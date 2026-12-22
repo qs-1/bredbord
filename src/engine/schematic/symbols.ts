@@ -718,6 +718,23 @@ function amp(def: PartDef & { kind: 'amp' }): Sym {
   );
 }
 
+/** Any module: what powers it above and below, and the rest of its pins down the left in the order they're on it. */
+function moduleBox(def: PartDef & { kind: 'module' }): Sym {
+  const names = pinNames(def);
+  const all = names.map((name, i): BoxPin => ({ pins: [i], name }));
+  const plus = (n: string): boolean => /^(VCC|VIN|VDD|V\+|\+|5V|3V3|3Vo)$/i.test(n);
+  const minus = (n: string): boolean => /^(GND|VSS|-|−)$/i.test(n);
+  return box(
+    {
+      left: all.filter((p) => !plus(p.name) && !minus(p.name)),
+      right: [],
+      top: all.filter((p) => plus(p.name)),
+      bottom: all.filter((p) => minus(p.name)),
+    },
+    def.title.toUpperCase(),
+  );
+}
+
 function powerModule(): Sym {
   return box(
     {
@@ -777,6 +794,8 @@ export function partSymbol(part: PartDoc): Sym | null {
       return tft(def);
     case 'amp':
       return amp(def);
+    case 'module':
+      return moduleBox(def);
     case 'power':
       return powerModule();
   }

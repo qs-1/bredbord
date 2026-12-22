@@ -23,6 +23,7 @@ import {
   type CapacitorDef,
   type LedColor,
   type PartDef,
+  type Sense,
 } from '../engine/parts';
 import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
@@ -72,6 +73,10 @@ const CARD_WHILE_PLACING: ReadonlySet<PartDef['kind']> = new Set([
   'nano',
   'network',
   'lcd',
+  'pico',
+  'tft',
+  'amp',
+  'module',
 ]);
 
 const BAND_CSS: Record<string, string> = {
@@ -799,7 +804,48 @@ export class Inspector {
         }
         card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, true)));
         return '';
+      case 'module':
+        card.note(def.subtitle);
+        if (part) {
+          const says = card.note('');
+          card.live(() => {
+            const text = sim.moduleSays(part.id);
+            says.hidden = !text;
+            setText(says, text);
+          });
+          for (const sense of def.senses ?? []) this.sense(part.id, sense, card);
+        }
+        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, true)));
+        return '';
     }
+  }
+
+  /** What's round a sensor for it to notice, a row for each thing: set by hand, as nothing here is really there. */
+  private sense(id: Id, sense: Sense, card: Card): void {
+    const { store, sim } = this.deps;
+    const now = (): number => store.doc.parts.find((p) => p.id === id)?.around?.[sense.key] ?? sense.usual;
+    if (sense.choices) {
+      card.row(
+        sense.label,
+        choice(sense.choices, now(), (v) => sim.setAround(id, sense.key, v)),
+      );
+      return;
+    }
+    const pair = el('div', 'pair');
+    const slider = el('input', 'rng');
+    slider.type = 'range';
+    slider.min = String(sense.min);
+    slider.max = String(sense.max);
+    slider.step = String(sense.step);
+    slider.setAttribute('aria-label', sense.label);
+    slider.addEventListener('input', () => sim.setAround(id, sense.key, Number(slider.value)));
+    const reads = el('span', 'unit w');
+    pair.append(slider, reads);
+    card.row(sense.label, pair);
+    card.live(() => {
+      if (document.activeElement !== slider) slider.value = String(now());
+      setText(reads, `${Number(now().toFixed(2))} ${sense.unit}`);
+    });
   }
 
   /** Resistance as a number and a unit, with the colour bands it gets. */

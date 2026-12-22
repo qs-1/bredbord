@@ -218,12 +218,17 @@ export interface AmpDef extends PartBase {
 }
 
 /**
- * A module on a single row of header pins: a chip or a sensor on a small board of its own. What's round it for a
+ * A module, usually a chip or a sensor on a small board with a row of header pins. What's round it for a
  * sensor to notice (how far off the wall is, how warm the room) is set on its card and kept in the part's `around`.
  */
 export interface ModuleDef extends PartBase {
   readonly kind: 'module';
   readonly pinNames: readonly string[];
+  /**
+   * For one with its pins either side of the centre channel, like a relay: the pins of a DIP, by number, that it
+   * has. Left out, its pins are a single row.
+   */
+  readonly across?: { readonly pins: number; readonly wide: boolean; readonly legs: readonly number[] };
   readonly senses?: readonly Sense[];
 }
 
@@ -237,7 +242,16 @@ export interface Sense {
   readonly step: number;
   /** What it is until someone sets it. */
   readonly usual: number;
+  /** A few to choose from instead of a slider: whether anything's moving in front of it. */
+  readonly choices?: readonly (readonly [number, string])[];
 }
+
+/** What a module notices, each thing as it's set on its card or as it usually is. */
+export const aroundOf = (
+  def: PartDef | undefined,
+  set: Readonly<Record<string, number>> = {},
+): Record<string, number> =>
+  def?.kind === 'module' ? Object.fromEntries((def.senses ?? []).map((s) => [s.key, set[s.key] ?? s.usual])) : {};
 
 /** Pico pins 1–40, counted like a DIP from GP0 at the USB end. */
 export const PICO_PIN_NAMES: readonly string[] = [
@@ -1006,6 +1020,11 @@ export function defaultValue(def: PartDef): number | undefined {
 /** How many legs a part has (and so how many holes it takes). */
 export function pinCount(def: PartDef): number {
   switch (def.kind) {
+    case 'led':
+    case 'resistor':
+    case 'capacitor':
+    case 'diode':
+      return 2;
     case 'dip':
     case 'nano':
     case 'pico':
@@ -1034,8 +1053,6 @@ export function pinCount(def: PartDef): number {
       return 6;
     case 'display':
       return 10;
-    default:
-      return 2;
   }
 }
 
@@ -1043,6 +1060,8 @@ export function pinCount(def: PartDef): number {
 export interface DipFootprint {
   pins: number;
   wide: boolean;
+  /** The pins it has of the DIP's, if not all. */
+  legs?: readonly number[];
   rows?: readonly [TerminalRow, TerminalRow];
 }
 
@@ -1055,6 +1074,7 @@ export function dipFootprint(def: PartDef): DipFootprint | null {
   if (def.kind === 'bargraph') return { pins: def.segments * 2, wide: false };
   if (def.kind === 'nano') return { pins: def.pins, wide: true };
   if (def.kind === 'pico') return { pins: def.pins, wide: true, rows: ['h', 'c'] };
+  if (def.kind === 'module') return def.across ?? null;
   return null;
 }
 
@@ -1076,7 +1096,7 @@ export function dipPinHoles(
     pins.push(flipped ? { row: far, col: startCol + n - 1 - i } : { row: near, col: startCol + i });
   for (let i = 0; i < n; i++)
     pins.push(flipped ? { row: near, col: startCol + i } : { row: far, col: startCol + n - 1 - i });
-  return pins;
+  return def.legs ? def.legs.map((leg) => pins[leg - 1]) : pins;
 }
 
 const BAND_NAMES = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'blue', 'violet', 'grey', 'white'];

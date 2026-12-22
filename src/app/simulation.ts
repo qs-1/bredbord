@@ -4,7 +4,8 @@
 
 import * as THREE from 'three';
 import type { Edge, HoleRef, Id, MeterDoc, PartDoc, ProbeDoc, WireDoc } from '../engine/circuit';
-import { PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
+import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
+import type { ModuleState } from '../engine/sim/modules';
 import type { Cpu65 } from '../engine/sim/cpu65';
 import { ampSound } from '../engine/sim/amp';
 import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pico/chip';
@@ -28,6 +29,7 @@ import {
 } from '../view/components';
 import { Glow, type GlowItem } from '../view/glow';
 import { LcdScreens, type ScreenItem } from '../view/lcd-screen';
+import { ModuleViews, type ModuleItem } from '../view/modules';
 import { TftScreens, type TftItem } from '../view/tft-screen';
 import { AmpSound, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
 import { LED_HEX } from '../view/materials';
@@ -134,6 +136,7 @@ export class Simulation {
   private readonly glow = new Glow();
   private readonly screens = new LcdScreens();
   private readonly tftScreens = new TftScreens();
+  private readonly moduleViews = new ModuleViews();
   /** What each amplifier is playing, and how much of its sound has gone to the speakers. */
   private readonly sounds = new Map<Id, { sound: AmpSound; heard: number }>();
   /** Each screen's last picture, and the state of its controller it was drawn at. */
@@ -193,6 +196,7 @@ export class Simulation {
     view.world.add(this.glow.group);
     view.world.add(this.screens.group);
     view.world.add(this.tftScreens.group);
+    view.world.add(this.moduleViews.group);
     this.sim.watcher = () => this.sample();
     this.sim.update(store.doc, sync.connectivity, undefined, false);
     this.result = this.sim.snapshot();
@@ -331,7 +335,7 @@ export class Simulation {
     return this.store.doc.probes ?? [];
   }
 
-  get modules(): PartDoc[] {
+  get powerModules(): PartDoc[] {
     return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'power');
   }
 
@@ -453,6 +457,12 @@ export class Simulation {
     return faults;
   }
 
+  /** What a module is doing, in a few words for its card; '' with the power off or nothing to say. */
+  moduleSays(id: Id): string {
+    if (!this.started || !this.result.live) return '';
+    return (this.result.modules.get(id) as ModuleState | undefined)?.says?.() ?? '';
+  }
+
   /** The screens Pico `id` drives. */
   private screensOf(id: Id): PartDoc[] {
     return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'tft' && this.picoWiring(p.id).pico === id);
@@ -516,7 +526,13 @@ export class Simulation {
 
   /** Starts or stops the simulation. Returns false if there's nothing to power it from. */
   setRunning(on: boolean): boolean {
-    if (on && !this.modules.length && !this.nanos.length && !this.picoParts.length && !this.store.doc.supplies?.length)
+    if (
+      on &&
+      !this.powerModules.length &&
+      !this.nanos.length &&
+      !this.picoParts.length &&
+      !this.store.doc.supplies?.length
+    )
       return false;
     this.started = on;
     this.paused = false;
@@ -597,6 +613,22 @@ export class Simulation {
     this.turn((p) => (p.id === id ? value : undefined));
   }
 
+  /** Sets what's round a sensor for it to notice (see `Sense`). Like a knob, it's no edit. */
+  setAround(id: Id, key: string, value: number): void {
+    const def = PARTS[this.partOf(id)?.def ?? ''];
+    const sense = def?.kind === 'module' ? def.senses?.find((s) => s.key === key) : undefined;
+    if (!sense || !Number.isFinite(value)) return;
+    this.turning = true;
+    this.store.update(
+      (doc) => {
+        const part = doc.parts.find((p) => p.id === id);
+        if (part) part.around = { ...part.around, [key]: Math.max(sense.min, Math.min(sense.max, value)) };
+      },
+      { history: false },
+    );
+    this.turning = false;
+  }
+
   /**
    * Tells the glow renderer where a dragged part's ghost currently is, so the LED glow follows
    * the ghost in real time instead of staying at the last committed document position.
@@ -674,6 +706,11 @@ export class Simulation {
   /** Finds what the probes, scopes and meters are on, and shows how everything stands. */
   private follow(): void {
     if (!this.turning) this.checker = null;
+    // What's being watched shows every edge, even on a bus a microcontroller could work by itself.
+    this.sim.lookAt([
+      ...this.probes.map((p) => p.at),
+      ...(this.store.doc.scopes ?? []).flatMap((s) => ['CH1', 'CH2'].map((hole) => ({ board: s.id, hole }))),
+    ]);
     this.watchProbes();
     this.watchScopes();
     this.watchMeters();
@@ -1088,6 +1125,19 @@ export class Simulation {
       });
     }
     if (this.tftScreens.update(tfts)) this.view.invalidate();
+    const modules: ModuleItem[] = [];
+    for (const part of this.store.doc.parts) {
+      const def = PARTS[part.def];
+      if (def?.kind !== 'module') continue;
+      const matrix = this.sync.partMatrix(part.id);
+      if (!matrix || this.sync.isHidden(part.id)) continue;
+      const state = (this.result.live && this.result.modules.get(part.id)) || null;
+      const lights = this.result.live ? (this.result.segments.get(part.id) ?? []) : [];
+      const own = `${part.id}:`;
+      const pressed = new Set([...this.pressed].flatMap((id) => (id.startsWith(own) ? [id.slice(own.length)] : [])));
+      modules.push({ id: part.id, def: part.def, matrix, state, around: aroundOf(def, part.around), lights, pressed });
+    }
+    if (this.moduleViews.update(modules)) this.view.invalidate();
   }
 
   private updateGlow(): void {

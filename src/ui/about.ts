@@ -182,6 +182,10 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'A 1.8" colour screen of 160 × 128 pixels, run by an ST7735 controller. Pixels arrive over SPI (SCL and SDA) while CS is low; DC says whether a byte is a command or data, and BL lights it.',
     datasheet: 'https://www.displayfuture.com/Display/datasheet/controller/ST7735.pdf',
   },
+  'oled-ssd1306': {
+    text: 'A 0.96" screen of 128 × 64 dots that light by themselves, run by an SSD1306 controller. It takes commands and picture bytes over I2C at address 0x3C: SCL is the clock and SDA the data. It works from 3.3 V or 5 V.',
+    datasheet: 'https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf',
+  },
   'i2s-amp': {
     text: 'A MAX98357A amplifier with a small speaker. Sound arrives as numbers over I2S: BCLK ticks once a bit, DIN carries the bits, and LRC says whether they are for the left or the right. Left open, SD plays both sides together and GAIN is 9 dB; SD to GND turns it off.',
     datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/max98357a-max98357b.pdf',
