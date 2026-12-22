@@ -206,6 +206,13 @@ export class UI {
     });
     this.setWiresHidden(readFlag('hideWires', false));
     this.setGraphics(readSetting('wireQuality') === 'fast' ? 'low' : 'high', false);
+    // Nobody has chosen, and this computer can't keep up on High: Low from now on, and it says so.
+    if (readSetting('wireQuality') === null)
+      view.onSlow = () => {
+        if (readSetting('wireQuality') !== null) return;
+        this.setGraphics('low');
+        this.toast('Graphics are on Low now, to keep up. Settings has High.', 6000);
+      };
     this.setWires(readSetting('wireStyle') === 'classic' ? 'classic' : 'tidy', false);
     this.view.lowResWhileMoving = false;
 
@@ -276,7 +283,10 @@ export class UI {
     this.opened = code
       ? Promise.race([this.openShared(code).catch(() => undefined), new Promise<void>((r) => setTimeout(r, 15000))])
       : askedExample
-        ? this.openExample(askedExample)
+        ? // A link to an example is a link to something working, so it arrives running.
+          this.openExample(askedExample).then(() => {
+            if (this.example && !this.sim.isOn) this.tools.toggleRunning();
+          })
         : here;
   }
 

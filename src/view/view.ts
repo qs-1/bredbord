@@ -49,6 +49,9 @@ const LAMP_MS = 520;
 const MIN_MOTION_SCALE = 0.55;
 /** How long after the camera's last move it counts as still. */
 const STILL_MS = 350;
+/** Moving frames timed before the view is called slow, and how long the middle one of them has to take, ms. */
+const SLOW_FRAMES = 50;
+const SLOW_MS = 42;
 /** Frames timed before deciding whether to draw moving frames coarser or finer. */
 const TIMED_FRAMES = 10;
 
@@ -125,6 +128,9 @@ export class View {
   private lastMove = -Infinity;
   private lastFrameAt = 0;
   private timed: number[] = [];
+  private pace: number[] = [];
+  /** Called once if the view can't keep up while it moves on High. */
+  onSlow: (() => void) | null = null;
   /** No going finer again before this, after having to go coarser. */
   private holdScaleUntil = 0;
   private readonly cameraListeners = new Set<() => void>();
@@ -790,6 +796,7 @@ export class View {
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
     if (inMotion) this.timeMovingFrame(now);
+    if (this.onSlow && this.maxRatio > 1) this.watchPace(now, moving);
     this.lastFrameAt = now;
     this.draw();
     this.stats.calls = this.renderer.info.render.calls;
@@ -838,6 +845,23 @@ export class View {
     } else if (average < 18 && this.motionScale < 1 && now > this.holdScaleUntil) {
       this.motionScale = Math.min(1, this.motionScale / 0.85);
     }
+  }
+
+  /**
+   * Whether this graphics card keeps up. Only frames drawn one straight after another as the view moves
+   * count, and not while shadows are being painted, which takes some of each frame for a moment.
+   */
+  private watchPace(now: number, moving: boolean): void {
+    const gap = now - this.lastFrameAt;
+    if (!moving || gap > 250 || this.grounding?.busy) return;
+    this.pace.push(gap);
+    if (this.pace.length < SLOW_FRAMES) return;
+    const middle = this.pace.sort((a, b) => a - b)[SLOW_FRAMES >> 1];
+    this.pace = [];
+    if (middle < SLOW_MS) return;
+    const tell = this.onSlow;
+    this.onSlow = null;
+    tell?.();
   }
 
   private resize(): void {
