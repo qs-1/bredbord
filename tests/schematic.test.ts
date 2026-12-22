@@ -29,6 +29,7 @@ describe('schematic', () => {
     expect(nets.some((n) => n.volts === 0)).toBe(true);
   });
 
+  // The 8-bit computer is 22 sheets of it, and a CI machine can be slow.
   it.each(examples)('%s: draws every part once, apart and on its sheet', (_, doc) => {
     const sch = draw(doc);
     expect(sch.sheets.length).toBeGreaterThan(0);
@@ -50,7 +51,7 @@ describe('schematic', () => {
         }
       }
     }
-  });
+  }, 20_000);
 
   it.each(examples)('%s: draws wires, and makes an SVG and a PDF', (_, doc) => {
     const sch = draw(doc);

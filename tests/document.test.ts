@@ -11,8 +11,8 @@ const read = (raw: unknown): { doc: CircuitDoc; notes: string[] } => {
 };
 
 describe('reading saved circuits', () => {
-  it('reads back every example and the benchmark exactly as saved', () => {
-    for (const doc of [...EXAMPLES.map((e) => e.make() as CircuitDoc), benchDoc()]) {
+  it('reads back every example and the benchmark exactly as saved', async () => {
+    for (const doc of [...(await Promise.all(EXAMPLES.map((e) => e.make()))), benchDoc()]) {
       const saved = JSON.parse(JSON.stringify(doc));
       const { doc: back, notes } = read(saved);
       expect(notes).toEqual([]);

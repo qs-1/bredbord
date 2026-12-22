@@ -22,4 +22,9 @@ export const EXAMPLES: readonly { title: string; make: () => CircuitDoc | Promis
   example(3, register),
   example(4, computerClock),
   example(5, hello),
+  // Fourteen boards of it, as big as the rest together: fetched when it's opened, so the desk opens no slower.
+  {
+    title: EXAMPLE_LIST[6].title,
+    make: async () => example(6, (await import('./examples/8-bit-computer.breadboard.json')).default).make(),
+  },
 ];
