@@ -7,6 +7,7 @@ import { partObstacles } from '../src/view/components';
 import { CLASSIC_BASE_HEIGHT, ClassicRouter } from '../src/view/classic-routing';
 import {
   BASE_HEIGHT,
+  boxObstacle,
   heightAt,
   PACK,
   Router,
@@ -20,6 +21,37 @@ import {
 /** A hole on a board, counted in pitches. */
 const at = (x: number, z: number): THREE.Vector3 => new THREE.Vector3(x * PITCH, H, z * PITCH);
 const wire = (...path: THREE.Vector3[]): RouteInput => ({ path });
+/** How far apart up and down two wires are at each place their middle lines cross. */
+const gapsBetween = (a: Route, b: Route): number[] => {
+  const out: number[] = [];
+  const p = a.plan;
+  const q = b.plan;
+  if (p.minX > q.maxX || q.minX > p.maxX || p.minZ > q.maxZ || q.minZ > p.maxZ) return out;
+  for (let i = 1; i < p.x.length; i++) {
+    const ax = p.x[i - 1];
+    const az = p.z[i - 1];
+    if (ax < q.minX - 1 || ax > q.maxX + 1 || az < q.minZ - 1 || az > q.maxZ + 1) continue;
+    const ux = p.x[i] - ax;
+    const uz = p.z[i] - az;
+    for (let j = 1; j < q.x.length; j++) {
+      const bx = q.x[j - 1];
+      const bz = q.z[j - 1];
+      if (Math.abs(ax - bx) > 1 || Math.abs(az - bz) > 1) continue;
+      const vx = q.x[j] - bx;
+      const vz = q.z[j] - bz;
+      const d = ux * vz - uz * vx;
+      // Running along each other isn't crossing: with no room side by side, they may share a lane.
+      if (Math.abs(d) < 0.3 * Math.hypot(ux, uz) * Math.hypot(vx, vz)) continue;
+      const t = ((bx - ax) * vz - (bz - az) * vx) / d;
+      const s = ((bx - ax) * uz - (bz - az) * ux) / d;
+      if (t < 0 || t > 1 || s < 0 || s > 1) continue;
+      const ha = a.heights[i - 1] + (a.heights[i] - a.heights[i - 1]) * t;
+      const hb = b.heights[j - 1] + (b.heights[j] - b.heights[j - 1]) * s;
+      out.push(Math.abs(ha - hb));
+    }
+  }
+  return out;
+};
 const route = (wires: RouteInput[], obstacles: Obstacle[] = []): Route[] => new Router().route(wires, obstacles);
 const highest = (r: Route): number => Math.max(...r.heights);
 const flat = (r: Route): void => {
@@ -59,19 +91,71 @@ describe('wire routing', () => {
     expect(heightOver(second, at(10, 4))).toBeCloseTo(BASE_HEIGHT, 6);
   });
 
-  it('hops a wire over another one ending in a hole under it, whichever went down first', () => {
+  it('takes a wire round a hole that another comes up out of, whichever went down first', () => {
     for (const longFirst of [true, false]) {
       const long = wire(at(0, 0), at(20, 0));
       const short = wire(at(10, 0), at(10, 6));
       const routes = route(longFirst ? [long, short] : [short, long]);
       const [l, s] = longFirst ? routes : routes.reverse();
-      // The short one comes straight up out of its hole and stays low; the long one clears it.
-      expect(s.heights[0]).toBeCloseTo(BASE_HEIGHT, 6);
-      expect(highest(s)).toBeCloseTo(BASE_HEIGHT, 6);
-      expect(heightOver(l, at(10, 0))).toBeGreaterThanOrEqual(BASE_HEIGHT + STACK - 1e-6);
-      expect(heightAt(l, 0)).toBeCloseTo(BASE_HEIGHT, 6);
-      expect(heightOver(l, at(4, 0))).toBeCloseTo(BASE_HEIGHT, 6);
+      flat(s);
+      flat(l);
+      // It steps one lane aside, away from the way the short one goes, and back to its own holes.
+      const off = Array.from(l.plan.z);
+      expect(Math.min(...off)).toBeCloseTo(-PACK, 3);
+      expect(Math.max(...off)).toBeCloseTo(0, 6);
+      expect([off[0], off[off.length - 1]]).toEqual([0, 0]);
     }
+  });
+
+  it('stacks no wire high, however tangled, and lays next to none through another where they cross', () => {
+    let seed = 5;
+    const random = (n: number): number => Math.floor(((seed = (seed * 16807) % 2147483647) / 2147483647) * n);
+    const high: number[] = [];
+    let crossed = 0;
+    let through = 0;
+    for (let round = 0; round < 17; round++) {
+      const taken = new Set<string>();
+      const hole = (): THREE.Vector3 => {
+        for (;;) {
+          const [x, z] = [random(24), random(16)];
+          if (!taken.has(`${x},${z}`)) {
+            taken.add(`${x},${z}`);
+            return at(x, z);
+          }
+        }
+      };
+      const list = Array.from({ length: 24 }, () =>
+        random(2) ? wire(hole(), hole()) : wire(hole(), at(random(24), random(16)), hole()),
+      );
+      const routes = route(list);
+      high.push(...routes.map(highest).filter((h) => h > BASE_HEIGHT + 6 * STACK));
+      for (let i = 0; i < routes.length; i++)
+        for (let j = i + 1; j < routes.length; j++) {
+          const gaps = gapsBetween(routes[i], routes[j]);
+          crossed += gaps.length;
+          through += gaps.filter((g) => g < 2 * WIRE_RADIUS - 0.12).length;
+        }
+    }
+    expect(high).toEqual([]);
+    // Holes so close that there's no way for each to be over the next are rare, even here.
+    expect(crossed).toBeGreaterThan(500);
+    expect(through / crossed).toBeLessThan(0.005);
+  }, 20_000);
+
+  it('keeps the other wires as they are while one of them is dragged, and settles them when it is let go', () => {
+    const router = new Router();
+    const bundle = [0, 1, 2, 3].map((k) => wire(at(k, -4), at(k, 0), at(20 + k, 0), at(20 + k, 4)));
+    const before = router.route(bundle, []);
+    const moved = (z: number, loose: boolean): RouteInput[] =>
+      bundle.map((w, k) => (k === 1 ? { ...wire(at(1, -4), at(1, z), at(21, z), at(21, 4)), loose } : w));
+    for (const z of [0.4, 1, 1.7]) {
+      const during = router.route(moved(z, true), []);
+      for (const k of [0, 2, 3]) expect(during[k].plan).toBe(before[k].plan);
+    }
+    const after = router.route(moved(-2, false), []);
+    expect(after.map((r) => Array.from(r.plan.z))).toEqual(
+      new Router().route(moved(-2, false), []).map((r) => Array.from(r.plan.z)),
+    );
   });
 
   it('carries a wire still being drawn over the one its loose end is above', () => {
@@ -119,32 +203,38 @@ describe('wire routing', () => {
     for (const r of routes) expect(r.marks).toHaveLength(4);
   });
 
-  it('keeps two buses crossing one wire apart, not one step for each wire', () => {
-    const across = [0, 1, 2, 3, 4, 5].map((k) => wire(at(k, -6), at(k, 6)));
+  it('carries a bus up and down the board over one along it, all at one height, whichever went down first', () => {
+    const up = [0, 1, 2, 3, 4, 5].map((k) => wire(at(k, -6), at(k, 6)));
     const along = [0, 1, 2, 3, 4, 5].map((k) => wire(at(-6, k * 0.5 - 1.5), at(12, k * 0.5 - 1.5)));
-    const routes = route([...across, ...along]);
-    for (const r of routes.slice(0, 6)) flat(r);
-    for (const r of routes.slice(6)) {
-      expect(highest(r)).toBeGreaterThanOrEqual(BASE_HEIGHT + STACK - 0.05);
-      expect(highest(r)).toBeLessThan(BASE_HEIGHT + STACK + 0.05);
+    for (const upFirst of [true, false]) {
+      const routes = route(upFirst ? [...up, ...along] : [...along, ...up]);
+      const [over, under] = upFirst ? [routes.slice(0, 6), routes.slice(6)] : [routes.slice(6), routes.slice(0, 6)];
+      for (const r of under) flat(r);
+      for (const r of over) {
+        expect(highest(r)).toBeGreaterThanOrEqual(BASE_HEIGHT + STACK - 0.05);
+        expect(highest(r)).toBeLessThan(BASE_HEIGHT + STACK + 0.05);
+      }
     }
   });
 
   it('passes a wire under one already held up over a part, rather than over it', () => {
-    // A wire over a tall capacitor standing on the board, and one crossing it just beside the can,
+    // A wire over something tall that it can't get round, and one crossing it just beside that,
     // where the first is still well up in the air.
-    const cap = partObstacles(PARTS['cap-electrolytic'], [at(10, 1), at(11, 1)], { value: 10e-6 });
-    const [over, under] = route([wire(at(0, 1.5), at(20, 1.5)), wire(at(12.4, -6), at(12.4, 8))], cap);
-    expect(heightOver(over, at(12.4, 1.5))).toBeGreaterThan(BASE_HEIGHT + 2 * STACK);
+    const wall = boxObstacle(9 * PITCH, 11 * PITCH, -9 * PITCH, 9 * PITCH, H + 9);
+    const [over, under] = route([wire(at(0, 0), at(20, 0)), wire(at(12, -6), at(12, 6))], [wall]);
+    expect(heightOver(over, at(12, 0))).toBeGreaterThan(BASE_HEIGHT + 2 * STACK);
     flat(under);
   });
 
-  it('lets wires under a capacitor up on bent legs, but hops one standing on the board', () => {
+  it('lets wires under a capacitor up on bent legs, and takes them round one standing on the board', () => {
     const cap = PARTS['cap-electrolytic'];
     const raised = partObstacles(cap, [at(10, 1), at(13, 1)], { value: 10e-6 });
     const standing = partObstacles(cap, [at(10, 1), at(11, 1)], { value: 10e-6 });
     flat(route([wire(at(0, 0.5), at(20, 0.5))], raised)[0]);
-    expect(highest(route([wire(at(0, 1.5), at(20, 1.5))], standing)[0])).toBeGreaterThan(H + 11);
+    const [round] = route([wire(at(0, 1.5), at(20, 1.5))], standing);
+    flat(round);
+    for (const o of standing)
+      round.plan.x.forEach((x, k) => expect(o.distance(x, round.plan.z[k])).toBeGreaterThan(WIRE_RADIUS));
   });
 
   it('runs a wire under a Nano between its headers, and over it across them', () => {
