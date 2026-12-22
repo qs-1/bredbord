@@ -59,6 +59,12 @@ this version doesn't know can be looked at and run, but is never saved over.
   however much is lit.
 - What metal and plastic reflect is a small painted room (`studio.ts`). The board's holes are flat,
   with their depth worked out per pixel (`holes.ts`).
+- An LED's light is another small picture (`paintSpill` in `grounding.ts`), painted when what's lit
+  changes: how much of it reaches the boards, the tops of things and the desk. It's stopped by what
+  stands in its way, found from a map of how high everything is. Wires, bare legs and clear plastic
+  don't stop it.
+- The scope and the bench supply (`scope.ts`, `supply.ts`) are built from the same pieces
+  (`instrument.ts`) and follow real ones. A control on their front panels has to do something.
 - The desk lamp (`src/ui/lamp.ts`, the O key) turns everything down but what glows. It's kept in the
   browser, not in the circuit.
 - Shaders for things that aren't on the desk yet are compiled from a sample of everything
@@ -325,8 +331,8 @@ the phone's `mobile/src/community.ts`.
   One of your own that isn't shared has the same page at `/c/?mine=<id>`, drawn from this browser:
   Edit, and ⋯ with Edit details, Share and Delete (no like or link to copy). My circuits' cards open
   a circuit's page; their ⋯ has Open (the simulator), Edit details, Share and Delete.
-- **Play, Edit and Remix** follow one model, written out in `docs/COMMUNITY.md` (as Tinkercad does
-  it): the simulator only ever shows your own circuits.
+- **Play, Edit and Remix** follow one model, as Tinkercad's do: the simulator only ever shows your own
+  circuits.
   - **Play** (over the picture) runs the circuit right on its page, in the desk on its own
     (`/embed/?play`) in a frame: Power, and full window (Esc puts it back). Nothing can be changed.
     Old `/app/?play=<code>` links go to the circuit's page.
