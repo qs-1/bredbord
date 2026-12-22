@@ -174,6 +174,8 @@ export const LCD_MODEL: ChipModel = {
   family: 'HC',
   vcc: 2,
   gnd: 1,
+  // The HD44780U works from 2.7 V, though the glass is faint that low.
+  minVcc: 2.7,
   inputs: [RS, RW, E, ...DATA],
   outputs: [...DATA],
   bias: [{ pin: LCD_V0, volts: (vcc) => vcc, g: 1 / 10000 }],

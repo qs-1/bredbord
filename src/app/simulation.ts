@@ -10,7 +10,9 @@ import { ampSound } from '../engine/sim/amp';
 import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pico/chip';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
-import { memoryField, Simulator, type SimResult } from '../engine/sim/simulator';
+import { Checker, Hints } from '../engine/check';
+import { LOGIC_HIGH, LOGIC_LOW } from '../engine/sim/chips';
+import { electricalKey, memoryField, Simulator, type Problem, type SimResult } from '../engine/sim/simulator';
 import { tftPicture } from '../engine/sim/tft';
 import {
   BAR_CENTER,
@@ -168,6 +170,18 @@ export class Simulation {
   private lastReadout = 0;
   private glowKey = '';
   private saveTimer = 0;
+  /** What the simulator had to go on when it last put the circuit together (see electricalKey). */
+  private built = '';
+  /** Why the circuit might be doing nothing (see check.ts): made when it's next needed, afresh for each change. */
+  private checker: Checker | null = null;
+  private readonly hints = new Hints();
+  /** A knob or a switch is being moved, which is nothing to `checker`: it goes by the wiring. */
+  private turning = false;
+  /** The hints showing, listed after the simulator's own problems. */
+  private tips: Problem[] = [];
+  private hintTimer = 0;
+  /** A part or a wire is picked up, so what's on the board isn't what's meant. */
+  private carrying = false;
   /** Live world pin positions of a part being dragged, so its glow tracks the ghost. */
   private dragGlow: { id: Id; world: THREE.Vector3[] } | null = null;
 
@@ -182,9 +196,15 @@ export class Simulation {
     this.sim.watcher = () => this.sample();
     this.sim.update(store.doc, sync.connectivity, undefined, false);
     this.result = this.sim.snapshot();
-    store.subscribe(() => this.rebuild());
-    // The live screens are drawn apart from the parts, so they follow a part picked up to be moved.
-    sync.onHiddenChange = () => this.updateScreens();
+    store.subscribe(() => this.changed());
+    // The live screens are drawn apart from the parts, so they follow a part picked up to be moved. No hints
+    // while it's in the air.
+    sync.onHiddenChange = () => {
+      const { parts, wires } = store.doc;
+      this.carrying = [...parts, ...wires].some((x) => sync.isHidden(x.id));
+      this.result = { ...this.result, problems: this.listed(this.result.problems.filter((p) => !p.hint)) };
+      this.updateScreens();
+    };
     onPicoProgram(() => {
       for (const fn of this.listeners) fn();
     });
@@ -563,7 +583,7 @@ export class Simulation {
 
   /** Flips one switch of a DIP switch, or a slide switch (position 0). */
   toggleSwitch(id: Id, position: number): void {
-    this.setStates((p) => (p.id === id ? (p.state ?? 0) ^ (1 << position) : undefined));
+    this.turn((p) => (p.id === id ? (p.state ?? 0) ^ (1 << position) : undefined));
   }
 
   /** Moves a power module's jumper on one side (0 top, 1 bottom) to a position in POWER_JUMPERS. */
@@ -574,7 +594,7 @@ export class Simulation {
   /** Turns a potentiometer's knob, 0–1000. */
   setKnob(id: Id, position: number): void {
     const value = Math.round(Math.max(0, Math.min(1000, position)));
-    this.setStates((p) => (p.id === id ? value : undefined));
+    this.turn((p) => (p.id === id ? value : undefined));
   }
 
   /**
@@ -599,6 +619,12 @@ export class Simulation {
   /** A powered 6502's registers. */
   cpuOf(part: PartDoc): Cpu65 | null {
     return this.sim.cpuOf(part);
+  }
+
+  private turn(next: (p: PartDoc) => number | undefined): void {
+    this.turning = true;
+    this.setStates(next);
+    this.turning = false;
   }
 
   /** Switch positions aren't edits: they don't go in the undo history. */
@@ -627,12 +653,27 @@ export class Simulation {
     return this.started && !this.paused;
   }
 
-  private rebuild(): void {
+  /** The document has changed: the circuit is only put together again for a change that's something to it. */
+  private changed(): void {
+    const key = electricalKey(this.store.doc);
+    if (key === this.built) return this.follow();
+    this.sim.forgetReads();
+    this.rebuild(key);
+  }
+
+  private rebuild(key = electricalKey(this.store.doc)): void {
     // The old nets mean nothing in the rebuilt circuit.
     this.probeNets = [];
     this.scopeNets = [];
     this.meterNets = [];
+    this.built = key;
     this.sim.update(this.store.doc, this.sync.connectivity, this.pressed, this.started);
+    this.follow();
+  }
+
+  /** Finds what the probes, scopes and meters are on, and shows how everything stands. */
+  private follow(): void {
+    if (!this.turning) this.checker = null;
     this.watchProbes();
     this.watchScopes();
     this.watchMeters();
@@ -707,10 +748,14 @@ export class Simulation {
   private watchProbes(): void {
     const ids = new Set(this.probes.map((p) => p.id));
     for (const id of this.traces.keys()) if (!ids.has(id)) this.traces.delete(id);
+    const before = this.probeNets;
     this.probeNets = this.probes.map((p) => {
       let trace = this.traces.get(p.id);
       if (!trace) this.traces.set(p.id, (trace = { t: [], v: [] }));
-      return { id: p.id, trace, net: this.sim.netOf(p.at), level: null, edge: p.break };
+      const net = this.sim.netOf(p.at);
+      // Still on the net it was on, with nothing rebuilt: its breakpoint goes on from the level it last saw.
+      const level = before.find((w) => w.id === p.id && w.net === net)?.level ?? null;
+      return { id: p.id, trace, net, level, edge: p.break };
     });
   }
 
@@ -738,6 +783,7 @@ export class Simulation {
    */
   private watchMeters(): void {
     const meters = this.store.doc.meters ?? [];
+    this.meterNets = [];
     this.testVolts.clear();
     for (const id of this.meterTraces.keys())
       if (!meters.some((m) => m.id === id && (m.mode === 'acv' || m.mode === 'hz'))) this.meterTraces.delete(id);
@@ -821,7 +867,7 @@ export class Simulation {
       const { trace, net } = watch;
       const v = this.sim.netVolts(net);
       // Levels in between (or floating) don't count as an edge either way.
-      const level = v >= 2 ? 'H' : v <= 0.8 ? 'L' : null;
+      const level = v >= LOGIC_HIGH ? 'H' : v <= LOGIC_LOW ? 'L' : null;
       if (level && level !== watch.level) {
         const was = watch.level;
         watch.level = level;
@@ -912,8 +958,37 @@ export class Simulation {
     this.edgeBase = next;
   }
 
+  /** Looks for why the circuit might be doing nothing, and again when a hint that has to wait is due. */
+  private lookOver(result: SimResult): void {
+    window.clearTimeout(this.hintTimer);
+    if (!this.started) {
+      this.hints.reset();
+      this.tips = [];
+      return;
+    }
+    if (this.carrying) return;
+    this.checker ??= new Checker(this.store.doc, this.sync.connectivity);
+    const now = performance.now();
+    const { hints, next } = this.hints.shown(this.checker.hints(result), now);
+    this.tips = hints;
+    // A circuit with nothing ticking, or paused, isn't read again by itself.
+    if (next < Infinity) this.hintTimer = window.setTimeout(() => this.refresh(true), next - now + 1);
+  }
+
+  /** What's listed: what harms a part first, then what else is wrong, then the hints. */
+  private listed(problems: readonly Problem[]): Problem[] {
+    const harm = (p: Problem): boolean => p.keep !== undefined;
+    return [
+      ...problems.filter(harm),
+      ...problems.filter((p) => !harm(p)),
+      ...(this.started && !this.carrying ? this.tips : []),
+    ];
+  }
+
   private refresh(readouts: boolean): void {
-    this.result = this.sim.snapshot();
+    const read = this.sim.snapshot();
+    if (readouts) this.lookOver(read);
+    this.result = { ...read, problems: this.listed(read.problems) };
     this.rollSwitching(performance.now());
     this.updateGlow();
     this.updateScreens();
@@ -922,7 +997,7 @@ export class Simulation {
     const level = (w: WireDoc): WireLevel => {
       if (this.switching(w.a)) return 'S';
       const v = result.volts(w.a) ?? result.volts(w.b) ?? NaN;
-      return v >= 2 ? 'H' : v <= 0.8 ? 'L' : 'Z';
+      return v >= LOGIC_HIGH ? 'H' : v <= LOGIC_LOW ? 'L' : 'Z';
     };
     if (this.sync.wires.showLevels(this.started && this.wireLevels ? level : null)) this.view.invalidate();
     if (!readouts) return;
@@ -974,6 +1049,8 @@ export class Simulation {
             const data = writes.get(p.id);
             if (data !== undefined) p[memoryField(p)] = data;
           }
+          // It came from the circuit, which needn't be put together again for it.
+          this.built = electricalKey(doc);
         },
         { history: false },
       );

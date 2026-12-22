@@ -1,6 +1,7 @@
 // What the status bar says about what's under the pointer, and the labels drawn over the view:
 // + and − on a polarised part's legs, and the names of a chip's pins.
 
+import { logicLevel } from '../../engine/sim/chips';
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H, describeHole, isRailStrip } from '../../engine/breadboard';
 import { holeKey, type Id, type PartDoc } from '../../engine/circuit';
@@ -39,8 +40,8 @@ export function describeSwitching(s: Switching): string {
 
 export function describeVolts(v: number): string {
   if (!Number.isFinite(v)) return 'Floating';
-  const level = v >= 2 ? 'high' : v <= 0.8 ? 'low' : 'invalid';
-  return `${v.toFixed(2)} V ${level}`;
+  const level = logicLevel(v);
+  return `${v.toFixed(2)} V ${level === 'between' ? 'invalid' : level}`;
 }
 
 const mA = (amps: number, digits = 1): string => `${(amps * 1000).toFixed(digits)} mA`;

@@ -1,0 +1,201 @@
+import * as THREE from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Simulation } from '../src/app/simulation';
+import type { SceneSync } from '../src/app/scene-sync';
+import { Store } from '../src/app/store';
+import { HINT_AFTER } from '../src/engine/check';
+import type { CircuitDoc, WireDoc } from '../src/engine/circuit';
+import { Connectivity } from '../src/engine/netlist';
+import type { View } from '../src/view/view';
+import type { WireLevel } from '../src/view/wires';
+import { Bench, h, pinHole, rail, railNear, sameStrip } from './helpers/bench';
+
+/** The desk's running circuit, with nothing drawn: what's drawn is only asked where things are. */
+function desk(doc: CircuitDoc): {
+  store: Store;
+  sim: Simulation;
+  /** Picks a part or a wire up, or puts it down. */
+  carry: (id: string | null) => void;
+  levels: () => Map<string, WireLevel>;
+} {
+  const store = new Store(doc);
+  let hidden: string | null = null;
+  let level: ((w: WireDoc) => WireLevel) | null = null;
+  const sync = {
+    connectivity: new Connectivity(store.doc),
+    layoutVersion: 0,
+    onHiddenChange: null as (() => void) | null,
+    setPressed: () => {},
+    partMatrix: () => null,
+    isHidden: (id: string) => id === hidden,
+    wires: { showLevels: (fn: typeof level) => ((level = fn), false) },
+    supplies: { show: () => {} },
+    meters: { show: () => {} },
+    scopes: { show: () => {} },
+  };
+  store.subscribe(() => (sync.connectivity = new Connectivity(store.doc)));
+  const view = { world: new THREE.Group(), invalidate: () => {} } as unknown as View;
+  const sim = new Simulation(store, sync as unknown as SceneSync, view);
+  return {
+    store,
+    sim,
+    carry: (id) => {
+      hidden = id;
+      sync.onHiddenChange!();
+    },
+    levels: () => new Map(store.doc.wires.map((w) => [w.id, level!(w)])),
+  };
+}
+
+const lamp = (): Bench =>
+  new Bench()
+    .wire(rail('T+', 9), 'b10')
+    .part('led', 'led-red', ['a10', 'a11'])
+    .part('r', 'resistor', ['b11', 'b14'], { value: 470 })
+    .wire('a14', rail('T-', 14));
+
+/** Lets this much real time go by, a frame at a time. */
+const wait = (seconds: number): void => void vi.advanceTimersByTime(seconds * 1000);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', globalThis);
+  let now = 0;
+  vi.stubGlobal('requestAnimationFrame', (fn: (t: number) => void) =>
+    setTimeout(() => fn((now = Math.max(now + 1, performance.now()))), 16),
+  );
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('the running circuit on the desk', () => {
+  it('is only put together again for a change that’s something to it', () => {
+    const { store, sim } = desk(lamp().doc);
+    sim.setRunning(true);
+    const inner = (sim as unknown as { sim: { generation: number } }).sim;
+    const was = inner.generation;
+    const heard = vi.fn();
+    sim.onChange(heard);
+    store.update((d) => (d.name = 'Lamp'));
+    store.update((d) => (d.notes = [{ id: 'n', at: h('a10'), text: 'Here' }]));
+    store.update((d) => (d.wires[0].color = 'green'));
+    store.update((d) => (d.boards[0].x = 20));
+    store.update((d) => (d.parts[1].source = 'void loop() {}'));
+    expect(inner.generation).toBe(was);
+    // The panels still hear of each.
+    expect(heard).toHaveBeenCalledTimes(5);
+    store.update((d) => (d.parts.find((p) => p.id === 'r')!.value = 1000));
+    expect(inner.generation).toBe(was + 1);
+    expect(sim.result.leds.get('led')!.current).toBeLessThan(0.004);
+    store.update((d) => d.wires.pop());
+    expect(inner.generation).toBe(was + 2);
+  });
+
+  it('reads a probe put on while it runs, with nothing put together again', () => {
+    const { store, sim } = desk(lamp().doc);
+    sim.setRunning(true);
+    store.update((d) => (d.probes = [{ id: 'p', at: h('c10') }]));
+    expect(sim.traces.get('p')!.v.at(-1)).toBeCloseTo(5);
+  });
+
+  it('says why nothing happens once that has held, with nothing in the circuit ticking', () => {
+    const { store, sim } = desk(lamp().doc);
+    const turn = (): void =>
+      store.update((d) => {
+        const led = d.parts.find((p) => p.id === 'led')!;
+        led.pins = [led.pins[1], led.pins[0]];
+      });
+    const listed = (): string[] => sim.result.problems.map((p) => p.message);
+    turn();
+    wait(HINT_AFTER / 1000 + 1);
+    // Not with the power off.
+    expect(listed()).toEqual([]);
+    sim.setRunning(true);
+    wait(HINT_AFTER / 1000 - 0.1);
+    expect(listed()).toEqual([]);
+    const heard = vi.fn();
+    sim.onChange(heard);
+    wait(0.2);
+    expect(listed()).toEqual(['LED is in backwards. Turn it round with Rotate.']);
+    expect(heard).toHaveBeenCalled();
+    turn();
+    expect(listed()).toEqual([]);
+    wait(HINT_AFTER / 1000 + 1);
+    expect(listed()).toEqual([]);
+  });
+
+  it('keeps quiet while a part or a wire is being carried, and with the power off', () => {
+    const b = lamp();
+    b.doc.wires[1].a = h('a15');
+    const { sim, carry } = desk(b.doc);
+    sim.setRunning(true);
+    wait(HINT_AFTER / 1000 + 0.1);
+    expect(sim.result.problems.map((p) => p.wireId)).toEqual(['w1']);
+    for (const id of ['w1', 'led']) {
+      carry(id);
+      expect(sim.result.problems).toEqual([]);
+      wait(1);
+      expect(sim.result.problems).toEqual([]);
+      carry(null);
+      expect(sim.result.problems).toHaveLength(1);
+    }
+    sim.setRunning(false);
+    expect(sim.result.problems).toEqual([]);
+  });
+
+  it('lists what harms a part first, then what else is wrong, then the hints', () => {
+    const b = lamp()
+      .chip('u', '74LS00', 20, false)
+      .part('burn', 'led-red', [railNear('T+', 40), railNear('T-', 40)])
+      .wire(rail('T+', 50), 'a60');
+    const { sim } = desk(b.doc);
+    sim.setRunning(true);
+    wait(HINT_AFTER / 1000 + 0.1);
+    expect(sim.result.problems.map((p) => p.message.split(/[ .:]/)[0])).toEqual(['Too', 'No', 'The']);
+    expect(sim.result.problems.map((p) => !!p.hint)).toEqual([false, false, true]);
+  });
+
+  it('shows a TTL output lighting an LED straight off it as high, on wires and at a breakpoint', () => {
+    // One gate drives an LED with no resistor, which holds its output at 1.8 V.
+    const b = new Bench().chip('u', '74LS04', 20);
+    const at = (pin: number): string => sameStrip(pinHole('74LS04', 20, pin));
+    b.part('btn', 'button', ['e40', 'f40', 'e42', 'f42']).toRail('a42', 'T-', 42);
+    b.wire(at(1), 'a40');
+    b.wire(at(2), 'a50').part('led', 'led-red', ['b50', railNear('T-', 50)]);
+    b.toRail(at(3), 'B-', 30);
+    const line = b.doc.wires.find((w) => w.b.hole === 'a50')!.id;
+    const { store, sim, levels } = desk(b.doc);
+    sim.setRunning(true);
+    sim.setWireLevels(true);
+    expect(sim.result.volts(h('a50'))).toBeLessThan(0.5);
+    expect(levels().get(line)).toBe('L');
+    sim.press('btn');
+    expect(sim.result.volts(h('a50'))).toBeGreaterThan(1.75);
+    expect(sim.result.volts(h('a50'))).toBeLessThan(1.95);
+    expect(levels().get(line)).toBe('H');
+    // An open input sits at 1.6 V: neither.
+    store.update((d) => d.wires.push({ id: 'open', a: h(at(9)), b: h('j55'), color: 'blue' }));
+    expect(levels().get('open')).toBe('Z');
+  });
+
+  it('stops at a breakpoint as a loaded TTL output goes high', () => {
+    // A Schmitt inverter's clock, through a gate with an LED straight on it.
+    const b = new Bench().chip('u', '74LS14', 20);
+    const [osc, clock, input, out] = [1, 2, 3, 4].map((pin) => sameStrip(pinHole('74LS14', 20, pin)));
+    const more = (hole: string, row: string): string => `${row}${hole.slice(1)}`;
+    const side = osc[0] === 'j' ? 'ih' : 'bc';
+    b.part('r', 'resistor', [more(osc, side[0]), more(clock, side[0])], { value: 330 });
+    b.part('c', 'cap-electrolytic', [osc, railNear('B-', 45)], { value: 100e-6 });
+    b.wire(clock, input).part('led', 'led-red', [out, railNear('B-', 50)]);
+    b.doc.probes = [{ id: 'p', at: h(more(out, side[0])), break: 'rise' }];
+    const { sim } = desk(b.doc);
+    const hits: string[] = [];
+    sim.onBreak((hit) => hits.push(hit.edge));
+    sim.setRunning(true);
+    wait(0.5);
+    expect(hits).toEqual(['rise']);
+    expect(sim.isPaused).toBe(true);
+  });
+});

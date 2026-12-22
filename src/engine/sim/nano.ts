@@ -6,6 +6,7 @@ import type { PartDoc } from '../circuit';
 import { benDisplayRom, benMicrocodeRom, decodeBytes, hexDigitRom } from '../roms';
 import { AvrFirmwareRun, EEPROM_BYTES, FLASH_BYTES, SERIAL_KEEP, type AvrPins } from './avr';
 import type { Bit, ChipIO, ChipModel, SketchRun } from './chips';
+import { OpenReads } from './reads';
 
 /** Header pin (1–30) of Arduino pins D0–D13, then A0–A7. */
 const HEADER = [2, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26];
@@ -47,6 +48,7 @@ class Pins {
   }
 
   read(pin: number): Bit {
+    this.run.open.note(HEADER[pin], this.io.volts(HEADER[pin]), this.io.now);
     return this.io.get(HEADER[pin]);
   }
 
@@ -317,7 +319,14 @@ export const NANO_MODEL: ChipModel = {
       // Reset: every pin an input until the sketch says otherwise.
       for (const pin of HEADER) io.set(pin, null);
       for (const pin of HEADER) io.pull?.(pin, false);
-      const run: SketchRun = { key, steps: undefined!, board: { io }, serial: s.said ?? '', txUntil: 0 };
+      const run: SketchRun = {
+        key,
+        steps: undefined!,
+        board: { io },
+        serial: s.said ?? '',
+        txUntil: 0,
+        open: new OpenReads(),
+      };
       run.steps = sketchOf(io.part).start(new Pins(run), sketchImage(io.part));
       s.run = run;
       s.wake = io.now + BOOT_TIME;

@@ -200,6 +200,19 @@ export class PicoRun {
     return { cpu: this.cpu, pace: this.pace };
   }
 
+  /**
+   * Header pins wired to something that are inputs with no pull and nothing holding them. They all start with
+   * a pull-down, so one without is one the program set up to read.
+   */
+  get unheld(): number[] {
+    const { io, pins } = this;
+    if (!io || this.held || this.saving || !(this.x || (this.thread && this.runs))) return [];
+    const loose = this.wired & ~this.tapped & ~(pins.oe | pins.up | pins.down);
+    return HEADER_GPIOS.map((g) => ((loose >> g) & 1 ? PICO_GPIO_PIN[g] : 0)).filter(
+      (pin) => pin && Number.isNaN(io.volts(pin)),
+    );
+  }
+
   /** It isn't wanted any more: its thread ends. */
   close(): void {
     this.closed = true;
@@ -428,7 +441,14 @@ export class PicoRun {
       for (const g of HEADER_GPIOS) if ((seen >> g) & 1 && io.answers?.(PICO_GPIO_PIN[g]) !== false) stop |= 1 << g;
       watchPico(x, taps, seen, stop);
       x.rp_pins_ext((wired | (1 << VBUS_SENSE)) >>> 0);
-      Object.assign(this.pins, { out: x.rp_pin_out(), oe: x.rp_pin_oe(), up: x.rp_pull_up(), down: x.rp_pull_down() });
+      // It's ahead of the circuit, which goes on from the last change that has landed unless the wires are others.
+      if (!same)
+        Object.assign(this.pins, {
+          out: x.rp_pin_out(),
+          oe: x.rp_pin_oe(),
+          up: x.rp_pull_up(),
+          down: x.rp_pull_down(),
+        });
     } else {
       if (!same) {
         this.tell.wires = {

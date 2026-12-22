@@ -10,6 +10,7 @@
 // The website's circuit page (/c/<code>) plays a circuit in it too, as /embed/?play inside a frame:
 // run only (see Tools.playOnly), told what to show the same way, and answering its page in
 // postMessage.
+import { logicLevel } from './engine/sim/chips';
 import './embed.css';
 import { EXAMPLES } from './app/example';
 import { SceneSync } from './app/scene-sync';
@@ -21,7 +22,8 @@ import { emptyDoc, WIRE_COLORS, type CircuitDoc, type WireColor } from './engine
 import { readDoc } from './engine/document';
 import { displayId, PARTS, type LedColor } from './engine/parts';
 import { LED_COLORS, optionsOf, pinsOf, subtitleOf, type DeskOption, type DeskPins } from './embed-options';
-import { partRef, supplyRef } from './ui/refs';
+import { partRef, supplyRef, wireRef } from './ui/refs';
+import type { Problem } from './engine/sim/simulator';
 import { PROBE_COLORS } from './view/markers';
 import { applyBench, benchOf } from './embed-bench';
 import { sketchOf } from './engine/sim/nano';
@@ -271,8 +273,9 @@ async function start(): Promise<void> {
 
   /** What's wrong, while the power's on, as the website's problems button lists it. */
   const problemsNow = () => (sim.isOn ? sim.result.problems : []);
-  const ownerOf = (partId: string | undefined): string => {
+  const ownerOf = ({ partId, wireId }: Problem): string => {
     const doc = store.doc;
+    if (wireId && doc.wires.some((x) => x.id === wireId)) return wireRef(doc, wireId);
     const part = partId ? doc.parts.find((x) => x.id === partId) : undefined;
     if (part) {
       const def = PARTS[part.def];
@@ -365,7 +368,7 @@ async function start(): Promise<void> {
               .map((p) => p.message)
               .join('. ')
           : '',
-      problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p.partId) })),
+      problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p) })),
       selecting: tools.selecting,
       play: many === 1 && part ? playOf(part.id) : null,
     };
@@ -382,7 +385,7 @@ async function start(): Promise<void> {
   let tracesOn = false;
   let traceSpan = 1;
   const COLUMNS = 240;
-  const letter = (v: number): string => (!Number.isFinite(v) ? 'z' : v >= 2 ? 'h' : v <= 0.8 ? 'l' : 'm');
+  const letter = (v: number): string => ({ floating: 'z', high: 'h', low: 'l', between: 'm' })[logicLevel(v)];
   const sendTraces = (): void => {
     const now = sim.time;
     const from = now - traceSpan;
@@ -595,6 +598,8 @@ async function start(): Promise<void> {
         return state();
       case 'problem': {
         const p = problemsNow()[m.index];
+        if (p?.wireId && store.doc.wires.some((x) => x.id === p.wireId))
+          return tools.select({ kind: 'wire', id: p.wireId });
         const id = p?.partId;
         if (!id) return;
         if (store.doc.parts.some((x) => x.id === id)) tools.select({ kind: 'part', id });

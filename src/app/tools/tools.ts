@@ -6,6 +6,7 @@
 // beside this file: placement.ts, fit.ts, group.ts, desk.ts and edits.ts; what's drawn over the scene
 // is highlights.ts, and the status bar's words describe.ts.
 
+import { logicLevel } from '../../engine/sim/chips';
 import * as THREE from 'three';
 import {
   BOARD_HEIGHT as H,
@@ -3404,18 +3405,9 @@ export class Tools {
     this.probePins.set((this.store.doc.probes ?? []).map((p) => this.sync.holeWorld(p.at)));
     // While the circuit runs, the connected holes show the logic level like a probe would.
     const v = marked && this.sim.result.live ? this.sim.result.volts(marked.ref) : null;
+    const level = v === null ? null : logicLevel(v);
     this.markers.setLevel(
-      v === null
-        ? 'none'
-        : h && this.sim.switching(h.ref)
-          ? 'switching'
-          : !Number.isFinite(v)
-            ? 'floating'
-            : v >= 2
-              ? 'high'
-              : v <= 0.8
-                ? 'low'
-                : 'floating',
+      level === null ? 'none' : h && this.sim.switching(h.ref) ? 'switching' : level === 'between' ? 'floating' : level,
     );
   }
 

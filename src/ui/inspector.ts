@@ -48,6 +48,7 @@ import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText }
 import { syncSelect } from './menus';
 import { still } from './motion';
 import { icon, paintIcons, WIRE_CSS } from './px';
+import { levelOf } from './hover';
 import { readFlag, writeFlag } from './settings';
 import { meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
@@ -1266,7 +1267,7 @@ function pinList(
         m.hidden = v === null;
         if (v === null) return;
         const sw = live ? sim.switching(ref) : null;
-        const lvl = sw ? 'sw' : !Number.isFinite(v) ? 'loose' : v >= 2 ? 'hi' : v <= 0.8 ? '' : 'mid';
+        const lvl = sw ? 'sw' : levelOf(v).cls;
         const cls = `lv${lvl ? ` ${lvl}` : ''}`;
         if (m.className !== cls) m.className = cls;
         m.title = sw ? describeSwitching(sw) : !Number.isFinite(v) ? 'Floating' : `${v.toFixed(2)} V`;

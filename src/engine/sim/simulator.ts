@@ -23,6 +23,8 @@ import type { Cpu65 } from './cpu65';
 import {
   CHIP_MODELS,
   FAMILIES,
+  LOGIC_HIGH,
+  supplyOf,
   type Bit,
   type BusLink,
   type BusReader,
@@ -61,8 +63,12 @@ const HYSTERESIS = 0.02;
 function switchPoint(chip: ChipRun, pin: number): number {
   const { schmitt } = chip.model;
   if (schmitt) return chip.levels[pin] ? schmitt.fall : schmitt.rise;
-  return chip.fam.threshold + (chip.levels[pin] ? -HYSTERESIS : HYSTERESIS);
+  return chip.fam.threshold(chip.vcc) + (chip.levels[pin] ? -HYSTERESIS : HYSTERESIS);
 }
+/** How far a net has to move, volts, to count as having gone high or low (see `noteLevel`). */
+const EDGE_SWING = 1;
+/** Less than this between a chip's supply pins is no supply at all, volts. */
+const NO_SUPPLY = 0.3;
 /**
  * What every small-signal transistor here is made of: junctions conducting from 0.65 V (base–emitter) and
  * 0.58 V (base–collector), which leaves about 0.07 V across a saturated one, and reverse gain of 3.
@@ -284,6 +290,10 @@ export interface Problem {
    * if it only happens while a blinking output is high.
    */
   keep?: number;
+  /** Nothing is wrong with a part: it's why the circuit does nothing, and what to do about it (see check.ts). */
+  hint?: true;
+  /** The wire it's about, if it's about one. */
+  wireId?: Id;
 }
 
 export interface SupplyReading {
@@ -321,6 +331,10 @@ export interface McuReading {
   error?: { line: number; text: string } | null;
   /** Why it isn't running, or ''. */
   fault?: string;
+  /** Header pins its program reads with nothing holding them high or low. */
+  unheld?: readonly number[];
+  /** A Nano's header pins that are inputs with their pull-up on. */
+  pulled?: readonly number[];
   /** A Pico on its own thread: how fast its processor goes, and its time against the circuit's; 1 is all of it. */
   keepsUp?: { cpu: number; pace: number };
 }
@@ -469,10 +483,14 @@ class ChipRun implements ChipIO {
 }
 
 interface Remembered {
+  /** What kind of chip it was: another kind with the same id (a different circuit, put on a desk that's on) starts afresh. */
+  model: ChipModel;
   state: ChipState;
   drives: Int8Array;
   levels: Uint8Array;
   prev: Uint8Array;
+  pullups: Uint8Array;
+  pulldowns: Uint8Array;
 }
 
 /** Something that lights up: an LED, or one segment of a display. */
@@ -498,6 +516,24 @@ const modelOf = (part: PartDoc): ChipModel | undefined => {
 };
 
 export const memoryField = (part: PartDoc): 'data' | 'eeprom' => (modelOf(part)?.eeprom ? 'eeprom' : 'data');
+
+/**
+ * Everything in a document the simulator reads, as text: while that stays the same, an edit is nothing to a
+ * running circuit. Left out is what's only for people: names, notes, probes, wires' colours and bends, where
+ * things stand on the desk, how big an LED is, a meter's dial, and code that hasn't been written to its chip.
+ */
+export function electricalKey(doc: CircuitDoc): string {
+  return JSON.stringify([
+    doc.boards.map((b) => [b.id, b.type]),
+    doc.wires.map((w) => [w.a.board, w.a.hole, w.b.board, w.b.hole]),
+    doc.parts.map(({ source, firmwareName, value, ...part }) =>
+      PARTS[part.def]?.kind === 'led' ? part : { ...part, value },
+    ),
+    (doc.supplies ?? []).map((s) => [s.id, s.volts, s.limit, !!s.off]),
+    (doc.meters ?? []).map((m) => m.id),
+    (doc.scopes ?? []).map((s) => s.id),
+  ]);
+}
 
 export class Simulator {
   /** Circuit time, seconds. */
@@ -558,6 +594,8 @@ export class Simulator {
    * all (`highFrom`: since when, while it is). Counted from the last rebuild, which bumps `generation`.
    */
   private edgeLevel = new Int8Array(0);
+  /** The lowest it has been since it last went low, or the highest since it last went high. */
+  private edgePeak = new Float64Array(0);
   private rises = new Float64Array(0);
   private lastRise = new Float64Array(0);
   private highFrom = new Float64Array(0);
@@ -653,6 +691,7 @@ export class Simulator {
       fix(nets[PICO_POWER.v3 - 1], NANO_3V3, part.id, message);
       for (const pin of PICO_POWER.gnd) fix(nets[pin - 1], 0, part.id, message);
     });
+    const before = this.supplies;
     this.supplies = [];
     for (const supply of doc.supplies ?? []) {
       const plus = { board: supply.id, hole: '+' };
@@ -705,6 +744,14 @@ export class Simulator {
     }
 
     const net = (this.net = new Network(netIndex.size, fixed));
+    // A supply that was holding its current goes on from the voltage it had got down to: its circuit isn't
+    // given the full voltage again for a moment by an edit.
+    for (const s of this.supplies) {
+      const was = before.find((x) => x.doc.id === s.doc.id && !x.shorted)?.volts ?? Infinity;
+      if (s.shared || s.shorted || !(was < s.volts)) continue;
+      s.volts = was;
+      net.setFixed(s.plus, was);
+    }
     const count = netIndex.size;
     this.resetEdges(count);
     this.readers = Array.from({ length: count }, () => []);
@@ -910,6 +957,11 @@ export class Simulator {
     this.mcuLast.delete(id);
   }
 
+  /** Forgets which pins programs have read with nothing holding them: the wiring has changed. */
+  forgetReads(): void {
+    for (const { state } of this.clocked) (state?.avr ?? state?.run)?.open.clear();
+  }
+
   /** Text typed into a running Nano's serial monitor. */
   type(id: Id, text: string | Uint8Array): void {
     const state = this.chips.find((c) => c.part.id === id)?.state;
@@ -1056,6 +1108,7 @@ export class Simulator {
               tx: false,
               error: pico.error,
               fault: pico.fault,
+              unheld: pico.unheld,
               keepsUp: pico.keepsUp,
             }
           : {
@@ -1063,6 +1116,8 @@ export class Simulator {
               progress: run!.progress,
               led: chip.volts(NANO_LED_HEADER) > 2.5,
               tx: run!.txUntil > this.time,
+              unheld: run!.open.pins,
+              pulled: chip.model.outputs.filter((pin) => chip.pullups[pin] && chip.drives[pin] < 0),
             };
         mcus.set(chip.part.id, reading);
         this.mcuLast.set(chip.part.id, { ...reading, led: false, tx: false });
@@ -1268,12 +1323,14 @@ export class Simulator {
       (c, pin) => this.answers(c, pin),
     );
     const remembered = this.memory.get(part.id);
-    if (remembered) {
+    if (remembered?.model === model) {
       chip.powered = true;
       chip.state = remembered.state;
       chip.drives.set(remembered.drives);
       chip.levels.set(remembered.levels);
       chip.prev.set(remembered.prev);
+      chip.pullups.set(remembered.pullups);
+      chip.pulldowns.set(remembered.pulldowns);
       if (model.nonvolatile || model.eeprom) chip.state.mem = this.eeprom(part).bytes;
     }
     const watch = (pin: number, threshold: boolean): void => {
@@ -1414,10 +1471,13 @@ export class Simulator {
     for (const chip of this.chips) {
       if (chip.powered && chip.state) {
         this.memory.set(chip.part.id, {
+          model: chip.model,
           state: chip.state,
           drives: chip.drives.slice(),
           levels: chip.levels.slice(),
           prev: chip.prev.slice(),
+          pullups: chip.pullups.slice(),
+          pulldowns: chip.pulldowns.slice(),
         });
       }
     }
@@ -1442,6 +1502,7 @@ export class Simulator {
 
   private resetEdges(count: number): void {
     this.edgeLevel = new Int8Array(count).fill(-1);
+    this.edgePeak = new Float64Array(count);
     this.rises = new Float64Array(count);
     this.lastRise = new Float64Array(count).fill(NaN);
     this.highFrom = new Float64Array(count);
@@ -1450,23 +1511,32 @@ export class Simulator {
   }
 
   /**
-   * Counts net `n` going high or not. Anything under the high threshold counts as not high, so a
-   * timing capacitor swinging between 1/3 and 2/3 of the supply counts as switching too. Floating
-   * changes nothing.
+   * Counts net `n` going high or low. It goes high by getting to a logic high and a volt or more up from
+   * where it was, and low by the same the other way, so a TTL output held down to 1.8 V by an LED counts,
+   * and so does a timing capacitor swinging between 1/3 and 2/3 of the supply, but a level that only
+   * sags under a load doesn't. Floating changes nothing.
    */
   private noteLevel(n: number): void {
     const v = this.net!.volts[n];
-    const level = v >= 2 ? 1 : v < 2 ? 0 : -1;
+    if (Number.isNaN(v)) return;
     const was = this.edgeLevel[n];
-    if (level < 0 || level === was) return;
-    if (level === 1) {
-      if (was === 0) {
-        this.rises[n]++;
-        this.lastRise[n] = this.time;
-      }
+    const high = v >= LOGIC_HIGH;
+    if (was < 0) {
+      this.edgeLevel[n] = high ? 1 : 0;
+      this.edgePeak[n] = v;
       this.highFrom[n] = this.time;
-    } else if (was === 1) this.highTotal[n] += this.time - this.highFrom[n];
-    this.edgeLevel[n] = level;
+    } else if (was === 1) {
+      if (!high && v <= this.edgePeak[n] - EDGE_SWING) {
+        this.highTotal[n] += this.time - this.highFrom[n];
+        this.edgeLevel[n] = 0;
+        this.edgePeak[n] = v;
+      } else if (v > this.edgePeak[n]) this.edgePeak[n] = v;
+    } else if (high && v >= this.edgePeak[n] + EDGE_SWING) {
+      this.rises[n]++;
+      this.lastRise[n] = this.highFrom[n] = this.time;
+      this.edgeLevel[n] = 1;
+      this.edgePeak[n] = v;
+    } else if (v < this.edgePeak[n]) this.edgePeak[n] = v;
   }
 
   /** How many nets the edges are counted on (0 with the power off). */
@@ -1525,7 +1595,7 @@ export class Simulator {
     const net = this.net!;
     const gnd = net.volts[chip.nets[model.gnd]];
     const vcc = net.volts[chip.nets[model.vcc]] - gnd;
-    if (!(vcc > (model.minVcc ?? 4))) {
+    if (!(vcc > supplyOf(model).off)) {
       if (chip.powered || chip.state) {
         chip.powered = false;
         chip.state?.pico?.close();
@@ -1610,7 +1680,7 @@ export class Simulator {
       const gnd = volts[chip.nets[chip.model.gnd]];
       if (!Number.isFinite(gnd)) continue;
       if (pin === chip.model.vcc) {
-        out.push(gnd + 4);
+        out.push(gnd + supplyOf(chip.model).off);
         continue;
       }
       if (!chip.powered) continue;
@@ -1646,13 +1716,23 @@ export class Simulator {
     for (const chip of this.chips) {
       const def = PARTS[chip.part.def];
       const reading = readings.get(chip.part.id)!;
-      if (def?.kind !== 'dip' && def?.kind !== 'nano') continue;
+      if (def?.kind !== 'dip' && def?.kind !== 'nano' && def?.kind !== 'lcd') continue;
       if (!chip.powered) {
-        const msg = `No power. VCC is pin ${chip.model.vcc}, GND is pin ${chip.model.gnd}.`;
+        const { vcc: plus, gnd: minus } = chip.model;
+        const [plusName, minusName] = [plus, minus].map((pin) => def.pinNames[pin - 1]);
+        const across = volts[chip.nets[plus]] - volts[chip.nets[minus]];
+        const backwards = across <= -NO_SUPPLY;
+        const msg = backwards
+          ? `Supply backwards: ${plusName} (pin ${plus}) is on − and ${minusName} (pin ${minus}) is on +.`
+          : across >= NO_SUPPLY
+            ? `Supply too low: ${across.toFixed(1)} V, needs ${supplyOf(chip.model).min} V.`
+            : `No power. ${plusName} is pin ${plus}, ${minusName} is pin ${minus}.`;
         reading.problems.push(msg);
-        problems.push({ partId: chip.part.id, message: msg });
+        // The wrong way round harms it, so that one stays listed.
+        problems.push({ partId: chip.part.id, message: msg, ...(backwards ? { keep: -across } : {}) });
         continue;
       }
+      if (def.kind === 'lcd') continue;
       if (def.kind === 'dip' && !chip.fam.input && chip.model.family !== 'NE555') {
         const floating = chip.model.inputs.filter(
           (pin) => chip.drives[pin] < 0 && !Number.isFinite(volts[chip.nets[pin]]),

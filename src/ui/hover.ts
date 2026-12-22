@@ -2,6 +2,7 @@
 // wire end in its strip (the holes joined inside the board), any probe on it, and while the power is
 // on, its voltage and logic level.
 
+import { logicLevel } from '../engine/sim/chips';
 import type { HoleHit, SceneSync } from '../app/scene-sync';
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
@@ -16,10 +17,16 @@ const DELAY_MS = 300;
 
 /** A voltage's logic level, as a marker class and words. */
 export function levelOf(v: number): { cls: string; words: string } {
-  if (!Number.isFinite(v)) return { cls: 'loose', words: 'floating' };
-  if (v >= 2) return { cls: 'hi', words: 'high' };
-  if (v <= 0.8) return { cls: '', words: 'low' };
-  return { cls: 'mid', words: 'in between' };
+  switch (logicLevel(v)) {
+    case 'floating':
+      return { cls: 'loose', words: 'floating' };
+    case 'high':
+      return { cls: 'hi', words: 'high' };
+    case 'low':
+      return { cls: '', words: 'low' };
+    case 'between':
+      return { cls: 'mid', words: 'in between' };
+  }
 }
 
 export class HoverCard {
