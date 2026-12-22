@@ -77,11 +77,21 @@ const button = (label: string, cls: string, fn: () => void, disabled = false): H
   return b;
 };
 
+interface Editing {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  /** A tag typed but not added yet. Save adds it. */
+  typing: string;
+  problem: string;
+}
+
 export class CircuitsUI {
   private readonly share = new Dialog('share', 'share');
   private readonly edit = new Dialog('edit', 'edit');
   /** What Edit is showing, kept while the picture's framed on the desk. */
-  private editing: { id: string; name: string; description: string; tags: string[]; problem: string } | null = null;
+  private editing: Editing | null = null;
   private sharing: string | null = null;
   private shareProblem = '';
   /** Who can open it is being changed (from Share or from Edit). */
@@ -102,7 +112,14 @@ export class CircuitsUI {
   openEdit(id: string): void {
     const c = getCircuit(id);
     if (!c) return;
-    this.editing = { id, name: c.name, description: c.description, tags: c.tags ?? autoTags(c.parts), problem: '' };
+    this.editing = {
+      id,
+      name: c.name,
+      description: c.description,
+      tags: c.tags ?? autoTags(c.parts),
+      typing: '',
+      problem: '',
+    };
     this.shareProblem = '';
     this.renderEdit();
     this.edit.show();
@@ -136,23 +153,17 @@ export class CircuitsUI {
       });
       tags.append(b);
     }
-    const add = h('input', { className: 'tag-add', placeholder: 'Add tag', maxLength: 24 });
+    const add = h('input', { className: 'tag-add', placeholder: 'Add tag', maxLength: 24, value: e.typing });
     add.setAttribute('aria-label', 'Add tag');
-    const addTag = (): void => {
-      const t = add.value.trim().replace(/\s+/g, ' ').slice(0, 24);
-      if (t && e.tags.length < 8 && !e.tags.some((x) => x.toLowerCase() === t.toLowerCase())) {
-        e.tags = [...e.tags, t];
-        this.renderEdit();
-        this.edit.dlg.querySelector<HTMLInputElement>('.tag-add')?.focus();
-      }
-    };
+    add.addEventListener('input', () => (e.typing = add.value));
     add.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' || ev.key === ',') {
         ev.preventDefault();
-        addTag();
+        if (!this.addTyped(e)) return;
+        this.renderEdit();
+        this.edit.dlg.querySelector<HTMLInputElement>('.tag-add')?.focus();
       }
     });
-    add.addEventListener('blur', () => add.value.trim() && addTag());
     tags.append(add);
 
     const pic = this.editPicture(e.id);
@@ -246,10 +257,20 @@ export class CircuitsUI {
     return h('div', { className: 'edit-pic' }, box, bar);
   }
 
+  /** Adds the tag that's typed, if it's new and there's room for it. */
+  private addTyped(e: Editing): boolean {
+    const t = e.typing.trim().replace(/\s+/g, ' ').slice(0, 24);
+    if (!t || e.tags.length >= 8 || e.tags.some((x) => x.toLowerCase() === t.toLowerCase())) return false;
+    e.tags = [...e.tags, t];
+    e.typing = '';
+    return true;
+  }
+
   private saveEdit(): void {
     const e = this.editing;
     const c = e ? getCircuit(e.id) : null;
     if (!e || !c) return;
+    this.addTyped(e);
     const name = e.name.trim() || c.name;
     const auto = autoTags(c.parts);
     // Tags left as worked out stay "worked out", so they follow the parts as the circuit changes.

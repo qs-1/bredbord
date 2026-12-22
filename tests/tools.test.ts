@@ -389,8 +389,9 @@ describe('board group selection and movement', () => {
     setSurface(new THREE.Vector3(0, 0, -40));
     (tools as any).moveBoardGroup((tools as any).gesture);
 
-    expect(store.doc.boards.find((b) => b.id === 'b1')!.z).toBeCloseTo(-40);
-    expect(store.doc.boards.find((b) => b.id === 'b2')!.z).toBeCloseTo(30); // 70 - 40
+    // Only their ghosts follow: the boards stay put until they're let go of
+    expect((tools as any).gesture.by).toEqual({ x: 0, z: -40 });
+    expect(store.doc.boards.map((b) => b.z)).toEqual([0, 70, 170]);
 
     // Now try to drag group by delta dz=+100: b1 lands at z=100 (clear), but b2 would land at z=170 (collides with b3)
     setSurface(new THREE.Vector3(0, 0, 100));
@@ -398,9 +399,27 @@ describe('board group selection and movement', () => {
 
     // The move is refused because b2's destination is blocked by b3
     expect((tools as any).gesture.reason).toBe('Something is in the way');
-    // Positions remain at the last valid spot (-40 and 30)
+    // Let go of there, they land at the last valid spot (-40 and 30), and one undo puts them back
+    (tools as any).onPointerUp({ button: 0, pointerType: 'mouse' } as PointerEvent);
     expect(store.doc.boards.find((b) => b.id === 'b1')!.z).toBeCloseTo(-40);
     expect(store.doc.boards.find((b) => b.id === 'b2')!.z).toBeCloseTo(30);
+    store.undo();
+    expect(store.doc.boards.map((b) => b.z)).toEqual([0, 70, 170]);
+  });
+
+  it('leaves a group of boards where it was when the drag is cancelled', () => {
+    const doc = createDoc();
+    doc.boards.push({ id: 'b2', type: 'bb830', x: 0, z: 70 });
+    const { tools, store, setSurface } = createToolsFixture(doc);
+    const before = JSON.stringify(store.doc.boards);
+    (tools as any).setGroup(['b1', 'b2'].map((id) => ({ kind: 'board', id })));
+    (tools as any).startDrag({ item: { kind: 'board', id: 'b1' } }, new THREE.Vector3(0, 0, 0));
+    (tools as any).pointerInside = true;
+    setSurface(new THREE.Vector3(0, 0, -40));
+    (tools as any).moveBoardGroup((tools as any).gesture);
+    tools.cancel();
+    expect((tools as any).gesture).toBeNull();
+    expect(JSON.stringify(store.doc.boards)).toBe(before);
   });
 
   it('confirms mixed board+part selection does not crash and falls back as intended', () => {
