@@ -197,6 +197,8 @@ export type FromDesk =
   /** The picture asked for, with which kind it is. */
   | { type: 'picture'; jpeg: string; view: 'top' | 'current' }
   | { type: 'toast'; text: string }
+  /** This phone can't keep up with High graphics. Said once. */
+  | { type: 'slow' }
   /** Esc pressed in a frame: the page around it may be showing it full window. */
   | { type: 'escape' };
 
@@ -227,6 +229,7 @@ async function start(): Promise<void> {
   if (playing) tools.playOnly = true;
   else tools.touching = true;
   tools.toast = (text) => post({ type: 'toast', text });
+  view.onSlow = () => post({ type: 'slow' });
   // Notes on the board: read only in the circuit page's player; in the app, typed into on the desk.
   const notes = new NoteLayer(document.body, view, store, sync, playing);
   notes.toast = tools.toast;
