@@ -135,7 +135,7 @@ export function grounded<M extends THREE.Material>(material: M, mode: GroundMode
           reflectedLight.indirectDiffuse *= groundOpen;
           reflectedLight.indirectSpecular *= mix(1.0, groundOpen, 0.75);
           // Metal is all reflection: it needs more of the room than plastic does to look like metal.
-          reflectedLight.indirectSpecular *= 1.0 + 1.1 * metalnessFactor;
+          reflectedLight.indirectSpecular *= 1.0 + 0.6 * metalnessFactor;
           vec3 spill = spillAt(groundSpot) * spillFacing;
           reflectedLight.indirectDiffuse += spill * material.diffuseColor;
           // Shiny black plastic shows a light beside it too, though it has hardly any colour of its own.
@@ -255,6 +255,9 @@ function disc(i: number, n: number): [number, number] {
   const a = i * Math.PI * (3 - Math.sqrt(5));
   return [r * Math.cos(a), r * Math.sin(a)];
 }
+
+/** How long a frame may spend on the picture before the rest waits for the next one. */
+const BUDGET_MS = 5;
 
 export class Grounding {
   /** Lights the shadow map is drawn from, one direction at a time; it lights nothing. */
@@ -404,7 +407,12 @@ export class Grounding {
     // The lamp's own shadow map may still be waiting to be drawn: leave that as it was.
     const waiting = r.shadowMap.needsUpdate;
     if (this.at === 0) this.begin();
-    for (let k = 0; k < n && this.at < this.directions.length; k++) this.draw(scene, this.at++);
+    // A crowded desk takes longer to draw, so it gets fewer directions a frame rather than slower frames.
+    const until = n === this.quality.each ? performance.now() + BUDGET_MS : Infinity;
+    for (let k = 0; k < n && this.at < this.directions.length; k++) {
+      this.draw(scene, this.at++);
+      if (performance.now() > until) break;
+    }
     r.shadowMap.needsUpdate = waiting;
     r.autoClear = autoClear;
     r.setRenderTarget(previous);

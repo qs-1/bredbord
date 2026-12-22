@@ -21,9 +21,9 @@ function walls(): THREE.Mesh {
   const y = g.attributes.position;
   const colors = new Float32Array(y.count * 3);
   const stops: [number, THREE.Color, number][] = [
-    [-1, new THREE.Color(0xe9e2d4), 0.82],
-    [-0.25, new THREE.Color(0xe9e2d4), 0.7],
-    [-0.02, new THREE.Color(0xd8d2c8), 0.34],
+    [-1, new THREE.Color(0xe9e2d4), 0.8],
+    [-0.25, new THREE.Color(0xe9e2d4), 0.85],
+    [-0.02, new THREE.Color(0xd8d2c8), 0.42],
     [0.12, new THREE.Color(0xc9ccd2), 0.2],
     [0.55, new THREE.Color(0xe4e8ee), 0.42],
     [1, new THREE.Color(0xffffff), 0.8],
@@ -57,6 +57,8 @@ export function studio(): THREE.Scene {
     panel(3.2, 9, [-13, 5.5, -1], 0xf3f7ff, 4.5),
     // Behind, long and low: the edge along the top of anything rounded.
     panel(13, 1.6, [2, 7.5, -12], 0xe8f0ff, 5),
+    // In front, dim and wide: a sheen on the near side of black parts, which face nothing else.
+    panel(16, 4, [0, 4, 14], 0xfff6ea, 1.5),
     // A little warmth from the other side.
     panel(2.4, 5, [13, 4, 4], 0xffe9cf, 2.2),
   );

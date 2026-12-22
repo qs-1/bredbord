@@ -161,10 +161,37 @@ function leg(stations: readonly Station[], thickness: number): THREE.BufferGeome
   return toCreasedNormals(g, 0.7);
 }
 
-/**
- * Both rows of legs: out of the body `half` mm from its middle at height `out`, over a bend, and down
- * at `span / 2` into holes `depth` mm deep.
- */
+export interface SheetLeg {
+  /** Where it comes out of the body and where it goes down, mm out from the part's middle. */
+  half: number;
+  down: number;
+  /** How high it comes out. */
+  out: number;
+  /** How wide it is above the board, and as a pin in the hole. */
+  wide: number;
+  pin: number;
+  /** How far down the hole it goes. */
+  depth: number;
+}
+
+/** A leg stamped from sheet: out of the body towards +z, over a bend, and down, narrowing to a pin at the board. */
+export function sheetLeg({ half, down, out, wide, pin, depth }: SheetLeg): THREE.BufferGeometry {
+  const bend = Math.min(0.55, down - half + 0.1);
+  const stations: Station[] = [{ z: half - 0.35, y: out, turn: 0, width: wide }];
+  for (let i = 0; i <= 5; i++) {
+    const a = (i / 5) * (Math.PI / 2);
+    stations.push({ z: down - bend + bend * Math.sin(a), y: out - bend + bend * Math.cos(a), turn: a, width: wide });
+  }
+  const step = Math.min(0.62, out - bend - 0.05);
+  stations.push(
+    { z: down, y: step, turn: Math.PI / 2, width: wide },
+    { z: down, y: step - 0.32, turn: Math.PI / 2, width: pin },
+    { z: down, y: -depth, turn: Math.PI / 2, width: pin },
+  );
+  return leg(stations, 0.25);
+}
+
+/** Both rows of a DIP's legs, `count` a side and `span` apart. */
 export function chipLegGeometry(
   count: number,
   pitch: number,
@@ -173,28 +200,7 @@ export function chipLegGeometry(
   out: number,
   depth: number,
 ): THREE.BufferGeometry {
-  const thickness = 0.25;
-  const wide = 1.42;
-  const pin = 0.48;
-  const down = span / 2;
-  const bend = Math.min(0.55, down - half + 0.1);
-  const stations: Station[] = [{ z: half - 0.35, y: out, turn: 0, width: wide }];
-  for (let i = 0; i <= 5; i++) {
-    const a = (i / 5) * (Math.PI / 2);
-    stations.push({
-      z: down - bend + bend * Math.sin(a),
-      y: out - bend + bend * Math.cos(a),
-      turn: a,
-      width: wide,
-    });
-  }
-  // The shoulder stops just above the board, then steps in to the pin.
-  stations.push(
-    { z: down, y: 0.62, turn: Math.PI / 2, width: wide },
-    { z: down, y: 0.3, turn: Math.PI / 2, width: pin },
-    { z: down, y: -depth, turn: Math.PI / 2, width: pin },
-  );
-  const one = leg(stations, thickness);
+  const one = sheetLeg({ half, down: span / 2, out, wide: 1.42, pin: 0.48, depth });
   const all: THREE.BufferGeometry[] = [];
   for (let i = 0; i < count; i++) {
     const x = (i - (count - 1) / 2) * pitch;

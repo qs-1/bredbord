@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries as merge } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOARD_HEIGHT as H, PITCH } from '../engine/breadboard';
 import {
   capacitorCode,
@@ -25,7 +25,7 @@ import {
   powerJumper,
 } from '../engine/parts';
 import { piecesToGroup, type Piece } from './batcher';
-import { chipBody, chipLegGeometry } from './chip-model';
+import { chipBody, chipLegGeometry, sheetLeg } from './chip-model';
 import { roundCorners, tube } from './geometry';
 import { epoxyMaterial, LED_HEX, tinMaterial } from './materials';
 import {
@@ -37,6 +37,7 @@ import {
   nanoTopTexture,
   picoTopTexture,
   networkTexture,
+  powerTopTexture,
   resistorTexture,
   transistorTexture,
 } from './textures';
@@ -63,6 +64,32 @@ function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeom
   if (!g) cache.set(key, (g = make()));
   return g;
 }
+
+/**
+ * Merges geometries whether or not they share corners between their triangles (bevelled blocks don't).
+ * With `groups`, each keeps its own place in the piece's list of materials.
+ */
+function mergeGeometries(list: THREE.BufferGeometry[], groups = false): THREE.BufferGeometry | null {
+  const mixed = list.some((g) => g.index) && list.some((g) => !g.index);
+  return merge(mixed ? list.map((g) => (g.index ? g.toNonIndexed() : g)) : list, groups);
+}
+
+/**
+ * A block with its edges just broken, as anything moulded or stamped has: that thin line of light along an
+ * edge is most of what makes a small thing look solid. Pins and films are too thin to need it.
+ */
+function block(w: number, h: number, d: number, x = 0, y = 0, z = 0, bevel = 0.16): THREE.BufferGeometry {
+  const thin = Math.min(w, h, d);
+  const g = thin < 0.7 ? new THREE.BoxGeometry(w, h, d) : new RoundedBoxGeometry(w, h, d, 1, Math.min(bevel, thin / 4));
+  return g.translate(x, y, z);
+}
+
+/** A turned part: an outline of [radius, height] pairs spun round. */
+const turned = (outline: [number, number][], segments = 32): THREE.BufferGeometry =>
+  new THREE.LatheGeometry(
+    outline.map(([radius, y]) => new THREE.Vector2(radius, y)),
+    segments,
+  );
 
 // ---- DIP chips ----
 
@@ -191,15 +218,16 @@ function ledBody(size: number): THREE.BufferGeometry {
     const pts = [
       new THREE.Vector2(0, LED_BASE),
       new THREE.Vector2(s.flange, LED_BASE),
-      new THREE.Vector2(s.flange, LED_BASE + 1),
+      new THREE.Vector2(s.flange, LED_BASE + 0.85),
+      new THREE.Vector2(s.flange - 0.08, LED_BASE + 1),
       new THREE.Vector2(s.body, LED_BASE + 1.05),
       new THREE.Vector2(s.body, shoulder),
     ];
-    for (let i = 1; i <= 6; i++) {
-      const a = (i / 6) * (Math.PI / 2);
+    for (let i = 1; i <= 10; i++) {
+      const a = (i / 10) * (Math.PI / 2);
       pts.push(new THREE.Vector2(s.body * Math.cos(a), shoulder + s.body * Math.sin(a)));
     }
-    return new THREE.LatheGeometry(pts, 20);
+    return new THREE.LatheGeometry(pts, 36);
   });
 }
 
@@ -255,15 +283,68 @@ function ledLegs(span: number, size: number): THREE.BufferGeometry {
   });
 }
 
-/** The reflector cup (cathode) and post (anode) you can see through the lens. */
+/**
+ * What you can see through the lens: the anvil (cathode) with the cup the light comes from in its top,
+ * and the post (anode) beside it, a hair's breadth away.
+ */
 function ledInner(size: number): THREE.BufferGeometry {
   const k = size === 3 ? 0.62 : 1;
-  return cached(`led-inner-${size}`, () =>
-    mergeGeometries([
-      new THREE.BoxGeometry(1.2 * k, 1.7 * k, 0.55 * k).translate(0.55 * k, LED_BASE + 1 + 1.45 * k, 0),
-      new THREE.BoxGeometry(0.45 * k, 2.3 * k, 0.45 * k).translate(-0.75 * k, LED_BASE + 1 + 1.05 * k, 0),
-    ])!,
-  );
+  return cached(`led-inner-${size}`, () => {
+    const sheet = (outline: [number, number][]): THREE.BufferGeometry => {
+      const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x * k, y * k)));
+      return new THREE.ExtrudeGeometry(shape, { depth: 0.5 * k, bevelEnabled: false }).translate(0, 0, -0.25 * k);
+    };
+    const anvil = sheet([
+      [0.95, -0.6],
+      [1.5, -0.6],
+      [1.5, 1.5],
+      [0.95, 2.35],
+      [-0.35, 2.35],
+      [-0.35, 1.95],
+      [0.95, 0.5],
+    ]);
+    const post = sheet([
+      [-1.5, -0.6],
+      [-0.95, -0.6],
+      [-0.95, 1.5],
+      [-0.6, 1.75],
+      [-0.6, 2.35],
+      [-1.5, 2.35],
+    ]);
+    const cup = turned(
+      [
+        [0.3, 2.3],
+        [0.42, 2.3],
+        [0.66, 2.8],
+        [0.6, 2.8],
+        [0.3, 2.45],
+        [0, 2.45],
+      ].map(([radius, y]) => [radius * k, y * k]) as [number, number][],
+      16,
+    ).translate(0.2 * k, 0, 0);
+    return mergeGeometries([anvil, post, cup])!.translate(0, LED_BASE + 1, 0);
+  });
+}
+
+/**
+ * Clear coloured plastic, without the cost of really bending light: thin where you look straight through
+ * it, thick and deep in colour round its edges, with some of the room's light caught inside.
+ */
+function clearPlastic(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `{
+        float lensEdge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+        diffuseColor.a = mix(diffuseColor.a, 1.0, smoothstep(0.25, 1.0, lensEdge));
+        float lensUp = 0.5 + 0.5 * dot(normal, viewMatrix[1].xyz);
+        outgoingLight += diffuse * mix(0.55, 0.1, lensUp) * (1.0 - 0.6 * lensEdge);
+      }
+      #include <opaque_fragment>`,
+    );
+  };
+  m.customProgramCacheKey = () => 'clear-plastic';
+  return m;
 }
 
 const lensMaterials = new Map<LedColor, THREE.Material>();
@@ -271,8 +352,8 @@ function lensMaterial(color: LedColor): THREE.Material {
   let m = lensMaterials.get(color);
   if (!m) {
     // Unlit, a coloured lens looks much deeper than the colour it glows, so on and off read at a glance.
-    const c = new THREE.Color(LED_HEX[color]).multiplyScalar(color === 'white' ? 0.7 : 0.28);
-    m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.22, transparent: true, opacity: 0.88 });
+    const c = new THREE.Color(LED_HEX[color]).multiplyScalar(color === 'white' ? 0.7 : 0.3);
+    m = clearPlastic(new THREE.MeshStandardMaterial({ color: c, roughness: 0.09, transparent: true, opacity: 0.68 }));
     lensMaterials.set(color, m);
   }
   return m;
@@ -359,7 +440,7 @@ function resistorLathe(): THREE.BufferGeometry {
       ...along.map((t) => new THREE.Vector2(resistorRadius(t), (t - 0.5) * RES_LEN)),
       new THREE.Vector2(0, RES_LEN / 2),
     ];
-    const body = new THREE.LatheGeometry(pts, 16);
+    const body = new THREE.LatheGeometry(pts, 24);
     // The colour bands run along the body: map them by length, not by which outline point it is.
     const pos = body.attributes.position;
     const uv = body.attributes.uv;
@@ -406,7 +487,7 @@ const resistorMaterials = new Map<number, THREE.Material>();
 function resistorMaterial(ohms: number): THREE.Material {
   let m = resistorMaterials.get(ohms);
   if (!m)
-    resistorMaterials.set(ohms, (m = new THREE.MeshStandardMaterial({ map: resistorTexture(ohms), roughness: 0.5 })));
+    resistorMaterials.set(ohms, (m = new THREE.MeshStandardMaterial({ map: resistorTexture(ohms), roughness: 0.34 })));
   return m;
 }
 
@@ -458,7 +539,7 @@ function diodePieces(def: DiodeDef, pins: readonly V[]): Piece[] {
   const kind = def.glass ? 'glass' : 'epoxy';
   if (span < STAND_SPAN) {
     const body = cached(`diode-standing-${kind}-${span.toFixed(2)}`, () =>
-      new THREE.CylinderGeometry(size.radius, size.radius, size.half * 2, 16).translate(
+      new THREE.CylinderGeometry(size.radius, size.radius, size.half * 2, 28).translate(
         -span / 2,
         STAND_BASE + size.half,
         0,
@@ -484,7 +565,7 @@ function diodePieces(def: DiodeDef, pins: readonly V[]): Piece[] {
     {
       key: `diode-body-${kind}`,
       geometry: cached(`diode-body-${kind}`, () =>
-        new THREE.CylinderGeometry(size.radius, size.radius, size.half * 2, 16)
+        new THREE.CylinderGeometry(size.radius, size.radius, size.half * 2, 28)
           .rotateZ(-Math.PI / 2)
           .translate(0, size.axis, 0),
       ),
@@ -531,7 +612,7 @@ function discLegs(span: number, lift: number): THREE.BufferGeometry {
     return mergeGeometries([leg(-1), leg(1)])!;
   });
 }
-const discMaterial = new THREE.MeshStandardMaterial({ color: 0xc4712c, roughness: 0.6 });
+const discMaterial = new THREE.MeshStandardMaterial({ color: 0xc4712c, roughness: 0.42 });
 const codeMaterials = new Map<string, THREE.Material>();
 
 /** Height and radius of an electrolytic's can for its value, roughly as sold. */
@@ -575,7 +656,7 @@ function canGeometry(r: number, h: number): THREE.BufferGeometry {
     pts.push(new THREE.Vector2(r - roll - 0.25, h));
     // ...and down to the aluminium top, which sits 0.12 mm lower: otherwise a ring of daylight shows between them.
     pts.push(new THREE.Vector2(r - roll - 0.25, h - 0.12));
-    const sleeve = new THREE.LatheGeometry(pts, 32);
+    const sleeve = new THREE.LatheGeometry(pts, 40);
     // The label is printed up the can, so it's mapped by height rather than along the outline.
     const pos = sleeve.attributes.position;
     const uv = sleeve.attributes.uv;
@@ -627,7 +708,7 @@ function capacitorPieces(def: CapacitorDef, pins: readonly V[], farads: number):
             pts.push(new THREE.Vector2(DISC_R - DISC_T + DISC_T * Math.cos(a), DISC_T * Math.sin(a)));
           }
           pts.push(new THREE.Vector2(0, DISC_T));
-          const disc = new THREE.LatheGeometry(pts, 20).rotateX(Math.PI / 2).translate(0, DISC_Y, 0);
+          const disc = new THREE.LatheGeometry(pts, 36).rotateX(Math.PI / 2).translate(0, DISC_Y, 0);
           const drip = (x: number): THREE.BufferGeometry => {
             const g = new THREE.SphereGeometry(0.62, 12, 8);
             g.deleteAttribute('uv');
@@ -657,7 +738,7 @@ function capacitorPieces(def: CapacitorDef, pins: readonly V[], farads: number):
   let materials = sleeveMaterials.get(label);
   if (!materials) {
     materials = [
-      new THREE.MeshStandardMaterial({ map: electrolyticTexture(label), roughness: 0.4 }),
+      new THREE.MeshStandardMaterial({ map: electrolyticTexture(label), roughness: 0.28 }),
       canTops,
       canBottoms,
     ];
@@ -697,11 +778,11 @@ export function potKnobAt(pins: readonly V[], ray: THREE.Ray): boolean {
   return !!at && Math.hypot(at.x - c.x, at.z - c.z) < POT_KNOB_R + 0.6;
 }
 const POT_KNOB_TOP = 6.2;
-const potBody = new THREE.MeshStandardMaterial({ color: 0x2457c5, roughness: 0.5 });
+const potBody = new THREE.MeshStandardMaterial({ color: 0x2457c5, roughness: 0.38 });
 const knobMaterial = new THREE.MeshStandardMaterial({ color: 0xf1efea, roughness: 0.5 });
 const pointerMaterial = new THREE.MeshStandardMaterial({ color: 0x1c1b19, roughness: 0.5 });
-/** The metal plate on top of a switch or button: a warm grey, so it doesn't melt into the board's white. */
-const plateMaterial = new THREE.MeshStandardMaterial({ color: 0x8e8a82, metalness: 0.5, roughness: 0.45 });
+/** The metal plate on top of a switch or button: brushed, and darker than the legs so it doesn't melt into the board's white. */
+const plateMaterial = new THREE.MeshStandardMaterial({ color: 0xa3a19c, metalness: 0.9, roughness: 0.42 });
 /** A slide switch's lever: black, so you can see which way it's thrown against the plate. */
 const leverMaterial = new THREE.MeshStandardMaterial({ color: 0x1c1b19, roughness: 0.5 });
 
@@ -740,11 +821,14 @@ function potPieces(pins: readonly V[], position: number): Piece[] {
     {
       key: 'pot-knob',
       geometry: cached('pot-knob', () =>
-        new THREE.CylinderGeometry(POT_KNOB_R, POT_KNOB_R + 0.1, POT_KNOB_TOP - 4, 24).translate(
-          0,
-          4 + (POT_KNOB_TOP - 4) / 2,
-          0,
-        ),
+        turned([
+          [POT_KNOB_R + 0.45, 3.9],
+          [POT_KNOB_R + 0.45, 4.25],
+          [POT_KNOB_R, 4.4],
+          [POT_KNOB_R, POT_KNOB_TOP - 0.22],
+          [POT_KNOB_R - 0.22, POT_KNOB_TOP],
+          [0, POT_KNOB_TOP],
+        ]),
       ),
       material: knobMaterial,
       matrix: knob,
@@ -860,9 +944,7 @@ function slidePieces(pins: readonly V[], state: number): Piece[] {
     { key: 'slide-legs', geometry: rowLegs('slide-legs', 3), material: tinMaterial, matrix },
     {
       key: 'slide-body',
-      geometry: cached('slide-body', () =>
-        new THREE.BoxGeometry(8.6, SLIDE_TOP - 0.4, 3.6).translate(0, 0.4 + (SLIDE_TOP - 0.4) / 2, 0),
-      ),
+      geometry: cached('slide-body', () => block(8.6, SLIDE_TOP - 0.4, 3.6, 0, 0.4 + (SLIDE_TOP - 0.4) / 2, 0)),
       material: epoxyMaterial,
       matrix,
     },
@@ -900,9 +982,16 @@ function to92Body(): THREE.BufferGeometry {
       else shape.lineTo(x, y);
     }
     // Extruded along +z, then stood up: the shape's y becomes -z, so the flat (at y = -flat) faces +z.
-    return new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 1 })
+    return new THREE.ExtrudeGeometry(shape, {
+      depth: height - 0.2,
+      bevelThickness: 0.1,
+      bevelSize: 0.1,
+      bevelOffset: -0.1,
+      bevelSegments: 2,
+      curveSegments: 1,
+    })
       .rotateX(-Math.PI / 2)
-      .translate(0, base, 0);
+      .translate(0, base + 0.1, 0);
   });
 }
 
@@ -948,7 +1037,7 @@ function transistorPieces(def: TransistorDef, pins: readonly V[]): Piece[] {
 // the digit faces the far row of pins (local -z).
 
 const DISPLAY = { length: 12.6, width: 19, top: 8.5 };
-const faceMaterial = new THREE.MeshStandardMaterial({ color: 0x161617, roughness: 0.45 });
+const faceMaterial = new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.3 });
 // Unlit segments are a dull grey, well below the lit ones.
 const segmentOff = new THREE.MeshStandardMaterial({ color: 0x5f5d59, roughness: 0.85 });
 
@@ -1034,11 +1123,7 @@ function displayPieces(pins: readonly V[]): Piece[] {
     {
       key: 'display-body',
       geometry: cached('display-body', () =>
-        new THREE.BoxGeometry(DISPLAY.length, DISPLAY.top - 0.5, DISPLAY.width).translate(
-          0,
-          0.5 + (DISPLAY.top - 0.5) / 2,
-          0,
-        ),
+        block(DISPLAY.length, DISPLAY.top - 0.5, DISPLAY.width, 0, 0.5 + (DISPLAY.top - 0.5) / 2, 0, 0.3),
       ),
       material: [epoxyMaterial, epoxyMaterial, faceMaterial, epoxyMaterial, epoxyMaterial, epoxyMaterial],
       matrix,
@@ -1087,7 +1172,7 @@ function barGraphPieces(def: BarGraphDef, pins: readonly V[]): Piece[] {
     {
       key: 'bar-body',
       geometry: cached('bar-body', () =>
-        new THREE.BoxGeometry(BAR.length, BAR.top - 0.5, BAR.width).translate(0, 0.5 + (BAR.top - 0.5) / 2, 0),
+        block(BAR.length, BAR.top - 0.5, BAR.width, 0, 0.5 + (BAR.top - 0.5) / 2, 0, 0.3),
       ),
       material: [epoxyMaterial, epoxyMaterial, faceMaterial, epoxyMaterial, epoxyMaterial, epoxyMaterial],
       matrix,
@@ -1152,7 +1237,7 @@ function networkPieces(def: NetworkDef, pins: readonly V[], ohms: number): Piece
     {
       key: `sip-body-${n}-${code}`,
       geometry: cached(`sip-body-${n}`, () =>
-        new THREE.BoxGeometry(n * PITCH - 0.3, SIP.height, SIP.thick).translate(0, 0.6 + SIP.height / 2, 0),
+        block(n * PITCH - 0.3, SIP.height, SIP.thick, 0, 0.6 + SIP.height / 2, 0, 0.3),
       ),
       material: materials,
       matrix,
@@ -1189,10 +1274,11 @@ export const POWER_OUTLINE = { outer: OUTER, inner: ARM_INNER, half: ARM_FAR } a
 /** Where the module's power LED sits, in its local frame. */
 export const POWER_LED = new THREE.Vector3(-9, PCB_TOP + 0.4, -12);
 
-const pcbMaterial = new THREE.MeshStandardMaterial({ color: 0xc21f26, roughness: 0.55 });
+const pcbMaterial = new THREE.MeshStandardMaterial({ color: 0xb81c22, roughness: 0.36 });
+let powerDecal: THREE.Material | null = null;
 const yellowMaterial = new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.5 });
 const keyMaterial = new THREE.MeshStandardMaterial({ color: 0xd9dbde, roughness: 0.45 });
-const canMaterial = new THREE.MeshStandardMaterial({ color: 0xc9ccd0, metalness: 0.6, roughness: 0.35 });
+const canMaterial = new THREE.MeshStandardMaterial({ color: 0xc9ccd0, metalness: 0.92, roughness: 0.3 });
 const fuseMaterial = new THREE.MeshStandardMaterial({ color: 0x2f7d4a, roughness: 0.5 });
 
 /** Rail pin positions across the board, in pitches from the centre between the rails. */
@@ -1211,8 +1297,7 @@ function powerParts(): {
   cans: THREE.BufferGeometry;
   fuse: THREE.BufferGeometry;
 } {
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
-    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const box = block;
   const span = (x0: number, x1: number, z0: number, z1: number, y0: number, h: number): THREE.BufferGeometry =>
     box(x1 - x0, h, z1 - z0, (x0 + x1) / 2, y0 + h / 2, (z0 + z1) / 2);
   return {
@@ -1234,15 +1319,34 @@ function powerParts(): {
     black: cached('pm-black', () => {
       // The barrel jack: a block with a round mouth facing out past the module's outer edge.
       const jack = span(JACK.x0 + 1.5, JACK.x1, JACK.z0 + 0.5, JACK.z1, PCB_TOP, JACK.top - 1);
-      const mouth = new THREE.CylinderGeometry(4.2, 4.2, 1.5, 24)
+      const mouth = turned(
+        [
+          [0, 0.1],
+          [3.1, 0.1],
+          [3.1, 1.35],
+          [3.25, 1.5],
+          [4.05, 1.5],
+          [4.2, 1.35],
+          [4.2, 0],
+        ].reverse() as [number, number][],
+        36,
+      )
         .rotateZ(Math.PI / 2)
-        .translate(JACK.x0 + 0.75, PCB_TOP + 5.6, (JACK.z0 + JACK.z1) / 2 + 0.2);
+        .translate(JACK.x0 + 1.5, PCB_TOP + 5.6, (JACK.z0 + JACK.z1) / 2 + 0.2);
       return mergeGeometries([
         jack,
         mouth,
         // the capacitors' plastic bases, and the slide switch's body between them
         ...CAPS_Z.map((z) => box(6.6, 1, 6.6, -14, PCB_TOP + 0.5, z)),
         box(4.4, 3, 8.6, -14, PCB_TOP + 1.5, -0.6),
+        // the dark inside of the USB socket's mouth, with its tongue left light
+        new THREE.BoxGeometry(0.06, 2.9, 6.6).translate(OUTER - 0.42, PCB_TOP + 1.95, 18.1),
+        // the stripe that marks each capacitor's negative side, printed on its top
+        ...CAPS_Z.map((z) =>
+          new THREE.CircleGeometry(2.62, 28, Math.PI * 0.68, Math.PI * 0.64)
+            .rotateX(-Math.PI / 2)
+            .translate(-14, PCB_TOP + 6.42, z),
+        ),
       ])!;
     }),
     metal: cached('pm-metal', () =>
@@ -1250,7 +1354,7 @@ function powerParts(): {
         ...RAIL_PINS.map((p) => box(0.64, PCB_Y + HOLE_DEPTH, 0.64, 0, (PCB_Y - HOLE_DEPTH) / 2, p * PITCH)),
         // the mini-USB socket at the outer edge, and the barrel jack's pin inside its mouth
         span(OUTER - 0.4, OUTER + 8.6, 14.2, 22, PCB_TOP, 3.9),
-        new THREE.CylinderGeometry(1, 1, 1.6, 12)
+        new THREE.CylinderGeometry(1, 1, 1.6, 20)
           .rotateZ(Math.PI / 2)
           .translate(JACK.x0 + 0.7, PCB_TOP + 5.6, (JACK.z0 + JACK.z1) / 2 + 0.2),
       ])!,
@@ -1262,7 +1366,22 @@ function powerParts(): {
     key: cached('pm-key', () => box(1.8, 2.2, 2.6, -14, PCB_TOP + 3.6, -1.6)),
     cans: cached('pm-cans', () =>
       mergeGeometries(
-        CAPS_Z.map((z) => new THREE.CylinderGeometry(3.15, 3.15, 5.4, 24).translate(-14, PCB_TOP + 1 + 2.7, z)),
+        CAPS_Z.map((z) =>
+          turned(
+            [
+              [3.15, 1],
+              [3.15, 1.7],
+              [2.9, 1.95],
+              [2.9, 2.15],
+              [3.15, 2.4],
+              [3.15, 6],
+              [3.0, 6.3],
+              [2.75, 6.4],
+              [0, 6.4],
+            ],
+            40,
+          ).translate(-14, PCB_TOP, z),
+        ),
       )!,
     ),
     fuse: cached('pm-fuse', () => box(3.2, 1, 2, -19.5, PCB_TOP + 0.5, 11.6)),
@@ -1384,6 +1503,22 @@ function powerPieces(pins: readonly V[], facing: number, state: number): Piece[]
   });
   return [
     { key: 'pm-pcb', geometry: g.pcb, material: pcbMaterial, matrix },
+    {
+      key: 'pm-print',
+      geometry: cached('pm-print', () =>
+        new THREE.PlaneGeometry(BODY_INNER - OUTER - 0.5, PCB_WIDTH - 0.5)
+          .rotateX(-Math.PI / 2)
+          .translate((OUTER + BODY_INNER) / 2, PCB_TOP + 0.012, 0),
+      ),
+      material: (powerDecal ??= new THREE.MeshStandardMaterial({
+        map: powerTopTexture(BODY_INNER - OUTER - 0.5, PCB_WIDTH - 0.5),
+        roughness: 0.36,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })),
+      matrix,
+    },
     { key: 'pm-black', geometry: g.black, material: epoxyMaterial, matrix },
     { key: 'pm-metal', geometry: g.metal, material: tinMaterial, matrix },
     { key: 'pm-yellow', geometry: g.yellow, material: yellowMaterial, matrix },
@@ -1426,25 +1561,62 @@ const heldCapMaterial = new THREE.MeshStandardMaterial({
 function buttonPieces(pins: readonly V[], pressed: boolean, held: boolean): Piece[] {
   const matrix = new THREE.Matrix4().makeTranslation(centroid(pins).x, H, centroid(pins).z);
   const legs = cached('btn-metal', () => {
-    const parts: THREE.BufferGeometry[] = [];
-    for (const x of [-PITCH, PITCH]) {
-      for (const z of [-1.5 * PITCH, 1.5 * PITCH]) {
-        parts.push(
-          new THREE.BoxGeometry(0.7, 0.3, Math.abs(z) - 2.8).translate(
-            x,
-            1,
-            Math.sign(z) * (2.8 + (Math.abs(z) - 2.8) / 2),
-          ),
-          new THREE.BoxGeometry(0.7, HOLE_DEPTH + 1.15, 0.3).translate(x, (1.15 - HOLE_DEPTH) / 2, z),
-        );
-      }
-    }
-    return mergeGeometries(parts)!;
+    const one = sheetLeg({ half: 2.95, down: 1.5 * PITCH, out: 1.05, wide: 0.75, pin: 0.62, depth: HOLE_DEPTH });
+    return mergeGeometries(
+      [-PITCH, PITCH].flatMap((x) => [one.clone().translate(x, 0, 0), one.clone().rotateY(Math.PI).translate(x, 0, 0)]),
+    )!;
   });
-  const plate = cached('btn-plate', () => new THREE.BoxGeometry(6.2, 0.3, 6.2).translate(0, BUTTON_TOP - 0.15, 0));
-  const body = cached('btn-body', () => new THREE.BoxGeometry(6, 3.4, 6).translate(0, 0.2 + 1.7, 0));
+  const plate = cached('btn-plate', () => {
+    // A stamped lid with a hole for the cap, held down by a rivet in each corner.
+    const lid = new THREE.Shape();
+    const [e, c] = [3.06, 0.5];
+    lid.moveTo(-e + c, -e);
+    lid.lineTo(e - c, -e);
+    lid.quadraticCurveTo(e, -e, e, -e + c);
+    lid.lineTo(e, e - c);
+    lid.quadraticCurveTo(e, e, e - c, e);
+    lid.lineTo(-e + c, e);
+    lid.quadraticCurveTo(-e, e, -e, e - c);
+    lid.lineTo(-e, -e + c);
+    lid.quadraticCurveTo(-e, -e, -e + c, -e);
+    lid.holes.push(new THREE.Path().absarc(0, 0, BUTTON_CAP_R + 0.12, 0, Math.PI * 2, true));
+    return new THREE.ExtrudeGeometry(lid, {
+      depth: 0.22,
+      bevelThickness: 0.05,
+      bevelSize: 0.05,
+      bevelOffset: -0.05,
+      bevelSegments: 1,
+      curveSegments: 20,
+    })
+      .rotateX(-Math.PI / 2)
+      .translate(0, BUTTON_TOP - 0.27, 0);
+  });
+  const body = cached('btn-body', () =>
+    mergeGeometries([
+      block(6, 3.5, 6, 0, 0.2 + 1.75, 0, 0.3),
+      ...[-1, 1].flatMap((x) =>
+        [-1, 1].map((z) =>
+          turned(
+            [
+              [0.42, 0],
+              [0.42, 0.12],
+              [0.3, 0.22],
+              [0, 0.24],
+            ],
+            14,
+          ).translate(x * 2.3, BUTTON_TOP - 0.02, z * 2.3),
+        ),
+      ),
+    ])!,
+  );
   const cap = cached('btn-cap', () =>
-    new THREE.CylinderGeometry(BUTTON_CAP_R, BUTTON_CAP_R, 1.4, 24).translate(0, BUTTON_TOP + 0.7, 0),
+    turned([
+      [BUTTON_CAP_R, -0.6],
+      [BUTTON_CAP_R, 1.2],
+      [BUTTON_CAP_R - 0.06, 1.34],
+      [BUTTON_CAP_R - 0.2, 1.4],
+      [0, 1.4],
+    ]).translate(0, BUTTON_TOP, 0),
   );
   // Pressing only moves the cap, so the scene can update it in place.
   const capMatrix = pressed ? matrix.clone().multiply(new THREE.Matrix4().makeTranslation(0, -0.6, 0)) : matrix;
@@ -1560,8 +1732,8 @@ function nanoPins(): { x: number; z: number; name: string }[] {
   );
 }
 
-const nanoPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1f5f9e, roughness: 0.5 });
-const nanoChromeMaterial = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, metalness: 0.9, roughness: 0.3 });
+const nanoPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1f5f9e, roughness: 0.34 });
+const nanoChromeMaterial = new THREE.MeshStandardMaterial({ color: 0xd2d5da, metalness: 1, roughness: 0.22 });
 const nanoButtonMaterial = new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.5 });
 let nanoDecal: THREE.Material | null = null;
 
@@ -1573,8 +1745,7 @@ function nanoParts(): {
   chrome: THREE.BufferGeometry;
   button: THREE.BufferGeometry;
 } {
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
-    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const box = block;
   const pins = nanoPins();
   return {
     pcb: cached('nano-pcb', () =>
@@ -1595,6 +1766,8 @@ function nanoParts(): {
         box(5, 2.5, 7.6, 18.5, NANO_TOP + 1.25, 0),
         // reset button body (the voltage regulator is on the underside)
         box(6, 1.6, 3.6, -3.5, NANO_TOP + 0.8, 0),
+        // the inside of the USB socket's mouth
+        new THREE.BoxGeometry(0.06, 2.9, 6.5).translate(-NANO.length / 2 - 1.31, NANO_TOP + 2, 0),
       ])!,
     ),
     metal: cached('nano-metal', () =>
@@ -1685,7 +1858,7 @@ export const LCD_SCREEN = {
   width: 16,
 };
 
-const lcdPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x2c6a36, roughness: 0.55 });
+const lcdPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x2c6a36, roughness: 0.36 });
 const lcdFrameMaterial = new THREE.MeshStandardMaterial({ color: 0x2a2b2c, metalness: 0.55, roughness: 0.45 });
 /** The glass with the backlight off: a dull olive green. */
 const lcdGlassMaterial = new THREE.MeshStandardMaterial({ color: 0x8d985a, roughness: 0.3 });
@@ -1697,8 +1870,7 @@ function lcdParts(): {
   black: THREE.BufferGeometry;
   metal: THREE.BufferGeometry;
 } {
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
-    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const box = block;
   const pinX = (i: number): number => (i - 7.5) * PITCH;
   const { x: cx, z: cz } = LCD_CENTER;
   return {
@@ -1775,12 +1947,11 @@ function picoPins(): { x: number; z: number; name: string }[] {
   );
 }
 
-const picoPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1d7c42, roughness: 0.5 });
+const picoPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1d7c42, roughness: 0.34 });
 let picoDecal: THREE.Material | null = null;
 
 function picoParts(): Record<'pcb' | 'top' | 'black' | 'metal' | 'chrome' | 'button', THREE.BufferGeometry> {
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
-    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const box = block;
   const pins = picoPins();
   return {
     pcb: cached('pico-pcb', () =>
@@ -1799,6 +1970,8 @@ function picoParts(): Record<'pcb' | 'top' | 'black' | 'metal' | 'chrome' | 'but
         box(7, 0.9, 7, 2, PICO_TOP + 0.45, 0),
         box(5.3, 1.2, 5.3, -7.5, PICO_TOP + 0.6, 0),
         box(3, 1, 3, 14, PICO_TOP + 0.5, 3),
+        // the inside of the USB socket's mouth
+        new THREE.BoxGeometry(0.06, 1.7, 6.6).translate(-PICO.length / 2 - 0.81, PICO_TOP + 1.3, 0),
       ])!,
     ),
     metal: cached('pico-metal', () =>
@@ -1881,15 +2054,14 @@ export function tftScreenGeometry(lift: number): THREE.BufferGeometry {
   return g;
 }
 
-const tftPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1f4c86, roughness: 0.55 });
+const tftPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1f4c86, roughness: 0.34 });
 const tftFrameMaterial = new THREE.MeshStandardMaterial({ color: 0xe6e4de, roughness: 0.5 });
 const tftFlexMaterial = new THREE.MeshStandardMaterial({ color: 0xc9772a, roughness: 0.45 });
 /** The glass with nothing on it: nearly black. */
-const tftGlassMaterial = new THREE.MeshStandardMaterial({ color: 0x0b0c0f, roughness: 0.15, metalness: 0.2 });
+const tftGlassMaterial = new THREE.MeshStandardMaterial({ color: 0x0b0c0f, roughness: 0.07, metalness: 0.2 });
 
 function tftParts(): Record<'pcb' | 'frame' | 'flex' | 'glass' | 'black' | 'metal', THREE.BufferGeometry> {
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
-    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const box = block;
   const pinX = (i: number): number => (i - 3.5) * PITCH;
   const holes = [-1, 1].flatMap((sx) =>
     [-1, 1].map((sz) => [sx * (TFT.length / 2 - 2.3), TFT_CENTER_Z + sz * (TFT.width / 2 - 2.3)] as const),
@@ -1971,13 +2143,12 @@ const AMP_TOP = AMP.spacer + AMP.pcb;
 const AMP_CENTER_Z = AMP.width / 2 - 1.8;
 const AMP_SPEAKER_Z = AMP_CENTER_Z + AMP.width / 2 + AMP.speaker.radius + 2;
 
-const ampPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x24498f, roughness: 0.55 });
+const ampPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x24498f, roughness: 0.34 });
 const ampConeMaterial = new THREE.MeshStandardMaterial({ color: 0x2c2d30, roughness: 0.85 });
 const ampRedMaterial = new THREE.MeshStandardMaterial({ color: 0xb8372f, roughness: 0.6 });
 
 function ampParts(): Record<'pcb' | 'black' | 'metal' | 'cone' | 'red' | 'lead', THREE.BufferGeometry> {
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
-    new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const box = block;
   const pinX = (i: number): number => (i - 3) * PITCH;
   const { radius, height } = AMP.speaker;
   const edge = AMP_CENTER_Z + AMP.width / 2;
@@ -2456,12 +2627,4 @@ export function ledLensGeometry(size: number): THREE.BufferGeometry {
 export function ledDome(size: number): THREE.Vector3 {
   const shape = ledShape(size);
   return new THREE.Vector3(0, LED_BASE + 1 + shape.straight + shape.body * 0.32, 0);
-}
-
-/** The glowing chip inside a lit LED: a small bright core just above the reflector cup. */
-export function ledCoreGeometry(size: number): THREE.BufferGeometry {
-  const k = size === 3 ? 0.62 : 1;
-  return cached(`led-core-${size}`, () =>
-    new THREE.SphereGeometry(0.9 * k, 14, 10).scale(1, 1.25, 1).translate(0, LED_BASE + 1 + 2.6 * k, 0),
-  );
 }
