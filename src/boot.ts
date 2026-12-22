@@ -6,6 +6,7 @@ import { Store } from './app/store';
 import { benchDoc } from './app/bench';
 import { runStressTest } from './app/stress';
 import { Tools } from './app/tools/tools';
+import { bindLamp } from './ui/lamp';
 import { UI } from './ui/ui';
 import { readSetting } from './ui/settings';
 import { View } from './view/view';
@@ -21,6 +22,7 @@ const sync = new SceneSync(view, store);
 const sim = new Simulation(store, sync, view);
 const tools = new Tools(view, store, sync, sim, canvas);
 const ui = new UI(store, tools, view, sync, sim);
+bindLamp(view);
 // On a phone a circuit opens seen from straight above, as in the app: the easiest view to work in there.
 view.fit(sync.boardsBox(), false, document.documentElement.classList.contains('phone') || undefined);
 

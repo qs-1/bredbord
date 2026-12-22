@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Desk } from './desk';
 import { FlatCamera } from './flat-camera';
-import { Grounding, GROUNDING } from './grounding';
+import { Grounding, GROUNDING, groundUniforms } from './grounding';
 import { holeFlat, setHoleDepth } from './holes';
 import { LIGHT_DIRECTION, type Theme } from './materials';
 import { disposeStudio, studio } from './studio';
@@ -34,6 +34,13 @@ const SCENE_THEMES: Record<
   light: { background: 0xe9e7e1, sky: 0xffffff, ground: 0xcfcac0, hemi: 0.1, env: 0.56, key: 1.62 },
   dark: { background: 0x132a24, sky: 0xeeeeee, ground: 0x12201c, hemi: 0.28, env: 0.34, key: 1.85 },
 };
+
+/**
+ * The room with the desk lamp off: enough light left to see the parts by, so what's lit on the board is
+ * what lights it. How much of each light stays, and how much further the LEDs' own light goes.
+ */
+const LAMP_OFF = { background: 0x353230, hemi: 0.35, env: 0.17, key: 0.06, spill: 1.9 };
+const LAMP_MS = 520;
 
 /**
  * While the camera moves, a scene too big for the graphics to keep up with is drawn at a lower
@@ -98,6 +105,11 @@ export class View {
   private dirty = true;
   private continuous = 0;
   private tween: Tween | null = null;
+  private theme: Theme = 'light';
+  /** How far on the desk lamp is, 0 to 1, and where it's heading. */
+  private lamp = 1;
+  private lampTo = 1;
+  private lampAt = 0;
   /** While a picture is being taken from above: the camera moves, but nothing is told. */
   private capturing = false;
   /** While a picture is being framed: the area to frame is the 4:3 middle of the canvas, with no panels over it. */
@@ -224,15 +236,38 @@ export class View {
   }
 
   setTheme(theme: Theme): void {
-    const t = SCENE_THEMES[theme];
-    this.background.setHex(t.background);
-    (this.scene.fog as THREE.Fog).color.setHex(t.background);
-    this.hemi.color.setHex(t.sky);
-    this.hemi.groundColor.setHex(t.ground);
-    this.hemi.intensity = t.hemi;
-    this.key.intensity = t.key;
-    this.scene.environmentIntensity = t.env;
+    this.theme = theme;
+    this.hemi.color.setHex(SCENE_THEMES[theme].sky);
+    this.hemi.groundColor.setHex(SCENE_THEMES[theme].ground);
     this.desk?.setTheme(theme);
+    this.light();
+  }
+
+  get lampOn(): boolean {
+    return this.lampTo === 1;
+  }
+
+  /** Switches the desk lamp. It fades, unless `now` or the reader has asked for less motion. */
+  setLamp(on: boolean, now = false): void {
+    this.lampTo = on ? 1 : 0;
+    this.lampAt = performance.now();
+    if (now || matchMedia('(prefers-reduced-motion: reduce)').matches) this.lamp = this.lampTo;
+    this.light();
+  }
+
+  /** Sets every light in the scene for how far on the lamp is. */
+  private light(): void {
+    const t = SCENE_THEMES[this.theme];
+    // Light is added up in even steps but seen in ratios, so the fade is squared to look steady.
+    const k = this.lamp * this.lamp;
+    const at = (off: number): number => off + (1 - off) * k;
+    this.background.setHex(LAMP_OFF.background).lerp(new THREE.Color(t.background), k);
+    (this.scene.fog as THREE.Fog).color.copy(this.background);
+    this.hemi.intensity = t.hemi * at(LAMP_OFF.hemi);
+    this.key.intensity = t.key * at(LAMP_OFF.key);
+    this.scene.environmentIntensity = t.env * at(LAMP_OFF.env);
+    groundUniforms.uSpill.value = LAMP_OFF.spill + (1 - LAMP_OFF.spill) * k;
+    this.desk?.redrawAll();
     this.invalidate();
   }
 
@@ -292,6 +327,10 @@ export class View {
     const position = this.camera.position.clone();
     const target = this.controls.target.clone();
     const tween = this.tween;
+    // A circuit's own picture is always taken with the lamp on, so a page of them matches.
+    const lamp = this.lamp;
+    this.lamp = 1;
+    this.light();
     this.tween = null;
     this.capturing = true;
     this.framing = true;
@@ -300,6 +339,8 @@ export class View {
       return this.picture();
     } finally {
       this.framing = false;
+      this.lamp = lamp;
+      this.light();
       this.camera.position.copy(position);
       this.controls.target.copy(target);
       this.controls.update();
@@ -736,6 +777,12 @@ export class View {
       moving = true;
     }
     if (moving) this.lastMove = now;
+    if (this.lamp !== this.lampTo) {
+      const step = Math.min(1, Math.max(0, now - this.lampAt) / LAMP_MS);
+      this.lampAt = now;
+      this.lamp += Math.sign(this.lampTo - this.lamp) * Math.min(step, Math.abs(this.lampTo - this.lamp));
+      this.light();
+    }
     const inMotion = this.lowResWhileMoving && now - this.lastMove < STILL_MS;
     if (this.setScale(inMotion ? this.motionScale : 1)) this.dirty = true;
     // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.

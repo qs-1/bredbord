@@ -3027,7 +3027,7 @@ a.primary {
 .phone .camera > .grp {
   overflow: hidden;
 }
-.phone .camera > .grp:first-child {
+.phone .camera > .grp:not(:last-child) {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }

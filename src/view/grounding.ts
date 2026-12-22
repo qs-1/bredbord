@@ -167,12 +167,30 @@ export interface SpillLight {
 
 let spillLights: readonly SpillLight[] = [];
 let spillVersion = 0;
+/** What's lit, by what kind of thing it is: each kind is brought up to date on its own. */
+const spillSources = new Map<string, readonly SpillLight[]>();
 
-/** What's lit now. The picture of it is painted just before the next frame. */
-export function setSpillLights(lights: readonly SpillLight[]): void {
-  if (!lights.length && !spillLights.length) return;
-  spillLights = lights;
+/** What's lit now among the LEDs or the screens. The picture of it all is painted just before the next frame. */
+export function setSpillLights(lights: readonly SpillLight[], from: 'leds' | 'lcd' | 'tft' = 'leds'): void {
+  if (!lights.length && !spillSources.get(from)?.length) return;
+  spillSources.set(from, lights);
+  spillLights = [...spillSources.values()].flat();
   spillVersion++;
+}
+
+/** The light of a screen lying at `matrix`: a row of soft lights along it, since it's far longer than it's wide. */
+export function screenLights(
+  matrix: THREE.Matrix4,
+  center: THREE.Vector3,
+  along: THREE.Vector3,
+  color: THREE.Color,
+  reach: number,
+): SpillLight[] {
+  return [-1, 0, 1].map((k) => ({
+    at: center.clone().addScaledVector(along, k).applyMatrix4(matrix),
+    color,
+    reach,
+  }));
 }
 
 /** Whether materials read the LEDs' light, so nothing else has to draw it on the board. */
