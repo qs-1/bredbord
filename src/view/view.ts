@@ -371,6 +371,11 @@ export class View {
     this.dirty = true;
   }
 
+  /** A different circuit is on the desk now, not the old one changed. */
+  newCircuit(): void {
+    this.grounding?.forget();
+  }
+
   onCameraChange(fn: () => void): void {
     this.cameraListeners.add(fn);
   }

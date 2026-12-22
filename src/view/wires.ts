@@ -369,6 +369,8 @@ function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor | 'leve
   }
   mesh.castShadow = true;
   mesh.receiveShadow = true;
+  // LEDs' light gets round a wire (see grounding.ts).
+  mesh.userData.thin = true;
   return mesh;
 }
 

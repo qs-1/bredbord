@@ -11,10 +11,12 @@
 
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
-import { LIGHT_DIRECTION } from './materials';
+import { LIGHT_DIRECTION, tinMaterial } from './materials';
 
 /** Only the passes that draw the shadow map see lights on this layer (desk.ts has 30 and 31). */
 const PROBE_LAYER = 29;
+/** What stands in the way of an LED's light is put on this one while its height is drawn. */
+const HEIGHT_LAYER = 28;
 /** How far past the boards the picture reaches, mm: about as far as a shadow gets. */
 const MARGIN = 46;
 /** Just clear of a surface, so it isn't in its own shadow. */
@@ -31,13 +33,14 @@ export interface GroundingQuality {
   probe: number;
   /** Directions drawn in each frame. */
   each: number;
-  /** Pixels along each side of the picture of the LEDs' light. */
+  /** Pixels along each side of the picture of the LEDs' light, and looks along the way to each LED. */
   spill: number;
+  steps: number;
 }
 
 export const GROUNDING: Record<'low' | 'high', GroundingQuality> = {
-  low: { sky: 18, sun: 8, size: 1024, probe: 1024, each: 2, spill: 256 },
-  high: { sky: 44, sun: 24, size: 2048, probe: 2048, each: 4, spill: 512 },
+  low: { sky: 18, sun: 8, size: 1024, probe: 1024, each: 2, spill: 256, steps: 7 },
+  high: { sky: 44, sun: 24, size: 2048, probe: 2048, each: 4, spill: 512, steps: 12 },
 };
 
 /** Shared by every material that looks the light up. */
@@ -47,6 +50,7 @@ export const groundUniforms = {
   /** Where the picture starts (x, z) and one over its size, mm. */
   uGroundRect: { value: new THREE.Vector4(0, 0, 1, 1) },
   uGroundOn: { value: 0 },
+  /** The LEDs' light, three pictures side by side: on the boards, on the tops of what's there, and on the desk. */
   uSpillMap: { value: null as THREE.Texture | null },
   /** How bright the LEDs' light looks: more with the room's lights down. */
   uSpill: { value: 1 },
@@ -66,7 +70,10 @@ float groundWithin(vec2 uv) {
   return e.x * e.y * uGroundOn;
 }
 vec4 groundAt(vec2 uv) { return mix(vec4(1.0), texture2D(uGroundMap, uv), groundWithin(uv)); }
-vec3 spillAt(vec2 uv) { return texture2D(uSpillMap, uv).rgb * (uSpill * groundWithin(uv)); }
+// The LEDs' light on the boards (0), on the top of whatever is there (1) or on the desk (2).
+vec3 spillAt(vec2 uv, float level) {
+  return texture2D(uSpillMap, vec2((clamp(uv.x, 0.003, 0.997) + level) / 3.0, uv.y)).rgb * (uSpill * groundWithin(uv));
+}
 `;
 
 /**
@@ -78,18 +85,25 @@ export type GroundMode = 'board' | 'part' | 'foot';
 const READ: Record<GroundMode, string> = {
   board: /* glsl */ `
     float groundOpen = ground.r;
-    float spillFacing = 1.0;`,
+    vec3 spill = spillAt(groundSpot, 0.0);`,
   // The nearer a side is to the board, the more of the sky the part itself and its neighbours hide.
   // What faces up sees the sky whatever is below it.
+  // An LED's light on a side is what falls just outside it, so the far side of a part is dark.
   part: /* glsl */ `
-    float groundUp = dot(normal, viewMatrix[1].xyz);
+    vec3 groundOut = (vec4(normal, 0.0) * viewMatrix).xyz;
+    float groundUp = groundOut.y;
     float groundHigh = max(0.0, vGround.y - ${H.toFixed(2)});
     float groundOpen = 1.0 - (1.0 - ground.r) * 0.82 * exp(-groundHigh / 3.4) * (1.0 - smoothstep(0.45, 0.95, groundUp));
-    float spillFacing = exp(-groundHigh / 13.0);`,
+    vec3 spill = mix(
+      spillAt(groundUv(vGround + groundOut * 1.3), 0.0) * mix(0.4, 1.0, smoothstep(-0.8, -0.1, groundUp)),
+      spillAt(groundSpot, 1.0),
+      smoothstep(0.35, 0.85, groundUp)
+    ) * exp(-groundHigh / 13.0);`,
   foot: /* glsl */ `
-    float groundUp = dot(normal, viewMatrix[1].xyz);
+    vec3 groundOut = (vec4(normal, 0.0) * viewMatrix).xyz;
+    float groundUp = groundOut.y;
     float groundOpen = 1.0 - (1.0 - ground.g) * 0.8 * exp(-max(0.0, vGround.y) / 4.5) * (1.0 - smoothstep(0.45, 0.95, groundUp));
-    float spillFacing = 0.35;`,
+    vec3 spill = mix(spillAt(groundUv(vGround + groundOut * 1.3), 2.0), spillAt(groundSpot, 1.0), smoothstep(0.35, 0.85, groundUp)) * 0.35;`,
 };
 
 /** Every lit material in something standing on the desk: shade where it stands, and the LEDs' light on it. */
@@ -143,7 +157,6 @@ export function grounded<M extends THREE.Material>(material: M, mode: GroundMode
           reflectedLight.indirectSpecular *= mix(1.0, groundOpen, 0.75);
           // Metal is all reflection: it needs more of the room than plastic does to look like metal.
           reflectedLight.indirectSpecular *= 1.0 + 0.6 * metalnessFactor;
-          vec3 spill = spillAt(groundSpot) * spillFacing;
           reflectedLight.indirectDiffuse += spill * material.diffuseColor;
           // Shiny black plastic shows a light beside it too, though it has hardly any colour of its own.
           reflectedLight.indirectSpecular += spill * (0.05 * (1.0 - material.roughness));
@@ -163,6 +176,8 @@ export interface SpillLight {
   at: THREE.Vector3;
   color: THREE.Color;
   reach: number;
+  /** How far round it there's nothing but the light itself, mm: what it's in doesn't stand in its way. */
+  clear?: number;
 }
 
 let spillLights: readonly SpillLight[] = [];
@@ -186,11 +201,12 @@ export function screenLights(
   color: THREE.Color,
   reach: number,
 ): SpillLight[] {
-  return [-1, 0, 1].map((k) => ({
-    at: center.clone().addScaledVector(along, k).applyMatrix4(matrix),
-    color,
-    reach,
-  }));
+  return [-1, 0, 1].map((k) => {
+    // From a little over the glass, as it shines out all over: its frame is no wall round one point.
+    const at = center.clone().addScaledVector(along, k).applyMatrix4(matrix);
+    at.y += 5;
+    return { at, color, reach };
+  });
 }
 
 /** Whether materials read the LEDs' light, so nothing else has to draw it on the board. */
@@ -226,16 +242,40 @@ void main() {
 }
 `;
 
+/** How high things stand, seen from straight above. */
+const HEIGHT_VERTEX = /* glsl */ `
+uniform vec4 uRect;
+varying float vHeight;
+void main() {
+  vec4 p = vec4(position, 1.0);
+  #ifdef USE_INSTANCING
+    p = instanceMatrix * p;
+  #endif
+  p = modelMatrix * p;
+  vHeight = p.y;
+  gl_Position = vec4((p.xz - uRect.xy) / uRect.zw * 2.0 - 1.0, 1.0 - clamp(p.y, 0.0, 200.0) / 100.0, 1.0);
+}
+`;
+const HEIGHT_FRAGMENT = /* glsl */ `
+varying float vHeight;
+void main() { gl_FragColor = vec4(vHeight, 0.0, 0.0, 1.0); }
+`;
+
 const SPILL_VERTEX = /* glsl */ `
 uniform vec4 uRect;
 varying vec2 vAt;
 varying vec3 vColor;
 varying float vReach;
+varying vec2 vSpot;
+varying vec4 vLight; // x, z, height, and how far round it is clear
 void main() {
   vAt = position.xy * 2.0;
   vColor = instanceColor;
   vReach = instanceMatrix[0].x;
   vec2 p = (instanceMatrix * vec4(position, 1.0)).xy;
+  vSpot = p;
+  // The quad is flat, so the third column is free to say more about its light.
+  vLight = vec4(instanceMatrix[3].xy, instanceMatrix[2].xy);
   gl_Position = vec4((p - uRect.xy) / uRect.zw * 2.0 - 1.0, 0.0, 1.0);
 }
 `;
@@ -244,12 +284,34 @@ const SPILL_FRAGMENT = /* glsl */ `
 varying vec2 vAt;
 varying vec3 vColor;
 varying float vReach;
+varying vec2 vSpot;
+varying vec4 vLight;
+uniform sampler2D uHeights;
+uniform vec4 uRect;
+uniform float uLevel; // 0 the boards, 1 the top of whatever is there, 2 the desk
+float heightAt(vec2 p) { return texture2D(uHeights, (p - uRect.xy) / uRect.zw).r; }
+// How much of the light gets here past what stands between: a walk along the line to it, over the heights.
+float reaches() {
+  float here = heightAt(vSpot);
+  float from = uLevel < 0.5 ? ${H.toFixed(2)} : uLevel < 1.5 ? here : 0.0;
+  // Something lies right over this spot (a module's board over the desk).
+  float open = 1.0 - smoothstep(0.6, 2.0, here - from);
+  vec2 way = vLight.xy - vSpot;
+  float far = max(length(way), 0.001);
+  for (int i = 0; i < STEPS; i++) {
+    float t = (float(i) + 0.6) / float(STEPS);
+    if (far * (1.0 - t) < vLight.w) break;
+    float over = heightAt(vSpot + way * t) - mix(from + 0.4, vLight.z, t);
+    open *= 1.0 - smoothstep(0.0, 1.4, over);
+  }
+  return open;
+}
 void main() {
   float d = length(vAt);
   if (d >= 1.0) discard;
   float r = d * vReach * 0.5 / 6.5;
   float light = pow(1.0 + r * r, -1.5) * (1.0 - d * d) * (1.0 - d * d);
-  gl_FragColor = vec4(vColor * light, 1.0);
+  gl_FragColor = vec4(vColor * light * reaches(), 1.0);
 }
 `;
 
@@ -311,8 +373,24 @@ export class Grounding {
   private readonly spillMaterial = new THREE.ShaderMaterial({
     vertexShader: SPILL_VERTEX,
     fragmentShader: SPILL_FRAGMENT,
-    uniforms: { uRect: { value: new THREE.Vector4() } },
+    uniforms: { uRect: { value: new THREE.Vector4() }, uHeights: { value: null }, uLevel: { value: 0 } },
+    defines: { STEPS: 10 },
     ...ADDING,
+  });
+  private readonly heightMaterial = new THREE.ShaderMaterial({
+    vertexShader: HEIGHT_VERTEX,
+    fragmentShader: HEIGHT_FRAGMENT,
+    uniforms: { uRect: { value: new THREE.Vector4() } },
+    side: THREE.DoubleSide,
+  });
+  /** Sees everything, wherever it is: the shader places things itself. */
+  private readonly heightCamera = new THREE.OrthographicCamera(-1e4, 1e4, 1e4, -1e4, -1e4, 1e4);
+  private readonly heights = new THREE.WebGLRenderTarget(1, 1, {
+    type: THREE.HalfFloatType,
+    format: THREE.RedFormat,
+    generateMipmaps: false,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
   });
   private readonly spillScene = new THREE.Scene();
   private readonly spillQuad = new THREE.PlaneGeometry(1, 1);
@@ -356,6 +434,7 @@ export class Grounding {
     this.shown = target(quality.size);
     this.next = target(quality.size);
     this.spillTarget = target(quality.spill);
+    this.heightCamera.layers.set(HEIGHT_LAYER);
     this.probe.castShadow = true;
     this.probe.layers.set(PROBE_LAYER);
     this.probeCamera.layers.set(PROBE_LAYER);
@@ -371,7 +450,10 @@ export class Grounding {
     this.quality = q;
     this.shown.setSize(q.size, q.size);
     this.next.setSize(q.size, q.size);
-    this.spillTarget.setSize(q.spill, q.spill);
+    this.spillTarget.setSize(q.spill * 3, q.spill);
+    this.heights.setSize(q.size / 2, q.size / 2);
+    this.spillMaterial.defines.STEPS = q.steps;
+    this.spillMaterial.needsUpdate = true;
     this.probe.shadow.mapSize.set(q.probe, q.probe);
     this.directions.length = 0;
     for (let i = 0; i < q.sky; i++) {
@@ -414,6 +496,12 @@ export class Grounding {
   invalidate(): void {
     if (this.at === 0 || this.at >= this.directions.length) this.restart();
     else this.stale = true;
+  }
+
+  /** A different circuit: nothing of the old one's picture holds, so the new one is painted all at once. */
+  forget(): void {
+    this.ready = false;
+    this.restart();
   }
 
   /** Everything drawn on the graphics card is gone: start again. */
@@ -465,6 +553,7 @@ export class Grounding {
     groundUniforms.uGroundRect.value.set(this.rect.x, this.rect.y, 1 / this.rect.z, 1 / this.rect.w);
     groundUniforms.uGroundOn.value = 1;
     this.ready = true;
+    this.drawHeights(scene);
     this.spillDrawn = -1;
     if (this.stale) this.restart();
     return true;
@@ -535,6 +624,40 @@ export class Grounding {
     r.render(this.gatherScene, this.quadCamera);
   }
 
+  /** How high everything stands that an LED's light can't go through: not clear plastic, nor wires and bare legs, which it gets round. */
+  private drawHeights(scene: THREE.Scene): void {
+    scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const solid =
+        o.castShadow &&
+        !o.userData.thin &&
+        ![o.material].flat().some((m: THREE.Material) => m.transparent || m === tinMaterial);
+      if (solid) o.layers.enable(HEIGHT_LAYER);
+      else o.layers.disable(HEIGHT_LAYER);
+    });
+    const r = this.renderer;
+    const previous = r.getRenderTarget();
+    const color = r.getClearColor(new THREE.Color());
+    const alpha = r.getClearAlpha();
+    const { autoClear } = r;
+    const { background, overrideMaterial } = scene;
+    const waiting = r.shadowMap.needsUpdate;
+    this.heightMaterial.uniforms.uRect.value.copy(this.rect);
+    scene.background = null;
+    scene.overrideMaterial = this.heightMaterial;
+    r.shadowMap.needsUpdate = false;
+    r.autoClear = true;
+    r.setClearColor(0x000000, 0);
+    r.setRenderTarget(this.heights);
+    r.render(scene, this.heightCamera);
+    scene.background = background;
+    scene.overrideMaterial = overrideMaterial;
+    r.shadowMap.needsUpdate = waiting;
+    r.setClearColor(color, alpha);
+    r.autoClear = autoClear;
+    r.setRenderTarget(previous);
+  }
+
   /** Brings the LEDs' light up to date. */
   paintSpill(): void {
     if (!this.ready || this.spillDrawn === spillVersion) return;
@@ -554,6 +677,8 @@ export class Grounding {
     const m = new THREE.Matrix4();
     list.forEach((l, i) => {
       m.makeScale(l.reach, l.reach, 1).setPosition(l.at.x, l.at.z, 0);
+      m.elements[8] = l.at.y;
+      m.elements[9] = l.clear ?? 0;
       mesh.setMatrixAt(i, m);
       mesh.setColorAt(i, l.color);
     });
@@ -561,17 +686,26 @@ export class Grounding {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     const g = groundUniforms.uGroundRect.value;
-    this.spillMaterial.uniforms.uRect.value.set(g.x, g.y, 1 / g.z, 1 / g.w);
+    const u = this.spillMaterial.uniforms;
+    u.uRect.value.set(g.x, g.y, 1 / g.z, 1 / g.w);
+    u.uHeights.value = this.heights.texture;
     const r = this.renderer;
     const previous = r.getRenderTarget();
     const color = r.getClearColor(new THREE.Color());
     const alpha = r.getClearAlpha();
     const autoClear = r.autoClear;
     r.autoClear = false;
+    const size = this.quality.spill;
+    this.spillTarget.viewport.set(0, 0, size * 3, size);
     r.setRenderTarget(this.spillTarget);
     r.setClearColor(0x000000, 0);
     r.clear(true, false, false);
-    if (list.length) r.render(this.spillScene, this.quadCamera);
+    for (let level = 0; list.length && level < 3; level++) {
+      u.uLevel.value = level;
+      this.spillTarget.viewport.set(size * level, 0, size, size);
+      r.setRenderTarget(this.spillTarget);
+      r.render(this.spillScene, this.quadCamera);
+    }
     r.setClearColor(color, alpha);
     r.autoClear = autoClear;
     r.setRenderTarget(previous);

@@ -251,7 +251,9 @@ export class Glow {
         ),
       ]);
       thrown.push({
-        at: item.center,
+        // From just over the face it shines out of, or what it's in would keep it all to itself.
+        at: item.center.clone().setY(item.center.y + (item.kind === 'halo' ? 4 : item.kind === 'small' ? 1 : 0)),
+        clear: item.kind === 'led' ? 3 * scale : 1,
         color: new THREE.Color(item.color).multiplyScalar(
           (item.kind === 'small' ? 0.35 : item.kind === 'halo' ? 0.9 : 1.5 * scale) * item.level,
         ),

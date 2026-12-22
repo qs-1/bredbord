@@ -197,7 +197,7 @@ export class Desk {
           vec2 place = deskViewToTable(normalize(cameraPosition - vDeskWorld)) * (DESK_TABLE - 1.0) + 0.5;
           vec4 diffuseLight = texture2D(uDeskLight, place / vec2(2.0 * DESK_TABLE, DESK_TABLE));
           vec4 specularLight = texture2D(uDeskLight, (place + vec2(DESK_TABLE, 0.0)) / vec2(2.0 * DESK_TABLE, DESK_TABLE));
-          vec3 outgoingLight = diffuseColor.rgb * (diffuseLight.rgb * sky + shadow * diffuseLight.a + spillAt(groundSpot) * 0.4) + specularLight.rgb * sky + shadow * specularLight.a;`,
+          vec3 outgoingLight = diffuseColor.rgb * (diffuseLight.rgb * sky + shadow * diffuseLight.a + spillAt(groundSpot, 2.0) * 0.4) + specularLight.rgb * sky + shadow * specularLight.a;`,
         );
     };
     this.material.customProgramCacheKey = () => 'desk';

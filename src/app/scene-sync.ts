@@ -174,6 +174,9 @@ export class SceneSync {
   onHiddenChange: (() => void) | null = null;
   private readonly surface = new THREE.Plane(new THREE.Vector3(0, 1, 0), -H);
 
+  /** Which circuit is on the desk: the store counts them. */
+  private opened = -1;
+
   constructor(
     private readonly view: View,
     private readonly store: Store,
@@ -187,6 +190,10 @@ export class SceneSync {
 
   sync(): void {
     const doc = this.store.doc;
+    if (this.opened !== this.store.opened) {
+      this.opened = this.store.opened;
+      this.view.newCircuit();
+    }
     this.boards = new Map(doc.boards.map((b) => [b.id, b]));
     this.supplyDocs = new Map((doc.supplies ?? []).map((s) => [s.id, s]));
     this.meterDocs = new Map((doc.meters ?? []).map((m) => [m.id, m]));
