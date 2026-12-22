@@ -2,6 +2,7 @@
 // instanced draw call, so a desk full of parts costs a handful of draw calls instead of hundreds.
 
 import * as THREE from 'three';
+import { grounded } from './grounding';
 
 /** One mesh-worth of a part: shared geometry and material, placed by a matrix. */
 export interface Piece {
@@ -44,6 +45,10 @@ export class InstanceBatcher {
     this.meshes = [];
     for (const list of byKey.values()) {
       const { geometry, material } = list[0];
+      // A board's materials are its top, its sides and the floor of its channel; anything else stands on a board.
+      if (Array.isArray(material) && list[0].key.startsWith('board-'))
+        material.forEach((m, i) => grounded(m, i ? 'foot' : 'board'));
+      else for (const m of Array.isArray(material) ? material : [material]) grounded(m);
       const mesh = new THREE.InstancedMesh(geometry, material, list.length);
       list.forEach((p, i) => mesh.setMatrixAt(i, p.matrix));
       mesh.instanceMatrix.needsUpdate = true;

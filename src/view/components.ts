@@ -25,6 +25,7 @@ import {
   powerJumper,
 } from '../engine/parts';
 import { piecesToGroup, type Piece } from './batcher';
+import { chipBody, chipLegGeometry } from './chip-model';
 import { roundCorners, tube } from './geometry';
 import { epoxyMaterial, LED_HEX, tinMaterial } from './materials';
 import {
@@ -68,7 +69,7 @@ function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeom
 const SEAT = 0.6;
 const BODY_H = 3.3;
 const CHIP_TOP = SEAT + BODY_H;
-/** How wide a DIP leg's shoulder is, and how high its tab out of the body comes. */
+/** How wide a DIP leg's shoulder is taken to be when wires go round it, and how high it comes out of the body. */
 const LEG_SHOULDER = 1.25;
 const LEG_TOP = 1.9;
 
@@ -76,42 +77,25 @@ export function chipSize(def: DipDef): { length: number; width: number; span: nu
   return { length: (def.pins / 2) * PITCH + 0.8, width: def.wide ? 13.2 : 6.35, span: (def.wide ? 6 : 3) * PITCH };
 }
 
-const decalMaterials = new Map<string, THREE.Material>();
-function decalMaterial(def: DipDef, length: number, width: number): THREE.Material {
-  let m = decalMaterials.get(def.id);
+const markings = new Map<string, THREE.Material[]>();
+/** A chip's black plastic, and the same plastic with its marking on for the top. */
+function chipMaterials(def: DipDef, label: { length: number; width: number }): THREE.Material[] {
+  let m = markings.get(def.id);
   if (!m) {
-    m = new THREE.MeshStandardMaterial({
-      map: chipTopTexture(def.label, length - 0.9, width - 0.9),
-      roughness: 0.55,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+    const top = new THREE.MeshStandardMaterial({
+      map: chipTopTexture(def.label, label.length, label.width),
+      roughness: 0.44,
     });
-    decalMaterials.set(def.id, m);
+    markings.set(def.id, (m = [epoxyMaterial, top]));
   }
   return m;
 }
 
-/** Gull-wing DIP legs: a tab out of the body, a wide shoulder, then the narrow pin into the hole. */
+/** A DIP's legs, stamped from sheet: out of the body, over a bend and down into the holes. */
 function chipLegs(def: DipDef): THREE.BufferGeometry {
   return cached(`legs-${def.pins}-${def.wide}`, () => {
     const { width, span } = chipSize(def);
-    const n = def.pins / 2;
-    const half = width / 2;
-    const tabLen = span / 2 - half + 0.2;
-    const parts: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < n; i++) {
-      const x = (i - (n - 1) / 2) * PITCH;
-      for (const side of [1, -1]) {
-        const z = (side * span) / 2;
-        parts.push(
-          new THREE.BoxGeometry(0.55, 0.26, tabLen).translate(x, 1.75, side * (half - 0.2 + tabLen / 2)),
-          new THREE.BoxGeometry(LEG_SHOULDER, 1.5, 0.26).translate(x, 1.1, z),
-          new THREE.BoxGeometry(0.48, HOLE_DEPTH + 0.6, 0.26).translate(x, (0.6 - HOLE_DEPTH) / 2, z),
-        );
-      }
-    }
-    return mergeGeometries(parts)!;
+    return chipLegGeometry(def.pins / 2, PITCH, width / 2, span, LEG_TOP - 0.13, HOLE_DEPTH);
   });
 }
 
@@ -169,22 +153,14 @@ export function contactShadow(length: number, width: number, matrix: THREE.Matri
 function chipPieces(def: DipDef, pins: readonly V[]): Piece[] {
   const { length, width } = chipSize(def);
   const matrix = placement(pins[0], pins[def.pins / 2 - 1], centroid(pins));
-  const size = `${length}-${width}`;
+  const label = { length: length - 0.6, width: width - 0.6 };
   return [
     {
-      key: `chip-body-${size}`,
-      geometry: cached(`chip-body-${size}`, () =>
-        new RoundedBoxGeometry(length, BODY_H, width, 2, 0.42).translate(0, SEAT + BODY_H / 2, 0),
+      key: `chip-${def.id}`,
+      geometry: cached(`chip-body-${length}-${width}`, () =>
+        chipBody(length, width, SEAT, BODY_H, LEG_TOP - 0.13, label),
       ),
-      material: epoxyMaterial,
-      matrix,
-    },
-    {
-      key: `chip-decal-${def.id}`,
-      geometry: cached(`chip-decal-${size}`, () =>
-        new THREE.PlaneGeometry(length - 0.9, width - 0.9).rotateX(-Math.PI / 2).translate(0, CHIP_TOP + 0.01, 0),
-      ),
-      material: decalMaterial(def, length, width),
+      material: chipMaterials(def, label),
       matrix,
     },
     { key: `chip-legs-${def.pins}-${def.wide}`, geometry: chipLegs(def), material: tinMaterial, matrix },

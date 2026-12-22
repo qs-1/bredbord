@@ -19,6 +19,8 @@ import {
   type BoardType,
 } from '../engine/breadboard';
 import type { Piece } from './batcher';
+import { withHoles } from './holes';
+import { LIGHT_DIRECTION } from './materials';
 import { boardTopTexture } from './textures';
 
 /** Rounding on every block's edges; small, so a seam between two blocks reads as a fine line. */
@@ -349,11 +351,10 @@ export function boardPiece(type: BoardType, x: number, z: number, turned = false
   }
   let mats = materials.get(spec.type);
   if (!mats) {
-    mats = [
-      new THREE.MeshStandardMaterial({ map: topTexture(spec), color: IVORY, roughness: 0.78 }),
-      sideMaterial,
-      floorMaterial,
-    ];
+    const top = new THREE.MeshStandardMaterial({ map: topTexture(spec), color: IVORY, roughness: 0.62 });
+    // (The old four-track rail has round holes of its own.)
+    if (spec.type !== 'power-rail') withHoles(top, spec, LIGHT_DIRECTION);
+    mats = [top, sideMaterial, floorMaterial];
     materials.set(spec.type, mats);
   }
   const matrix = new THREE.Matrix4().makeRotationY(turned ? Math.PI : 0).setPosition(x, 0, z);

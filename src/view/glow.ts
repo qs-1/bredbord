@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
+import { setSpillLights, spillsRead, type SpillLight } from './grounding';
 import { ledCoreGeometry, ledLensGeometry, litBarGeometry, litSegmentGeometry, powerLedGeometry } from './components';
 
 export interface GlowItem {
@@ -199,6 +200,7 @@ export class Glow {
     // A soft halo around each light, and its colour thrown onto the board around it.
     const halos: [THREE.Vector3, number, THREE.Color][] = [];
     const spills: [THREE.Vector3, number, THREE.Color][] = [];
+    const thrown: SpillLight[] = [];
     for (const item of lit) {
       if (item.kind === 'segment' || item.kind === 'bar') continue;
       const scale = item.kind === 'led' ? (item.size ?? 5) / 5 : 1;
@@ -210,6 +212,13 @@ export class Glow {
           (item.kind === 'halo' ? 0.2 : item.kind === 'small' ? 0.26 : 0.38) * item.level,
         ),
       ]);
+      thrown.push({
+        at: item.center,
+        color: new THREE.Color(item.color).multiplyScalar(
+          (item.kind === 'small' ? 0.35 : item.kind === 'halo' ? 0.9 : 1.5 * scale) * item.level,
+        ),
+        reach: item.kind === 'small' ? 26 : item.kind === 'halo' ? 90 : 76 * scale,
+      });
       if (item.kind === 'small') continue;
       const reach = (item.kind === 'halo' ? 30 : 18) * scale;
       spills.push([
@@ -219,7 +228,10 @@ export class Glow {
       ]);
     }
     this.lights(haloGeometry, haloMaterial, halos, 7, add);
-    this.lights(spillGeometry, spillMaterial, spills, 5, add);
+    // Where the materials read the light themselves it falls on wires, chips and the desk too; elsewhere
+    // (the landing page) it's laid over the board.
+    setSpillLights(thrown);
+    if (!spillsRead()) this.lights(spillGeometry, spillMaterial, spills, 5, add);
   }
 
   private lights(

@@ -264,7 +264,7 @@ export function boardTopTexture(spec: BoardSpec): THREE.CanvasTexture {
 
 const chipTextures = new Map<string, THREE.CanvasTexture>();
 
-/** Top marking of a DIP package: notch and pin-1 dimple on the left, part number in the middle. */
+/** Top marking of a DIP package: the pin-1 dimple on the left (the notch is moulded, see chip-model.ts), part number in the middle. */
 export function chipTopTexture(label: string, lengthMm: number, widthMm: number): THREE.CanvasTexture {
   const key = `${label}|${lengthMm}|${widthMm}`;
   const cached = chipTextures.get(key);
@@ -274,19 +274,9 @@ export function chipTopTexture(label: string, lengthMm: number, widthMm: number)
   const [canvas, g] = canvas2d(lengthMm * PX, widthMm * PX);
   const w = canvas.width;
   const h = canvas.height;
-  g.fillStyle = '#1e1f22';
+  g.fillStyle = '#232427';
   g.fillRect(0, 0, w, h);
   speckle(g, w, h, Math.round(w * h * 0.004), 'rgba(0,0,0,0.25)', 'rgba(255,255,255,0.035)');
-
-  const notch = Math.min(1.05, widthMm * 0.17) * PX;
-  const shade = g.createRadialGradient(0, h / 2, 0, 0, h / 2, notch);
-  shade.addColorStop(0, '#0b0b0c');
-  shade.addColorStop(0.8, '#121214');
-  shade.addColorStop(1, '#2a2b2f');
-  g.fillStyle = shade;
-  g.beginPath();
-  g.arc(0, h / 2, notch, -Math.PI / 2, Math.PI / 2);
-  g.fill();
 
   const dot = g.createRadialGradient(1.5 * PX, h - 1.45 * PX, 0, 1.5 * PX, h - 1.45 * PX, 0.5 * PX);
   dot.addColorStop(0, '#151517');

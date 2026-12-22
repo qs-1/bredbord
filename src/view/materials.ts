@@ -201,7 +201,7 @@ export function wireMaterial(color: WireColor | 'levels', ribbon: boolean): THRE
 }
 
 export const tinMaterial = new THREE.MeshStandardMaterial({ color: 0xc4c8ce, metalness: 1, roughness: 0.32 });
-export const epoxyMaterial = new THREE.MeshStandardMaterial({ color: 0x1e1f22, roughness: 0.55 });
+export const epoxyMaterial = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.46 });
 
 // Pulled a little toward the camera, so a ghost over a part already there is drawn on top of it
 // rather than flickering through it.

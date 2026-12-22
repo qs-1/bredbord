@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
 import type { HoleRef, Id, WireColor, WireDoc } from '../engine/circuit';
 import { owned, ribbon, roundCorners, tube } from './geometry';
+import { grounded } from './grounding';
 import { CLASSIC_BASE_HEIGHT, CLASSIC_WIRE_RADIUS, ClassicRouter } from './classic-routing';
 import {
   ghostify,
@@ -353,7 +354,7 @@ const LEVEL_COLORS: Record<WireLevel, THREE.Color> = {
 
 /** A mesh of wires' insulation; ribbons turn to face the light when they cast their shadows. */
 function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor | 'levels'): THREE.Mesh {
-  const mesh = new THREE.Mesh(geometry, wireMaterial(color, quality.ribbon));
+  const mesh = new THREE.Mesh(geometry, grounded(wireMaterial(color, quality.ribbon)));
   if (quality.ribbon) {
     mesh.customDepthMaterial = ribbonDepthMaterial;
     // Its bounds are worked out from the centre lines, a wire's radius short of its edges.
@@ -720,7 +721,7 @@ export class WireLayer {
     if (!geometry) return;
     let mesh: THREE.Mesh;
     if (key === 'bare') {
-      mesh = new THREE.Mesh(geometry, tinMaterial);
+      mesh = new THREE.Mesh(geometry, grounded(tinMaterial));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
     } else mesh = insulationMesh(geometry, key);

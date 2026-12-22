@@ -3,10 +3,12 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Desk } from './desk';
 import { FlatCamera } from './flat-camera';
+import { Grounding, GROUNDING } from './grounding';
+import { holeFlat, setHoleDepth } from './holes';
 import { LIGHT_DIRECTION, type Theme } from './materials';
+import { disposeStudio, studio } from './studio';
 import { setMaxAnisotropy } from './textures';
 
 const ANGLED = new THREE.Vector3(0, 0.82, 0.57).normalize();
@@ -29,7 +31,7 @@ const SCENE_THEMES: Record<
 > = {
   // Mostly one strong light from above, little fill: shapes get shading and shadows, and lit LEDs
   // and segments stand out against a scene that isn't evenly bright all over.
-  light: { background: 0xe9e7e1, sky: 0xffffff, ground: 0xcfcac0, hemi: 0.28, env: 0.32, key: 1.6 },
+  light: { background: 0xe9e7e1, sky: 0xffffff, ground: 0xcfcac0, hemi: 0.1, env: 0.56, key: 1.62 },
   dark: { background: 0x132a24, sky: 0xeeeeee, ground: 0x12201c, hemi: 0.28, env: 0.34, key: 1.85 },
 };
 
@@ -91,6 +93,8 @@ export class View {
   private readonly hemi = new THREE.HemisphereLight();
   private readonly background = new THREE.Color();
   private readonly desk: Desk | null;
+  /** Soft shadows and the LEDs' light, painted ahead; not on the landing page, whose board turns over. */
+  private readonly grounding: Grounding | null;
   private dirty = true;
   private continuous = 0;
   private tween: Tween | null = null;
@@ -120,6 +124,7 @@ export class View {
   ) {
     const transparent = options.transparent ?? false;
     this.maxRatio = options.low ? 1 : 2;
+    setHoleDepth(!options.low);
     // Keep edge smoothing on even when Low was saved. A WebGL context cannot enable it later, so otherwise
     // switching back to High leaves the editor jagged until the next reload.
     const r = new THREE.WebGLRenderer({
@@ -132,7 +137,7 @@ export class View {
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.NeutralToneMapping;
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap;
     // The light never moves, so shadows only need redrawing when the circuit changes.
     r.shadowMap.autoUpdate = false;
     this.renderer = r;
@@ -148,6 +153,7 @@ export class View {
     canvas.addEventListener('webglcontextrestored', () => {
       this.bakeEnvironment();
       this.desk?.redrawAll();
+      this.grounding?.lost();
       this.invalidateShadows();
     });
 
@@ -170,6 +176,8 @@ export class View {
     } else {
       this.desk = new Desk(r, s, this.key, this.hemi);
     }
+    const grounding = transparent ? null : new Grounding(r, s, GROUNDING[options.low ? 'low' : 'high']);
+    this.grounding = grounding?.works ? grounding : null;
     s.add(this.world, this.overlay);
     this.setTheme('light');
 
@@ -232,7 +240,9 @@ export class View {
   private bakeEnvironment(): void {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const old = this.scene.environment;
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room = studio();
+    this.scene.environment = pmrem.fromScene(room, 0.02).texture;
+    disposeStudio(room);
     old?.dispose();
     pmrem.dispose();
   }
@@ -243,6 +253,7 @@ export class View {
     const ratio = this.renderer.getPixelRatio();
     const full = Math.min(window.devicePixelRatio, 2);
     if (ratio < full) this.renderer.setPixelRatio(full);
+    this.grounding?.step(this.scene, true);
     this.draw();
     if (ratio < full) {
       // The canvas keeps the full-size drawing until the next frame; copy it before shrinking back.
@@ -306,6 +317,7 @@ export class View {
   /** Ask for the shadow map to be redrawn too (after the circuit changed). */
   invalidateShadows(): void {
     this.renderer.shadowMap.needsUpdate = true;
+    this.grounding?.invalidate();
     this.dirty = true;
   }
 
@@ -403,6 +415,7 @@ export class View {
     if (!nearMoved && !focusMoved && flat === cam.flat) return;
     if (nearMoved) cam.near = near;
     cam.flat = flat;
+    holeFlat.value = flat;
     cam.focus = distance;
     cam.updateProjectionMatrix();
   }
@@ -494,6 +507,7 @@ export class View {
     cam.updateProjectionMatrix();
     this.key.target.position.copy(sphere.center);
     this.key.position.copy(sphere.center).addScaledVector(LIGHT_DIRECTION, 800);
+    this.grounding?.setBounds(box);
     this.invalidateShadows();
   }
 
@@ -724,6 +738,8 @@ export class View {
     if (moving) this.lastMove = now;
     const inMotion = this.lowResWhileMoving && now - this.lastMove < STILL_MS;
     if (this.setScale(inMotion ? this.motionScale : 1)) this.dirty = true;
+    // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.
+    if (this.grounding?.step(this.scene)) this.dirty = true;
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
     if (inMotion) this.timeMovingFrame(now);
@@ -743,6 +759,8 @@ export class View {
   /** Low graphics draws one pixel per screen pixel at most (a phone's screen has two or three). */
   setLow(on: boolean): void {
     this.maxRatio = on ? 1 : 2;
+    setHoleDepth(!on);
+    this.grounding?.setQuality(GROUNDING[on ? 'low' : 'high']);
     if (this.setScale(1)) this.resize();
     this.invalidate();
   }
@@ -789,6 +807,7 @@ export class View {
 
   private draw(): void {
     this.desk?.prepare(this.scene);
+    this.grounding?.paintSpill();
     this.uploadScreens();
     if (this.loupe?.at) this.drawLoupe(this.loupe.canvas, this.loupe.at);
     this.renderer.render(this.scene, this.camera);

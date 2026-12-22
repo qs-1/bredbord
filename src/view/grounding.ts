@@ -1,0 +1,512 @@
+// What makes things sit on the desk rather than float over it: the soft light of the room that a part
+// keeps off whatever is beside and under it, a shadow that's crisp at a part's foot and softens away
+// from it, and the coloured light a lit LED throws on what's around it.
+//
+// None of it is worked out while drawing. A breadboard is flat and so is the desk, and nearly everything
+// people look at stands on one or the other, so the light reaching those two levels is kept in one
+// picture seen from above. It's painted by drawing the shadow map from many directions, a few a frame
+// after the circuit changes: most from all over the sky, the rest from within the lamp's disc. Every
+// material then looks its spot up, one lookup a pixel, whichever way the camera goes and whatever the
+// circuit does.
+
+import * as THREE from 'three';
+import { BOARD_HEIGHT as H } from '../engine/breadboard';
+import { LIGHT_DIRECTION } from './materials';
+
+/** Only the passes that draw the shadow map see lights on this layer (desk.ts has 30 and 31). */
+const PROBE_LAYER = 29;
+/** How far past the boards the picture reaches, mm: about as far as a shadow gets. */
+const MARGIN = 46;
+/** Just clear of a surface, so it isn't in its own shadow. */
+const LIFT = 0.06;
+/** Half the width of the lamp, as seen from the desk, in radians: how fast shadows soften. */
+const LAMP_SPREAD = 0.05;
+
+export interface GroundingQuality {
+  /** Directions the sky and the lamp are sampled from. */
+  sky: number;
+  sun: number;
+  /** Pixels along each side of the picture, and of the shadow map each direction is drawn into. */
+  size: number;
+  probe: number;
+  /** Directions drawn in each frame. */
+  each: number;
+  /** Pixels along each side of the picture of the LEDs' light. */
+  spill: number;
+}
+
+export const GROUNDING: Record<'low' | 'high', GroundingQuality> = {
+  low: { sky: 18, sun: 8, size: 1024, probe: 1024, each: 2, spill: 256 },
+  high: { sky: 44, sun: 24, size: 2048, probe: 2048, each: 4, spill: 512 },
+};
+
+/** Shared by every material that looks the light up. */
+export const groundUniforms = {
+  /** r, g: how much of the sky reaches the boards' tops, and the desk. b, a: how much of the lamp does. */
+  uGroundMap: { value: null as THREE.Texture | null },
+  /** Where the picture starts (x, z) and one over its size, mm. */
+  uGroundRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+  uGroundOn: { value: 0 },
+  uSpillMap: { value: null as THREE.Texture | null },
+  /** How bright the LEDs' light looks: more with the room's lights down. */
+  uSpill: { value: 1 },
+};
+
+/** The GLSL every reader needs: the picture, and how to look a spot up in it. */
+export const GROUND_GLSL = /* glsl */ `
+uniform sampler2D uGroundMap;
+uniform sampler2D uSpillMap;
+uniform vec4 uGroundRect;
+uniform float uGroundOn;
+uniform float uSpill;
+vec2 groundUv(vec3 p) { return (p.xz - uGroundRect.xy) * uGroundRect.zw; }
+// 1 well inside the picture, 0 at its edge and past it, where nothing is in the way of the light.
+float groundWithin(vec2 uv) {
+  vec2 e = smoothstep(vec2(0.0), vec2(0.03), uv) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - uv);
+  return e.x * e.y * uGroundOn;
+}
+vec4 groundAt(vec2 uv) { return mix(vec4(1.0), texture2D(uGroundMap, uv), groundWithin(uv)); }
+vec3 spillAt(vec2 uv) { return texture2D(uSpillMap, uv).rgb * (uSpill * groundWithin(uv)); }
+`;
+
+/**
+ * What a material is on. `board`: a board's top, which reads its shadows from the picture outright.
+ * `part`: something standing on a board. `foot`: something standing on the desk, a board's sides included.
+ */
+export type GroundMode = 'board' | 'part' | 'foot';
+
+const READ: Record<GroundMode, string> = {
+  board: /* glsl */ `
+    float groundOpen = ground.r;
+    float spillFacing = 1.0;`,
+  // The nearer a side is to the board, the more of the sky the part itself and its neighbours hide.
+  // What faces up sees the sky whatever is below it.
+  part: /* glsl */ `
+    float groundUp = dot(normal, viewMatrix[1].xyz);
+    float groundHigh = max(0.0, vGround.y - ${H.toFixed(2)});
+    float groundOpen = 1.0 - (1.0 - ground.r) * 0.82 * exp(-groundHigh / 3.4) * (1.0 - smoothstep(0.45, 0.95, groundUp));
+    float spillFacing = exp(-groundHigh / 13.0);`,
+  foot: /* glsl */ `
+    float groundUp = dot(normal, viewMatrix[1].xyz);
+    float groundOpen = 1.0 - (1.0 - ground.g) * 0.8 * exp(-max(0.0, vGround.y) / 4.5) * (1.0 - smoothstep(0.45, 0.95, groundUp));
+    float spillFacing = 0.35;`,
+};
+
+/** Makes a lit material read the light that reaches the spot it's drawn at. Once per material. */
+export function grounded<M extends THREE.Material>(material: M, mode: GroundMode = 'part'): M {
+  if (!(material instanceof THREE.MeshStandardMaterial) || material.userData.grounded) return material;
+  material.userData.grounded = mode;
+  const before = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    Object.assign(shader.uniforms, groundUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGround;')
+      .replace(
+        '#include <fog_vertex>',
+        `#include <fog_vertex>
+        {
+          vec4 groundWorld = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            groundWorld = instanceMatrix * groundWorld;
+          #endif
+          vGround = (modelMatrix * groundWorld).xyz;
+        }`,
+      );
+    let lights = '#include <lights_fragment_begin>';
+    if (mode === 'board') {
+      // The lamp's soft shadow is in the picture already: no need of the shadow map too.
+      lights = THREE.ShaderChunk.lights_fragment_begin.replace(
+        /directLight\.color \*= \( directLight\.visible && receiveShadow \) \? (getShadow\( directionalShadowMap)/,
+        'directLight.color *= uGroundOn > 0.5 ? ground.b : ( directLight.visible && receiveShadow ) ? $1',
+      );
+    }
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vGround;\n${GROUND_GLSL}`)
+      .replace(
+        '#include <lights_fragment_begin>',
+        `vec2 groundSpot = groundUv(vGround);\nvec4 ground = groundAt(groundSpot);\n${lights}`,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `{
+          ${READ[mode]}
+          reflectedLight.indirectDiffuse *= groundOpen;
+          reflectedLight.indirectSpecular *= mix(1.0, groundOpen, 0.75);
+          // Metal is all reflection: it needs more of the room than plastic does to look like metal.
+          reflectedLight.indirectSpecular *= 1.0 + 1.1 * metalnessFactor;
+          vec3 spill = spillAt(groundSpot) * spillFacing;
+          reflectedLight.indirectDiffuse += spill * material.diffuseColor;
+          // Shiny black plastic shows a light beside it too, though it has hardly any colour of its own.
+          reflectedLight.indirectSpecular += spill * (0.05 * (1.0 - material.roughness));
+        }
+        #include <aomap_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => `${key}|ground-${mode}`;
+  material.needsUpdate = true;
+  return material;
+}
+
+// ---- the LEDs' light ----
+
+/** A light near the boards: where it is, how bright and what colour (scaled by how bright), and how far it reaches, mm. */
+export interface SpillLight {
+  at: THREE.Vector3;
+  color: THREE.Color;
+  reach: number;
+}
+
+let spillLights: readonly SpillLight[] = [];
+let spillVersion = 0;
+
+/** What's lit now. The picture of it is painted just before the next frame. */
+export function setSpillLights(lights: readonly SpillLight[]): void {
+  if (!lights.length && !spillLights.length) return;
+  spillLights = lights;
+  spillVersion++;
+}
+
+/** Whether materials read the LEDs' light, so nothing else has to draw it on the board. */
+export const spillsRead = (): boolean => groundUniforms.uGroundOn.value > 0.5;
+
+// ---- painting it ----
+
+const QUAD_VERTEX = /* glsl */ `void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+/** One direction's worth: whether light from there reaches each spot of the boards' level and of the desk. */
+const GATHER_FRAGMENT = /* glsl */ `
+uniform highp sampler2DShadow uProbe;
+uniform mat4 uProbeMatrix;
+uniform vec4 uRect; // x, z, width, depth
+uniform vec2 uSize;
+uniform float uBlur;
+uniform vec4 uAdd;
+float reaches(float x, float y, float z) {
+  vec3 at = (uProbeMatrix * vec4(x, y, z, 1.0)).xyz;
+  if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) return 1.0;
+  float sum = 0.0;
+  sum += texture(uProbe, vec3(at.xy + vec2(-0.75, -0.25) * uBlur, at.z));
+  sum += texture(uProbe, vec3(at.xy + vec2(0.25, -0.75) * uBlur, at.z));
+  sum += texture(uProbe, vec3(at.xy + vec2(0.75, 0.25) * uBlur, at.z));
+  sum += texture(uProbe, vec3(at.xy + vec2(-0.25, 0.75) * uBlur, at.z));
+  return sum * 0.25;
+}
+void main() {
+  vec2 p = uRect.xy + gl_FragCoord.xy / uSize * uRect.zw;
+  float board = reaches(p.x, ${(H + LIFT).toFixed(2)}, p.y);
+  float desk = reaches(p.x, ${LIFT.toFixed(2)}, p.y);
+  gl_FragColor = vec4(board, desk, board, desk) * uAdd;
+}
+`;
+
+const SPILL_VERTEX = /* glsl */ `
+uniform vec4 uRect;
+varying vec2 vAt;
+varying vec3 vColor;
+varying float vReach;
+void main() {
+  vAt = position.xy * 2.0;
+  vColor = instanceColor;
+  vReach = instanceMatrix[0].x;
+  vec2 p = (instanceMatrix * vec4(position, 1.0)).xy;
+  gl_Position = vec4((p - uRect.xy) / uRect.zw * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+/** Light falling on a flat surface from a small lamp a little way above it, eased to nothing at its reach. */
+const SPILL_FRAGMENT = /* glsl */ `
+varying vec2 vAt;
+varying vec3 vColor;
+varying float vReach;
+void main() {
+  float d = length(vAt);
+  if (d >= 1.0) discard;
+  float r = d * vReach * 0.5 / 6.5;
+  float light = pow(1.0 + r * r, -1.5) * (1.0 - d * d) * (1.0 - d * d);
+  gl_FragColor = vec4(vColor * light, 1.0);
+}
+`;
+
+function target(size: number): THREE.WebGLRenderTarget {
+  return new THREE.WebGLRenderTarget(size, size, {
+    type: THREE.HalfFloatType,
+    depthBuffer: false,
+    generateMipmaps: false,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+  });
+}
+
+const ADDING = {
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.OneFactor,
+  blendDst: THREE.OneFactor,
+  blendSrcAlpha: THREE.OneFactor,
+  blendDstAlpha: THREE.OneFactor,
+  depthTest: false,
+  depthWrite: false,
+  transparent: true,
+} as const;
+
+/** Points spread evenly over a disc, the first ones already spread out. */
+function disc(i: number, n: number): [number, number] {
+  const r = Math.sqrt((i + 0.5) / n);
+  const a = i * Math.PI * (3 - Math.sqrt(5));
+  return [r * Math.cos(a), r * Math.sin(a)];
+}
+
+export class Grounding {
+  /** Lights the shadow map is drawn from, one direction at a time; it lights nothing. */
+  private readonly probe = new THREE.DirectionalLight(0xffffff, 0);
+  private readonly probeCamera = new THREE.PerspectiveCamera();
+  private readonly quadCamera = new THREE.Camera();
+  private readonly nothing = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  private readonly gather = new THREE.ShaderMaterial({
+    vertexShader: QUAD_VERTEX,
+    fragmentShader: GATHER_FRAGMENT,
+    uniforms: {
+      uProbe: { value: null },
+      uProbeMatrix: { value: new THREE.Matrix4() },
+      uRect: { value: new THREE.Vector4() },
+      uSize: { value: new THREE.Vector2() },
+      uBlur: { value: 0 },
+      uAdd: { value: new THREE.Vector4() },
+    },
+    ...ADDING,
+  });
+  private readonly gatherScene = new THREE.Scene();
+  private readonly spillMaterial = new THREE.ShaderMaterial({
+    vertexShader: SPILL_VERTEX,
+    fragmentShader: SPILL_FRAGMENT,
+    uniforms: { uRect: { value: new THREE.Vector4() } },
+    ...ADDING,
+  });
+  private readonly spillScene = new THREE.Scene();
+  private readonly spillQuad = new THREE.PlaneGeometry(1, 1);
+  private spillMesh: THREE.InstancedMesh | null = null;
+  private spillDrawn = -1;
+  private spillTarget: THREE.WebGLRenderTarget;
+  /** The finished picture, and the one being painted. */
+  private shown: THREE.WebGLRenderTarget;
+  private next: THREE.WebGLRenderTarget;
+  private quality: GroundingQuality;
+  private readonly directions: { dir: THREE.Vector3; add: THREE.Vector4; blur: number }[] = [];
+  private bounds = new THREE.Box3();
+  /** The area the picture being painted covers: x, z, width, depth. */
+  private rect = new THREE.Vector4(0, 0, 1, 1);
+  private readonly sphere = new THREE.Sphere();
+  /** The next direction to draw; past the last when the picture is finished. */
+  private at = 0;
+  /** The circuit changed after the picture being painted was started. */
+  private stale = false;
+  private ready = false;
+
+  /** False where the graphics card can't add up light in a picture: the desk's plain shadows stay. */
+  readonly works: boolean;
+
+  constructor(
+    private readonly renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    quality: GroundingQuality,
+  ) {
+    const ext = renderer.extensions;
+    this.works = ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float');
+    this.quality = quality;
+    this.shown = target(quality.size);
+    this.next = target(quality.size);
+    this.spillTarget = target(quality.spill);
+    this.probe.castShadow = true;
+    this.probe.layers.set(PROBE_LAYER);
+    this.probeCamera.layers.set(PROBE_LAYER);
+    this.probe.shadow.camera.layers.enable(PROBE_LAYER);
+    scene.add(this.probe, this.probe.target);
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.gather);
+    quad.frustumCulled = false;
+    this.gatherScene.add(quad);
+    this.setQuality(quality);
+  }
+
+  setQuality(q: GroundingQuality): void {
+    this.quality = q;
+    this.shown.setSize(q.size, q.size);
+    this.next.setSize(q.size, q.size);
+    this.spillTarget.setSize(q.spill, q.spill);
+    this.probe.shadow.mapSize.set(q.probe, q.probe);
+    this.directions.length = 0;
+    for (let i = 0; i < q.sky; i++) {
+      // Even over a disc and lifted onto the dome over it: as much from each direction as a flat surface gets.
+      const [x, z] = disc(i, q.sky);
+      const y = Math.sqrt(Math.max(0.02, 1 - x * x - z * z));
+      this.directions.push({
+        dir: new THREE.Vector3(x, y, z).normalize(),
+        add: new THREE.Vector4(1 / q.sky, 1 / q.sky, 0, 0),
+        blur: 2.2,
+      });
+    }
+    const side = new THREE.Vector3(0, 1, 0).cross(LIGHT_DIRECTION).normalize();
+    const over = LIGHT_DIRECTION.clone().cross(side).normalize();
+    for (let i = 0; i < q.sun; i++) {
+      const [x, y] = disc(i, q.sun);
+      this.directions.push({
+        dir: LIGHT_DIRECTION.clone()
+          .addScaledVector(side, x * LAMP_SPREAD)
+          .addScaledVector(over, y * LAMP_SPREAD)
+          .normalize(),
+        add: new THREE.Vector4(0, 0, 1 / q.sun, 1 / q.sun),
+        blur: 1.1,
+      });
+    }
+    this.ready = false;
+    this.restart();
+  }
+
+  /** What's on the desk: the picture covers this and a margin round it. */
+  setBounds(box: THREE.Box3): void {
+    if (box.isEmpty()) return;
+    this.bounds.copy(box);
+    this.invalidate();
+  }
+
+  /** The circuit changed. A picture half painted is finished first, so one that keeps changing still gets its shadows. */
+  invalidate(): void {
+    if (this.at === 0 || this.at >= this.directions.length) this.restart();
+    else this.stale = true;
+  }
+
+  /** Everything drawn on the graphics card is gone: start again. */
+  lost(): void {
+    this.ready = false;
+    this.spillDrawn = -1;
+    this.restart();
+  }
+
+  private restart(): void {
+    this.at = 0;
+    this.stale = false;
+  }
+
+  /** Whether there's more of the picture to paint. */
+  get busy(): boolean {
+    return this.works && !this.bounds.isEmpty() && this.at < this.directions.length;
+  }
+
+  /**
+   * Paints a frame's share of the picture. The first picture is painted all at once, so nothing is ever
+   * seen without its shadows. True when a new picture is ready to be drawn with.
+   */
+  step(scene: THREE.Scene, all = false): boolean {
+    if (!this.busy) return false;
+    const n = all || !this.ready ? this.directions.length : this.quality.each;
+    const r = this.renderer;
+    const previous = r.getRenderTarget();
+    const autoClear = r.autoClear;
+    // The lamp's own shadow map may still be waiting to be drawn: leave that as it was.
+    const waiting = r.shadowMap.needsUpdate;
+    if (this.at === 0) this.begin();
+    for (let k = 0; k < n && this.at < this.directions.length; k++) this.draw(scene, this.at++);
+    r.shadowMap.needsUpdate = waiting;
+    r.autoClear = autoClear;
+    r.setRenderTarget(previous);
+    if (this.at < this.directions.length) return false;
+    [this.shown, this.next] = [this.next, this.shown];
+    groundUniforms.uGroundMap.value = this.shown.texture;
+    groundUniforms.uGroundRect.value.set(this.rect.x, this.rect.y, 1 / this.rect.z, 1 / this.rect.w);
+    groundUniforms.uGroundOn.value = 1;
+    this.ready = true;
+    this.spillDrawn = -1;
+    if (this.stale) this.restart();
+    return true;
+  }
+
+  private begin(): void {
+    const b = this.bounds;
+    // Square pixels: as wide as it is deep.
+    const size = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) + 2 * MARGIN;
+    this.rect.set((b.min.x + b.max.x - size) / 2, (b.min.z + b.max.z - size) / 2, size, size);
+    b.getBoundingSphere(this.sphere);
+    const cam = this.probe.shadow.camera;
+    const reach = this.sphere.radius + 12;
+    cam.left = cam.bottom = -reach;
+    cam.right = cam.top = reach;
+    cam.near = 1;
+    cam.far = 2 * reach + 40;
+    cam.updateProjectionMatrix();
+    const r = this.renderer;
+    r.setRenderTarget(this.next);
+    const color = r.getClearColor(new THREE.Color());
+    const alpha = r.getClearAlpha();
+    r.setClearColor(0x000000, 0);
+    r.clear(true, false, false);
+    r.setClearColor(color, alpha);
+  }
+
+  private draw(scene: THREE.Scene, i: number): void {
+    const { dir, add, blur } = this.directions[i];
+    const r = this.renderer;
+    const { probe } = this;
+    const reach = this.sphere.radius + 12;
+    probe.target.position.copy(this.sphere.center);
+    probe.position.copy(this.sphere.center).addScaledVector(dir, reach + 20);
+    r.autoClear = true;
+    r.shadowMap.needsUpdate = true;
+    // Draws the shadow map and nothing else: only the probe is on the camera's layer.
+    r.setRenderTarget(this.nothing);
+    r.render(scene, this.probeCamera);
+    const depth = probe.shadow.map?.depthTexture;
+    if (!depth) return;
+    const u = this.gather.uniforms;
+    u.uProbe.value = depth;
+    u.uProbeMatrix.value.copy(probe.shadow.matrix);
+    u.uRect.value.copy(this.rect);
+    u.uSize.value.set(this.next.width, this.next.height);
+    u.uBlur.value = blur / probe.shadow.mapSize.x;
+    u.uAdd.value.copy(add);
+    r.autoClear = false;
+    r.setRenderTarget(this.next);
+    r.render(this.gatherScene, this.quadCamera);
+  }
+
+  /** Brings the LEDs' light up to date. */
+  paintSpill(): void {
+    if (!this.ready || this.spillDrawn === spillVersion) return;
+    this.spillDrawn = spillVersion;
+    const list = spillLights;
+    if (!this.spillMesh || this.spillMesh.instanceMatrix.count < list.length) {
+      if (this.spillMesh) {
+        this.spillScene.remove(this.spillMesh);
+        this.spillMesh.dispose();
+      }
+      this.spillMesh = new THREE.InstancedMesh(this.spillQuad, this.spillMaterial, Math.max(16, list.length * 2));
+      this.spillMesh.frustumCulled = false;
+      this.spillScene.add(this.spillMesh);
+      this.spillMesh.setColorAt(0, new THREE.Color());
+    }
+    const mesh = this.spillMesh;
+    const m = new THREE.Matrix4();
+    list.forEach((l, i) => {
+      m.makeScale(l.reach, l.reach, 1).setPosition(l.at.x, l.at.z, 0);
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, l.color);
+    });
+    mesh.count = list.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    const g = groundUniforms.uGroundRect.value;
+    this.spillMaterial.uniforms.uRect.value.set(g.x, g.y, 1 / g.z, 1 / g.w);
+    const r = this.renderer;
+    const previous = r.getRenderTarget();
+    const color = r.getClearColor(new THREE.Color());
+    const alpha = r.getClearAlpha();
+    const autoClear = r.autoClear;
+    r.autoClear = false;
+    r.setRenderTarget(this.spillTarget);
+    r.setClearColor(0x000000, 0);
+    r.clear(true, false, false);
+    if (list.length) r.render(this.spillScene, this.quadCamera);
+    r.setClearColor(color, alpha);
+    r.autoClear = autoClear;
+    r.setRenderTarget(previous);
+    groundUniforms.uSpillMap.value = this.spillTarget.texture;
+  }
+}
