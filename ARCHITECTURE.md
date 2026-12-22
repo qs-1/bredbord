@@ -405,12 +405,13 @@ the phone's `mobile/src/community.ts`.
   the site works as before and links say shared circuits aren't available; without the Google client
   ID the Sign in button isn't shown.
 
-Not done yet: descriptions and tags can't be edited on the site (ones set on the phone are kept); link previews in
-chats (every link shows the same Bredbord preview, because the pages are static). Changing who can see a circuit or deleting it from its page goes
-straight to the account; a browser with that circuit changed and not yet saved puts its own version
-back (the newest edit wins). The app's Play
-still opens someone else's circuit on the workbench, where it can be changed; it should run only, as
-on the website.
+A link to a shared circuit shows that circuit in a chat (its name, maker, description and picture):
+`middleware.ts` puts the tags in the page for programs that read links, and nobody else.
+
+Changing who can see a circuit or deleting it from its page goes straight to the account; a browser with
+that circuit changed and not yet saved puts its own version back (the newest edit wins). The app's Play
+still opens someone else's circuit on the workbench, where it can be changed; it should run only, as on
+the website.
 
 ## Tests and CI
 
