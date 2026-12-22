@@ -257,6 +257,15 @@ export function ohmmeterVolts(
 }
 /** A potentiometer's track never quite reaches zero ohms at its ends. */
 const POT_END = 0.002;
+/**
+ * What a ¼ W resistor burns out at, watts. It stands twice what it's sold for well enough that people rarely notice,
+ * so it isn't said before that.
+ */
+const RESISTOR_WATTS = 0.5;
+/** The most a board gives out on its power pins, amps: a USB port, and the regulators on the boards. */
+const RAIL_AMPS = { usb: 0.5, nano3: 0.05, pico3: 0.3, module: 0.7 };
+/** A motor starting or a capacitor filling takes more for a moment: it counts once it has lasted this long, seconds. */
+const OVERLOAD_AFTER = 0.3;
 /** Electrolytic capacitors complain past this much reverse voltage. */
 const REVERSE_LIMIT = 1;
 /** Supply voltage past which each family is damaged (absolute maximum ratings). */
@@ -623,6 +632,10 @@ export class Simulator {
   private caps: { id: Id; index: number; polarised: boolean }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
+  private resistors: { id: Id; a: number; b: number; ohms: number }[] = [];
+  /** Power pins of boards that give only so much, and since when each has given more. */
+  private feeds: { partId: Id; net: number; name: string; amps: number }[] = [];
+  private overSince = new Map<number, number>();
   /** Problems to keep listed, seen since the last rebuild, by part and kind, each at its worst. */
   private kept = new Map<string, { problem: Problem; amount: number }>();
   /**
@@ -788,6 +801,9 @@ export class Simulator {
     this.lights = [];
     this.caps = [];
     this.transistors = [];
+    this.resistors = [];
+    this.feeds = [];
+    this.overSince.clear();
     for (const id of this.nvram.keys()) if (!doc.parts.some((p) => p.id === id)) this.nvram.delete(id);
 
     if (!live) {
@@ -817,7 +833,17 @@ export class Simulator {
       const def = PARTS[part.def];
       const nets = partNets[k];
       if (!def || nets.some((n) => n < 0)) return;
+      const feed = (pin: number, name: string, amps: number): void =>
+        void this.feeds.push({ partId: part.id, net: nets[pin - 1], name, amps });
       switch (def.kind) {
+        case 'resistor':
+          this.resistors.push({ id: part.id, a: nets[0], b: nets[1], ohms: part.value ?? 470 });
+          addPassive(net, part, def, nets, pressed);
+          break;
+        case 'power':
+          for (const side of [0, 1] as const)
+            if (powerSideVolts(part.state, side) !== null) feed(side * 2 + 1, 'the power module', RAIL_AMPS.module);
+          break;
         case 'transistor':
           this.transistors.push({ id: part.id, def, index: addTransistor(net, def, nets) });
           break;
@@ -834,9 +860,17 @@ export class Simulator {
           break;
         }
         case 'nano':
+          feed(NANO_POWER.v5, 'the Nano’s 5V pin', RAIL_AMPS.usb);
+          feed(NANO_POWER.v3, 'the Nano’s 3V3 pin', RAIL_AMPS.nano3);
+          this.addChip(part, NANO_MODEL, nets);
+          break;
         case 'pico':
+          feed(PICO_POWER.vbus, 'the Pico’s VBUS pin', RAIL_AMPS.usb);
+          feed(PICO_POWER.v3, 'the Pico’s 3V3 pin', RAIL_AMPS.pico3);
+          this.addChip(part, PICO_MODEL, nets);
+          break;
         case 'amp':
-          this.addChip(part, BOARD_MODELS[def.kind]!, nets);
+          this.addChip(part, AMP_MODEL, nets);
           break;
         case 'module': {
           const model = MODULE_MODELS[def.id];
@@ -1125,6 +1159,16 @@ export class Simulator {
           });
         }
       }
+      for (const r of this.resistors) {
+        const watts = (net.steady[r.a] - net.steady[r.b]) ** 2 / r.ohms;
+        if (watts > RESISTOR_WATTS)
+          problems.push({
+            partId: r.id,
+            message: `Too hot: ${watts.toFixed(1)} W in a resistor made for ¼ W.`,
+            keep: watts,
+          });
+      }
+      this.overloads(problems);
       for (const c of this.caps) {
         const v = net.capacitorVolts(c.index);
         capacitors.set(c.id, v);
@@ -1269,10 +1313,6 @@ export class Simulator {
   }
 
   /**
-   * Current out of a supply's + terminal: what flows through everything wired to it, plus what
-   * chips powered from it draw, idle and through their outputs.
-   */
-  /**
    * Each bench supply over its current limit lowers its voltage until the circuit draws just the limit,
    * and one holding its current raises it back towards the set voltage as the load allows. Tries are
    * solved without the chips reacting (a try far too low mustn't reset them); the chips then settle at
@@ -1345,6 +1385,32 @@ export class Simulator {
     return worst;
   }
 
+  /** Power pins giving more than their board can, for longer than it takes something to start. */
+  private overloads(problems: Problem[]): void {
+    const shared = (n: number): boolean =>
+      this.feeds.filter((f) => f.net === n).length + this.supplies.filter((s) => s.plus === n).length > 1;
+    for (const { partId, net, name, amps } of this.feeds) {
+      const now = shared(net) ? 0 : this.supplyCurrent(net, true);
+      if (!(now > amps)) {
+        this.overSince.delete(net);
+        continue;
+      }
+      const since = this.overSince.get(net) ?? this.time;
+      this.overSince.set(net, since);
+      if (this.time - since < OVERLOAD_AFTER) continue;
+      const shown = now < 1 ? `${(now * 1000).toFixed(0)} mA` : `${now.toFixed(1)} A`;
+      problems.push({
+        partId,
+        message: `Too much current from ${name}: ${shown}, limit ${amps * 1000} mA.`,
+        keep: now,
+      });
+    }
+  }
+
+  /**
+   * Current out of a supply's + terminal: what flows through everything wired to it, plus what
+   * chips powered from it draw, idle and through their outputs.
+   */
   private supplyCurrent(plus: number, settled = false): number {
     const net = this.net!;
     let amps = net.outflow(plus, settled);

@@ -937,3 +937,38 @@ describe('Output current', () => {
     expect(fine.problems.some((p) => p.partId === 's1')).toBe(false);
   });
 });
+
+describe('Too much for what gives it', () => {
+  const kept = (b: Bench): string[] => b.sim.snapshot().problems.map((p) => p.message);
+  const load = (ohms: number): Bench =>
+    new Bench().part('r', 'resistor', ['a10', 'a15'], { value: ohms }).toRail('b10', 'T+').toRail('b15', 'T-');
+
+  it('says when a resistor burns, and only then', () => {
+    for (const [ohms, words] of [
+      [100, []],
+      [33, ['Too hot: 0.8 W in a resistor made for ¼ W.']],
+    ] as const) {
+      const b = load(ohms);
+      b.sim.run(b.doc, new Connectivity(b.doc), new Set(), true);
+      expect(kept(b)).toEqual(words);
+    }
+  });
+
+  it('says when more is taken from a power pin than it gives, once it has lasted', () => {
+    // 20 resistors of 120 Ω: 0.83 A from the module, none of them hot.
+    const b = new Bench();
+    for (let i = 0; i < 20; i++)
+      b.part(`r${i}`, 'resistor', [`${i % 2 ? 'a' : 'b'}${10 + Math.floor(i / 2) * 2}`, `${i % 2 ? 'c' : 'd'}40`], {
+        value: 120,
+      });
+    for (let i = 0; i < 10; i++) b.toRail(`e${10 + i * 2}`, 'T+');
+    b.toRail('e40', 'T-');
+    b.sim.run(b.doc, new Connectivity(b.doc), new Set(), true);
+    expect(kept(b)).toEqual([]);
+    for (let i = 0; i < 5; i++) {
+      b.sim.advance(0.1);
+      b.sim.snapshot();
+    }
+    expect(kept(b)).toEqual(['Too much current from the power module: 833 mA, limit 700 mA.']);
+  });
+});

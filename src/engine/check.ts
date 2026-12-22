@@ -190,6 +190,9 @@ export class Checker {
     }
     for (const scope of doc.scopes ?? [])
       for (const hole of ['GND', 'CH1', 'CH2']) this.meant.add(conn.netOf({ board: scope.id, hole }));
+    // A bench supply's leads feed whatever column they're in, with no rail in between.
+    for (const supply of doc.supplies ?? [])
+      for (const hole of ['+', '-']) this.meant.add(conn.netOf({ board: supply.id, hole }));
     this.findRails();
     this.top = Math.max(0, ...[...this.rails.values()].map((r) => r.volts));
 
@@ -199,6 +202,7 @@ export class Checker {
       this.sameStrip();
       this.backwards();
       this.looseEnds();
+      this.grounds();
     }
   }
 
@@ -535,6 +539,76 @@ export class Checker {
         );
     }
     for (const end of loose) if (end.wire && done.has(end.net)) this.dangling.add(end.net);
+  }
+
+  /**
+   * Two things that give power, parts of one circuit, and no ground they share: a Nano switching a motor that has
+   * a supply of its own. On a real board nothing would come of it, since a voltage is only one against a ground.
+   */
+  private grounds(): void {
+    const { doc, conn } = this;
+    const sources: { name: string; ground: string; nets: number[]; grounds: number[]; at: { partId: Id } }[] = [];
+    for (const part of doc.parts) {
+      const nets = part.pins.map((ref) => conn.netOf(ref));
+      const add = (name: string, ground: string, grounds: readonly number[]): void =>
+        void sources.push({
+          name,
+          ground,
+          nets,
+          grounds: grounds.map((pin) => nets[pin - 1]),
+          at: { partId: part.id },
+        });
+      const kind = PARTS[part.def]?.kind;
+      if (kind === 'nano') add('the Nano', 'the Nano’s GND', NANO_POWER.gnd);
+      if (kind === 'pico') add('the Pico', 'the Pico’s GND', PICO_POWER.gnd);
+      if (kind === 'power') add('the power module', 'the − rail', [2, 4]);
+    }
+    for (const supply of doc.supplies ?? []) {
+      const [plus, minus] = ['+', '-'].map((hole) => conn.netOf({ board: supply.id, hole }));
+      if (this.rails.has(minus) && conn.members({ board: supply.id, hole: '-' }).length > 1)
+        sources.push({
+          name: 'the bench supply',
+          ground: 'the bench supply’s −',
+          nets: [plus, minus],
+          grounds: [minus],
+          at: { partId: supply.id },
+        });
+    }
+    if (sources.length < 2) return;
+    // Everything a part's pins are on is one circuit, but for the two sides of a relay, which are apart.
+    const circuit = new Map<number, number>();
+    const find = (n: number): number => {
+      let to = n;
+      while (circuit.has(to)) to = circuit.get(to)!;
+      return to;
+    };
+    const join = (nets: readonly number[]): void =>
+      nets.slice(1).forEach((n) => {
+        const [a, b] = [find(n), find(nets[0])];
+        if (a !== b) circuit.set(a, b);
+      });
+    const ground = new Map<number, number>();
+    const same = (n: number): number => (ground.has(n) ? same(ground.get(n)!) : n);
+    for (const part of doc.parts) {
+      const nets = part.pins.map((ref) => conn.netOf(ref));
+      if (nets.some((n) => n < 0)) continue;
+      const model = MODULE_MODELS[part.def];
+      if (model?.passive) for (const [a, b] of model.joins ?? []) join([nets[a - 1], nets[b - 1]]);
+      else join(nets);
+    }
+    for (const { nets, grounds } of sources) {
+      join(nets);
+      for (const n of grounds) if (same(n) !== same(grounds[0])) ground.set(same(n), same(grounds[0]));
+    }
+    const [first, ...rest] = sources;
+    const other = rest.find(
+      (s) => find(s.nets[0]) === find(first.nets[0]) && same(s.grounds[0]) !== same(first.grounds[0]),
+    );
+    if (!other) return;
+    this.say(
+      `${first.name[0].toUpperCase()}${first.name.slice(1)} and ${other.name} have no ground in common. Join ${other.ground} to ${first.ground} with a wire.`,
+      other.at,
+    );
   }
 
   /** Whether a probe or a note is on a strip: somebody means it to be there. */

@@ -415,6 +415,38 @@ describe('what a working circuit does', () => {
   });
 });
 
+describe('power from more than one place', () => {
+  const supply = (b: Bench, plus: string, minus: string, volts = 9): Bench => {
+    b.doc.supplies = [{ id: 's1', x: -150, z: 0, volts, limit: 1 }];
+    b.doc.wires.push({ id: 'ws1', a: { board: 's1', hole: '+' }, b: h(plus), color: 'red' });
+    b.doc.wires.push({ id: 'ws2', a: { board: 's1', hole: '-' }, b: h(minus), color: 'black' });
+    return b;
+  };
+
+  it('knows a leg fed straight from a bench supply is connected', () => {
+    const b = supply(new Bench(false), 'b10', 'b16');
+    b.doc.parts = [];
+    b.part('led', 'led-red', ['a10', 'a11']).part('r', 'resistor', ['c11', 'c16'], { value: 470 });
+    expect(said(b)).toEqual([]);
+  });
+
+  it('says when a Nano drives something on another supply and they share no ground', () => {
+    // A transistor on a supply of its own, its base on a pin of the Nano's.
+    const b = supply(new Bench(false), 'b10', 'b16');
+    b.doc.parts = [{ id: 'n', def: 'nano', pins: nanoHoles }];
+    b.part('q', '2N2222', ['a16', 'a17', 'a18']).part('r', 'resistor', ['c10', 'c18'], { value: 470 });
+    b.part('rb', 'resistor', ['c17', 'c30'], { value: 1000 });
+    // Nothing between them yet: two circuits, each with its own ground, and no fault in that.
+    expect(said(b).filter((m) => m.includes('ground'))).toEqual([]);
+    b.wire('a30', 'j39');
+    const hint =
+      'The Nano and the bench supply have no ground in common. Join the bench supply’s − to the Nano’s GND with a wire.';
+    expect(said(b)).toContain(hint);
+    b.wire('e16', 'j38');
+    expect(said(b)).toEqual([]);
+  });
+});
+
 describe('when a hint shows', () => {
   const hint = (message: string): Problem => ({ message, hint: true });
 
