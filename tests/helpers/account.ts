@@ -85,6 +85,12 @@ export class FakeAccount {
     return new Query(this);
   }
 
+  /** Whether the sign-in still holds. Without it the account answers with the public circuits only. */
+  signedIn = true;
+  auth = {
+    getSession: async () => ({ data: { session: this.signedIn ? { user: { id: 'me' } } : null } }),
+  };
+
   storage = {
     from: () => ({ upload: async () => ({ error: null }), remove: async () => ({}) }),
   };
@@ -132,7 +138,8 @@ class Query {
 
   private async run(): Promise<{ data: unknown; error: null }> {
     const { account } = this;
-    const hit = account.rows.filter((r) => this.filters.every(([k, v]) => r[k] === v));
+    const seen = account.signedIn ? account.rows : account.rows.filter((r) => r.visibility === 'public');
+    const hit = seen.filter((r) => this.filters.every(([k, v]) => r[k] === v));
     if (this.op === 'update')
       for (const r of hit) Object.assign(r, structuredClone(this.body), { updated_at: account.stamp() });
     if (this.op === 'insert') hit.push(account.add(this.body.doc, this.body as Partial<Row>));

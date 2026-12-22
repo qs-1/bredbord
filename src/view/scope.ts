@@ -11,6 +11,7 @@ import { canvasFont } from '../fonts';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Id, ScopeDoc } from '../engine/circuit';
 import {
+  acCoupled,
   autoLevel,
   DEFAULT_TRIGGER,
   findTrigger,
@@ -34,7 +35,9 @@ import {
 } from '../engine/scope';
 import { grounded, groundAll } from './grounding';
 import {
+  controlUnder,
   displayWindow,
+  disposeWindow,
   instrumentCase,
   keyGeometry,
   keyLegend,
@@ -165,7 +168,9 @@ interface Channel {
   on: boolean;
   ac: boolean;
   wired: boolean;
+  /** Measured of the signal as it comes in; `shown` is after its coupling. */
   m: Measurements | null;
+  shown: Measurements | null;
 }
 
 /** Run state: running, stopped (holding the last picture), or waiting for one trigger. */
@@ -448,13 +453,13 @@ function drawScreen(
       text(`${formatVolts(ch.voltsPerDiv)}/`, right, y + 50, INK, 23, 'right');
       const rows: [string, string][] = !ch.wired
         ? [['Not connected', '']]
-        : !s.on || !ch.m
+        : !s.on || !ch.shown
           ? []
           : [
-              ['Vpp', formatVolts(ch.m.pp)],
-              Number.isFinite(ch.m.frequency)
-                ? ['Freq', formatFrequency(ch.m.frequency)]
-                : ['Mean', formatVolts(ch.m.mean)],
+              ['Vpp', formatVolts(ch.shown.pp)],
+              Number.isFinite(ch.shown.frequency)
+                ? ['Freq', formatFrequency(ch.shown.frequency)]
+                : ['Mean', formatVolts(ch.shown.mean)],
             ];
       rows.forEach(([name, value], i) => {
         text(name, left, y + 92 + i * 32, DIM, 21);
@@ -520,6 +525,9 @@ for (const m of [...Object.values(KEYS), ...Object.values(channelKey)]) grounded
 const PRINT: Record<ScopeChannel, string> = { CH1: '#f0c400', CH2: '#2b9be0' };
 
 let shared: {
+  body: THREE.Group;
+  panel: THREE.Mesh;
+  legends: Map<ScopeButton, THREE.Mesh>;
   bigKnob: THREE.BufferGeometry;
   smallKnob: THREE.BufferGeometry;
   bigMark: THREE.BufferGeometry;
@@ -629,7 +637,15 @@ function geometries(): NonNullable<typeof shared> {
     [1.3, 4],
     [1.3, 1],
   ].map(([r, h]) => new THREE.Vector2(r, h));
+  const legends = new Map<ScopeButton, THREE.Mesh>();
+  for (const [b, [text, mm]] of Object.entries(LEGENDS) as [ScopeButton, [string, number]][]) {
+    const { w, h } = SCOPE_BUTTONS[b];
+    legends.set(b, keyLegend(text, w, h, BUTTON_DEPTH, mm, b === 'auto' ? '#ffffff' : PANEL_INK.text));
+  }
   shared = {
+    body: instrumentCase(S, true),
+    panel: printedPanel(S, print),
+    legends,
     bigKnob: ribbedKnob(5, KNOB_DEPTH),
     smallKnob: ribbedKnob(3.7, SMALL_DEPTH),
     bigMark: knobLine(5, KNOB_DEPTH),
@@ -667,6 +683,7 @@ class ScopeModel {
   readonly canvas: HTMLCanvasElement;
   private readonly context: CanvasRenderingContext2D;
   private readonly texture: THREE.CanvasTexture;
+  private readonly window: THREE.Group;
   private doc: ScopeDoc = { id: '', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2 };
   private last: ScopeShown = { on: false, paused: false, time: 0 };
   run: ScopeRun = 'run';
@@ -693,7 +710,7 @@ class ScopeModel {
       parent.add(mesh);
       return mesh;
     };
-    this.root.add(instrumentCase(S, true), printedPanel(S, print));
+    this.root.add(g.body.clone(), g.panel.clone());
 
     this.canvas = document.createElement('canvas');
     this.canvas.width = IMAGE_W;
@@ -702,7 +719,8 @@ class ScopeModel {
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 8;
-    this.root.add(displayWindow(GLASS, DISPLAY, this.texture, FRONT));
+    this.window = displayWindow(GLASS, DISPLAY, this.texture, FRONT);
+    this.root.add(this.window);
 
     for (const k of Object.keys(SCOPE_KNOBS) as ScopeKnob[]) {
       const group = new THREE.Group();
@@ -710,6 +728,7 @@ class ScopeModel {
       add(big ? g.bigKnob : g.smallKnob, knobMaterial, group);
       add(big ? g.bigMark : g.smallMark, knobMarkMaterial, group);
       group.position.set(SCOPE_KNOBS[k].x, SCOPE_KNOBS[k].y, FRONT);
+      group.userData.control = k;
       this.root.add(group);
       this.knobs[k] = group;
     }
@@ -721,11 +740,9 @@ class ScopeModel {
     for (const b of Object.keys(SCOPE_BUTTONS) as ScopeButton[]) {
       const at = SCOPE_BUTTONS[b];
       this.buttons[b] = key(at, b === 'auto' ? KEYS.blue : b === 'single' ? KEYS.off : KEYS.plain);
-      const legend = LEGENDS[b];
-      if (legend)
-        this.buttons[b].add(
-          keyLegend(legend[0], at.w, at.h, BUTTON_DEPTH, legend[1], b === 'auto' ? '#ffffff' : PANEL_INK.text),
-        );
+      this.buttons[b].userData.control = b;
+      const legend = g.legends.get(b);
+      if (legend) this.buttons[b].add(legend.clone());
     }
     this.power = key({ x: -76, y: 11.4, w: 8, h: 4.8 }, KEYS.off);
     add(g.port, portMaterial).position.set(19.5, 11.4, FRONT);
@@ -824,6 +841,7 @@ class ScopeModel {
         ac: !!(one ? d.ac1 : d.ac2),
         wired: this.last.wired?.[name] ?? true,
         m: null,
+        shown: null,
       };
     });
   }
@@ -857,9 +875,11 @@ class ScopeModel {
       }
     }
     const channels = this.channels();
-    for (const ch of channels)
+    for (const ch of channels) {
       ch.m = s.on && ch.on && ch.wired ? measure(ch.trace, view.end - this.doc.timebase, view.end) : null;
-    this.measured = { CH1: channels[0].m, CH2: channels[1].m };
+      ch.shown = ch.m && ch.ac ? acCoupled(ch.m) : ch.m;
+    }
+    this.measured = { CH1: channels[0].shown, CH2: channels[1].shown };
     drawScreen(this.context, s, this.doc, this.run, view, channels);
     this.texture.needsUpdate = true;
     this.buttons.run.material = !s.on ? KEYS.off : this.run === 'stop' ? KEYS.red : KEYS.green;
@@ -871,11 +891,7 @@ class ScopeModel {
   }
 
   dispose(): void {
-    this.texture.dispose();
-    this.root.traverse((o) => {
-      if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshBasicMaterial && o.material.map === this.texture)
-        o.material.dispose();
-    });
+    disposeWindow(this.window);
   }
 }
 
@@ -950,41 +966,25 @@ export class ScopeLayer extends THREE.Group {
       if (!ray.intersectBox(box, hit)) continue;
       const distance = hit.distanceTo(ray.origin);
       if (best && distance >= best.distance) continue;
-      let control: ScopeControl | null = null;
-      let side: -1 | 1 | undefined;
-      // Knobs and buttons stick out of the front: test the planes through their faces.
+      // What's really under the ray first: a knob stands in front of the key below it, and the case in front
+      // of both from behind.
+      let control = controlUnder<ScopeControl>(this.raycaster, ray, model.root);
+      // Then a little room round each, for the front as seen from the front.
       const at = (depth: number): THREE.Vector3 | null =>
         ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -(z + FRONT + depth)), new THREE.Vector3());
-      const knobFace = at(KNOB_DEPTH * 0.6);
-      if (knobFace) {
-        for (const [k, c] of Object.entries(SCOPE_KNOBS) as [ScopeKnob, (typeof SCOPE_KNOBS)[ScopeKnob]][]) {
-          if (Math.hypot(knobFace.x - (x + c.x), knobFace.y - c.y) < c.r + 0.8) {
-            control = k;
-            side = knobFace.x < x + c.x ? -1 : 1;
-          }
-        }
-      }
-      const buttonFace = control ? null : at(BUTTON_DEPTH);
-      if (buttonFace) {
-        for (const [b, c] of Object.entries(SCOPE_BUTTONS) as [ScopeButton, (typeof SCOPE_BUTTONS)[ScopeButton]][]) {
+      const fromFront = ray.direction.z < 0;
+      const knobFace = fromFront && !control ? at(KNOB_DEPTH * 0.6) : null;
+      if (knobFace)
+        for (const [k, c] of Object.entries(SCOPE_KNOBS) as [ScopeKnob, (typeof SCOPE_KNOBS)[ScopeKnob]][])
+          if (Math.hypot(knobFace.x - (x + c.x), knobFace.y - c.y) < c.r + 0.8) control = k;
+      const buttonFace = fromFront && !control ? at(BUTTON_DEPTH) : null;
+      if (buttonFace)
+        for (const [b, c] of Object.entries(SCOPE_BUTTONS) as [ScopeButton, (typeof SCOPE_BUTTONS)[ScopeButton]][])
           if (Math.abs(buttonFace.x - (x + c.x)) < c.w / 2 + 0.5 && Math.abs(buttonFace.y - c.y) < c.h / 2 + 0.5)
             control = b;
-        }
-      }
-      // From a steep angle the planes miss: fall back to the meshes themselves.
-      if (!control) {
-        this.raycaster.ray.copy(ray);
-        const knobMeshes = Object.entries(model.knobs).map(([k, group]) => [k, group.children[0]] as const);
-        const buttonMeshes = Object.entries(model.buttons);
-        const targets = [...knobMeshes, ...buttonMeshes] as [ScopeControl, THREE.Object3D][];
-        const first = this.raycaster.intersectObjects(
-          targets.map(([, o]) => o),
-          false,
-        )[0];
-        if (first) control = targets.find(([, o]) => o === first.object)?.[0] ?? null;
-        if (first && control && control in SCOPE_KNOBS)
-          side = first.point.x < x + SCOPE_KNOBS[control as ScopeKnob].x ? -1 : 1;
-      }
+      // Which half of a knob: by where the ray meets its face.
+      const knob = control && control in SCOPE_KNOBS ? (control as ScopeKnob) : null;
+      const side = knob ? ((at(depthOf(knob)) ?? hit).x < x + SCOPE_KNOBS[knob].x ? -1 : 1) : undefined;
       best = { id, control, ...(side ? { side } : {}), distance, point: hit.clone() };
     }
     return best;

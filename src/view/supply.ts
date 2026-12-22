@@ -17,7 +17,9 @@ import {
 } from '../engine/supply';
 import { groundAll } from './grounding';
 import {
+  controlUnder,
   displayWindow,
+  disposeWindow,
   fillPoly,
   instrumentCase,
   knobLine,
@@ -86,6 +88,8 @@ const ledOn = new THREE.MeshBasicMaterial({ color: 0x4dff88, toneMapped: false }
 const ledCc = new THREE.MeshBasicMaterial({ color: 0xff4a3d, toneMapped: false });
 
 let shared: {
+  body: THREE.Group;
+  panel: THREE.Mesh;
   knob: THREE.BufferGeometry;
   mark: THREE.BufferGeometry;
   postBase: THREE.BufferGeometry;
@@ -127,6 +131,8 @@ function print(g: CanvasRenderingContext2D, X: (x: number) => number, Y: (y: num
 
 function geometries(): NonNullable<typeof shared> {
   shared ??= {
+    body: instrumentCase(S, false),
+    panel: printedPanel(S, print),
     knob: ribbedKnob(KNOB_R, KNOB_DEPTH),
     mark: knobLine(KNOB_R, KNOB_DEPTH),
     postBase: new THREE.CylinderGeometry(4.9, 5.2, 1.6, 36).rotateX(Math.PI / 2).translate(0, 0, 0.8),
@@ -149,6 +155,7 @@ class SupplyModel {
   readonly group = new THREE.Group();
   private readonly canvas = document.createElement('canvas');
   private readonly screen: THREE.CanvasTexture;
+  private readonly window: THREE.Group;
   private readonly knobs: Record<SupplyKnob, THREE.Group>;
   private readonly led: THREE.Mesh;
   private shownKey = '';
@@ -166,14 +173,15 @@ class SupplyModel {
       parent.add(mesh);
       return mesh;
     };
-    this.group.add(instrumentCase(S, false), printedPanel(S, print));
+    this.group.add(g.body.clone(), g.panel.clone());
 
     this.canvas.width = DISPLAY.w * PX;
     this.canvas.height = DISPLAY.h * PX;
     this.screen = new THREE.CanvasTexture(this.canvas);
     this.screen.colorSpace = THREE.SRGBColorSpace;
     this.screen.anisotropy = 8;
-    this.group.add(displayWindow({ ...DISPLAY, w: DISPLAY.w + 6, h: DISPLAY.h + 3 }, DISPLAY, this.screen, FRONT));
+    this.window = displayWindow({ ...DISPLAY, w: DISPLAY.w + 6, h: DISPLAY.h + 3 }, DISPLAY, this.screen, FRONT);
+    this.group.add(this.window);
 
     const knob = (at: { x: number; y: number }): THREE.Group => {
       const k = new THREE.Group();
@@ -184,6 +192,7 @@ class SupplyModel {
       return k;
     };
     this.knobs = { volts: knob(SUPPLY_KNOBS.volts), limit: knob(SUPPLY_KNOBS.limit) };
+    for (const [name, group] of Object.entries(this.knobs)) group.userData.control = name;
 
     for (const name of ['+', '-'] as TerminalName[]) {
       const t = SUPPLY_TERMINALS[name];
@@ -256,11 +265,7 @@ class SupplyModel {
   }
 
   dispose(): void {
-    this.screen.dispose();
-    this.group.traverse((o) => {
-      if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshBasicMaterial && o.material.map === this.screen)
-        o.material.dispose();
-    });
+    disposeWindow(this.window);
   }
 }
 
@@ -277,6 +282,7 @@ export class SupplyLayer {
   readonly group = new THREE.Group();
   private models = new Map<Id, SupplyModel>();
   private docs: SupplyDoc[] = [];
+  private readonly raycaster = new THREE.Raycaster();
 
   update(supplies: readonly SupplyDoc[]): void {
     this.docs = supplies.slice();
@@ -315,17 +321,20 @@ export class SupplyLayer {
       if (!ray.intersectBox(box, hit)) continue;
       const distance = hit.distanceTo(ray.origin);
       if (best && distance >= best.distance) continue;
-      let on: SupplyHit['on'] = 'case';
-      // Knobs stick out of the front: test the plane through their faces.
-      const face = ray.intersectPlane(
-        new THREE.Plane(new THREE.Vector3(0, 0, 1), -(doc.z + FRONT + KNOB_DEPTH * 0.6)),
-        new THREE.Vector3(),
-      );
-      if (face) {
-        for (const [name, at] of Object.entries(SUPPLY_KNOBS) as [SupplyKnob, { x: number; y: number }][]) {
+      // What's really under the ray first, then a little room round each knob, for the front as seen from the
+      // front.
+      const model = this.models.get(doc.id);
+      let on: SupplyHit['on'] = (model && controlUnder<SupplyKnob>(this.raycaster, ray, model.group)) ?? 'case';
+      const face =
+        on === 'case' && ray.direction.z < 0
+          ? ray.intersectPlane(
+              new THREE.Plane(new THREE.Vector3(0, 0, 1), -(doc.z + FRONT + KNOB_DEPTH * 0.6)),
+              new THREE.Vector3(),
+            )
+          : null;
+      if (face)
+        for (const [name, at] of Object.entries(SUPPLY_KNOBS) as [SupplyKnob, { x: number; y: number }][])
           if (Math.hypot(face.x - (doc.x + at.x), face.y - at.y) < KNOB_R + 1) on = name;
-        }
-      }
       best = { id: doc.id, on, point: hit.clone(), distance };
     }
     return best;

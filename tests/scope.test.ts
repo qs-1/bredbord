@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  acCoupled,
   addSample,
   autoset,
   findTrigger,
@@ -179,6 +180,15 @@ describe('scope measurements', () => {
     const m = measure({ t: [0, 1], v: [3, 3] }, 0, 1)!;
     expect(m.mean).toBe(3);
     expect(m.period).toBeNaN();
+  });
+
+  it('has no steady part left once AC coupled', () => {
+    const m = acCoupled(measure(square(1, 50), 0.2, 0.8)!);
+    expect(m.mean).toBe(0);
+    expect(m.max).toBeCloseTo(2.5, 1);
+    expect(m.min).toBeCloseTo(-2.5, 1);
+    expect(m.rms).toBeCloseTo(2.5, 1);
+    expect(m.pp).toBe(5);
   });
 
   it('picks settings that show about three cycles and fit the swing', () => {

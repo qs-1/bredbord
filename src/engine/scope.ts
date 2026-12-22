@@ -252,6 +252,15 @@ export interface Measurements {
   duty: number;
 }
 
+/** What's measured of a signal once its steady part is taken off, as AC coupling does. */
+export const acCoupled = (m: Measurements): Measurements => ({
+  ...m,
+  min: m.min - m.mean,
+  max: m.max - m.mean,
+  mean: 0,
+  rms: Math.sqrt(Math.max(0, m.rms ** 2 - m.mean ** 2)),
+});
+
 /**
  * What a scope's measure button shows for the stretch on screen: extremes, average, RMS, and the
  * period, frequency and duty cycle from crossings of the middle level (with a little hysteresis, so

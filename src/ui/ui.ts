@@ -6,6 +6,7 @@
 import { formatClock } from '../app/clock-text';
 import { EXAMPLES } from '../app/example';
 import {
+  currentOwner,
   addCircuit,
   allCircuits,
   changeCircuit,
@@ -525,7 +526,7 @@ export class UI {
     const cur = currentId();
     const before = cur && getCircuit(cur) ? readCircuit(cur) : null;
     let id: string | null = null;
-    if (cur && before && isEmpty(before) && isWhole(cur)) {
+    if (cur && before && isEmpty(before) && isWhole(cur) && this.ours(cur)) {
       if (saveCircuit(cur, doc)) id = cur;
     } else id = addCircuit(doc)?.id ?? null;
     if (!id) {
@@ -543,6 +544,12 @@ export class UI {
     this.saveNote?.kept();
     this.pictureSoon();
     return true;
+  }
+
+  /** Whether a circuit is one My circuits shows now: not another account's, or one from before signing out. */
+  private ours(id: string): boolean {
+    const c = getCircuit(id);
+    return !!c && c.owner === currentOwner();
   }
 
   /** Back from looking at an example: autosave goes on, as whatever is put on the desk next is kept. */
@@ -604,7 +611,7 @@ export class UI {
       // An example only looked at isn't something on the desk: the circuit from before is what's there.
       const blank = this.example ? isEmpty(readCircuit(cur ?? '') ?? emptyDoc()) : !this.hasSomething();
       let id = cur;
-      if (cur && getCircuit(cur) && blank && isWhole(cur)) {
+      if (cur && blank && isWhole(cur) && this.ours(cur)) {
         if (!saveCircuit(cur, doc)) {
           this.toast('Couldn’t keep it in this browser: its storage is full or blocked');
           return false;
