@@ -208,6 +208,33 @@ export function displayWindow(outer: Window, screen: Window, map: THREE.Texture,
   return group;
 }
 
+/** What's behind a display's glass goes with the instrument it was made for; the rest is shared. */
+export function disposeWindow(window: THREE.Group): void {
+  window.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    o.geometry.dispose();
+    if (o.material instanceof THREE.MeshBasicMaterial) {
+      o.material.map?.dispose();
+      o.material.dispose();
+    }
+  });
+}
+
+/**
+ * The control (`userData.control`) the ray meets first on an instrument, or null: something else on it is in
+ * the way, or there's nothing there.
+ */
+export function controlUnder<T extends string>(
+  raycaster: THREE.Raycaster,
+  ray: THREE.Ray,
+  instrument: THREE.Object3D,
+): T | null {
+  raycaster.ray.copy(ray);
+  let o: THREE.Object3D | null = raycaster.intersectObject(instrument, true)[0]?.object ?? null;
+  for (; o; o = o.parent) if (o.userData.control) return o.userData.control as T;
+  return null;
+}
+
 /** A plastic knob of radius `r` standing `depth` out along +z: a skirt, fine ribs for grip, and a dished top. */
 export function ribbedKnob(r: number, depth: number): THREE.BufferGeometry {
   // Radius (as a share of r) and height of each ring, and how deep the ribs cut there.

@@ -195,31 +195,36 @@ async function setPictureNow(id: string, jpeg: string | null): Promise<void> {
     changeCircuit(id, { pictureCustom: false, picture: undefined, pictureUp: undefined });
     return pushOne(id);
   }
-  let info = getCircuit(id);
-  if (!info?.remote || info.remote.owner !== me.uid) {
-    await pushOne(id);
-    info = getCircuit(id);
-  }
-  const remote = info?.remote;
-  if (!remote) throw new Error('That didn’t work. Try again');
   const sb = await need();
-  const path = `${me.uid}/${remote.id}.jpg`;
-  const up = await sb.storage
-    .from('pictures')
-    .upload(path, await jpegBlob(jpeg), { contentType: 'image/jpeg', upsert: true });
-  if (up.error) throw new Error(up.error.message);
-  const { data, error } = await sb
-    .from('circuits')
-    .update({ picture_path: path, picture_custom: true })
-    .eq('id', remote.id)
-    .select('updated_at')
-    .single();
-  if (error) throw new Error(error.message);
-  changeCircuit(
-    id,
-    { picturePath: path, pictureCustom: true, synced: (data?.updated_at as string) ?? info?.synced },
-    false,
-  );
+  const jpg = await jpegBlob(jpeg);
+  // Over the row as this browser last saw it. If another device has changed the circuit since, that comes
+  // down first: its version mustn't be taken for seen just because the picture went over it.
+  for (let tries = 0; ; tries++) {
+    const info = getCircuit(id);
+    if (!info || tries > 4) throw new Error('That didn’t work. Try again');
+    const remote = info.remote?.owner === me.uid ? info.remote : null;
+    if (!remote || !info.synced) {
+      if (info.dirty || !remote) await pushOne(id);
+      else await pull(me.uid);
+      continue;
+    }
+    const path = `${me.uid}/${remote.id}.jpg`;
+    const up = await sb.storage.from('pictures').upload(path, jpg, { contentType: 'image/jpeg', upsert: true });
+    if (up.error) throw new Error(up.error.message);
+    const { data, error } = await sb
+      .from('circuits')
+      .update({ picture_path: path, picture_custom: true })
+      .eq('id', remote.id)
+      .eq('updated_at', info.synced)
+      .select('updated_at');
+    if (error) throw new Error(error.message);
+    if (data?.length) {
+      changeCircuit(id, { picturePath: path, pictureCustom: true, synced: data[0].updated_at as string }, false);
+      break;
+    }
+    if (info.dirty) await pushOne(id);
+    else await pull(me.uid);
+  }
   await setLocalPicture(id, jpeg, true, true);
 }
 
@@ -248,8 +253,18 @@ export const followDesk = (fn: () => string | null): void => void (deskId = fn);
 /** Said once, not at every sync, until there's room again. */
 let saidNoRoom = false;
 
+/**
+ * Stops unless it's still `uid` who's signed in. With the sign-in run out, the account answers as it does
+ * a stranger, with the public circuits only, and the rest would look deleted.
+ */
+async function stillIn(uid: string): Promise<void> {
+  const { data } = await (await need()).auth.getSession();
+  if (data.session?.user.id !== uid) throw new Error('Not signed in any more');
+}
+
 async function pull(uid: string): Promise<void> {
   const sb = await need();
+  await stillIn(uid);
   const columns =
     'id, link_code, title, description, tags, parts, picture_path, visibility, remix_of, is_remix, created_at, updated_at';
   const withCustom = await sb.from('circuits').select(`${columns}, picture_custom`).eq('owner', uid);
@@ -258,6 +273,7 @@ async function pull(uid: string): Promise<void> {
     ? await sb.from('circuits').select(columns).eq('owner', uid)
     : withCustom;
   if (error) throw new Error(error.message);
+  await stillIn(uid);
   const rows = (data ?? []) as Array<Record<string, unknown>>;
   const mine = allCircuits().filter((c) => c.owner === uid);
   const gone = new Set(readGone().map((g) => g.id));

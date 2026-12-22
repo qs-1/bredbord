@@ -158,11 +158,19 @@ export function benchOf(kind: string, id: Id, deps: BenchDeps): BenchCard | null
     case 'scope': {
       const s = doc.scopes?.find((x) => x.id === id);
       if (!s) return null;
-      const running = sync.scopes.runState(id) === 'run';
+      const state = sync.scopes.runState(id);
+      const running = state === 'run';
       const trigger = s.trigger ?? DEFAULT_TRIGGER;
       const measured = sim.isOn ? sync.scopes.measurements(id) : null;
       const f = measured?.CH1?.frequency;
-      const reading = !running ? 'Stopped' : f && Number.isFinite(f) && f > 0 ? formatFrequency(f) : '';
+      const reading =
+        state === 'stop'
+          ? 'Stopped'
+          : state === 'single'
+            ? 'Waiting for a trigger'
+            : f && Number.isFinite(f) && f > 0
+              ? formatFrequency(f)
+              : '';
       const channel = (ch: 1 | 2): DeskOption => {
         const off = ch === 1 ? s.off1 : s.off2;
         const perDiv = ch === 1 ? s.voltsPerDiv : (s.voltsPerDiv2 ?? s.voltsPerDiv);

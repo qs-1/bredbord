@@ -420,3 +420,41 @@ describe('a circuit that goes on changing as it runs', () => {
     expect(JSON.parse(storage.getItem('breadboard-sim/doc')!).name).toBe('mine');
   });
 });
+
+describe('a picture framed by hand', () => {
+  const JPEG = 'data:image/jpeg;base64,AAAA';
+
+  it('doesn’t hide a newer version from another device', async () => {
+    const mine = circuits.addCircuit(board('w1'))!;
+    await sync.syncNow();
+    const row = account.rows[0];
+    account.change(row, board('w1', 'phone1'));
+    await sync.setPicture(mine.id, JPEG);
+    expect(row.picture_custom).toBe(true);
+    expect(here(mine.id)).toEqual(['w1', 'phone1']);
+    circuits.saveCircuit(mine.id, board('w1', 'phone1', 'laptop1'));
+    await sync.syncNow();
+    expect(wires(row.doc)).toEqual(['w1', 'phone1', 'laptop1']);
+    expect(kept).toEqual([]);
+  });
+
+  it('goes up after a like, which changes the row and not the circuit', async () => {
+    const mine = circuits.addCircuit(board('w1'))!;
+    await sync.syncNow();
+    account.like(account.rows[0]);
+    await sync.setPicture(mine.id, JPEG);
+    expect(account.rows[0].picture_custom).toBe(true);
+    expect(circuits.getCircuit(mine.id)).toMatchObject({ dirty: false, synced: account.rows[0].updated_at });
+  });
+});
+
+describe('a sign-in that has run out', () => {
+  it('takes nothing for deleted', async () => {
+    const mine = circuits.addCircuit(board('w1'))!;
+    await sync.syncNow();
+    account.signedIn = false;
+    await sync.syncNow();
+    expect(here(mine.id)).toEqual(['w1']);
+    expect(circuits.getCircuit(mine.id)).toBeTruthy();
+  });
+});
