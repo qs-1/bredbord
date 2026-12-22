@@ -199,8 +199,8 @@ type Gesture =
         wires: Array<{ id: Id; points: Array<{ x: number; z: number }> }>;
         allBoardIds: Set<Id>;
       };
-      key: string;
-      moved: boolean;
+      /** The last offset with room for all of them: where their ghosts are, and where they go when let go of. */
+      by: { x: number; z: number };
       reason?: string;
     }
   /** On the empty desk (or a board not selected): pans the view the same way a middle-button drag does. */
@@ -1163,10 +1163,11 @@ export class Tools {
     this.copyDrag = false;
     const g = this.gesture;
     if (this.pasting) this.pasting = null;
-    else if (g?.kind === 'group' || g?.kind === 'board-group') {
+    else if (g?.kind === 'group') {
       if (g.moved) this.store.undo();
       this.gesture = null;
-    } else if (g?.kind === 'box') this.endPointer();
+    } else if (g?.kind === 'board-group') this.gesture = null;
+    else if (g?.kind === 'box') this.endPointer();
     else if (this.dragIn) this.dragIn = null;
     else if (g?.kind === 'drag' || g?.kind === 'press') this.endPointer();
     else if (this.pending) {
@@ -1945,8 +1946,11 @@ export class Tools {
         if (!g.active) break;
         return this.finishBox(g, e);
       case 'group':
+        if (g.reason) this.toast(g.reason);
+        return this.refresh();
       case 'board-group':
         if (g.reason) this.toast(g.reason);
+        this.dropBoardGroup(g);
         return this.refresh();
       case 'bend':
         this.selection = { kind: 'wire', id: g.wire };
@@ -2790,8 +2794,7 @@ export class Tools {
           start,
           lead: leadId,
           from: { boards, rails, wires, allBoardIds },
-          key: '0,0',
-          moved: false,
+          by: { x: 0, z: 0 },
         };
         return;
       }
@@ -2960,9 +2963,9 @@ export class Tools {
   }
 
   /**
-   * Moves a group of boards by desk-space delta to follow the pointer. Snaps boards into line and
-   * pushes clear via clearDeskSpot, validating each board independently. If any board's destination
-   * is invalid, the move for that step is rejected and the group waits at the last spot that worked.
+   * A group of boards following the pointer, shown as ghosts like a board dragged on its own: with
+   * everything on them, moving the boards themselves at each step is far too slow. They snap into line,
+   * and where any of them has no room the ghosts wait at the last spot that worked.
    */
   private moveBoardGroup(gm: GestureOf<'board-group'>): void {
     const point = this.pointerInside ? this.surfacePoint() : null;
@@ -2987,8 +2990,10 @@ export class Tools {
     }
     const dx = leadSpot.x - lead.origX;
     const dz = leadSpot.z - lead.origZ;
-    const key = `${dx.toFixed(2)},${dz.toFixed(2)}`;
-    if (key === gm.key) return;
+    if (Math.abs(dx - gm.by.x) < 0.01 && Math.abs(dz - gm.by.z) < 0.01) {
+      gm.reason = undefined;
+      return;
+    }
 
     for (const b of gm.from.boards) {
       const destX = round1(b.origX + dx);
@@ -3001,34 +3006,35 @@ export class Tools {
     }
 
     gm.reason = undefined;
-    gm.key = key;
-    const first = !gm.moved;
-    gm.moved = true;
-    this.store.update(
-      (doc) => {
-        for (const b of gm.from.boards) {
-          const target = doc.boards.find((x) => x.id === b.id);
-          if (target) {
-            target.x = round1(b.origX + dx);
-            target.z = round1(b.origZ + dz);
-          }
+    gm.by = { x: dx, z: dz };
+  }
+
+  /** Puts a group of boards where its ghosts are, with everything on them, as one undo step. */
+  private dropBoardGroup(gm: GestureOf<'board-group'>): void {
+    const { x: dx, z: dz } = gm.by;
+    if (!dx && !dz) return;
+    this.store.update((doc) => {
+      for (const b of gm.from.boards) {
+        const target = doc.boards.find((x) => x.id === b.id);
+        if (target) {
+          target.x = round1(b.origX + dx);
+          target.z = round1(b.origZ + dz);
         }
-        for (const r of gm.from.rails) {
-          const target = doc.boards.find((x) => x.id === r.id);
-          if (target) {
-            target.x = round2(r.origX + dx);
-            target.z = round2(r.origZ + dz);
-          }
+      }
+      for (const r of gm.from.rails) {
+        const target = doc.boards.find((x) => x.id === r.id);
+        if (target) {
+          target.x = round2(r.origX + dx);
+          target.z = round2(r.origZ + dz);
         }
-        for (const w of gm.from.wires) {
-          const target = doc.wires.find((x) => x.id === w.id);
-          if (target) {
-            target.points = w.points.map((p) => ({ x: round1(p.x + dx), z: round1(p.z + dz) }));
-          }
+      }
+      for (const w of gm.from.wires) {
+        const target = doc.wires.find((x) => x.id === w.id);
+        if (target) {
+          target.points = w.points.map((p) => ({ x: round1(p.x + dx), z: round1(p.z + dz) }));
         }
-      },
-      { history: first },
-    );
+      }
+    });
   }
 
   /**
@@ -3464,6 +3470,22 @@ export class Tools {
     }
     if (d) return {};
     const notice = this.groupMove?.reason ?? '';
+    const boards = this.gestureOf('board-group');
+    if (boards && (boards.by.x || boards.by.z)) {
+      const { by, from } = boards;
+      return {
+        notice,
+        key: `boards|${by.x.toFixed(2)},${by.z.toFixed(2)}`,
+        make: () => {
+          const group = new THREE.Group();
+          for (const b of from.boards) {
+            const at = { x: b.origX + by.x, z: b.origZ + by.z, valid: true };
+            group.add(this.deskGhost('board', at, b.type, b.span));
+          }
+          return group;
+        },
+      };
+    }
     if (this.pasting) {
       const clip = this.pasting;
       const t = this.pasteTargetHere(clip);
