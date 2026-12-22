@@ -15,9 +15,8 @@ import { startWireStyle } from './view/wires';
 
 startWireStyle(readSetting('wireStyle') === 'classic' ? 'classic' : 'tidy');
 const canvas = document.querySelector<HTMLCanvasElement>('#viewport')!;
-const view = new View(canvas, { low: readSetting('wireQuality') === 'fast' });
-// Under the loader until the circuit is in and its shaders are compiled (view.warmUp).
-view.hold();
+// Held: under the loader until the circuit is in and its shaders are compiled (view.warmUp).
+const view = new View(canvas, { low: readSetting('wireQuality') === 'fast', held: true });
 const store = new Store();
 const sync = new SceneSync(view, store);
 const sim = new Simulation(store, sync, view);

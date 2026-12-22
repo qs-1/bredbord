@@ -66,6 +66,8 @@ export interface ViewOptions {
   interactive?: boolean;
   /** Low graphics: simpler wires and never more than one pixel drawn per screen pixel. */
   low?: boolean;
+  /** Draw nothing until warmUp: start-up builds the desk under the loader. */
+  held?: boolean;
 }
 
 interface Point {
@@ -141,6 +143,7 @@ export class View {
     options: ViewOptions = {},
   ) {
     const transparent = options.transparent ?? false;
+    this.held = options.held ?? false;
     this.maxRatio = options.low ? 1 : 2;
     setHoleDepth(!options.low);
     // Keep edge smoothing on even when Low was saved. A WebGL context cannot enable it later, so otherwise
@@ -740,11 +743,6 @@ export class View {
     if (!on) this.invalidate();
   }
 
-  /** Nothing is drawn until warmUp: start-up builds the desk under the loader. */
-  hold(): void {
-    this.held = true;
-  }
-
   /**
    * Compiles every shader the scene needs, off the page's own thread where the browser can (as the
    * landing page does), then lets the desk be drawn. Compiling them on the first frame instead stalls
@@ -884,7 +882,8 @@ export class View {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.draw();
+    // Straight away, as a canvas is blank once its size changes; but not while the loader covers it.
+    if (!this.held) this.draw();
     this.invalidate();
   }
 
