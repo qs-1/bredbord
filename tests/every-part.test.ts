@@ -75,7 +75,8 @@ describe.each(PART_LIST.map((def) => [def.id, def] as const))('%s', (id, def) =>
     const model = def.kind === 'dip' ? CHIP_MODELS[id] : def.kind === 'module' ? MODULE_MODELS[id] : null;
     if (def.kind === 'dip' || def.kind === 'module') {
       expect(model, 'no model').toBeTruthy();
-      for (const pin of [model!.vcc, model!.gnd, ...model!.inputs, ...model!.outputs])
+      const power = model!.passive ? [] : [model!.vcc, model!.gnd];
+      for (const pin of [...power, ...model!.inputs, ...model!.outputs, ...(model!.joins ?? []).flat()])
         expect(pin >= 1 && pin <= pinCount(def)).toBe(true);
     }
     const around = aroundOf(def);

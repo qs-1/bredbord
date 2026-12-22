@@ -90,7 +90,9 @@ export class Rig {
 
   /** The column a pin of the board's is in, by name. */
   column(name: string): number {
-    const i = (this.board === 'nano' ? NANO_PIN_NAMES : PICO_PIN_NAMES).findIndex((pin) => pin === name || pin.startsWith(`${name}/`));
+    const i = (this.board === 'nano' ? NANO_PIN_NAMES : PICO_PIN_NAMES).findIndex(
+      (pin) => pin === name || pin.startsWith(`${name}/`),
+    );
     return this.board === 'nano' ? i + 1 : i < 20 ? i + 1 : 40 - i;
   }
 
