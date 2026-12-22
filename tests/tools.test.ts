@@ -10,8 +10,10 @@ import {
   deleteItem,
   moveBoard,
   railHolesResize,
+  scopeKeyChange,
   setScopeSettings,
   setSupplySettings,
+  type ScopeKey,
 } from '../src/app/tools/edits';
 import { Tools } from '../src/app/tools/tools';
 import { boardSpec } from '../src/engine/breadboard';
@@ -120,6 +122,25 @@ describe('document edits', () => {
     expect(s.trigger).toMatchObject({ level: 1.5, source: 'CH1' });
     setScopeSettings(s, { trigger: { level: undefined } });
     expect(s.trigger).not.toHaveProperty('level');
+  });
+
+  it('puts a scope’s setting back when its key is pressed twice', () => {
+    const s: ScopeDoc = { id: 'o', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2 };
+    const press = (key: ScopeKey): void => setScopeSettings(s, scopeKeyChange(s, key));
+    for (const key of ['channel1', 'channel2', 'coupling1', 'coupling2', 'source', 'slope', 'mode'] as const)
+      press(key);
+    expect(s).toMatchObject({ off1: true, off2: true, ac1: true, ac2: true });
+    expect(s.trigger).toEqual({ source: 'CH2', edge: 'fall', mode: 'normal' });
+    for (const key of ['channel1', 'channel2', 'coupling1', 'coupling2', 'source', 'slope', 'mode'] as const)
+      press(key);
+    expect(s).toEqual({
+      id: 'o',
+      x: 0,
+      z: 0,
+      timebase: 0.1,
+      voltsPerDiv: 2,
+      trigger: { source: 'CH1', edge: 'rise', mode: 'auto' },
+    });
   });
 });
 

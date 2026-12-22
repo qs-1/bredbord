@@ -93,6 +93,7 @@ import {
   moveBoard,
   railHolesResize,
   railSizeResize,
+  scopeKeyChange,
   setScopeSettings,
   setSupplySettings,
   turnBoard,
@@ -271,7 +272,8 @@ const LEG_REACH = 1.2;
 const PIN_REACH = 1.2;
 /** How far (mm) from the pointer a hole is picked when placing: enough to reach across the centre channel. */
 const PLACE_REACH = 4.5;
-const SCOPE_KNOB_SET: ReadonlySet<string> = new Set(['time', 'level', 'volts1', 'volts2']);
+const SCOPE_KNOB_SET: ReadonlySet<string> = new Set(['time', 'level', 'volts1', 'volts2', 'position1', 'position2']);
+const isScopeKnob = (control: ScopeControl): control is ScopeKnob => SCOPE_KNOB_SET.has(control);
 /** How far (pixels, right or up) a scope knob is dragged for each step it turns. */
 const SCOPE_KNOB_PIXELS = 24;
 type Arrow = 'up' | 'down' | 'left' | 'right';
@@ -1439,12 +1441,19 @@ export class Tools {
     );
   }
 
-  /** A click on one of a scope's knobs or buttons. A knob goes a step clockwise (`back`: anticlockwise); the level knob, pushed, goes to the middle of the signal. */
+  /**
+   * A click on one of a scope's knobs or keys. A knob goes a step clockwise (`back`: anticlockwise), but pushing
+   * the level knob takes it to the middle of the signal, and a position knob back to the middle of the screen.
+   * A soft key steps the setting shown over it.
+   */
   pressScope(id: Id, control: ScopeControl, back = false): void {
     if (control === 'run') this.sync.scopes.toggleRun(id);
     else if (control === 'single') this.sync.scopes.single(id);
     else if (control === 'auto') this.autosetScope(id);
     else if (control === 'level') this.setScope(id, { trigger: { level: undefined } });
+    else if (control === 'position1') this.setScope(id, { offset1: undefined });
+    else if (control === 'position2') this.setScope(id, { offset2: undefined });
+    else if (!isScopeKnob(control)) this.setScope(id, scopeKeyChange(this.sync.scope(id), control));
     else this.turnScope(id, control, back ? -1 : 1);
     this.refresh();
   }
@@ -1461,7 +1470,12 @@ export class Tools {
       this.setScope(id, { voltsPerDiv: stepSetting(SCOPE_VOLTS_PER_DIV, s.voltsPerDiv, -clicks) });
     else if (knob === 'volts2')
       this.setScope(id, { voltsPerDiv2: stepSetting(SCOPE_VOLTS_PER_DIV, s.voltsPerDiv2 ?? s.voltsPerDiv, -clicks) });
-    else {
+    else if (knob === 'position1' || knob === 'position2') {
+      // A fifth of a division a click (a whole one with Shift), clockwise up.
+      const was = (knob === 'position1' ? s.offset1 : s.offset2) ?? 0;
+      const to = Math.max(-4, Math.min(4, Math.round((was + clicks * (coarse ? 1 : 0.2)) * 10) / 10));
+      this.setScope(id, knob === 'position1' ? { offset1: to } : { offset2: to });
+    } else {
       // A fifth of a division of the trigger source a click (a whole one with Shift).
       const trigger = s.trigger ?? DEFAULT_TRIGGER;
       const perDiv = trigger.source === 'CH1' ? s.voltsPerDiv : (s.voltsPerDiv2 ?? s.voltsPerDiv);
@@ -3732,6 +3746,12 @@ export class Tools {
         ['Click', 'Middle of the signal'],
         ['Drag or scroll', 'Move the level'],
       ];
+    if (item?.kind === 'scope' && (item.control === 'position1' || item.control === 'position2'))
+      return [
+        ['Click', 'Middle of the screen'],
+        ['Drag or scroll', 'Move the trace'],
+      ];
+    if (item?.kind === 'scope' && item.control && !SCOPE_KNOB_SET.has(item.control)) return [['Click', 'Press']];
     if (item?.kind === 'scope' && item.control && SCOPE_KNOB_SET.has(item.control))
       return [
         ['Drag or scroll', 'Turn'],
