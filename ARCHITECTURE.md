@@ -44,7 +44,8 @@ with a note, rather than failing.
   and a matrix. `batcher.ts` draws every copy of the same piece in one instanced draw call, so a
   desk the size of Ben Eater's computer (50 chips, 500 wires) takes a handful of draw calls.
   Textures (board print, chip markings, resistor bands) are painted on canvases at startup.
-- Wires (`src/view/wires.ts`, `routing.ts`) lie flat and hop over whatever they cross.
+- Wires (`src/view/wires.ts`, `routing.ts`) are laid in straight lanes, side by side in bundles
+  (`harness.ts`, with `separate.ts` to space them), and hop over whatever they cross.
 - The renderer (`src/view/view.ts`) only draws when something has changed, so an idle workbench
   uses no GPU time. Low graphics (a setting, from the next load) draws one pixel per screen pixel
   with no edge smoothing and simpler wires; pictures of a circuit are still taken at full detail.

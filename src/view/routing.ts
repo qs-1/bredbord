@@ -4,14 +4,14 @@
 
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
-import { Spreader, type Post } from './bundles';
+import { dress, LANE, type Block, type Dressed, type Post } from './harness';
 
 type V = THREE.Vector3;
 
-/** Radius of a wire's insulation, mm: 22 AWG solid jumper wire, slim beside the 2.54 mm hole pitch. */
-export const WIRE_RADIUS = 0.4;
+/** Radius of a wire's insulation, mm: slim beside the 2.54 mm hole pitch, and three side by side fill it. */
+export const WIRE_RADIUS = LANE / 2;
 /** Centre to centre of two wires lying side by side in a bundle, touching. */
-export const PACK = 2 * WIRE_RADIUS + 0.06;
+export const PACK = LANE;
 /** Height of a wire's centre where it lies on the board. */
 export const BASE_HEIGHT = H + WIRE_RADIUS + 0.04;
 /** How much higher a wire's centre goes to clear another wire: one wire's thickness, and a hair. */
@@ -21,14 +21,14 @@ export const BEND_RADIUS = 3.2;
 /** Spacing of the points along a wire that its height is worked out at, mm. */
 const STEP = 0.35;
 /** Steepest a wire climbs: rise per mm along it. */
-const SLOPE = 1.0;
+const SLOPE = 0.7;
 /** How far a hop's shoulders are rounded off, mm. Its top is widened by as much first, so the rounding never dips into what it clears. */
-const SOFTEN = 0.7;
+const SOFTEN = 1.1;
 /**
  * A dip between two hops narrower than this, mm, is filled: a wire across a bundle or a row of
  * wires stays up over all of them in one flat step, rather than going up and down between each.
  */
-const BRIDGE = 5;
+const BRIDGE = 14;
 /** Wires closer than this, centre to centre, would touch: a hair under a wire's thickness, so wires packed side by side don't. */
 const TOUCH = 2 * WIRE_RADIUS - 0.06;
 /** Room a wire leaves around a part. */
@@ -41,9 +41,15 @@ const END_CLEAR = 1.2;
  * A wire that crosses another this close (mm along it) to where it comes up out of its hole goes
  * under: it couldn't come out of the hole and over the other wire without standing straight up.
  */
-const END_UNDER = 2.5;
-/** How far (mm along a wire) from where it passes under a part held up on its legs it slips past those legs rather than climbing them. */
-const UNDER_LEGS = 4.5;
+const END_UNDER = 0.9;
+/** How far (mm along it) either side of a part's leg a wire bends to go round it. */
+const ROUND_LEG = 3.2;
+/** A wire that lies this near (mm) to where it lay before hasn't moved. */
+const SAME = 1e-3;
+/** How far apart (mm along a wire) two crossings can be for the height it's at in one to count in the other. */
+const RING = 5;
+/** Most times over the wires' heights are worked out. They settle in a few, or about a dozen in the thick of a big circuit. */
+const PASSES = 24;
 /** Points per chunk of a plan, for finding the stretches of two wires that come near each other. */
 const CHUNK = 16;
 
@@ -83,15 +89,15 @@ export interface Obstacle extends Bounds {
   /** How far (x, z) is outside its outline; 0 inside. */
   distance(x: number, z: number): number;
   /**
-   * How close a wire's centre comes before it climbs over, if not the usual. A part's thin legs bend
-   * aside, so a wire running beside one doesn't hop over it (and then over the lens above it).
+   * How close a Classic wire's centre comes before it climbs over, if not the usual. A part's thin legs
+   * bend aside, so a wire running beside one doesn't hop over it (and then over the lens above it).
    */
   readonly reach?: number;
-  /** Where it stands in a hole (a part's leg), for wires on the board to go round rather than through. */
+  /** Where it stands in a hole (a part's leg), for wires to go round, and never over. */
   readonly post?: Post;
 }
 
-/** The reach of a thin leg: a wire climbs over it only when it runs nearly through it. */
+/** The reach of a thin leg: a Classic wire climbs over it only when it runs nearly through it. */
 export const LEG_REACH = 0.3;
 
 const f2 = (n: number): string => n.toFixed(2);
@@ -164,10 +170,21 @@ export interface Plan extends Bounds {
   readonly length: number;
   /** How far along it each corner of its path is: its ends and its bends. */
   readonly corners: readonly number[];
+  /** Which of two wires crossing goes over, for each piece between two corners (see harness.ts). */
+  readonly ranks?: readonly number[];
   readonly chunks: readonly (Bounds & { from: number; to: number })[];
 }
 
-export function planOf(path: readonly V[]): Plan {
+/**
+ * The plan of a path. Its bends are rounded off the way roundCorners does it, or, given how round to
+ * make each, as arcs of those radii, so wires turning a corner side by side stay side by side.
+ */
+export function planOf(
+  path: readonly V[],
+  round?: readonly number[],
+  ranks?: readonly number[],
+  legs: readonly Post[] = [],
+): Plan {
   const n = path.length;
   const corners = [0];
   for (let i = 1; i < n; i++)
@@ -176,10 +193,21 @@ export function planOf(path: readonly V[]): Plan {
   const count = Math.max(2, Math.ceil(length / STEP) + 1);
   const step = length / (count - 1);
   // Each bend is rounded off this far either side of it, the way roundCorners does it.
+  const trim = (k: number): number => {
+    if (!round) return BEND_RADIUS;
+    const [a, b, c] = [path[k - 1], path[k], path[k + 1]];
+    const turn = Math.abs(
+      Math.atan2(
+        (b.x - a.x) * (c.z - b.z) - (b.z - a.z) * (c.x - b.x),
+        (b.x - a.x) * (c.x - b.x) + (b.z - a.z) * (c.z - b.z),
+      ),
+    );
+    return round[k] * Math.tan(Math.min(turn, 2.6) / 2);
+  };
   const radius = path.map((_, k) =>
     k === 0 || k === n - 1
       ? 0
-      : Math.min(BEND_RADIUS, (corners[k] - corners[k - 1]) / 2, (corners[k + 1] - corners[k]) / 2),
+      : Math.min(trim(k), (corners[k] - corners[k - 1]) / 2, (corners[k + 1] - corners[k]) / 2),
   );
   const x = new Float64Array(count);
   const z = new Float64Array(count);
@@ -199,8 +227,16 @@ export function planOf(path: readonly V[]): Plan {
       const ez = c.z + (r * (path[k + 1].z - c.z)) / l2;
       const t = (s - corners[k] + r) / (2 * r);
       const u = 1 - t;
-      x[i] = u * u * sx + 2 * u * t * c.x + t * t * ex;
-      z[i] = u * u * sz + 2 * u * t * c.z + t * t * ez;
+      if (round) {
+        // Weighted so that the curve is an arc: by the cosine of half the turn.
+        const w = Math.hypot(ex - sx, ez - sz) / (2 * r);
+        const d = u * u + 2 * u * t * w + t * t;
+        x[i] = (u * u * sx + 2 * u * t * w * c.x + t * t * ex) / d;
+        z[i] = (u * u * sz + 2 * u * t * w * c.z + t * t * ez) / d;
+      } else {
+        x[i] = u * u * sx + 2 * u * t * c.x + t * t * ex;
+        z[i] = u * u * sz + 2 * u * t * c.z + t * t * ez;
+      }
     } else {
       const l = corners[seg + 1] - corners[seg];
       const f = l > 0 ? (s - corners[seg]) / l : 0;
@@ -208,6 +244,7 @@ export function planOf(path: readonly V[]): Plan {
       z[i] = path[seg].z + f * (path[seg + 1].z - path[seg].z);
     }
   }
+  for (const leg of legs) roundLeg(x, z, step, leg);
   const chunks: (Bounds & { from: number; to: number })[] = [];
   for (let from = 0; from < count - 1; from += CHUNK) {
     const to = Math.min(count - 1, from + CHUNK);
@@ -229,12 +266,53 @@ export function planOf(path: readonly V[]): Plan {
     step,
     length,
     corners,
+    ...(ranks ? { ranks } : {}),
     chunks,
     minX: Math.min(...chunks.map((c) => c.minX)),
     maxX: Math.max(...chunks.map((c) => c.maxX)),
     minZ: Math.min(...chunks.map((c) => c.minZ)),
     maxZ: Math.max(...chunks.map((c) => c.maxZ)),
   };
+}
+
+/** How near a wire's centre may come to the middle of a part's leg. */
+const besideLeg = (leg: Post): number => leg.r + WIRE_RADIUS + 0.03;
+
+/** Bends a plan a little to one side where it would run through a part's leg, as a wire laid against one does. */
+function roundLeg(x: Float64Array, z: Float64Array, step: number, leg: Post): void {
+  let at = 0;
+  let d = Infinity;
+  for (let i = 0; i < x.length; i++) {
+    const e = Math.hypot(x[i] - leg.x, z[i] - leg.z);
+    if (e < d) [d, at] = [e, i];
+  }
+  const by = besideLeg(leg) - d;
+  if (by <= 0 || !(step > 0)) return;
+  const [a, b] = [Math.max(0, at - 1), Math.min(x.length - 1, at + 1)];
+  const l = Math.hypot(x[b] - x[a], z[b] - z[a]) || 1;
+  const nx = -(z[b] - z[a]) / l;
+  const nz = (x[b] - x[a]) / l;
+  const side = (x[at] - leg.x) * nx + (z[at] - leg.z) * nz >= 0 ? 1 : -1;
+  // Its ends stay in their holes, however near the leg.
+  const room = Math.min(at, x.length - 1 - at) * step;
+  const reach = Math.min(ROUND_LEG, room);
+  if (reach < 0.8) return;
+  const half = Math.floor(reach / step);
+  for (let i = at - half; i <= at + half; i++) {
+    const w = side * by * Math.cos((((i - at) * step) / reach) * (Math.PI / 2)) ** 2;
+    x[i] += nx * w;
+    z[i] += nz * w;
+  }
+}
+
+/** The legs a dressed wire would run through. */
+function legsIn(d: Dressed, posts: readonly Post[]): Post[] {
+  const p = d.points;
+  return posts.filter((leg) => {
+    for (let i = 1; i < p.length; i++)
+      if (nearest(leg.x, leg.z, p[i - 1].x, p[i - 1].z, p[i].x, p[i].z) < besideLeg(leg) - 0.01) return true;
+    return false;
+  });
 }
 
 // ---- crossings ----
@@ -314,6 +392,15 @@ function crossings(t: Touching | null): Crossing[] {
 /** How far a point `s` mm along a wire is from the nearer of its ends that come up out of a hole. */
 const fromEnd = (s: number, plan: Plan, open: boolean): number => Math.min(s, open ? Infinity : plan.length - s);
 
+/** How strongly a wire goes over another where it is `s` mm along (see `ranks`). */
+function rankAt(plan: Plan, s: number): number {
+  const { corners, ranks } = plan;
+  if (!ranks) return 2.5;
+  let i = 0;
+  while (i < ranks.length - 1 && s > corners[i + 1]) i++;
+  return ranks[i];
+}
+
 /** Whether an end of `q` that comes up out of a hole lies within touching distance of `p`'s points `from`..`to`. */
 function endUnder(q: Plan, openQ: boolean, p: Plan, from: number, to: number): boolean {
   for (const e of openQ ? [0] : [0, q.x.length - 1]) {
@@ -357,14 +444,16 @@ interface Hop {
 
 /**
  * One place two wires cross: the stretch of each that has to clear the other if it goes on top
- * (null where only the other wire's points come close enough to touch), and who has to go on top
- * because a wire's end comes up out of its hole there. Elsewhere the wires' layers settle it.
+ * (null where only the other wire's points come close enough to touch), and who does: a wire whose
+ * end comes up out of its hole there goes underneath, and elsewhere the way they run settles it.
  */
 interface PairCrossing {
   earlier: Hop | null;
   later: Hop | null;
-  /** True: the earlier wire goes on top; false: the later one; null: either may. */
-  earlierOver: boolean | null;
+  /** Whether the earlier wire goes on top, or the later one. */
+  earlierOver: boolean;
+  /** How sure that is: by how much their ranks differ, or no bound where a hole end comes up under the other. */
+  sure: number;
 }
 
 function pairHops(pe: Plan, openE: boolean, pl: Plan, openL: boolean): PairCrossing[] {
@@ -380,11 +469,17 @@ function pairHops(pe: Plan, openE: boolean, pl: Plan, openL: boolean): PairCross
   });
   const nearEnd = (c: Crossing, p: Plan, open: boolean): boolean =>
     c.from === 0 || (!open && c.to === p.x.length - 1) || fromEnd(c.at * p.step, p, open) <= END_UNDER;
+  const ruling = (endE: boolean, endL: boolean, se: number, sl: number): { earlierOver: boolean; sure: number } => {
+    if (endE || endL) return { earlierOver: earlierOver(endE, endL, se, pe, openE, sl, pl, openL), sure: Infinity };
+    const by = rankAt(pe, se) - rankAt(pl, sl);
+    return { earlierOver: by > 1e-6, sure: Math.abs(by) };
+  };
   // Who's on top is settled once per crossing, from the earlier wire's side, so both wires agree.
   const fixed = ce.map((c) => {
     const endE = nearEnd(c, pe, openE);
     const endL = endUnder(pl, openL, pe, c.from, c.to) || fromEnd(te!.along[c.at], pl, openL) <= END_UNDER;
-    return endE || endL ? earlierOver(endE, endL, c.at * pe.step, pe, openE, te!.along[c.at], pl, openL) : null;
+    const [se, sl] = [c.at * pe.step, te!.along[c.at]];
+    return ruling(endE, endL, se, sl);
   });
   const out: PairCrossing[] = [];
   const matched = new Set<number>();
@@ -399,19 +494,19 @@ function pairHops(pe: Plan, openE: boolean, pl: Plan, openL: boolean): PairCross
         match = k;
       }
     });
-    let rule: boolean | null;
+    let rule: { earlierOver: boolean; sure: number };
     if (match >= 0) {
       rule = fixed[match];
       matched.add(match);
     } else {
       const endE = endUnder(pe, openE, pl, c.from, c.to) || fromEnd(s, pe, openE) <= END_UNDER;
       const endL = nearEnd(c, pl, openL);
-      rule = endE || endL ? earlierOver(endE, endL, s, pe, openE, c.at * pl.step, pl, openL) : null;
+      rule = ruling(endE, endL, s, c.at * pl.step);
     }
-    out.push({ earlier: match >= 0 ? hop(te!, ce[match]) : null, later: hop(tl!, c), earlierOver: rule });
+    out.push({ earlier: match >= 0 ? hop(te!, ce[match]) : null, later: hop(tl!, c), ...rule });
   }
   ce.forEach((c, k) => {
-    if (!matched.has(k)) out.push({ earlier: hop(te!, c), later: null, earlierOver: fixed[k] });
+    if (!matched.has(k)) out.push({ earlier: hop(te!, c), later: null, ...fixed[k] });
   });
   return out;
 }
@@ -543,44 +638,184 @@ const pathKey = (w: RouteInput): string => {
 /** A lead to a bench instrument, up in the air: it isn't bundled with the wires on the board. */
 const inAir = (w: RouteInput): boolean => w.path.some((p) => Math.abs(p.y - H) > 1);
 
-/**
- * A wire's plan moved sideways by `off` at each point, and where the points of the path it was given
- * went. Where a bundle turns a corner, the wires on the inside of it would fold back on themselves:
- * points that would run backwards are left out.
- */
-function movedPlan(base: Plan, off: Float64Array): { points: V[]; at: number[] } {
-  const n = base.x.length;
-  const points: V[] = [];
-  const at = new Int32Array(n);
-  for (let k = 0; k < n; k++) {
-    const a = Math.max(0, k - 1);
-    const b = Math.min(n - 1, k + 1);
-    const dx = base.x[b] - base.x[a];
-    const dz = base.z[b] - base.z[a];
-    const l = Math.hypot(dx, dz) || 1;
-    const p = new THREE.Vector3(base.x[k] + (off[k] * dz) / l, H, base.z[k] - (off[k] * dx) / l);
-    const last = points[points.length - 1];
-    if (last && k < n - 1 && ((p.x - last.x) * dx + (p.z - last.z) * dz) / l < 0.05 * base.step) {
-      at[k] = points.length - 1;
-      continue;
+type Mark = { x: number; z: number; s: number };
+
+/** Where the points of the path a wire was given (its ends and bends) are on it as dressed: the nearest place, in order along it. */
+function marksOf(path: readonly V[], plan: Plan): Mark[] {
+  const last = plan.x.length - 1;
+  let from = 0;
+  return path.map((p, k) => {
+    let i = k === 0 ? 0 : last;
+    if (k > 0 && k < path.length - 1) {
+      let best = Infinity;
+      for (let j = from; j <= last; j++) {
+        const d = (plan.x[j] - p.x) ** 2 + (plan.z[j] - p.z) ** 2;
+        if (d < best - 1e-9) [best, i] = [d, j];
+      }
+      from = i;
     }
-    at[k] = points.length;
-    points.push(p);
-  }
-  return { points, at: Array.from(at) };
+    return { x: plan.x[i], z: plan.z[i], s: i === last ? plan.length : i * plan.step };
+  });
 }
+
+/** A part a wire on the board can't lie under, which wires are dressed clear of. */
+const inTheWay = (o: Obstacle): boolean => !o.post && o.bottom - GAP < BASE_HEIGHT + WIRE_RADIUS;
+
+const sameRoute = (a: Route, b: Route): boolean =>
+  a.plan === b.plan && a.marks === b.marks && a.heights.every((h, i) => Math.abs(h - b.heights[i]) < SAME);
 
 type Near = readonly { o: Obstacle; points: number[] }[];
 type Under = { hop: Hop; under: number };
-type Worked = { route: Route; near: Near; hops: Under[]; unders: (Route | undefined)[] };
+interface Worked {
+  readonly route: Route;
+  readonly near: Near;
+  readonly hops: Under[];
+  readonly unders: (Route | undefined)[];
+}
+
+type Stretch = readonly [number, number];
+/** Whether two stretches of a wire are near enough for the height it's at in one to count in the other. */
+const nearBy = (a: Stretch, b: Stretch): boolean => a[0] - b[1] < RING && b[0] - a[1] < RING;
+
+/** Two wires meeting: which two, where, and who goes over. */
+interface Meeting {
+  readonly e: number;
+  readonly l: number;
+  readonly c: PairCrossing;
+  /** The stretch of each, from and to (mm along it), that's close enough to the other to touch. */
+  readonly onE: Stretch;
+  readonly onL: Stretch;
+  earlierOver: boolean;
+  /** Neither goes over the other. */
+  apart?: boolean;
+}
+
+function meeting(e: number, l: number, c: PairCrossing, pe: Plan, pl: Plan): Meeting {
+  const stretch = (own: Hop | null, other: Hop | null, step: number): Stretch => {
+    const at = [...(own ? [own.from * step, own.to * step] : []), ...(other ? other.along : [])];
+    return [Math.min(...at), Math.max(...at)];
+  };
+  return {
+    e,
+    l,
+    c,
+    onE: stretch(c.earlier, c.later, pe.step),
+    onL: stretch(c.later, c.earlier, pl.step),
+    // Where only one of them has a stretch close enough to the other, that one goes on top.
+    earlierOver: (c.earlierOver && !!c.earlier) || !c.later,
+  };
+}
 
 /**
- * Routes jumpers given in the order they were put down. Wires drawn along each other are moved
- * apart to lie side by side (see bundles.ts). Every wire then gets a layer: where two cross, the one
- * in the higher layer goes over, unless a wire's end comes up out of its hole there, which goes
- * under. Each wire takes the lowest layer that no wire it crosses has, so a wire crossing a bundle
- * goes over it in one step, and two buses crossing stay one wire's height apart. Each wire is
- * routed after the ones it goes over, so it clears them where they really are.
+ * Wires that each go over the next, round to the first again, close by each other: there are no
+ * heights they could lie at. The crossings in each such ring are settled again one at a time, the
+ * surest first, and one that would close a ring is turned the other way. Where that would close one
+ * too, neither wire goes over: better one small muddle than a tower.
+ */
+function breakRings(met: Meeting[]): void {
+  /** The meetings each wire goes over another at. */
+  const overs = new Map<number, number[]>();
+  const put = (i: number): void => {
+    const w = met[i].earlierOver ? met[i].e : met[i].l;
+    const list = overs.get(w);
+    if (list) list.push(i);
+    else overs.set(w, [i]);
+  };
+  const take = (i: number): void => {
+    const list = overs.get(met[i].earlierOver ? met[i].e : met[i].l)!;
+    list.splice(list.indexOf(i), 1);
+  };
+  met.forEach((_, i) => put(i));
+  /** The meetings that hold up the wire underneath at this one, so that this one has to be higher still. */
+  const holds = (i: number): number[] => {
+    const m = met[i];
+    const [w, at] = m.earlierOver ? [m.l, m.onL] : [m.e, m.onE];
+    return (overs.get(w) ?? []).filter((j) => j !== i && nearBy(met[j].e === w ? met[j].onE : met[j].onL, at));
+  };
+  /** Whether what holds this one up comes round to being held up by it. */
+  const closes = (i: number): boolean => {
+    const m = met[i];
+    const [w, at] = m.earlierOver ? [m.e, m.onE] : [m.l, m.onL];
+    const seen = new Set<number>([i]);
+    const stack = holds(i);
+    while (stack.length) {
+      const j = stack.pop()!;
+      if (seen.has(j)) continue;
+      seen.add(j);
+      const q = met[j];
+      const [u, there] = q.earlierOver ? [q.l, q.onL] : [q.e, q.onE];
+      if (u === w && nearBy(there, at)) return true;
+      stack.push(...holds(j));
+    }
+    return false;
+  };
+  let look = met.map((_, i) => i);
+  while (look.length) {
+    const found = rings(look, holds);
+    look = [];
+    for (const ring of found) {
+      ring.forEach(take);
+      ring.sort((p, q) => met[q].c.sure - met[p].c.sure || p - q);
+      for (const i of ring) {
+        const m = met[i];
+        if (closes(i)) {
+          m.earlierOver = !m.earlierOver;
+          if (!m.c.earlier || !m.c.later || m.c.sure === Infinity || closes(i)) {
+            m.apart = true;
+            continue;
+          }
+        }
+        put(i);
+        look.push(i);
+      }
+    }
+  }
+}
+
+/** Groups of two or more of these that each lead round to all the others (Tarjan's strongly connected components). */
+function rings(from: readonly number[], next: (i: number) => readonly number[]): number[][] {
+  const among = new Set(from);
+  const index = new Map<number, number>();
+  const low = new Map<number, number>();
+  const on = new Set<number>();
+  const stack: number[] = [];
+  const out: number[][] = [];
+  for (const start of from) {
+    if (index.has(start)) continue;
+    const path: { i: number; to: number[]; k: number }[] = [];
+    const enter = (i: number): void => {
+      index.set(i, index.size);
+      low.set(i, index.get(i)!);
+      stack.push(i);
+      on.add(i);
+      path.push({ i, to: next(i).filter((j) => among.has(j)), k: 0 });
+    };
+    enter(start);
+    while (path.length) {
+      const p = path[path.length - 1];
+      if (p.k < p.to.length) {
+        const j = p.to[p.k++];
+        if (!index.has(j)) enter(j);
+        else if (on.has(j)) low.set(p.i, Math.min(low.get(p.i)!, index.get(j)!));
+        continue;
+      }
+      path.pop();
+      const up = path[path.length - 1];
+      if (up) low.set(up.i, Math.min(low.get(up.i)!, low.get(p.i)!));
+      if (low.get(p.i) !== index.get(p.i)) continue;
+      const group = stack.splice(stack.lastIndexOf(p.i));
+      for (const i of group) on.delete(i);
+      if (group.length > 1) out.push(group);
+    }
+  }
+  return out;
+}
+
+/**
+ * Routes jumpers given in the order they were put down. They are first dressed into straight lanes
+ * side by side (see harness.ts), which also says who goes over whom where two cross. A wire's end
+ * coming up out of its hole goes under whatever is there. Then each wire is lifted over the ones it
+ * goes over, where they really are.
  * Plans, bundles and crossings are kept between calls, so routing again after a small change is cheap.
  */
 export class Router {
@@ -594,64 +829,67 @@ export class Router {
    * that changes. A wire routed twice (in a ring of wires under each other) keeps both.
    */
   private last = new Map<string, Worked[]>();
-  private readonly spreader = new Spreader();
-  private marks = new Map<string, { x: number; z: number; s: number }[]>();
-  /** Each moved wire's path, by how it was moved. */
-  private moved = new WeakMap<Float64Array, { points: V[]; at: number[]; key: string }>();
+  /** The wires on the board as last dressed, and all that was worked out from. */
+  private dressed: { key: string; parts: string; given: string[]; wires: (Dressed | null)[] } = {
+    key: '',
+    parts: '',
+    given: [],
+    wires: [],
+  };
+  private marks = new Map<string, Mark[]>();
+  /** The legs each dressed wire goes round. A wire is dressed again when any leg moves. */
+  private legs = new WeakMap<Dressed, Post[]>();
 
   route(wires: readonly RouteInput[], obstacles: readonly Obstacle[]): Route[] {
     const n = wires.length;
     const plans = new Map<string, Plan>();
-    const planFor = (key: string, path: readonly V[]): Plan => {
-      const p = plans.get(key) ?? this.plans.get(key) ?? planOf(path);
+    const planFor = (
+      key: string,
+      path: readonly V[],
+      round?: readonly number[],
+      ranks?: readonly number[],
+      legs?: readonly Post[],
+    ): Plan => {
+      const p = plans.get(key) ?? this.plans.get(key) ?? planOf(path, round, ranks, legs);
       plans.set(key, p);
       return p;
     };
     const given = wires.map(pathKey);
-    const base = wires.map((w, k) => planFor(given[k], w.path));
-
-    // Wires drawn along each other are moved apart to lie side by side.
     const posts = obstacles.flatMap((o) => (o.post ? [o.post] : []));
-    const offsets = this.spreader.spread(
-      base,
-      given,
-      wires.map((w) => inAir(w) || !!w.loose),
-      PACK,
-      posts,
-    );
+    const dressed = this.dress(wires, given, obstacles, posts);
     const keys = given.slice();
-    const marks: ({ x: number; z: number; s: number }[] | undefined)[] = new Array(n);
-    const markCache = new Map<string, { x: number; z: number; s: number }[]>();
-    const plan = base.map((b, k) => {
-      const off = offsets[k];
-      if (!off) return b;
-      let m = this.moved.get(off);
-      if (!m) {
-        const { points, at } = movedPlan(b, off);
-        let key = `${given[k]}>`;
-        for (const p of points) key += `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)};`;
-        this.moved.set(off, (m = { points, at, key }));
-      }
-      const { points, at, key } = m;
+    const marks: (Mark[] | undefined)[] = new Array(n);
+    const markCache = new Map<string, Mark[]>();
+    const plan = wires.map((w, k) => {
+      const d = dressed[k];
+      if (!d) return planFor(given[k], w.path);
+      // One being drawn or dragged goes over all the rest.
+      const ranks = w.loose || w.open ? d.ranks.map((r) => r + 10) : d.ranks;
+      let legs = this.legs.get(d);
+      if (!legs) this.legs.set(d, (legs = legsIn(d, posts)));
+      let key = `${given[k]}>${ranks.join()}>${legs.map((p) => `${f2(p.x)},${f2(p.z)}`).join()}>`;
+      d.points.forEach((p, i) => {
+        key += `${Math.round(p.x * 1000)},${Math.round(p.z * 1000)},${Math.round(d.radii[i] * 100)};`;
+      });
       keys[k] = key;
-      const moved = planFor(key, points);
-      // Where its ends and bends went: the same list for the same route, so it isn't worked out again.
-      let mk = markCache.get(key) ?? this.marks.get(key);
-      if (!mk) {
-        mk = b.corners.map((s) => {
-          const i = at[Math.max(0, Math.min(at.length - 1, Math.round(s / b.step)))];
-          return { x: points[i].x, z: points[i].z, s: moved.corners[i] };
-        });
-      }
+      const p = planFor(
+        key,
+        d.points.map((q) => new THREE.Vector3(q.x, H, q.z)),
+        d.radii,
+        ranks,
+        legs,
+      );
+      // The same list for the same route, so the route isn't worked out again.
+      const mk = markCache.get(key) ?? this.marks.get(key) ?? marksOf(w.path, p);
       markCache.set(key, mk);
       marks[k] = mk;
-      return moved;
+      return p;
     });
     this.marks = markCache;
     this.plans = plans;
 
     // Only wires whose bounds overlap can cross: sweep along x to find them.
-    const met: { e: number; l: number; list: PairCrossing[] }[] = [];
+    const met: Meeting[] = [];
     const byX = plan.map((_, k) => k).sort((a, b) => plan[a].minX - plan[b].minX || a - b);
     for (let a = 0; a < n; a++) {
       const i = byX[a];
@@ -664,64 +902,16 @@ export class Router {
         if (!row) this.pairs.set(plan[e], (row = new WeakMap()));
         let pair = row.get(plan[l]);
         if (!pair) row.set(plan[l], (pair = pairHops(plan[e], !!wires[e].open, plan[l], !!wires[l].open)));
-        if (pair.length) met.push({ e, l, list: pair });
+        for (const c of pair) met.push(meeting(e, l, c, plan[e], plan[l]));
       }
-    }
-
-    // Layers. `below[k]`: wires that have to be under k because their ends come up under it.
-    const below: Set<number>[] = wires.map(() => new Set());
-    const crossed: Set<number>[] = wires.map(() => new Set());
-    for (const { e, l, list } of met) {
-      crossed[e].add(l);
-      crossed[l].add(e);
-      // Two wires that each come up out of a hole under the other in different places: each goes
-      // under at its own end, and that says nothing about their layers.
-      if (list.some((c) => c.earlierOver === true) && list.some((c) => c.earlierOver === false)) continue;
-      for (const c of list) {
-        if (c.earlierOver === true) below[e].add(l);
-        else if (c.earlierOver === false) below[l].add(e);
-      }
-    }
-    const layer = new Int32Array(n);
-    const placed = new Uint8Array(n);
-    const waiting = below.map((s) => s.size);
-    const above: number[][] = wires.map(() => []);
-    below.forEach((s, k) => s.forEach((u) => above[u].push(k)));
-    const order: number[] = [];
-    const taken = new Set<number>();
-    let next = 0;
-    while (order.length < n) {
-      // The earliest wire with everything it has to be over placed; in a ring of wires each under
-      // the next, the earliest of them.
-      let k = -1;
-      for (let j = 0; j < n; j++)
-        if (!placed[j] && waiting[j] === 0) {
-          k = j;
-          break;
-        }
-      if (k < 0) {
-        while (placed[next]) next++;
-        k = next;
-      }
-      placed[k] = 1;
-      order.push(k);
-      let lowest = 0;
-      for (const u of below[k]) if (placed[u]) lowest = Math.max(lowest, layer[u] + 1);
-      taken.clear();
-      for (const j of crossed[k]) if (placed[j]) taken.add(layer[j]);
-      while (taken.has(lowest)) lowest++;
-      layer[k] = lowest;
-      for (const a of above[k]) waiting[a]--;
     }
 
     const hops: Under[][] = wires.map(() => []);
-    for (const { e, l, list } of met) {
-      for (const c of list) {
-        const over = c.earlierOver ?? layer[e] > layer[l];
-        // Where only one of them has a stretch close enough to the other, that one goes on top.
-        if ((over && c.earlier) || !c.later) hops[e].push({ hop: c.earlier!, under: l });
-        else hops[l].push({ hop: c.later, under: e });
-      }
+    breakRings(met);
+    for (const { e, l, c, earlierOver, apart } of met) {
+      if (apart) continue;
+      if (earlierOver) hops[e].push({ hop: c.earlier!, under: l });
+      else hops[l].push({ hop: c.later!, under: e });
     }
 
     const parts = obstacles.map((o) => o.key).join('|');
@@ -735,9 +925,8 @@ export class Router {
     this.parts = parts;
     this.near = nearMap;
 
-    // Lowest layer first. A wire that goes over one not routed yet (only in a ring of wires coming
-    // up under each other) takes it as lying on the board, and is routed again once it's done.
-    const sorted = Array.from({ length: n }, (_, k) => k).sort((a, b) => layer[a] - layer[b] || a - b);
+    // Each wire is worked out from the ones it goes over as they lie so far (on the board, to begin
+    // with), and again while any of those has changed since.
     const routes: (Route | undefined)[] = new Array(n);
     const last = new Map<string, Worked[]>();
     const used = new Array<Worked>(n);
@@ -752,7 +941,12 @@ export class Router {
       const now = last.get(keys[k]) ?? [];
       let found = now.find(same) ?? this.last.get(keys[k])?.find(same);
       if (!found) {
-        const route = { ...heights(plan[k], hops[k], unders, near[k]), ...(marks[k] ? { marks: marks[k] } : {}) };
+        const lie = heights(plan[k], hops[k], unders, near[k]);
+        const worked: Route = marks[k] ? { ...lie, marks: marks[k] } : lie;
+        // Where it comes to lie as it did before, it's handed back as it was: then the wires over it
+        // needn't be worked out again, and theirs, and so on across the desk.
+        const alike = [...now, ...(this.last.get(keys[k]) ?? [])].find((w) => sameRoute(w.route, worked));
+        const route = alike?.route ?? worked;
         found = { route, near: near[k], hops: hops[k], unders };
       }
       if (!now.includes(found)) now.push(found);
@@ -760,10 +954,74 @@ export class Router {
       used[k] = found;
       routes[k] = found.route;
     };
-    for (const k of sorted) place(k);
-    for (const k of sorted) if (hops[k].some((h, i) => used[k].unders[i] !== routes[h.under])) place(k);
+    for (let k = 0; k < n; k++) place(k);
+    for (let pass = 1; pass < PASSES; pass++) {
+      let changed = false;
+      for (let k = 0; k < n; k++) {
+        if (!hops[k].some((h, i) => used[k].unders[i] !== routes[h.under])) continue;
+        place(k);
+        changed = true;
+      }
+      if (!changed) break;
+    }
     this.last = last;
     return routes as Route[];
+  }
+
+  /**
+   * Dresses the wires (null for a lead up in the air). One being drawn or dragged is dressed by
+   * itself and laid over the others. They keep the lanes they had, the one it left among them still
+   * free, until it is put down.
+   */
+  private dress(
+    wires: readonly RouteInput[],
+    given: readonly string[],
+    obstacles: readonly Obstacle[],
+    posts: readonly Post[],
+  ): (Dressed | null)[] {
+    const settled: number[] = [];
+    const out: (Dressed | null)[] = wires.map((w, k) => {
+      if (inAir(w)) return null;
+      if (w.loose || w.open) return dress([w], [], [])[0];
+      settled.push(k);
+      return null;
+    });
+    const blocks: Block[] = obstacles.filter(inTheWay);
+    const at = settled.map((k) => given[k]);
+    const parts = obstacles.map((o) => (o.post || inTheWay(o) ? o.key : '')).join('|');
+    const key = `${at.join('|')}#${parts}`;
+    if (key !== this.dressed.key) {
+      const kept = settled.length < wires.length && parts === this.dressed.parts ? this.keep(at) : null;
+      if (kept) {
+        settled.forEach((k, i) => (out[k] = kept[i]));
+        return out;
+      }
+      const now = dress(
+        settled.map((k) => wires[k]),
+        blocks,
+        posts,
+      );
+      this.dressed = { key, parts, given: at, wires: now };
+    }
+    settled.forEach((k, i) => (out[k] = this.dressed.wires[i]));
+    return out;
+  }
+
+  /** The lanes these wires had when last dressed, or null if there's one among them that wasn't there. */
+  private keep(given: readonly string[]): (Dressed | null)[] | null {
+    const had = new Map<string, (Dressed | null)[]>();
+    this.dressed.given.forEach((g, i) => {
+      const list = had.get(g);
+      if (list) list.push(this.dressed.wires[i]);
+      else had.set(g, [this.dressed.wires[i]]);
+    });
+    const out: (Dressed | null)[] = [];
+    for (const g of given) {
+      const d = had.get(g)?.shift();
+      if (d === undefined) return null;
+      out.push(d);
+    }
+    return out;
   }
 }
 
@@ -773,7 +1031,9 @@ function blockers(plan: Plan, obstacles: readonly Obstacle[], open: boolean): Ne
   const last = plan.x.length - 1 - (open ? 0 : first);
   const near: { o: Obstacle; points: number[] }[] = [];
   for (const o of obstacles) {
-    const r = o.reach ?? CLEAR;
+    // It goes round a leg, and under where it's bent, but never over.
+    if (o.post) continue;
+    const r = CLEAR;
     if (!overlaps(plan, o, r)) continue;
     const points: number[] = [];
     for (const c of plan.chunks) {
@@ -835,15 +1095,6 @@ function heights(plan: Plan, hops: readonly Under[], unders: readonly (Route | u
     }
     return ok;
   };
-  // Under a part held up on its legs (an LED's lens) it slips past the legs, as a real wire pushed
-  // under one does, rather than climbing a leg into the part and then over the top of it.
-  // That holds out to its legs a little way off, in the holes beside it.
-  const roofed = new Uint8Array(n);
-  const reach = Math.ceil(UNDER_LEGS / (plan.step || 1));
-  for (const { o, points } of near) {
-    if (o.reach !== undefined || o.bottom - GAP < BASE_HEIGHT + WIRE_RADIUS) continue;
-    for (const i of points) roofed.fill(1, Math.max(0, i - reach), Math.min(n, i + reach + 1));
-  }
   // Climbing over one thing can bring it up against another, so keep raising it until it's clear
   // of everything.
   let h = settle(need, plan.step);
@@ -851,7 +1102,6 @@ function heights(plan: Plan, hops: readonly Under[], unders: readonly (Route | u
     let raised = false;
     for (const { o, points } of near) {
       for (const i of points) {
-        if (o.reach !== undefined && roofed[i]) continue;
         const d = o.distance(plan.x[i], plan.z[i]);
         if (d >= CLEAR) continue;
         const clear = o.top + Math.sqrt(CLEAR * CLEAR - d * d);

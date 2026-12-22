@@ -14,6 +14,7 @@ import {
   palette,
   ribbonDepthMaterial,
   setRibbonRadius,
+  setWireShade,
   themed,
   tinMaterial,
   wireMaterial,
@@ -38,6 +39,7 @@ let style = STYLE.tidy;
 export function startWireStyle(s: WireStyle): void {
   style = STYLE[s];
   setRibbonRadius(style.radius);
+  setWireShade(s === 'tidy');
 }
 
 type V = THREE.Vector3;
@@ -54,7 +56,7 @@ const HOLE_DEPTH = 3.2;
 /** The shortest run (mm) that gets a handle in its middle: about three holes, so it sits clear of the handles at its ends. */
 const MID_HANDLE_MIN_RUN = 7;
 /** Sides of a wire drawn as a round tube. */
-const SIDES = 10;
+const SIDES = 12;
 
 /**
  * How wires are drawn. Smooth: round tubes following the route closely. Fast: flat strips shaded
@@ -378,6 +380,8 @@ export class WireLayer {
   private merged = new Map<WireColor | 'bare', THREE.Mesh>();
   private hoverId: Id | null = null;
   private selected = new Set<Id>();
+  /** The wire with a bend being dragged. */
+  private held: Id | null = null;
   private sleeves: THREE.Mesh[] = [];
   /**
    * Every wire in one mesh, coloured by the logic level it carries: shown in place of their own
@@ -432,8 +436,7 @@ export class WireLayer {
   /** Lays every wire out again in the given style. */
   setStyle(s: WireStyle): void {
     if (style === STYLE[s]) return;
-    style = STYLE[s];
-    setRibbonRadius(style.radius);
+    startWireStyle(s);
     this.router = s === 'classic' ? new ClassicRouter() : new Router();
     for (const e of this.entries.values()) disposeEntry(e);
     this.entries.clear();
@@ -498,6 +501,14 @@ export class WireLayer {
     this.reroute();
   }
 
+  /** Takes a wire in hand while one of its bends is dragged: the others keep still till it's let go of (null). */
+  hold(id: Id | null): void {
+    if (id === this.held) return;
+    this.held = id;
+    // Taken in hand, it's laid out again as it first moves.
+    if (!id) this.reroute();
+  }
+
   private reroute(): void {
     const pending = this.pending;
     const list: (Placed | PendingWire)[] = [...this.placed];
@@ -507,8 +518,9 @@ export class WireLayer {
     const routed = this.router.route(
       list.map((w) => {
         const [a, b, bends] = ends(w);
-        const loose = pending !== null && w === pending;
-        return { path: routePath(a, bends, b), open: loose && !!pending.open, loose };
+        const drawn = pending !== null && w === pending;
+        const loose = drawn || ('doc' in w && w.doc.id === this.held);
+        return { path: routePath(a, bends, b), open: drawn && !!pending.open, loose };
       }),
       this.obstacles,
     );

@@ -1670,6 +1670,7 @@ export class Tools {
         g.moved = true;
         const pull = g.pull;
         g.pull = false;
+        this.sync.wires.hold(g.wire);
         this.store.update(
           (doc) => {
             const w = doc.wires.find((x) => x.id === g.wire);
@@ -2014,10 +2015,12 @@ export class Tools {
 
   /** Lets go of anything being dragged or turned without changing it. */
   private endPointer(): void {
+    const bending = this.gesture?.kind === 'bend';
     if (this.drag) this.sync.setHidden(null);
     if (this.gesture?.kind !== 'button' && this.gesture?.kind !== 'range') this.gesture = null;
     this.boxEl.hidden = true;
     if (this.dragIn?.board) this.dragIn = null;
+    if (bending) this.refresh();
   }
 
   /** Double-click on a wire puts a bend there to drag; on a bend's handle, takes the bend out. */
@@ -3276,6 +3279,8 @@ export class Tools {
   // ---- feedback ----
 
   private refresh(): void {
+    // A bend let go of, however that came about: its wire settles in among the others.
+    if (this.gesture?.kind !== 'bend') this.sync.wires.hold(null);
     const ray = this.pointerInside ? this.view.rayFrom(this.ndc) : null;
     const drag = this.drag;
     // Placing, the nearest hole a little way off will do, so the part still shows over the centre channel.

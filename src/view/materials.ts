@@ -68,6 +68,34 @@ export function setRibbonRadius(r: number): void {
   ribbonRadius.value = r;
 }
 
+// ---- shade between wires ----
+// Little light gets down between wires lying side by side, or under one lying on the board. The lower
+// a wire's side faces, the darker it is, so the wires of a bundle stand out one from the next.
+
+/** How much of that shade is drawn: 1, or 0 for Classic wires, which are as they always were. */
+const wireShade = { value: 1 };
+
+export function setWireShade(on: boolean): void {
+  wireShade.value = on ? 1 : 0;
+}
+
+function shaded(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  shader.uniforms.uWireShade = wireShade;
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float uWireShade;')
+    .replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      {
+        float wireUp = dot(normal, viewMatrix[1].xyz);
+        float open = mix(1.0, mix(0.3, 1.0, smoothstep(-0.35, 0.8, wireUp)), uWireShade);
+        reflectedLight.indirectDiffuse *= open;
+        reflectedLight.indirectSpecular *= open;
+        reflectedLight.directDiffuse *= mix(1.0, open, 0.6);
+      }`,
+    );
+}
+
 const RIBBON_HEAD = /* glsl */ `
 attribute vec3 aTangent;
 attribute float aSide;
@@ -129,6 +157,7 @@ function asRibbon(material: THREE.MeshStandardMaterial): THREE.MeshStandardMater
           nonPerturbedNormal = normal;
         }`,
       );
+    shaded(shader);
   };
   material.customProgramCacheKey = () => 'wire-ribbon';
   return material;
@@ -161,7 +190,12 @@ export function wireMaterial(color: WireColor | 'levels', ribbon: boolean): THRE
         ? { vertexColors: true, roughness: 0.42, metalness: 0 }
         : { color: WIRE_HEX[color], roughness: 0.42, metalness: 0 },
     );
-    cache.set(color, ribbon ? asRibbon(m) : m);
+    if (ribbon) asRibbon(m);
+    else {
+      m.onBeforeCompile = shaded;
+      m.customProgramCacheKey = () => 'wire-tube';
+    }
+    cache.set(color, m);
   }
   return m;
 }
