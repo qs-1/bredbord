@@ -355,7 +355,7 @@ export class View {
       this.controls.update();
       this.capturing = false;
       this.tween = tween;
-      this.invalidateShadows();
+      this.invalidate();
     }
   }
 
