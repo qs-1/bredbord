@@ -96,6 +96,44 @@ describe('reading saved circuits', () => {
     expect(notes).toHaveLength(2);
   });
 
+  it('keeps what a newer version added to things it knows, and says the circuit is whole', () => {
+    const doc = createDoc();
+    doc.parts.push({
+      id: 'p2',
+      def: 'resistor',
+      pins: [
+        { board: 'b1', hole: 'a1' },
+        { board: 'b1', hole: 'a5' },
+      ],
+    });
+    doc.wires.push({ id: 'w3', a: { board: 'b1', hole: 'j1' }, b: { board: 'b1', hole: 'j9' }, color: 'blue' });
+    const saved = JSON.parse(JSON.stringify(doc));
+    saved.nextId = 4;
+    saved.climate = { celsius: 21 };
+    saved.boards[0].tilt = 3;
+    saved.parts[0].label = 'Pull-up';
+    saved.wires[0].gauge = 22;
+    const r = readDoc(saved);
+    expect(r).toMatchObject({ notes: [], whole: true });
+    expect('doc' in r && r.doc).toEqual(saved);
+  });
+
+  it('isn’t whole once anything is left out or taken for something else', () => {
+    const whole = (change: (doc: Record<string, any>) => void): boolean => {
+      const doc = JSON.parse(JSON.stringify(createDoc()));
+      doc.wires.push({ id: 'w3', a: { board: 'b1', hole: 'j1' }, b: { board: 'b1', hole: 'j9' }, color: 'blue' });
+      doc.meters = [{ id: 'm4', x: 200, z: 0, mode: 'ohm' }];
+      change(doc);
+      const r = readDoc(doc);
+      return 'whole' in r && r.whole;
+    };
+    expect(whole((d) => (d.meters[0].mode = 'dcv'))).toBe(true);
+    expect(whole((d) => d.parts.push({ id: 'p9', def: 'flux-capacitor', pins: [] }))).toBe(false);
+    expect(whole((d) => (d.wires[0].color = 'brown'))).toBe(false);
+    expect(whole((d) => (d.meters[0].mode = 'frequency'))).toBe(false);
+    expect(whole((d) => (d.boards[0].type = 'bb1660'))).toBe(false);
+  });
+
   it('keeps handing out unused ids even when the saved counter is behind', () => {
     const doc = createDoc();
     doc.wires.push({ id: 'w40', a: { board: 'b1', hole: 'j1' }, b: { board: 'b1', hole: 'j9' }, color: 'red' });

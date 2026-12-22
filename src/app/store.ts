@@ -2,6 +2,7 @@
 
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
+import { Settle } from './settle';
 
 const STORAGE_KEY = 'breadboard-sim/doc';
 const HISTORY_LIMIT = 200;
@@ -11,7 +12,7 @@ export class Store {
   private past: CircuitDoc[] = [];
   private future: CircuitDoc[] = [];
   private readonly listeners = new Set<() => void>();
-  private saveTimer: number | undefined;
+  private readonly saving = new Settle(() => this.save(), 400);
   /**
    * How many undo steps back the circuit matched what was opened or last saved to a file; -1 when
    * that state can't be got back to (or was never known, as for a circuit picked up from autosave).
@@ -21,7 +22,6 @@ export class Store {
   opened = 0;
   /** Whether changes are autosaved to this browser. */
   private persist: boolean;
-  /** Set while a shared circuit is being played: nothing is saved until it's let go. */
   /**
    * Set while an example is only being looked at: changes aren't autosaved, so this browser keeps the
    * circuit that was there before until the example is changed and becomes one of My circuits.
@@ -39,6 +39,8 @@ export class Store {
 
   /** Called once when autosave starts failing (storage full or blocked). */
   onSaveFailed: () => void = () => {};
+  /** Called with what was just autosaved, as text, so it can be noted which circuit that was. */
+  onAutosaved: (text: string) => void = () => {};
 
   /**
    * With a document given, starts from that and never touches the browser's saved circuit (the
@@ -60,9 +62,11 @@ export class Store {
 
   /** Pauses autosave (see `held`); letting go saves what's on the desk now when asked to. */
   hold(on: boolean, saveNow = false): void {
+    // A change still waiting is to the circuit that's here now, not to what's looked at next.
+    if (on) this.saving.now();
     this.held = on;
     if (!on && saveNow && this.persist) {
-      window.clearTimeout(this.saveTimer);
+      this.saving.stop();
       this.save();
     }
   }
@@ -155,13 +159,14 @@ export class Store {
   private emit(): void {
     for (const fn of this.listeners) fn();
     if (!this.persist || this.held) return;
-    window.clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => this.save(), 400);
+    this.saving.soon();
   }
 
   private save(): void {
-    const ok = save(this.doc);
-    if (!ok && !this.saveFailing) this.onSaveFailed();
+    const text = JSON.stringify(this.doc);
+    const ok = save(text);
+    if (ok) this.onAutosaved(text);
+    else if (!this.saveFailing) this.onSaveFailed();
     this.saveFailing = !ok;
   }
 }
@@ -213,9 +218,9 @@ function load(): { doc: CircuitDoc | null; problem: string | null } {
 }
 
 /** Whether it saved. */
-function save(doc: CircuitDoc): boolean {
+function save(text: string): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
+    localStorage.setItem(STORAGE_KEY, text);
     return true;
   } catch {
     // Storage blocked or full: keep working, just without autosave.

@@ -6,26 +6,29 @@
 // another device meanwhile, that version is kept as a private copy first, so neither is lost.
 // Deleting in one place deletes everywhere.
 //
+// Circuits go up and come down as they're stored, never as this version of the app reads them: one made
+// with a newer version may have things in it that this one would leave out.
+//
 // Signing in: circuits made while signed out join the account. Signing out: they stay in this
 // browser, out of sight, until that account signs in again.
 //
 // Pictures: a shared circuit open on the desk gets the desk's view as its picture when it's saved
 // (once per change); one the phone took is kept until then.
 
-import { readDoc } from '../engine/document';
 import {
-  addCircuit,
   adopt,
   allCircuits,
   docHash,
   autoTags,
   changeCircuit,
+  detailsFromAccount,
   dropDeletedElsewhere,
   fromAccount,
   getCircuit,
+  keepTheirs,
   markSynced,
   onCircuitsChange,
-  readCircuit,
+  rawCircuit,
   readGone,
   setGone,
   setLocalPicture,
@@ -35,6 +38,8 @@ import {
 } from '../app/circuits';
 import { dropPicture, readPicture } from '../app/pictures';
 import { getAccount, need, onAccountChange, type Account } from './account';
+
+export { whenKeptAsCopy } from '../app/circuits';
 
 type Online = 'private' | 'link' | 'public';
 const sameTags = (a: string[], b: string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i]);
@@ -48,6 +53,9 @@ function signedIn(): { uid: string } | null {
   const { session, profile } = getAccount();
   return session && profile ? { uid: session.user.id } : null;
 }
+
+/** This browser has no room left for something that has to be kept before the sync can go on. */
+class NoRoom extends Error {}
 
 /** This browser has a picture of it the account hasn't got yet (one framed by hand goes up as it's set). */
 const pictureToSend = (c: CircuitInfo): boolean => !c.pictureCustom && !!c.picture && c.picture !== c.pictureUp;
@@ -68,7 +76,7 @@ async function pushOne(id: string): Promise<void> {
   const sb = await need();
   const info = getCircuit(id);
   if (!info || info.owner !== me.uid) return;
-  const doc = readCircuit(id);
+  const doc = rawCircuit(id);
   if (!doc) return;
   const rev = info.rev;
   const fields = {
@@ -88,31 +96,42 @@ async function pushOne(id: string): Promise<void> {
     if (pictureToSend(info)) await sendPicture(id, info, remote.id, me.uid, stamp);
     return;
   }
-  if (remote) {
-    // Only over the copy this browser last saw. Anything else changed it since (another device, or
-    // just a like): look before writing over it.
-    let mine = sb.from('circuits').update(fields).eq('id', remote.id);
-    if (info.synced) mine = mine.eq('updated_at', info.synced);
-    const { data, error } = await mine.select('updated_at');
-    if (error) throw new Error(error.message);
-    if (data?.length) stamp = data[0].updated_at as string;
-    else {
-      const { data: there, error: lookError } = await sb
+  // Only over the copy this browser last saw (its updated_at, `seen`). Anything else changed it since
+  // (another device, or just a like): look before writing over it.
+  let seen = info.synced;
+  let base = info.base;
+  const ours = docHash(doc);
+  for (let tries = 0; remote; tries++) {
+    if (seen) {
+      const { data, error } = await sb
         .from('circuits')
-        .select('title, doc')
+        .update(fields)
         .eq('id', remote.id)
-        .maybeSingle();
-      if (lookError) throw new Error(lookError.message);
-      // Deleted from the account elsewhere while it was changed here: it goes back up as new.
-      if (!there) remote = null;
-      else {
-        // Changed on another device too: that version is kept as a copy, then this one goes up.
-        if (info.base && docHash(there.doc) !== info.base) keepTheirs(there.title as string, there.doc);
-        const again = await sb.from('circuits').update(fields).eq('id', remote.id).select('updated_at');
-        if (again.error) throw new Error(again.error.message);
-        if (again.data?.length) stamp = again.data[0].updated_at as string;
-        else remote = null;
+        .eq('updated_at', seen)
+        .select('updated_at');
+      if (error) throw new Error(error.message);
+      if (data?.length) {
+        stamp = data[0].updated_at as string;
+        break;
       }
+      // Someone else is saving it over and over: the next sync has another go.
+      if (tries > 4) throw new Error('Couldn’t save to your account');
+    }
+    const { data: there, error } = await sb
+      .from('circuits')
+      .select('title, doc, updated_at')
+      .eq('id', remote.id)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    // Deleted from the account elsewhere while it was changed here: it goes back up as new.
+    if (!there) remote = null;
+    else {
+      // Changed on another device too: that version is kept as a copy, then this one goes up.
+      const theirs = docHash(there.doc);
+      if (theirs !== base && theirs !== ours && !keepTheirs(there.title as string, there.doc, me.uid))
+        throw new NoRoom('Also changed on another device, but there’s no room in this browser to keep both versions');
+      base = theirs;
+      seen = there.updated_at as string;
     }
   }
   if (!remote) {
@@ -125,7 +144,7 @@ async function pushOne(id: string): Promise<void> {
     remote = { id: data.id as string, code: data.link_code as string, owner: me.uid };
     stamp = data.updated_at as string;
   }
-  markSynced(id, rev, { remote, synced: stamp, base: docHash(doc) });
+  markSynced(id, rev, { remote, synced: stamp, base: ours });
   if (pictureToSend(info)) await sendPicture(id, info, remote.id, me.uid, stamp);
 }
 
@@ -158,20 +177,6 @@ async function sendPicture(
   if (error) throw new Error(error.message);
   if (!data?.length) return;
   changeCircuit(id, { picturePath: path, pictureUp: info.picture, synced: data[0].updated_at as string }, false);
-}
-
-/** Called with the copy's name when another device's version was kept as a copy. */
-let onKeptTheirs: (name: string) => void = () => undefined;
-export const whenKeptAsCopy = (fn: (name: string) => void): void => void (onKeptTheirs = fn);
-
-/** Another device's version of a circuit, kept beside it as a private copy before this one goes up. */
-function keepTheirs(title: string, raw: unknown): void {
-  const read = readDoc(raw);
-  if ('error' in read) return;
-  const taken = new Set(allCircuits().map((c) => c.name));
-  let name = `${title} (other device)`;
-  for (let n = 2; taken.has(name); n++) name = `${title} (other device ${n})`;
-  if (addCircuit({ ...read.doc, name }, { name })) onKeptTheirs(name);
 }
 
 /**
@@ -240,6 +245,9 @@ export const whenDeskUpdated = (fn: (id: string) => void): void => void (onDeskU
 let deskId: () => string | null = () => null;
 export const followDesk = (fn: () => string | null): void => void (deskId = fn);
 
+/** Said once, not at every sync, until there's room again. */
+let saidNoRoom = false;
+
 async function pull(uid: string): Promise<void> {
   const sb = await need();
   const columns =
@@ -258,37 +266,52 @@ async function pull(uid: string): Promise<void> {
   for (const c of mine)
     if (c.remote && c.synced && !c.dirty && !online.has(c.remote.id) && c.id !== deskId()) dropDeletedElsewhere(c.id);
 
+  let noRoom = false;
   for (const r of rows) {
     if (gone.has(r.id as string)) continue;
     const here = mine.find((c) => c.remote?.id === r.id);
     if (here && (here.dirty || here.synced === r.updated_at)) continue;
     const { data: full } = await sb.from('circuits').select('doc').eq('id', r.id).single();
-    const read = full ? readDoc(full.doc) : null;
-    if (!read || 'error' in read) continue;
+    if (!full?.doc) continue;
+    // What was done here while that was on its way counts: changed or deleted, it's left to the push;
+    // opened from its own page, it's here already.
+    const now = here ? getCircuit(here.id) : null;
+    if (here ? !now || now.dirty || now.rev !== here.rev : allCircuits().some((c) => c.remote?.id === r.id)) continue;
+    const details = {
+      name: r.title as string,
+      description: r.description as string,
+      tags: sameTags(r.tags as string[], autoTags((r.parts as Record<string, number>) ?? {}))
+        ? null
+        : (r.tags as string[]),
+      visibility: fromOnline(r.visibility as string),
+      remote: { id: r.id as string, code: r.link_code as string, owner: uid },
+      picturePath: (r.picture_path as string | null) ?? null,
+      pictureCustom: r.picture_custom === true,
+      remixOf: (r.remix_of as string | null) ?? null,
+      synced: r.updated_at as string,
+      base: docHash(full.doc),
+    };
+    // Only liked, or renamed: the circuit is the one that's here, so nothing is put in its place.
+    if (now && now.base === details.base) {
+      if (detailsFromAccount(now.id, details) && now.id === deskId()) onDeskUpdated(now.id);
+      continue;
+    }
     const local = fromAccount(
-      here?.id ?? null,
+      now?.id ?? null,
       {
-        name: r.title as string,
-        description: r.description as string,
-        tags: sameTags(r.tags as string[], autoTags((r.parts as Record<string, number>) ?? {}))
-          ? null
-          : (r.tags as string[]),
-        visibility: fromOnline(r.visibility as string),
-        remote: { id: r.id as string, code: r.link_code as string, owner: uid },
-        picturePath: (r.picture_path as string | null) ?? null,
-        pictureCustom: r.picture_custom === true,
-        remixOf: (r.remix_of as string | null) ?? null,
+        ...details,
         parts: (r.parts as Record<string, number>) ?? {},
-        synced: r.updated_at as string,
-        base: docHash(full?.doc),
         owner: uid,
         created: new Date(r.created_at as string).getTime(),
         changed: new Date(r.updated_at as string).getTime(),
       },
-      { ...read.doc, name: r.title as string },
+      { ...(full.doc as object), name: r.title as string },
     );
-    if (local === deskId()) onDeskUpdated(local);
+    if (!local) noRoom = true;
+    else if (local === deskId()) onDeskUpdated(local);
   }
+  if (noRoom && !saidNoRoom) onProblem('This browser’s storage is full, so some circuits in your account aren’t here');
+  saidNoRoom = noRoom;
 }
 
 /** What went wrong saving, said once (a limit or a rule); being offline just waits for next time. */
@@ -315,14 +338,14 @@ function setTrouble(next: SyncTrouble): void {
 async function pushChanged(uid: string): Promise<void> {
   for (const c of allCircuits()) {
     if (c.owner !== uid || !(c.dirty || pictureToSend(c))) continue;
-    const doc = readCircuit(c.id);
     // A circuit with nothing on it yet waits until it has something.
-    if (!doc || (!doc.boards.length && !doc.parts.length && !doc.wires.length)) continue;
+    const doc = rawCircuit(c.id) as Partial<Record<'boards' | 'parts' | 'wires', unknown[]>> | null;
+    if (!doc || (!doc.boards?.length && !doc.parts?.length && !doc.wires?.length)) continue;
     try {
       await pushOne(c.id);
     } catch (e) {
       const text = e instanceof Error ? e.message : '';
-      if (/Too many|most circuits|limit/i.test(text)) {
+      if (e instanceof NoRoom || /Too many|most circuits|limit/i.test(text)) {
         if (trouble !== 'refused') onProblem(text);
         setTrouble('refused');
       } else {

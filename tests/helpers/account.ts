@@ -1,0 +1,148 @@
+// An account in memory, for the tests of keeping circuits in step: the few supabase-js calls sync.ts
+// makes, answered from a list of rows, and a localStorage with a limit to what it holds.
+
+/** localStorage, full once its keys and values pass `quota` characters, as browsers count it. */
+export class FakeStorage {
+  readonly items = new Map<string, string>();
+  constructor(public quota = Infinity) {}
+
+  get used(): number {
+    let n = 0;
+    for (const [k, v] of this.items) n += k.length + v.length;
+    return n;
+  }
+
+  getItem(k: string): string | null {
+    return this.items.get(k) ?? null;
+  }
+
+  setItem(k: string, v: string): void {
+    const old = this.items.get(k);
+    const after = this.used - (old === undefined ? 0 : k.length + old.length) + k.length + v.length;
+    if (after > this.quota) throw new DOMException('full', 'QuotaExceededError');
+    this.items.set(k, v);
+  }
+
+  removeItem(k: string): void {
+    this.items.delete(k);
+  }
+
+  /** Fills it up, but for `left` characters. */
+  fill(left: number): void {
+    this.items.delete('fill');
+    this.items.set('fill', 'x'.repeat(Math.max(0, this.quota - this.used - 'fill'.length - left)));
+  }
+}
+
+export type Row = Record<string, unknown> & { id: string; doc: unknown; title: string; updated_at: string };
+
+export class FakeAccount {
+  rows: Row[] = [];
+  private clock = 0;
+  /** Runs while a circuit's document is on its way down: what the person does in that moment. */
+  whileFetching: () => unknown = () => undefined;
+
+  /** A new updated_at, as the database gives a row whenever anything in it changes. */
+  stamp(): string {
+    return new Date(Date.UTC(2026, 11, 1) + ++this.clock * 1000).toISOString();
+  }
+
+  /** A circuit made on another device. */
+  add(doc: unknown, row: Partial<Row> = {}): Row {
+    const full = {
+      id: `r${this.rows.length + 1}`,
+      link_code: `code${this.rows.length + 1}`,
+      owner: 'me',
+      title: 'Mine',
+      description: '',
+      tags: [],
+      parts: {},
+      visibility: 'private',
+      picture_path: null,
+      picture_custom: false,
+      remix_of: null,
+      is_remix: false,
+      created_at: this.stamp(),
+      updated_at: this.stamp(),
+      ...row,
+      doc: structuredClone(doc),
+    } as Row;
+    this.rows.push(full);
+    return full;
+  }
+
+  /** Someone likes it: the row changes and the circuit doesn't. */
+  like(row: Row): void {
+    row.updated_at = this.stamp();
+  }
+
+  /** Changed on another device. */
+  change(row: Row, doc: unknown, more: Partial<Row> = {}): void {
+    Object.assign(row, more, { doc: structuredClone(doc), updated_at: this.stamp() });
+  }
+
+  from(_table: string): Query {
+    return new Query(this);
+  }
+
+  storage = {
+    from: () => ({ upload: async () => ({ error: null }), remove: async () => ({}) }),
+  };
+}
+
+class Query {
+  private op: 'select' | 'update' | 'insert' | 'delete' = 'select';
+  private columns = '';
+  private body: Record<string, unknown> = {};
+  private readonly filters: [string, unknown][] = [];
+  private one = false;
+
+  constructor(private readonly account: FakeAccount) {}
+
+  select(columns = '*'): this {
+    this.columns = columns;
+    return this;
+  }
+  update(body: Record<string, unknown>): this {
+    this.op = 'update';
+    this.body = body;
+    return this;
+  }
+  insert(body: Record<string, unknown>): this {
+    this.op = 'insert';
+    this.body = body;
+    return this;
+  }
+  delete(): this {
+    this.op = 'delete';
+    return this;
+  }
+  eq(column: string, value: unknown): this {
+    this.filters.push([column, value]);
+    return this;
+  }
+  single(): this {
+    this.one = true;
+    return this;
+  }
+  maybeSingle(): this {
+    this.one = true;
+    return this;
+  }
+
+  private async run(): Promise<{ data: unknown; error: null }> {
+    const { account } = this;
+    const hit = account.rows.filter((r) => this.filters.every(([k, v]) => r[k] === v));
+    if (this.op === 'update')
+      for (const r of hit) Object.assign(r, structuredClone(this.body), { updated_at: account.stamp() });
+    if (this.op === 'insert') hit.push(account.add(this.body.doc, this.body as Partial<Row>));
+    if (this.op === 'delete') account.rows = account.rows.filter((r) => !hit.includes(r));
+    const data = structuredClone(hit);
+    if (this.op === 'select' && this.columns === 'doc') await account.whileFetching();
+    return { data: this.one ? (data[0] ?? null) : data, error: null };
+  }
+
+  then<T>(ok: (r: { data: unknown; error: null }) => T, no?: (e: unknown) => T): Promise<T> {
+    return this.run().then(ok, no);
+  }
+}
