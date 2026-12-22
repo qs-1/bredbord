@@ -158,6 +158,9 @@ export class Glow {
     polygonOffsetUnits: -4,
   });
 
+  /** `throws`: whether what it lights falls on the things round it (there's one lot of that light, the desk's). */
+  constructor(private readonly throws = true) {}
+
   update(items: readonly GlowItem[]): void {
     for (const o of this.parts) {
       this.group.remove(o);
@@ -265,7 +268,7 @@ export class Glow {
     this.lights(haloGeometry, haloMaterial, halos, 7, add);
     // Where the materials read the light themselves it falls on wires, chips and the desk too; elsewhere
     // (the landing page) it's laid over the board.
-    setSpillLights(thrown);
+    if (this.throws) setSpillLights(thrown);
     if (!spillsRead()) this.lights(spillGeometry, spillMaterial, spills, 5, add);
   }
 

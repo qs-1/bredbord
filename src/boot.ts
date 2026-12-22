@@ -9,6 +9,7 @@ import { Tools } from './app/tools/tools';
 import { bindLamp } from './ui/lamp';
 import { UI } from './ui/ui';
 import { readSetting } from './ui/settings';
+import { sample } from './view/sample';
 import { View } from './view/view';
 import { startWireStyle } from './view/wires';
 
@@ -31,6 +32,14 @@ view.fit(sync.boardsBox(), false, document.documentElement.classList.contains('p
  * shaders for what's there are compiled, so the desk shows ready to draw.
  */
 export const ready = ui.opened.then(() => view.warmUp());
+
+// Then the shaders for everything that isn't on it, once there's a quiet moment: a big circuit opened later
+// shows straight away.
+void ready.then(() => {
+  const warm = (): void => void view.precompile(sample());
+  if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 3000 });
+  else setTimeout(warm, 1000);
+});
 
 // Handy from the browser console while developing.
 Object.assign(window, {

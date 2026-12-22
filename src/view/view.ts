@@ -761,6 +761,18 @@ export class View {
     }
   }
 
+  /**
+   * Compiles the shaders for things that aren't in the scene yet, lit as they would be there. Browsers do it
+   * off the page's own thread, so the desk can be used meanwhile.
+   */
+  async precompile(things: THREE.Object3D): Promise<void> {
+    try {
+      await this.renderer.compileAsync(things, this.camera, this.scene);
+    } catch {
+      // They're compiled when they're first drawn instead.
+    }
+  }
+
   private readonly frame = (now: number): void => {
     requestAnimationFrame(this.frame);
     if (this.held || this.hushed || this.resting) return;
@@ -792,7 +804,7 @@ export class View {
     const inMotion = this.lowResWhileMoving && now - this.lastMove < STILL_MS;
     if (this.setScale(inMotion ? this.motionScale : 1)) this.dirty = true;
     // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.
-    if (this.grounding?.step(this.scene)) this.dirty = true;
+    if (this.grounding?.step(this.scene, false, moving)) this.dirty = true;
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
     if (inMotion) this.timeMovingFrame(now);

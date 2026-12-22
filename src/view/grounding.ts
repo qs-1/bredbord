@@ -281,8 +281,12 @@ function disc(i: number, n: number): [number, number] {
   return [r * Math.cos(a), r * Math.sin(a)];
 }
 
-/** How long a frame may spend on the picture before the rest waits for the next one. */
-const BUDGET_MS = 5;
+/**
+ * Frames this far apart, ms, while the picture is being painted mean the graphics card has too much to do,
+ * or room for more. What a direction costs can't be timed from here, since the card does it later.
+ */
+const LATE_MS = 24;
+const EASY_MS = 18.5;
 
 export class Grounding {
   /** Lights the shadow map is drawn from, one direction at a time; it lights nothing. */
@@ -326,6 +330,9 @@ export class Grounding {
   private readonly sphere = new THREE.Sphere();
   /** The next direction to draw; past the last when the picture is finished. */
   private at = 0;
+  /** Directions drawn a frame just now, found out by how the frames go, and when the last ones were. */
+  private share = 1;
+  private lastStep = 0;
   /** The circuit changed after the picture being painted was started. */
   private stale = false;
   private ready = false;
@@ -423,21 +430,25 @@ export class Grounding {
    * Paints a frame's share of the picture. The first picture is painted all at once, so nothing is ever
    * seen without its shadows. True when a new picture is ready to be drawn with.
    */
-  step(scene: THREE.Scene, all = false): boolean {
+  step(scene: THREE.Scene, all = false, moving = false): boolean {
     if (!this.busy) return false;
-    const n = all || !this.ready ? this.directions.length : this.quality.each;
+    const now = performance.now();
+    const gap = now - this.lastStep;
+    this.lastStep = now;
+    // A longer gap than this was a pause, which says nothing about the card.
+    if (gap < 250) {
+      if (gap > LATE_MS) this.share = Math.max(1, this.share - 1);
+      else if (gap < EASY_MS) this.share = Math.min(this.quality.each, this.share + 1);
+    }
+    // Moving about comes first: the picture can take a little longer.
+    const n = all || !this.ready ? this.directions.length : moving ? 1 : this.share;
     const r = this.renderer;
     const previous = r.getRenderTarget();
     const autoClear = r.autoClear;
     // The lamp's own shadow map may still be waiting to be drawn: leave that as it was.
     const waiting = r.shadowMap.needsUpdate;
     if (this.at === 0) this.begin();
-    // A crowded desk takes longer to draw, so it gets fewer directions a frame rather than slower frames.
-    const until = n === this.quality.each ? performance.now() + BUDGET_MS : Infinity;
-    for (let k = 0; k < n && this.at < this.directions.length; k++) {
-      this.draw(scene, this.at++);
-      if (performance.now() > until) break;
-    }
+    for (let k = 0; k < n && this.at < this.directions.length; k++) this.draw(scene, this.at++);
     r.shadowMap.needsUpdate = waiting;
     r.autoClear = autoClear;
     r.setRenderTarget(previous);
@@ -466,9 +477,24 @@ export class Grounding {
     cam.far = 2 * reach + 40;
     cam.updateProjectionMatrix();
     const r = this.renderer;
+    // Open desk outside what's on it and its margin, which is most of the picture for a long board: only the
+    // rest is added up.
+    const [w, h] = [this.next.width, this.next.height];
+    const px = (v: number, from: number, span: number, n: number): number =>
+      Math.min(n, Math.max(0, Math.round(((v - from) / span) * n)));
+    const x0 = px(b.min.x - MARGIN, this.rect.x, size, w);
+    const x1 = px(b.max.x + MARGIN, this.rect.x, size, w);
+    const y0 = px(b.min.z - MARGIN, this.rect.y, size, h);
+    const y1 = px(b.max.z + MARGIN, this.rect.y, size, h);
+    this.next.scissorTest = false;
     r.setRenderTarget(this.next);
     const color = r.getClearColor(new THREE.Color());
     const alpha = r.getClearAlpha();
+    r.setClearColor(0xffffff, 1);
+    r.clear(true, false, false);
+    this.next.scissor.set(x0, y0, x1 - x0, y1 - y0);
+    this.next.scissorTest = true;
+    r.setRenderTarget(this.next);
     r.setClearColor(0x000000, 0);
     r.clear(true, false, false);
     r.setClearColor(color, alpha);
