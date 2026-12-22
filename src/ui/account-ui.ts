@@ -116,6 +116,8 @@ export class AccountUI {
 
     if (!canSignIn) {
       this.paintButton({ ready: true, session: null, profile: null });
+      // My circuits waits to hear that nobody is signed in, even where nobody can be.
+      startAccount();
       return;
     }
     let wasSignedIn = false;
