@@ -249,7 +249,7 @@ export class Desk {
     u.uShadowMap.value = depth;
     u.uFromShadow.value.copy(shadow.matrix).invert();
     u.uSize.value.copy(size);
-    // The light's own biases (about 1 mm between them) keep parts from shadowing themselves in specks,
+    // The light's own biases (about one of the map's dots) keep parts from shadowing themselves in specks,
     // but on the desk they'd leave a lit strip along the foot of every board. The desk is flat and its
     // depth here is exact, so it's looked up from just above it, with no bias.
     u.uPlaneY.value = DESK_SHADOW_LIFT;

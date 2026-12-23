@@ -41,6 +41,8 @@ const SCENE_THEMES: Record<
  */
 const LAMP_OFF = { background: 0x353230, hemi: 0.35, env: 0.17, key: 0.06, spill: 1.9 };
 const LAMP_MS = 520;
+/** How far off the lamp is for its shadows, mm: its light comes in all one way, so it only has to be clear of everything. */
+const LAMP_FAR = 800;
 
 /**
  * While the camera moves, a scene too big for the graphics to keep up with is drawn at a lower
@@ -180,8 +182,7 @@ export class View {
 
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
-    this.key.shadow.bias = -0.0004;
-    this.key.shadow.normalBias = 0.3;
+    this.key.shadow.radius = 2;
     s.add(this.hemi, this.key, this.key.target);
     this.setShadowBounds(new THREE.Box3(new THREE.Vector3(-90, 0, -30), new THREE.Vector3(90, 10, 30)));
 
@@ -557,11 +558,16 @@ export class View {
     cam.right = r;
     cam.top = r;
     cam.bottom = -r;
-    cam.near = 1;
-    cam.far = 2000;
+    cam.near = LAMP_FAR - r;
+    cam.far = LAMP_FAR + r;
     cam.updateProjectionMatrix();
+    // Kept clear of its own shadow by about one of the map's dots. Any more and the light gets in under a part:
+    // its shadow would start a little way off, with a bright line between them.
+    const dot = (2 * r) / this.key.shadow.mapSize.x;
+    this.key.shadow.normalBias = dot;
+    this.key.shadow.bias = (-dot * 0.6) / (2 * r);
     this.key.target.position.copy(sphere.center);
-    this.key.position.copy(sphere.center).addScaledVector(LIGHT_DIRECTION, 800);
+    this.key.position.copy(sphere.center).addScaledVector(LIGHT_DIRECTION, LAMP_FAR);
     this.grounding?.setBounds(box);
     this.invalidateShadows();
   }
