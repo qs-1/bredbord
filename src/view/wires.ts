@@ -23,6 +23,7 @@ import {
 } from './materials';
 import { isLead, leadRun, Leads, onPost, type Area } from './leads';
 import { BASE_HEIGHT, heightAt, markAlong, Router, WIRE_RADIUS, type Obstacle, type Route } from './routing';
+import { Swing } from './swing';
 
 export { WIRE_RADIUS, type Obstacle } from './routing';
 
@@ -61,6 +62,8 @@ const SIDES = 12;
 const SIDES_MANY = 8;
 const MANY = 300;
 const NOT_MANY = 240;
+/** And while one swings over between 2D and 3D, drawn anew in every frame. */
+const SIDES_SWINGING = 8;
 
 /**
  * How wires are drawn. Smooth: round tubes following the route closely. Fast: flat strips shaded
@@ -354,7 +357,9 @@ export class WireLayer {
   private router: Router | ClassicRouter = style === STYLE.classic ? new ClassicRouter() : new Router();
   private placed: Placed[] = [];
   private readonly leads = new Leads();
+  /** What the wires on the boards have to clear, and what the leads do. */
   private obstacles: readonly Obstacle[] = [];
+  private forLeads: readonly Obstacle[] = [];
   private boards: readonly Area[] = [];
   private pending: PendingWire | null = null;
   private pendingKey = '';
@@ -376,6 +381,11 @@ export class WireLayer {
   private signature = '';
   /** How round the wires are drawn just now. */
   private sides = SIDES;
+  /** The wires as they were when the view set off to 2D or 3D, and those that run another way now, on their way there. */
+  private before: Map<Id, Entry> | null = null;
+  private swinging = new Map<Id, { swing: Swing; line: V[]; mesh: THREE.Mesh | null }>();
+  /** What a wire carries, while that's shown. */
+  private levelOf: ((doc: WireDoc) => WireLevel) | null = null;
 
   constructor() {
     this.group.add(this.body);
@@ -429,6 +439,7 @@ export class WireLayer {
 
   /** Lets go of every wire drawn, so the next reroute makes them all again. */
   private remake(): void {
+    this.endSwing();
     for (const e of this.entries.values()) disposeEntry(e);
     this.entries.clear();
     for (const key of [...this.merged.keys()]) this.rebuild(key);
@@ -449,12 +460,16 @@ export class WireLayer {
     return true;
   }
 
-  /** `boards`: where the breadboards are, for the leads to climb onto. */
+  /**
+   * `boards`: where the breadboards are, for the leads to climb onto. `forLeads`: what's in the way of those, if not
+   * the same as for the wires on the boards.
+   */
   update(
     wires: readonly WireDoc[],
     resolve: (r: HoleRef) => V | null,
     obstacles: readonly Obstacle[],
     boards: readonly Area[] = [],
+    forLeads = obstacles,
   ): void {
     this.placed = [];
     for (const doc of wires) {
@@ -463,6 +478,7 @@ export class WireLayer {
       if (a && b) this.placed.push({ doc, a, b, bends: bendPoints(doc) });
     }
     this.obstacles = obstacles;
+    this.forLeads = forLeads;
     this.boards = boards;
     // Most edits leave the wiring alone (a part's value, a switch flipped): then nothing needs routing again.
     const at = (p: V): string => `${p.x},${p.y},${p.z}`;
@@ -473,8 +489,10 @@ export class WireLayer {
       '#' +
       obstacles.map((o) => o.key).join('|') +
       '#' +
+      (forLeads === obstacles ? '' : forLeads.map((o) => o.key).join('|')) +
+      '#' +
       boards.map((b) => `${b.minX},${b.maxX},${b.minZ},${b.maxZ}`).join('|');
-    if (signature === this.signature) {
+    if (signature === this.signature && !this.before) {
       for (const w of this.placed) {
         const e = this.entries.get(w.doc.id);
         if (e) e.doc = w.doc;
@@ -528,7 +546,7 @@ export class WireLayer {
     const leads = inputs.filter((i) => i.lead);
     const jumperRoutes = this.router.route(jumpers, this.obstacles);
     const leadRoutes = this.leads.route(leads, {
-      obstacles: this.obstacles,
+      obstacles: this.forLeads,
       boards: this.boards,
       jumpers: jumperRoutes,
     });
@@ -567,19 +585,91 @@ export class WireLayer {
       disposeEntry(e);
     }
     this.entries = next;
+    if (this.before) this.findSwinging(this.before, dirty);
     for (const key of dirty) this.rebuild(key);
-    // The levels mesh is remade, coloured, the next time levels are shown; till then, own colours.
-    if (dirty.size && this.levels) {
-      this.body.remove(this.levels.mesh);
-      this.levels.mesh.geometry.dispose();
-      this.levels = null;
-      this.levelsOn = false;
-      for (const mesh of this.merged.values()) mesh.visible = true;
-    }
+    if (dirty.size) this.remakeLevels();
     this.showGhost(pending, pending ? (routes.get(pending) ?? null) : null);
     if (this.hidden) this.markEnds();
     if (this.hoverId && !next.has(this.hoverId)) this.hoverId = null;
     for (const id of this.selected) if (!next.has(id)) this.selected.delete(id);
+    this.refreshSleeves();
+  }
+
+  /**
+   * The wires in the levels mesh have changed: it's made again. Here, not left for the next time levels are shown, as a
+   * paused circuit has none.
+   */
+  private remakeLevels(): void {
+    // There's none where every wire is a lead that's swinging: there may be again now.
+    if (!this.levels && !this.levelOf) return;
+    this.levels?.mesh.removeFromParent();
+    this.levels?.mesh.geometry.dispose();
+    this.levels = null;
+    this.levelsOn = false;
+    for (const mesh of this.merged.values()) mesh.visible = true;
+    if (this.levelOf) this.showLevels(this.levelOf);
+  }
+
+  // ---- between 2D and 3D ----
+
+  /** The instruments are about to tip over: wires laid out anew from now on swing over from where they run. */
+  startSwing(): void {
+    this.before = new Map(this.entries);
+  }
+
+  /** Sorts out which wires run another way than they did, for `swing` to draw instead of the merged meshes. */
+  private findSwinging(before: ReadonlyMap<Id, Entry>, dirty: Set<WireColor | 'bare'>): void {
+    for (const id of this.swinging.keys()) {
+      const e = this.entries.get(id);
+      if (e) dirty.add(e.color);
+    }
+    this.clearSwinging();
+    for (const [id, e] of this.entries) {
+      const was = before.get(id);
+      if (!was || was === e || was.shape.insulation.length < 2 || e.shape.insulation.length < 2) continue;
+      const swing = new Swing(was.shape.insulation, e.shape.insulation);
+      this.swinging.set(id, { swing, line: was.shape.insulation, mesh: null });
+      dirty.add(e.color);
+    }
+  }
+
+  private clearSwinging(): void {
+    for (const { mesh } of this.swinging.values()) {
+      mesh?.removeFromParent();
+      mesh?.geometry.dispose();
+    }
+    this.swinging.clear();
+  }
+
+  /** Draws the wires that are swinging over `k` of the way there, their ends on the posts where those are just now. */
+  swing(k: number, post: (r: HoleRef) => V | null): void {
+    for (const [id, s] of this.swinging) {
+      const e = this.entries.get(id);
+      if (!e) continue;
+      s.line = s.swing.at(k, onPost(e.a) ? post(e.doc.a) : null, onPost(e.b) ? post(e.doc.b) : null);
+      const geometry = quality.ribbon ? ribbon(s.line) : tube(s.line, style.radius, SIDES_SWINGING, false);
+      const level = this.levelOf && LEVEL_COLORS[this.levelOf(e.doc)];
+      if (level) {
+        const colors = new Float32Array(geometry.attributes.position.count * 3);
+        for (let i = 0; i < colors.length; i += 3) level.toArray(colors, i);
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      }
+      s.mesh?.removeFromParent();
+      s.mesh?.geometry.dispose();
+      s.mesh = insulationMesh(geometry, level ? 'levels' : e.color);
+      this.body.add(s.mesh);
+    }
+    if ([...this.selected, this.hoverId].some((id) => id && this.swinging.has(id))) this.refreshSleeves();
+  }
+
+  /** They're all where they're going. */
+  endSwing(): void {
+    this.before = null;
+    if (!this.swinging.size) return;
+    const colors = new Set([...this.swinging.keys()].flatMap((id) => this.entries.get(id)?.color ?? []));
+    this.clearSwinging();
+    for (const c of colors) this.rebuild(c);
+    this.remakeLevels();
     this.refreshSleeves();
   }
 
@@ -653,6 +743,7 @@ export class WireLayer {
    */
   showLevels(level: ((doc: WireDoc) => WireLevel) | null): boolean {
     const on = level !== null;
+    this.levelOf = level;
     let changed = on !== this.levelsOn;
     this.levelsOn = on;
     for (const [key, mesh] of this.merged) if (key !== 'bare') mesh.visible = !on;
@@ -687,7 +778,7 @@ export class WireLayer {
     let at = 0;
     for (const e of this.entries.values()) {
       const g = e.insulation;
-      if (!g?.attributes.position) continue;
+      if (!g?.attributes.position || this.swinging.has(e.doc.id)) continue;
       geoms.push(g);
       ranges.set(e.doc.id, [at, g.attributes.position.count]);
       at += g.attributes.position.count;
@@ -721,7 +812,7 @@ export class WireLayer {
     }
     const geoms: THREE.BufferGeometry[] = [];
     for (const e of this.entries.values()) {
-      const g = key === 'bare' ? e.bare : e.color === key ? e.insulation : null;
+      const g = key === 'bare' ? e.bare : e.color === key && !this.swinging.has(e.doc.id) ? e.insulation : null;
       if (g?.attributes.position) geoms.push(g);
     }
     const geometry = geoms.length ? mergeGeometries(geoms) : null;
@@ -793,7 +884,8 @@ export class WireLayer {
       const tubes: THREE.BufferGeometry[] = [];
       for (const id of ids) {
         const e = this.entries.get(id);
-        if (e) tubes.push(tube(e.shape.insulation, style.radius + width, 12));
+        const line = this.swinging.get(id)?.line ?? e?.shape.insulation;
+        if (line) tubes.push(tube(line, style.radius + width, 12));
       }
       const geometry = tubes.length > 1 ? mergeGeometries(tubes) : tubes[0];
       if (tubes.length > 1) for (const t of tubes) t.dispose();

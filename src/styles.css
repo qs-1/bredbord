@@ -681,6 +681,16 @@ kbd {
 .choice[data-gfx] b {
   padding: 0;
 }
+.choices.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+.choice[data-wheel] {
+  padding: 6px;
+  text-align: center;
+}
+.choice[data-wheel] b {
+  padding: 0;
+}
 .choice b .keycap {
   min-width: 0;
   height: 16px;
@@ -839,7 +849,9 @@ kbd {
   touch-action: none;
   transition:
     background-color 0.12s var(--ease),
-    right 0.16s var(--ease);
+    right 0.16s var(--ease),
+    opacity 0.2s var(--ease),
+    visibility 0.2s;
 }
 /* Beside the card while there is one, as they have the same corner. */
 .desk:has(.card.open) .gizmo {
@@ -894,6 +906,11 @@ kbd {
   background: var(--ink);
   border-color: var(--ink);
   color: #fff;
+}
+/* gone in 2D, where nothing turns */
+.gizmo[inert] {
+  opacity: 0;
+  visibility: hidden;
 }
 /* two fingers turn the desk there */
 .phone .gizmo {

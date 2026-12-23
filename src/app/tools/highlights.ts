@@ -19,6 +19,8 @@ const PART_PAD = 0.35;
 /** How see-through the box round a selected part is: its grey sides, and its ink edges. */
 const SELECTED = { fill: 0.1, edge: 0.9 };
 const HOVERED = { fill: 0.04, edge: 0.4 };
+/** Desk that's taken though nothing's seen there. */
+const TAKEN = { fill: 0.05, edge: 0.25 };
 /** The glow on a leg pointed at in the card's pin list: amber, round the leg from the hole up past a DIP's shoulder. */
 const PIN_GLOW = { color: 0xf59e0b, radius: 0.85, height: 2.4 };
 
@@ -63,6 +65,7 @@ export class Highlights {
   private readonly handles: Slot = { key: '', obj: null };
   private readonly preview: Slot = { key: '', obj: null };
   private readonly pins: Slot = { key: '', obj: null };
+  private readonly taken: Slot = { key: '', obj: null };
 
   constructor(
     private readonly view: View,
@@ -101,6 +104,12 @@ export class Highlights {
       if (boxes.length) container.add(boxShell(boxes, SELECTED));
       return container.children.length ? container : null;
     });
+  }
+
+  /** Marks out desk that's taken though nothing's seen there. */
+  setTaken(boxes: readonly THREE.Box3[]): void {
+    const key = boxes.map((b) => `${b.min.x},${b.min.z},${b.max.x},${b.max.z}`).join(';');
+    this.replace(this.taken, key, () => (boxes.length ? boxShell(boxes, TAKEN) : null));
   }
 
   /**
@@ -207,7 +216,8 @@ export class Highlights {
   private setBox(slot: Slot, id: Id | '', look: { fill: number; edge: number }): void {
     // Nothing drawn for something that should have a box (its model wasn't built yet): try again.
     if (id && !slot.obj) slot.key = '';
-    this.replace(slot, `${id}@${this.sync.layoutVersion}`, () => {
+    // An instrument's goes with it as it tips over between 2D and 3D.
+    this.replace(slot, `${id}@${this.sync.layoutVersion}@${this.sync.tipped}`, () => {
       if (!id) return null;
       const pieces = this.boardPieces(id);
       if (pieces) return this.pieceBoxes(pieces, look);

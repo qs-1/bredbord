@@ -25,8 +25,11 @@ sim.live = new LiveSound();
 const tools = new Tools(view, store, sync, sim, canvas);
 const ui = new UI(store, tools, view, sync, sim);
 bindSwitches(view);
-// On a phone a circuit opens seen from straight above, as in the app: the easiest view to work in there.
-view.fit(sync.boardsBox(), false, document.documentElement.classList.contains('phone') || undefined);
+// In 2D or 3D as it was last left. Before it has been switched, 2D where fingers do the work: there's no turning the
+// desk with one while building with another.
+const was = readSetting('view');
+view.set2D(was ? was === '2d' : matchMedia('(pointer: coarse)').matches, false);
+view.fit(sync.boardsBox(), false);
 
 /**
  * Settles once a circuit asked for in the address is on the desk (straight away when none is) and the

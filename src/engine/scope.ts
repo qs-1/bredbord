@@ -399,8 +399,3 @@ export function formatFrequency(hz: number, space = ' '): string {
   const [scale, unit] = hz >= 999950 ? [1e-6, 'MHz'] : hz >= 999.95 ? [1e-3, 'kHz'] : [1, 'Hz'];
   return `${+(hz * scale).toPrecision(4)}${space}${unit}`;
 }
-
-export const scopeTerminalPos = (scope: { x: number; z: number }, name: ScopeTerminalName) => {
-  const terminal = SCOPE_TERMINALS[name];
-  return { x: scope.x + terminal.x, y: terminal.y, z: scope.z + terminal.z };
-};

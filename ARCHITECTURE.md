@@ -55,6 +55,17 @@ this version doesn't know can be looked at and run, but is never saved over.
   uses no GPU time. Low graphics (a setting) draws one pixel per screen pixel with simpler wires,
   coarser shadows and flat holes; pictures of a circuit are still taken at full detail. On a computer
   that can't keep up, the desk moves itself to Low once, unless someone has picked High (`onSlow`).
+- **2D and 3D are one desk**, seen two ways: `View.set2D`. In 2D the camera is held straight above with no perspective,
+  nothing tilts or turns it, and what's on the desk can't be pushed off the side. The scope, the bench supply and the
+  signal generator lie on their backs there, faces up (`pose.ts`), inside the room they take standing, so a circuit
+  needs no second layout and nothing in it changes. Whoever draws, picks or wires to an instrument asks its layer where
+  it is (`post`, `pick`, `expand`) rather than working it out from the document.
+- **The switch between them** lays everything out as it will be first, then moves it there: `View.turnTo` goes from 0
+  (3D) to 1 (2D) and the camera, the perspective and the instruments all follow that one number, so they can't come
+  apart. Pressed again halfway it carries on from where it is at the speed it had (`glide.ts`). Leads bend from the way
+  they ran to the way they will (`swing.ts`); the wires on the boards are laid out the same in both, for instruments
+  that stand, and aren't touched. `grounding.ts` keeps the soft shadows of both and fades from one to the other, so only
+  the first switch after an edit has any to paint.
 - **Shade and light** (`src/view/grounding.ts`). The soft shadow under and between things is painted
   into one picture seen from above: how much of the sky each spot sees, and how much of the lamp. It
   adds up a shadow map drawn from many directions, a few each frame at the pace the graphics card
@@ -95,6 +106,7 @@ functions beside it, most of them testable without a browser:
 | `edits.ts`      | the document changes themselves: add, move, delete, resize rails, instrument settings    |
 | `describe.ts`   | the status bar's words and the labels drawn over the view                                |
 | `highlights.ts` | the selection boxes, handles and ghost previews drawn over the scene                     |
+| `wheel.ts`      | whether a wheel event is a mouse's wheel or fingers on a trackpad, and what it does in 2D |
 
 On a touch screen one finger works like the mouse button. Two fingers move the view instead:
 `View.touchMove` pans, zooms and turns it. While a finger aims at a hole, `View.setLoupe` shows a

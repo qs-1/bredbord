@@ -15,8 +15,8 @@ import {
 } from '../engine/circuit';
 import { Connectivity } from '../engine/netlist';
 import { PARTS, type PartDef } from '../engine/parts';
-import { GENERATOR_HOLES, GENERATOR_SIZE, GENERATOR_TERMINALS, isGeneratorTerminal } from '../engine/generator';
-import { isTerminal, SUPPLY_HOLES, SUPPLY_SIZE, SUPPLY_TERMINALS } from '../engine/supply';
+import { GENERATOR_HOLES, GENERATOR_SIZE, isGeneratorTerminal } from '../engine/generator';
+import { isTerminal, SUPPLY_HOLES, SUPPLY_SIZE } from '../engine/supply';
 import {
   isMeterTerminal,
   type MeterButton,
@@ -28,19 +28,21 @@ import {
   meterTerminalPos,
   meterToDesk,
 } from '../engine/meter';
-import { isScopeTerminal, SCOPE_HOLES, SCOPE_SIZE, scopeTerminalPos } from '../engine/scope';
+import { isScopeTerminal, SCOPE_HOLES, SCOPE_SIZE } from '../engine/scope';
 import { InstanceBatcher, piecesBounds, type Piece } from '../view/batcher';
 import { boardPiece } from '../view/board';
 import { partObstacles, partPieces } from '../view/components';
 import type { View } from '../view/view';
 import { SupplyLayer, supplyObstacles, type SupplyKnob } from '../view/supply';
 import { MeterLayer, meterObstacles } from '../view/meter';
-import { ScopeLayer, type ScopeControl } from '../view/scope';
+import { ScopeLayer, scopeObstacle, type ScopeControl } from '../view/scope';
 import { GeneratorLayer, generatorObstacles, type GeneratorControl } from '../view/generator';
 import { WireLayer, type Obstacle } from '../view/wires';
-import { boxObstacle, obstaclesMeet } from '../view/routing';
+import { obstaclesMeet } from '../view/routing';
 import { coveredHoles } from '../view/covered';
 import { facingOf } from '../view/facing';
+import { calmGlass } from '../view/instrument';
+import { shadowsOn } from '../view/pose';
 import type { Store } from './store';
 
 export interface HoleHit {
@@ -179,6 +181,10 @@ export class SceneSync {
 
   /** Which circuit is on the desk: the store counts them. */
   private opened = -1;
+  /** In 2D the instruments that stand up lie on their backs (see pose.ts). */
+  private lying = false;
+  /** How far over they are, 0 to 1. */
+  tipped = 0;
 
   constructor(
     private readonly view: View,
@@ -189,6 +195,10 @@ export class SceneSync {
     this.connectivity = new Connectivity(store.doc);
     this.occupancy = occupancy(store.doc);
     store.subscribe(() => this.sync());
+    this.lying = view.is2D;
+    this.tipped = this.lying ? 1 : 0;
+    view.onMode((is2D) => this.lay(is2D));
+    view.onTurn((tipped, done) => this.tip(tipped, done));
     this.sync();
   }
 
@@ -263,24 +273,19 @@ export class SceneSync {
 
     // Desk instruments are solid too. This makes a jumper or a hanging lead rise above their
     // cases instead of visually passing through them.
-    for (const supply of doc.supplies ?? []) obstacles.push(...supplyObstacles(supply));
-    for (const generator of doc.generators ?? []) obstacles.push(...generatorObstacles(generator));
     for (const meter of doc.meters ?? []) {
       const box = this.meterBounds(meter.id);
       if (box) obstacles.push(...meterObstacles(box, meter.z));
     }
-    for (const scope of doc.scopes ?? []) {
-      obstacles.push(
-        boxObstacle(
-          scope.x - SCOPE_SIZE.x / 2,
-          scope.x + SCOPE_SIZE.x / 2,
-          scope.z - SCOPE_SIZE.z / 2,
-          scope.z + SCOPE_SIZE.z / 2,
-          SCOPE_SIZE.y + 8,
-          0,
-        ),
-      );
-    }
+    // The wires on the boards are the same in 2D and 3D, laid out for the instruments standing, so there's nothing to work
+    // out again (half a second for the 8-bit computer) and none of them moves. The leads go by how they really are.
+    const instruments = (lying: boolean): Obstacle[] => [
+      ...(doc.supplies ?? []).flatMap((s) => supplyObstacles(s, lying)),
+      ...(doc.generators ?? []).flatMap((g) => generatorObstacles(g, lying)),
+      ...(doc.scopes ?? []).map((s) => scopeObstacle(s, lying)),
+    ];
+    const inTheWay = this.lying ? [...obstacles, ...instruments(true)] : null;
+    obstacles.push(...instruments(false));
 
     // Rebuild the instanced meshes only when a board or part actually changed.
     const shown = [...parts].filter(([id]) => id !== this.hidden).map(([, e]) => e);
@@ -308,6 +313,7 @@ export class SceneSync {
         const box = this.boardBounds(b.id);
         return box ? [{ minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z }] : [];
       }),
+      inTheWay ?? obstacles,
     );
     this.connectivity = new Connectivity(doc);
     this.occupancy = occupancy(doc);
@@ -320,12 +326,47 @@ export class SceneSync {
     this.view.invalidateShadows();
   }
 
-  holeWorld(ref: HoleRef): THREE.Vector3 | null {
+  /** Whether there's anything on the desk that lies down in 2D. */
+  private get tips(): boolean {
+    return this.supplyDocs.size + this.scopeDocs.size + this.generatorDocs.size > 0;
+  }
+
+  /** The view is off to 2D, where the instruments that stand up lie on their backs, or back to 3D. */
+  private lay(lying: boolean): void {
+    this.lying = lying;
+    for (const layer of [this.supplies, this.scopes, this.generators]) layer.lay(lying, this.tipped);
+    if (!this.tips) return this.view.turnShadows(null);
+    // From here on everything is where it's going, but for how it's drawn.
+    this.wires.startSwing();
+    this.view.turnShadows(() => this.sync());
+    this.shadeInstruments(false);
+  }
+
+  /** Draws the instruments this far over, with the leads to them. */
+  private tip(tipped: number, done: boolean): void {
+    this.tipped = tipped;
+    for (const layer of [this.supplies, this.scopes, this.generators]) layer.lay(this.lying, tipped);
+    calmGlass(tipped);
+    if (done) {
+      // Even if the last instrument has been taken away since: a swing never ended would take wires out of sight.
+      this.wires.endSwing();
+      this.shadeInstruments(true);
+      if (this.tips) this.view.redrawLamp();
+      return;
+    }
+    if (!this.tips) return;
+    this.wires.swing(this.lying ? tipped : 1 - tipped, (r) => this.holeWorld(r, tipped));
+  }
+
+  private shadeInstruments(on: boolean): void {
+    for (const models of [this.supplies.group, this.scopes, this.generators.group]) shadowsOn(models, on);
+  }
+
+  /** Where a hole or a post is: once an instrument has settled, or tipped this far. */
+  holeWorld(ref: HoleRef, tipped?: number): THREE.Vector3 | null {
     const supply = this.supplyDocs.get(ref.board);
     if (supply) {
-      if (!isTerminal(ref.hole)) return null;
-      const t = SUPPLY_TERMINALS[ref.hole];
-      return new THREE.Vector3(supply.x + t.x, t.y, supply.z + t.z);
+      return isTerminal(ref.hole) ? this.supplies.post(supply, ref.hole, tipped) : null;
     }
     const meter = this.meterDocs.get(ref.board);
     if (meter) {
@@ -335,15 +376,11 @@ export class SceneSync {
     }
     const scope = this.scopeDocs.get(ref.board);
     if (scope) {
-      if (!isScopeTerminal(ref.hole)) return null;
-      const p = scopeTerminalPos(scope, ref.hole);
-      return new THREE.Vector3(p.x, p.y, p.z);
+      return isScopeTerminal(ref.hole) ? this.scopes.post(scope, ref.hole, tipped) : null;
     }
     const generator = this.generatorDocs.get(ref.board);
     if (generator) {
-      if (!isGeneratorTerminal(ref.hole)) return null;
-      const t = GENERATOR_TERMINALS[ref.hole];
-      return new THREE.Vector3(generator.x + t.x, t.y, generator.z + t.z);
+      return isGeneratorTerminal(ref.hole) ? this.generators.post(generator, ref.hole, tipped) : null;
     }
     const board = this.boards.get(ref.board);
     const hole = board && specOf(board).hole(ref.hole);
@@ -419,7 +456,7 @@ export class SceneSync {
     const supply = this.supplyDocs.get(id);
     if (!supply) return undefined;
     const box = new THREE.Box3();
-    this.supplies.expand(box, supply);
+    this.supplies.expand(box, supply, this.tipped);
     return box;
   }
 
@@ -447,7 +484,7 @@ export class SceneSync {
     const generator = this.generatorDocs.get(id);
     if (!generator) return undefined;
     const box = new THREE.Box3();
-    this.generators.expand(box, generator);
+    this.generators.expand(box, generator, this.tipped);
     return box;
   }
 
@@ -455,7 +492,7 @@ export class SceneSync {
     const scope = this.scopeDocs.get(id);
     if (!scope) return undefined;
     const box = new THREE.Box3();
-    this.scopes.expand(box, id);
+    this.scopes.expand(box, id, this.tipped);
     return box;
   }
 
