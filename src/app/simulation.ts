@@ -590,6 +590,8 @@ export class Simulation {
     if (!on) {
       this.pressed.clear();
       this.held.clear();
+      // Now, while this is still the circuit that wrote it.
+      this.keepWrites();
     }
     // Each run's traces start afresh, and what an open analog pin reads is another thing each time.
     if (on) {
@@ -727,13 +729,17 @@ export class Simulation {
     );
   }
 
-  /** Whether anything needs the clock to keep running: the circuit itself, or probes watching it. */
+  /** Whether anything needs the clock to keep running: the circuit itself, probes watching it, or something wrong to time. */
   private get ticking(): boolean {
     if (this.paused) return false;
     return (
-      this.sim.active || (this.result.live && (this.probes.length > 0 || (this.store.doc.scopes?.length ?? 0) > 0))
+      this.sim.active ||
+      this.result.waits ||
+      (this.result.live && (this.probes.length > 0 || (this.store.doc.scopes?.length ?? 0) > 0))
     );
   }
+
+  private opened = 0;
 
   /** Whether circuit time goes by: on and not paused, even with nothing in the circuit ticking. */
   private get clockRuns(): boolean {
@@ -742,6 +748,11 @@ export class Simulation {
 
   /** The document has changed: the circuit is only put together again for a change that's something to it. */
   private changed(): void {
+    if (this.opened !== this.store.opened) {
+      // Another circuit is here, whose parts can go by the same ids: what the last one wrote isn't for them.
+      this.opened = this.store.opened;
+      this.sim.takeWrites();
+    }
     const key = electricalKey(this.store.doc);
     if (key === this.built) return this.follow();
     this.sim.forgetReads();
@@ -1155,20 +1166,24 @@ export class Simulation {
     if (this.saveTimer) return;
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = 0;
-      const writes = this.sim.takeWrites();
-      if (!writes.size) return;
-      this.store.update(
-        (doc) => {
-          for (const p of doc.parts) {
-            const data = writes.get(p.id);
-            if (data !== undefined) p[memoryField(p)] = data;
-          }
-          // It came from the circuit, which needn't be put together again for it.
-          this.built = electricalKey(doc);
-        },
-        { history: false },
-      );
+      this.keepWrites();
     }, 300);
+  }
+
+  private keepWrites(): void {
+    const writes = this.sim.takeWrites();
+    if (!writes.size) return;
+    this.store.update(
+      (doc) => {
+        for (const p of doc.parts) {
+          const data = writes.get(p.id);
+          if (data !== undefined) p[memoryField(p)] = data;
+        }
+        // It came from the circuit, which needn't be put together again for it.
+        this.built = electricalKey(doc);
+      },
+      { history: false },
+    );
   }
 
   /** Character LCDs: the backlight and what the controller shows, on each one's glass. */
