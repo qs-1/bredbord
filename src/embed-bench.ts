@@ -1,4 +1,4 @@
-// What the phone app's card shows for a selected board, bench supply, multimeter, oscilloscope or wire:
+// What the phone app's card shows for a selected board, bench instrument or wire:
 // its title, reference, a live reading and its settings, in the same `DeskOption` rows a part's use.
 // The app sends a setting back as `{ type: 'option', id, value }`, applied by `applyBench` below.
 
@@ -8,6 +8,7 @@ import type { Store } from './app/store';
 import type { Tools } from './app/tools/tools';
 import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip } from './engine/breadboard';
 import type { Id } from './engine/circuit';
+import { GENERATOR_RANGE, WAVE_NAMES, WAVES } from './engine/generator';
 import { isMeterMode, meterDisplay, METER_MODES, MODE_NAMES } from './engine/meter';
 import {
   DEFAULT_TRIGGER,
@@ -18,7 +19,7 @@ import {
   SCOPE_VOLTS_PER_DIV,
 } from './engine/scope';
 import type { DeskOption } from './embed-options';
-import { meterRef, scopeRef, supplyRef, wireRef } from './ui/refs';
+import { generatorRef, meterRef, scopeRef, supplyRef, wireRef } from './ui/refs';
 
 export interface BenchDeps {
   store: Store;
@@ -253,6 +254,39 @@ export function benchOf(kind: string, id: Id, deps: BenchDeps): BenchCard | null
         ],
       };
     }
+    case 'generator': {
+      const g = doc.generators?.find((x) => x.id === id);
+      if (!g) return null;
+      const number = (key: 'hz' | 'volts' | 'offset', label: string, unit: string): DeskOption => {
+        const [min, max] = GENERATOR_RANGE[key];
+        const look = { value: g[key], min, max, step: key === 'hz' ? 1 : 0.1, unit };
+        return { id: key, label, look: 'number', number: look, choices: [], current: String(g[key]) };
+      };
+      return {
+        title: 'Signal generator',
+        ref: generatorRef(doc, id),
+        reading:
+          g.off || !sim.isOn
+            ? 'Off'
+            : `${formatVolts(g.offset - g.volts / 2)} to ${formatVolts(g.offset + g.volts / 2)}`,
+        rotate: false,
+        options: [
+          { id: 'wave', label: 'Wave', choices: choices(WAVES, (w) => WAVE_NAMES[w]), current: g.wave },
+          number('hz', 'Frequency', 'Hz'),
+          number('volts', 'Peak to peak', 'V'),
+          number('offset', 'Offset', 'V'),
+          {
+            id: 'output',
+            label: 'Output',
+            choices: [
+              { value: '1', label: 'On' },
+              { value: '0', label: 'Off' },
+            ],
+            current: g.off ? '0' : '1',
+          },
+        ],
+      };
+    }
     case 'wire':
       return { title: 'Wire', ref: wireRef(doc, id), reading: '', options: [], rotate: false };
     default:
@@ -280,6 +314,18 @@ export function applyBench(kind: string, id: Id, option: string, value: string, 
       return;
     case 'supply:output':
       return t.setSupply(id, { off: value !== '1' }, true);
+    case 'generator:wave': {
+      const wave = WAVES.find((w) => w === value);
+      if (wave) t.setGenerator(id, { wave }, true);
+      return;
+    }
+    case 'generator:hz':
+    case 'generator:volts':
+    case 'generator:offset':
+      if (num) t.setGenerator(id, { [option]: n }, true);
+      return;
+    case 'generator:output':
+      return t.setGenerator(id, { off: value !== '1' }, true);
     case 'meter:mode':
       if (isMeterMode(value)) t.setMeter(id, value);
       return;

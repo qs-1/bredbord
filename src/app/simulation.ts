@@ -39,9 +39,11 @@ import { LED_HEX } from '../view/materials';
 import type { View } from '../view/view';
 import type { WireLevel } from '../view/wires';
 import type { SceneSync } from './scene-sync';
+import { Input } from './input';
 import type { Store } from './store';
 import type { BusRecord } from '../engine/sim/chips';
-import { addSample, measure, readingsBetween, type Samples } from '../engine/scope';
+import { Recording } from '../engine/recording';
+import { measureTurns, type ScopeTerminalName } from '../engine/scope';
 import { AC_WINDOW, isOhmsMode, MODE_JACK, SHUNT_A, SHUNT_MA, testSource, type MeterInputs } from '../engine/meter';
 import { ohmmeterVolts } from '../engine/sim/simulator';
 
@@ -54,19 +56,17 @@ const BUDGET = { start: 9, least: 3, step: 0.25, back: 0.8, share: 0.8, resting:
 const READOUT_MS = 120;
 /** A net that goes high at least this often in one readout counts as switching faster than the screen shows. */
 const SWITCHING_RISES = 2;
-/** Circuit time probe traces are kept for, seconds; a little more than the widest view. */
-const TRACE_SECONDS = 12;
-/** Most points a trace keeps; older ones go first. */
-const TRACE_POINTS = 200_000;
-
 /** Circuit time a step covers when nothing is due to switch by itself, seconds. */
 const STEP_FALLBACK = 0.001;
 
+/** How much of a probe's trace may be looked at, seconds: all that's kept. */
+const PROBE_LOOK = 12;
+const LEVELS = [LOGIC_LOW, LOGIC_HIGH] as const;
+/** A meter on DC shows the average over this long, if what it's on goes up and down that fast, seconds. */
+const DC_WINDOW = 0.25;
+
 /** What one probe has seen: times and voltages of each change, oldest first. */
-export interface Trace extends Samples {
-  t: number[];
-  v: number[];
-}
+export type Trace = Recording;
 
 /** The differential traces shown by one physical two-channel scope. */
 export interface ScopeTrace {
@@ -84,33 +84,34 @@ export interface BreakHit {
 /** A probe's net, its trace, and the last logic level it read (null until it reads a clear one). */
 interface Watch {
   id: Id;
-  trace: Trace;
+  input: Input;
   net: number;
   level: 'H' | 'L' | null;
   /** Its breakpoint, if it has one. */
   edge?: Edge;
 }
 
-/** A meter on AC volts or frequency: what it records of V minus COM. */
+/** A meter on volts or amps: what it records of its jack against COM. */
 interface MeterWatch {
   id: Id;
-  trace: Trace;
-  v: number;
-  com: number;
+  input: Input;
 }
 
 interface ScopeWatch {
   id: Id;
-  trace: ScopeTrace;
-  ground: number;
-  ch1: number;
-  ch2: number;
+  /** Its two channels, against its ground. */
+  inputs: readonly Input[];
+  wired: Readonly<Record<ScopeTerminalName, boolean>>;
+  /** How far back from now its screen may reach, seconds. */
+  look: number;
 }
 
 /** A net switching faster than the screen can show: how often it goes high, and the share of the time it's high. */
 export interface Switching {
   hz: number;
   duty: number;
+  /** Not switching but going up and down in a wave, between these voltages. */
+  swing?: { low: number; high: number };
 }
 
 /** Each net's edge count where the current readout began, to tell how it switched over the readout. */
@@ -161,7 +162,7 @@ export class Simulation {
   private probeNets: Watch[] = [];
   private scopeNets: ScopeWatch[] = [];
   /** Meters on AC volts or frequency record V minus COM, like a scope channel. */
-  private readonly meterTraces = new Map<Id, Trace>();
+  private readonly meterTraces = new Map<Id, { mode: MeterDoc['mode']; all: Recording }>();
   private meterNets: MeterWatch[] = [];
   /** Volts across the leads of each meter on resistance, diode test or continuity, from its own test current. */
   private readonly testVolts = new Map<Id, number>();
@@ -816,12 +817,14 @@ export class Simulation {
     const before = this.probeNets;
     this.probeNets = this.probes.map((p) => {
       let trace = this.traces.get(p.id);
-      if (!trace) this.traces.set(p.id, (trace = { t: [], v: [] }));
+      if (!trace) this.traces.set(p.id, (trace = new Recording({ perTurn: 12, same: 0.02, levels: LEVELS })));
       const net = this.sim.netOf(p.at);
       // Still on the net it was on, with nothing rebuilt: its breakpoint goes on from the level it last saw.
       const level = before.find((w) => w.id === p.id && w.net === net)?.level ?? null;
-      return { id: p.id, trace, net, level, edge: p.break };
+      return { id: p.id, input: new Input(this.sim, trace, net), net, level, edge: p.break };
     });
+    // A breakpoint on a voltage that curves stops it where it gets there, not where something next switches.
+    this.sim.stopOn(this.probeNets.filter((p) => p.edge).map((p) => p.net));
   }
 
   /** Rebind scope inputs after a circuit edit; each channel is measured against its GND terminal. */
@@ -831,54 +834,60 @@ export class Simulation {
     for (const id of this.scopeTraces.keys()) if (!ids.has(id)) this.scopeTraces.delete(id);
     this.scopeNets = scopes.map((scope) => {
       let trace = this.scopeTraces.get(scope.id);
-      if (!trace) this.scopeTraces.set(scope.id, (trace = { ch1: { t: [], v: [] }, ch2: { t: [], v: [] } }));
+      if (!trace) this.scopeTraces.set(scope.id, (trace = { ch1: new Recording(), ch2: new Recording() }));
+      const [ground, ch1, ch2] = ['GND', 'CH1', 'CH2'].map((hole) => this.sim.netOf({ board: scope.id, hole }));
       return {
         id: scope.id,
-        trace,
-        ground: this.sim.netOf({ board: scope.id, hole: 'GND' }),
-        ch1: this.sim.netOf({ board: scope.id, hole: 'CH1' }),
-        ch2: this.sim.netOf({ board: scope.id, hole: 'CH2' }),
+        inputs: [new Input(this.sim, trace.ch1, ch1, ground), new Input(this.sim, trace.ch2, ch2, ground)],
+        wired: { GND: ground >= 0, CH1: ch1 >= 0, CH2: ch2 >= 0 },
+        // A screen is a whole span, and may end half of one ago to have the trigger in the middle of it.
+        look: scope.timebase * 2,
       };
     });
   }
 
   /**
    * Meters on resistance, diode test or continuity are measured afresh (they work with the power off,
-   * from their own battery); ones on AC volts or frequency start recording again.
+   * from their own battery); the others go on recording what they're on now.
    */
   private watchMeters(): void {
     const meters = this.store.doc.meters ?? [];
     this.meterNets = [];
     this.testVolts.clear();
     for (const id of this.meterTraces.keys())
-      if (!meters.some((m) => m.id === id && (m.mode === 'acv' || m.mode === 'hz'))) this.meterTraces.delete(id);
+      if (!meters.some((m) => m.id === id && m.mode === this.meterTraces.get(id)!.mode)) this.meterTraces.delete(id);
     for (const m of meters) {
       if (isOhmsMode(m.mode))
         this.testVolts.set(
           m.id,
           ohmmeterVolts(this.store.doc, this.sync.connectivity, m.id, testSource(m.mode), this.pressed),
         );
-      if (m.mode !== 'acv' && m.mode !== 'hz') continue;
+      if (isOhmsMode(m.mode) || m.mode === 'off') continue;
+      const jack = m.mode === 'ma' || m.mode === 'a' ? MODE_JACK[m.mode] : 'V';
+      const [net, com] = [jack, 'COM'].map((hole) => this.sim.netOf({ board: m.id, hole }));
+      if (net < 0 || com < 0) continue;
       let trace = this.meterTraces.get(m.id);
-      if (!trace) this.meterTraces.set(m.id, (trace = { t: [], v: [] }));
-      this.meterNets.push({
-        id: m.id,
-        trace,
-        v: this.sim.netOf({ board: m.id, hole: 'V' }),
-        com: this.sim.netOf({ board: m.id, hole: 'COM' }),
-      });
+      // Across a shunt a millivolt is a lot.
+      if (!trace)
+        this.meterTraces.set(m.id, (trace = { mode: m.mode, all: new Recording({ perTurn: 64, same: 1e-5 }) }));
+      this.meterNets.push({ id: m.id, input: new Input(this.sim, trace.all, net, com) });
     }
-    this.sim.between =
-      this.scopeNets.length || this.meterNets.length ? (from, to) => this.sampleBetween(from, to) : null;
+    const any = this.probeNets.length || this.scopeNets.length || this.meterNets.length;
+    this.sim.between = any ? (from, to) => this.record(from, to) : null;
   }
 
   /** What a meter has to show right now, for its display and its card. */
   meterInputs(m: MeterDoc): MeterInputs {
     const r = this.result;
+    const time = this.sim.time;
+    const recorded = this.started ? this.meterTraces.get(m.id)?.all : undefined;
     const across = (a: string, b: string): number => {
-      const v = this.started
+      const now = this.started
         ? (r.volts({ board: m.id, hole: a }) ?? NaN) - (r.volts({ board: m.id, hole: b }) ?? NaN)
         : 0;
+      // Going up and down faster than its display could, it shows the average.
+      const seen = measureTurns(recorded, DC_WINDOW, time);
+      const v = seen && seen.lasted > 2.5 * seen.period ? seen.mean : now;
       // Leads touching nothing read 0, as on a real meter.
       return Number.isFinite(v) ? v : 0;
     };
@@ -888,8 +897,7 @@ export class Simulation {
     else if (m.mode === 'ma' || m.mode === 'a')
       out.amps = across(MODE_JACK[m.mode], 'COM') / (m.mode === 'ma' ? SHUNT_MA : SHUNT_A);
     else if (m.mode === 'acv' || m.mode === 'hz') {
-      const time = this.sim.time;
-      const stats = this.started ? measure(this.meterTraces.get(m.id), Math.max(0, time - AC_WINDOW), time) : null;
+      const stats = measureTurns(recorded, AC_WINDOW, time);
       if (stats) {
         out.volts = Math.sqrt(Math.max(0, stats.rms * stats.rms - stats.mean * stats.mean));
         out.hertz = Number.isFinite(stats.frequency) ? stats.frequency : 0;
@@ -899,83 +907,47 @@ export class Simulation {
   }
 
   /**
-   * Reads the scopes' inputs along the way from one event to the next: where a capacitor is charging
-   * the voltage curves, and the engine has it exactly, so it's read often enough to draw true. The
-   * last reading, just before the next event, makes a step there come out square.
+   * Follows everything that's recorded from one event to the next. Where a capacitor is charging the voltage
+   * curves, and the engine has it exactly, so it's read often enough to draw true. The last reading, just before
+   * the next event, makes a step there come out square.
    */
-  private sampleBetween(from: number, to: number): void {
+  private record(from: number, to: number): void {
     if (!this.started) return;
-    for (const watch of this.scopeNets) {
-      for (const [net, trace] of [
-        [watch.ch1, watch.trace.ch1],
-        [watch.ch2, watch.trace.ch2],
-      ] as const) {
-        if (net < 0) continue;
-        const rate = Math.max(this.sim.netRate(net), this.sim.netRate(watch.ground));
-        const turns = Math.max(this.sim.netTurns(net), this.sim.netTurns(watch.ground));
-        for (const t of [...readingsBetween(from, to, rate, turns), to])
-          this.sampleTrace(trace, this.sim.netVoltsAt(net, t) - this.sim.netVoltsAt(watch.ground, t), t);
-      }
-    }
-    for (const watch of this.meterNets) {
-      if (watch.v < 0 || watch.com < 0) continue;
-      const rate = Math.max(this.sim.netRate(watch.v), this.sim.netRate(watch.com));
-      const turns = Math.max(this.sim.netTurns(watch.v), this.sim.netTurns(watch.com));
-      for (const t of [...readingsBetween(from, to, rate, turns), to])
-        this.sampleTrace(watch.trace, this.sim.netVoltsAt(watch.v, t) - this.sim.netVoltsAt(watch.com, t), t);
-    }
+    for (const input of this.inputs()) input.follow(from, to);
   }
 
-  /** Notes down each probe's voltage if it changed since last time. */
+  /** Every net being recorded: under the probes, on the scopes and across the meters. */
+  private *inputs(): Generator<Input> {
+    for (const { input } of this.probeNets) yield input;
+    for (const { inputs } of this.scopeNets) yield* inputs;
+    for (const { input } of this.meterNets) yield input;
+  }
+
+  /** Notes down how everything that's recorded reads now, and whether a breakpoint was reached. */
   private sample(): void {
     if (!this.started) return;
     const time = this.sim.time;
     for (const watch of this.probeNets) {
-      const { trace, net } = watch;
-      const v = this.sim.netVolts(net);
+      const v = this.sim.netVolts(watch.net);
       // Levels in between (or floating) don't count as an edge either way.
       const level = v >= LOGIC_HIGH ? 'H' : v <= LOGIC_LOW ? 'L' : null;
-      if (level && level !== watch.level) {
-        const was = watch.level;
-        watch.level = level;
-        const edge = watch.edge;
-        const went = level === 'H' ? 'rise' : 'fall';
-        if (was && edge && (edge === 'any' || edge === went) && !this.hit)
-          this.hit = { probe: watch.id, edge: went, time };
-      }
-      const n = trace.v.length;
-      const last = n ? trace.v[n - 1] : undefined;
-      if (last !== undefined && (Number.isNaN(v) ? Number.isNaN(last) : Math.abs(v - last) < 0.02)) continue;
-      // Two changes at the same moment: the later one wins.
-      if (n && trace.t[n - 1] === time) trace.v[n - 1] = v;
-      else {
-        trace.t.push(time);
-        trace.v.push(v);
-      }
-      if (trace.t.length > TRACE_POINTS || (trace.t.length & 1023) === 0) this.prune(trace, time);
+      if (!level || level === watch.level) continue;
+      const was = watch.level;
+      watch.level = level;
+      const edge = watch.edge;
+      const went = level === 'H' ? 'rise' : 'fall';
+      if (was && edge && (edge === 'any' || edge === went) && !this.hit)
+        this.hit = { probe: watch.id, edge: went, time };
     }
-    for (const watch of this.scopeNets) {
-      const ground = this.sim.netVolts(watch.ground);
-      this.sampleTrace(watch.trace.ch1, this.sim.netVolts(watch.ch1) - ground, time);
-      this.sampleTrace(watch.trace.ch2, this.sim.netVolts(watch.ch2) - ground, time);
-    }
-    for (const watch of this.meterNets)
-      this.sampleTrace(watch.trace, this.sim.netVolts(watch.v) - this.sim.netVolts(watch.com), time);
+    for (const input of this.inputs()) input.read(time);
   }
 
-  /** Adds a scope reading (see addSample), keeping one reading from before the widest view. */
-  private sampleTrace(trace: Trace, value: number, time: number): void {
-    addSample(trace, time, value);
-    if (trace.t.length > TRACE_POINTS || (trace.t.length & 1023) === 0) this.prune(trace, time);
-  }
-
-  private prune(trace: Trace, now: number): void {
-    let drop = Math.max(0, trace.t.length - TRACE_POINTS);
-    // Keep one point from before the window, so the trace starts with the right value.
-    while (drop < trace.t.length - 1 && trace.t[drop + 1] < now - TRACE_SECONDS) drop++;
-    if (!drop) return;
-    trace.t.splice(0, drop);
-    trace.v.splice(0, drop);
+  /** Writes down the waves that have gone by, as closely as they're being looked at. */
+  private settleTraces(): void {
+    const time = this.sim.time;
+    for (const { input } of this.probeNets) input.recording.settle(time, PROBE_LOOK);
+    for (const { inputs, look } of this.scopeNets) for (const { recording } of inputs) recording.settle(time, look);
+    for (const { input } of this.meterNets) input.recording.settle(time, 0);
   }
 
   /** Whether the net hole `ref` is on switches faster than the screen can show, and how. */
@@ -1013,6 +985,10 @@ export class Simulation {
     if (same) {
       const dt = next.time - base.time;
       this.switchingNets = Array.from({ length: count }, (_, n) => {
+        const wave = sim.netCurve(n);
+        const turned = wave && wave.until === Infinity && wave.reach > 0.01 ? wave.turns / (2 * Math.PI) : 0;
+        if (wave && turned * dt >= SWITCHING_RISES)
+          return { hz: turned, duty: 0.5, swing: { low: wave.middle - wave.reach, high: wave.middle + wave.reach } };
         const rises = next.rises[n] - base.rises[n];
         if (rises < SWITCHING_RISES || !(dt > 0)) return null;
         // From one rising edge to another is whole periods, so a steady clock reads exactly.
@@ -1053,6 +1029,7 @@ export class Simulation {
   }
 
   private refresh(readouts: boolean): void {
+    this.settleTraces();
     const read = this.sim.snapshot();
     if (readouts) this.lookOver(read);
     this.result = { ...read, problems: this.listed(read.problems) };
@@ -1084,8 +1061,7 @@ export class Simulation {
     for (const m of this.store.doc.meters ?? []) this.sync.meters.show(m.id, this.meterInputs(m));
     for (const scope of this.store.doc.scopes ?? []) {
       const trace = this.scopeTraces.get(scope.id);
-      const watch = this.scopeNets.find((w) => w.id === scope.id);
-      const wired = { GND: (watch?.ground ?? -1) >= 0, CH1: (watch?.ch1 ?? -1) >= 0, CH2: (watch?.ch2 ?? -1) >= 0 };
+      const wired = this.scopeNets.find((w) => w.id === scope.id)?.wired ?? { GND: false, CH1: false, CH2: false };
       this.sync.scopes.show(scope.id, {
         on: this.started,
         paused: this.paused,

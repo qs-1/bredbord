@@ -155,17 +155,16 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
     conn,
   );
   for (const [root, v] of levels.volts) fix(node(root), v);
-  // Bench supplies: their terminals are holes, so a net reaches them through wires.
-  const supplyNodes: { id: string; plus?: number; minus?: number }[] = [];
-  for (const s of doc.supplies ?? []) {
-    const plus = conn.netOf({ board: s.id, hole: '+' });
-    const minus = conn.netOf({ board: s.id, hole: '-' });
-    supplyNodes.push({
-      id: s.id,
-      plus: plus >= 0 ? node(plus) : undefined,
-      minus: minus >= 0 ? node(minus) : undefined,
-    });
-  }
+  // Bench supplies and signal generators: their terminals are holes, so a net reaches them through wires.
+  const sourceNodes: { id: string; ends: (number | undefined)[] }[] = [];
+  for (const [all, holes] of [
+    [doc.supplies, ['+', '-']],
+    [doc.generators, ['OUT', 'GND']],
+  ] as const)
+    for (const { id } of all ?? []) {
+      const ends = holes.map((hole) => conn.netOf({ board: id, hole }));
+      sourceNodes.push({ id, ends: ends.map((n) => (n >= 0 ? node(n) : undefined)) });
+    }
 
   // Number the nets that have pins, in the order their first pin comes.
   const nets: SchNet[] = [];
@@ -190,11 +189,8 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
       if (n !== undefined) take(n, p.id, i);
     });
   }
-  // A bench supply's terminals are pins of its symbol: pin 0 is +, pin 1 is −.
-  for (const s of supplyNodes) {
-    if (s.plus !== undefined) take(s.plus, s.id, 0);
-    if (s.minus !== undefined) take(s.minus, s.id, 1);
-  }
+  // Their terminals are pins of their symbols: pin 0 is + or OUT, pin 1 is − or GND.
+  for (const { id, ends } of sourceNodes) ends.forEach((n, pin) => n !== undefined && take(n, id, pin));
 
   // Names: a note, a supply, or the most telling pin on the net.
   for (const note of doc.notes ?? []) {

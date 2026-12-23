@@ -267,6 +267,19 @@ export function setGeneratorSettings(g: GeneratorDoc, change: GeneratorChange): 
   if (!g.off) delete g.off;
 }
 
+type GeneratorKnob = 'hz' | 'volts' | 'offset';
+
+/** What a signal generator's knob comes to, turned from `was` by a drag of `pixels`: its frequency tenfold every 120. */
+export const generatorDragged = (knob: GeneratorKnob, was: number, pixels: number): number =>
+  knob === 'hz' ? Number((was * 10 ** (pixels / 120)).toPrecision(3)) : Math.round((was + pixels * 0.05) * 20) / 20;
+/** And by a notch of the wheel: 0.1 V, or one in the second digit of its frequency (coarse: in the first, or 1 V). */
+export function generatorNotched(knob: GeneratorKnob, was: number, by: number, coarse: boolean): number {
+  if (knob !== 'hz') return was + by * (coarse ? 1 : 0.1);
+  // Down from 1000 goes to 990, as up from 990 goes to 1000.
+  const digit = 10 ** Math.floor(Math.log10(by < 0 ? was * 0.9999 : was) + 1e-9);
+  return was + by * digit * (coarse ? 1 : 0.1);
+}
+
 export type ScopeChange = Partial<Omit<ScopeDoc, 'id' | 'x' | 'z' | 'trigger'>> & { trigger?: Partial<ScopeTrigger> };
 
 /** The scope's keys that change its settings: one for each channel, and the soft keys under its screen. */

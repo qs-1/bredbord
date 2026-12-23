@@ -26,6 +26,7 @@ import {
   CHIP_MODELS,
   FAMILIES,
   LOGIC_HIGH,
+  LOGIC_LOW,
   supplyOf,
   type Bit,
   type BusLink,
@@ -40,7 +41,7 @@ import {
   type FamilyTraits,
   type I2cBus,
 } from './chips';
-import { Network } from './electrical';
+import { Network, type NetCurve } from './electrical';
 import { AMP_MODEL, type AmpState } from './amp';
 import { NANO_REGULATORS, PICO_REGULATORS } from './board-power';
 import { NANO_LED_HEADER, NANO_MODEL, NANO_POWER } from './nano';
@@ -1080,12 +1081,21 @@ export class Simulator {
     return net && n >= 0 ? net.rateAt(n, this.time) : 0;
   }
 
-  /** How fast the wave a net's voltage goes up and down with is, radians a second; 0 if it doesn't. */
-  netTurns(n: number): number {
-    const net = this.net;
-    return net && n >= 0 ? net.turnsAt(n, this.time) : 0;
+  /** How a net's voltage moves by itself till something next disturbs it, or null if it doesn't. */
+  netCurve(n: number): NetCurve | null {
+    return this.net && n >= 0 ? this.net.curveOf(n) : null;
   }
 
+  /** Nets on which going high or low is to be a moment of its own, so that the circuit can be stopped there. */
+  stopOn(nets: readonly number[]): void {
+    const changed = [...this.stops, ...nets].filter((n) => this.stops.has(n) !== nets.includes(n));
+    this.stops = new Set(nets);
+    if (!this.net || !changed.length) return;
+    for (const n of changed) if (n >= 0) this.net.watchChanged(n);
+    this.net.predict(this.time, this.thresholdsOf);
+  }
+
+  private stops: ReadonlySet<number> = new Set();
   /** The net a hole is on, for reading it often with `netVolts`: -1 if nothing electrical is there. */
   netOf(ref: HoleRef): number {
     const root = this.conn ? this.conn.netOf(ref) : -1;
@@ -2143,6 +2153,7 @@ export class Simulator {
       if (chip.model.crossings && chip.state) for (const v of chip.model.crossings(pin, chip.state)) out.push(gnd + v);
     }
   };
+    if (this.stops.has(n)) out.push(LOGIC_HIGH, LOGIC_LOW);
 
   /**
    * Remembers each problem to keep at its worst and puts back the ones not happening right now, so a

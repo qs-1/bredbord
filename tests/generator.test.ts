@@ -51,7 +51,9 @@ describe('a signal generator', () => {
     const b = start(driven({ wave: 'sine', hz: 50_000 }));
     expect(b.sim.active).toBe(true);
     const at = b.sim.netOf(h('b10'));
-    expect(b.sim.netTurns(at)).toBeCloseTo(2 * Math.PI * 50_000, 3);
+    const curve = b.sim.netCurve(at)!;
+    expect(curve.turns).toBeCloseTo(2 * Math.PI * 50_000, 3);
+    expect([curve.middle, curve.reach]).toEqual([2.5, 2.5].map((v) => expect.closeTo(v, 6)));
     let events = 0;
     b.sim.watcher = () => events++;
     b.sim.advance(1);

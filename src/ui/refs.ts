@@ -94,6 +94,10 @@ export const meterRef = (doc: CircuitDoc, id: string): string =>
     id,
   )}`;
 
+/** What stands on the desk with a symbol of its own in the schematic: a bench supply, or a signal generator. */
+export const sourceRef = (doc: CircuitDoc, id: string): string =>
+  doc.generators?.some((g) => g.id === id) ? generatorRef(doc, id) : supplyRef(doc, id);
+
 export const generatorRef = (doc: CircuitDoc, id: string): string =>
   `FG${numberIn(
     (doc.generators ?? []).map((g) => g.id),

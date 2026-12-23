@@ -99,6 +99,8 @@ import {
   railHolesResize,
   railSizeResize,
   scopeKeyChange,
+  generatorDragged,
+  generatorNotched,
   setGeneratorSettings,
   setScopeSettings,
   setSupplySettings,
@@ -281,16 +283,6 @@ const LEG_REACH = 1.2;
 const PIN_REACH = 1.2;
 /** How far (mm) from the pointer a hole is picked when placing: enough to reach across the centre channel. */
 const PLACE_REACH = 4.5;
-/** What a signal generator's knob comes to, turned from `was` by a drag of `pixels`: its frequency tenfold every 120. */
-const generatorDragged = (knob: GeneratorKnob, was: number, pixels: number): number =>
-  knob === 'hz' ? Number((was * 10 ** (pixels / 120)).toPrecision(3)) : Math.round((was + pixels * 0.05) * 20) / 20;
-/** And by a notch of the wheel: 0.1 V, or one in the second digit of its frequency (coarse: in the first, or 1 V). */
-function generatorNotched(knob: GeneratorKnob, was: number, by: number, coarse: boolean): number {
-  if (knob !== 'hz') return was + by * (coarse ? 1 : 0.1);
-  // Down from 1000 goes to 990, as up from 990 goes to 1000.
-  const digit = 10 ** Math.floor(Math.log10(by < 0 ? was * 0.9999 : was) + 1e-9);
-  return was + by * digit * (coarse ? 1 : 0.1);
-}
 const SCOPE_KNOB_SET: ReadonlySet<string> = new Set(['time', 'level', 'volts1', 'volts2', 'position1', 'position2']);
 const isScopeKnob = (control: ScopeControl): control is ScopeKnob => SCOPE_KNOB_SET.has(control);
 /** How far (pixels, right or up) a scope knob is dragged for each step it turns. */

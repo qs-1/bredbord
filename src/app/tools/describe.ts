@@ -38,6 +38,11 @@ export interface Describing {
 /** How a voltage reads to TTL logic. */
 /** A pin switching faster than the screen shows: how often, and how much of the time it's high. */
 export function describeSwitching(s: Switching): string {
+  if (s.swing)
+    return `${formatFrequency(s.hz)} wave, ${formatVolts(s.swing.low)} to ${formatVolts(s.swing.high)}`.replaceAll(
+      '-',
+      '−',
+    );
   return `Switching, ${formatFrequency(s.hz)}, ${Math.round(s.duty * 100)} % high`;
 }
 

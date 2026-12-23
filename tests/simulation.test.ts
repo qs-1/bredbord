@@ -4,8 +4,9 @@ import { Simulation } from '../src/app/simulation';
 import type { SceneSync } from '../src/app/scene-sync';
 import { Store } from '../src/app/store';
 import { HINT_AFTER } from '../src/engine/check';
-import type { CircuitDoc, WireDoc } from '../src/engine/circuit';
+import type { CircuitDoc, GeneratorDoc, MeterDoc, WireDoc } from '../src/engine/circuit';
 import { Connectivity } from '../src/engine/netlist';
+import { LOGIC_HIGH } from '../src/engine/sim/chips';
 import type { View } from '../src/view/view';
 import type { WireLevel } from '../src/view/wires';
 import { Bench, h, pinHole, rail, railNear, sameStrip } from './helpers/bench';
@@ -98,6 +99,56 @@ describe('the running circuit on the desk', () => {
     sim.setRunning(true);
     store.update((d) => (d.probes = [{ id: 'p', at: h('c10') }]));
     expect(sim.traces.get('p')!.v.at(-1)).toBeCloseTo(5);
+  });
+
+  describe('with a signal generator', () => {
+    const played = (set: object) => {
+      const b = new Bench();
+      b.doc.parts = [];
+      b.doc.generators = [
+        { id: 'g', x: 0, z: -90, wave: 'sine', hz: 1000, volts: 4, offset: 1, ...set } as GeneratorDoc,
+      ];
+      b.doc.meters = [{ id: 'm', x: 0, z: 90, mode: 'dcv' }];
+      b.doc.wires = [
+        { id: 'a', a: { board: 'g', hole: 'OUT' }, b: h('a10'), color: 'red' },
+        { id: 'b', a: { board: 'g', hole: 'GND' }, b: h('a20'), color: 'black' },
+        { id: 'c', a: { board: 'm', hole: 'V' }, b: h('b10'), color: 'red' },
+        { id: 'd', a: { board: 'm', hole: 'COM' }, b: h('b20'), color: 'black' },
+      ];
+      const { store, sim } = desk(b.doc);
+      expect(sim.setRunning(true)).toBe(true);
+      const read = (mode: MeterDoc['mode']) => {
+        store.update((d) => (d.meters![0].mode = mode));
+        wait(0.4);
+        return sim.meterInputs(store.doc.meters![0]);
+      };
+      return { store, sim, read };
+    };
+
+    it('has a meter show its average, its RMS and its frequency', () => {
+      const { read, sim } = played({});
+      expect(read('dcv').volts).toBeCloseTo(1, 2);
+      expect(read('acv').volts).toBeCloseTo(Math.SQRT2, 2);
+      expect(read('hz').hertz).toBeCloseTo(1000, 0);
+      expect(sim.switching(h('a10'))).toEqual({
+        hz: expect.closeTo(1000, 3),
+        duty: 0.5,
+        swing: { low: expect.closeTo(-1, 5), high: expect.closeTo(3, 5) },
+      });
+      // One too slow for that is read as it goes.
+      expect(played({ hz: 0.5, wave: 'triangle', offset: 2 }).read('dcv').volts).not.toBeCloseTo(2, 1);
+    });
+
+    it('stops where a breakpoint’s level is reached, on a wave', () => {
+      const { store, sim } = played({ hz: 100 });
+      store.update((d) => (d.probes = [{ id: 'p', at: h('c10'), break: 'rise' }]));
+      const hit = vi.fn();
+      sim.onBreak(hit);
+      wait(0.1);
+      expect(sim.isPaused).toBe(true);
+      expect(hit).toHaveBeenCalledOnce();
+      expect(sim.result.volts(h('a10'))).toBeCloseTo(LOGIC_HIGH, 2);
+    });
   });
 
   it('says why nothing happens once that has held, with nothing in the circuit ticking', () => {

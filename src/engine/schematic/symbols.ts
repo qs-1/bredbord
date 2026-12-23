@@ -2,8 +2,9 @@
 // on grid points. Two-legged parts are drawn lying left to right and turned by the layout; chips are
 // boxes with their inputs on the left and outputs on the right, and logic chips show their gates.
 
-import type { PartDoc } from '../circuit';
+import type { GeneratorDoc, PartDoc } from '../circuit';
 import { buttonPairs, formatFarads, PARTS, type PartDef } from '../parts';
+import { formatFrequency, formatVolts } from '../scope';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../sim/chips';
 import { KAPPA, Pen, primBox, type Box, type Prim } from './draw';
 import { pinNames } from './nets';
@@ -275,8 +276,12 @@ function network(value: string, pinsN: number): Sym {
   return { prims, pins, labels: 'side', turns: false, value };
 }
 
-function source(value: string): Sym {
-  const pen = new Pen().line(0, 0, 0, 8).line(0, 32, 0, 40).line(-3, 14, 3, 14).line(0, 11, 0, 17).line(-3, 26, 3, 26);
+/** The + and − inside a DC source. */
+const plusMinus = new Pen().line(-3, 14, 3, 14).line(0, 11, 0, 17).line(-3, 26, 3, 26);
+
+function source(value: string, inside = plusMinus): Sym {
+  const pen = new Pen().line(0, 0, 0, 8).line(0, 32, 0, 40);
+  pen.d.push(...inside.d);
   return {
     prims: [
       { k: 'path', ink: 'sym', d: pen.d },
@@ -823,6 +828,15 @@ export function partSymbol(part: PartDoc): Sym | null {
 /** A bench supply: a DC source, + at the top. */
 export function supplySymbol(volts: number): Sym {
   return source(`${Number(volts.toFixed(2))}V`);
+}
+
+/** A signal generator: a source with its wave inside, OUT at the top. */
+export function generatorSymbol({ wave, hz, volts }: Pick<GeneratorDoc, 'wave' | 'hz' | 'volts'>): Sym {
+  const inside = new Pen();
+  if (wave === 'sine') inside.M(-7, 20).C(-4.5, 11, -2.5, 11, 0, 20).C(2.5, 29, 4.5, 29, 7, 20);
+  else if (wave === 'triangle') inside.M(-7, 20).L(-3.5, 15).L(3.5, 25).L(7, 20);
+  else inside.M(-7, 20).L(-7, 15).L(0, 15).L(0, 25).L(7, 25).L(7, 20);
+  return source(`${formatFrequency(hz)}, ${formatVolts(volts)} p-p`, inside);
 }
 
 export { primBox };

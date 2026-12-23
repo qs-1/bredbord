@@ -11,6 +11,9 @@ import {
   moveBoard,
   railHolesResize,
   scopeKeyChange,
+  generatorDragged,
+  generatorNotched,
+  setGeneratorSettings,
   setScopeSettings,
   setSupplySettings,
   type ScopeKey,
@@ -112,6 +115,31 @@ describe('document edits', () => {
     expect(s).toMatchObject({ volts: 30, limit: 0.1 });
     setSupplySettings(s, { volts: 3.14159 });
     expect(s.volts).toBe(3.14);
+  });
+
+  it('keeps a signal generator to what it can do, however its knobs are turned', () => {
+    const doc = bench();
+    const put = addDeskItem(doc, 'generator', { x: 0, z: 100 })!;
+    const g = doc.generators![0];
+    expect(g).toEqual({ id: put.id, x: 0, z: 100, wave: 'square', hz: 1000, volts: 5, offset: 2.5 });
+    setGeneratorSettings(g, { hz: 5e7, volts: 18, off: true });
+    expect(g).toMatchObject({ hz: 1e6, volts: 18, offset: 1, off: true });
+    setGeneratorSettings(g, { off: false });
+    expect(g).not.toHaveProperty('off');
+    expect(generatorDragged('hz', 1000, 120)).toBe(10_000);
+    expect(generatorDragged('offset', 1, -20)).toBe(0);
+    // Up and down again comes back to where it was, across a new digit too.
+    for (const was of [1000, 990, 47, 0.5]) {
+      const up = generatorNotched('hz', was, 1, false);
+      expect(up).toBeGreaterThan(was);
+      expect(generatorNotched('hz', up, -1, false)).toBeCloseTo(was, 9);
+    }
+    expect(generatorNotched('hz', 1000, 1, true)).toBe(2000);
+    expect(generatorNotched('volts', 5, -1, false)).toBeCloseTo(4.9, 9);
+    doc.wires.push({ id: 'gw', a: { board: g.id, hole: 'OUT' }, b: h('a20'), color: 'red' });
+    deleteItem(doc, put);
+    expect(doc.generators).toEqual([]);
+    expect(doc.wires.some((w) => w.id === 'gw')).toBe(false);
   });
 
   it('doesn’t save a scope’s defaults', () => {

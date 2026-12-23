@@ -115,7 +115,7 @@ async function start(): Promise<void> {
     title = name.trim() || 'Untitled circuit';
     const got = readDoc(raw);
     const doc = 'doc' in got ? got.doc : null;
-    const empty = !doc || (doc.parts.length === 0 && (doc.supplies?.length ?? 0) === 0);
+    const empty = !doc || (!doc.parts.length && !doc.supplies?.length && !doc.generators?.length);
     emptyEl.hidden = !empty;
     pageEl.hidden = empty;
     sch = empty ? null : schematicOf(doc, title);

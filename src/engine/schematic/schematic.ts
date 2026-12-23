@@ -10,7 +10,7 @@ import { unitOf } from '../rails';
 import { Pen, placePoint, placePrim, primBox, roundRect, type Box, type Place, type Prim, type TextPrim } from './draw';
 import { buildNets, deskPoint, type SchNet } from './nets';
 import { Router, type PinEnd, type Polyline } from './route';
-import { DX, DY, G, partSymbol, SIZE, supplySymbol, type Dir, type Sym } from './symbols';
+import { DX, DY, G, generatorSymbol, partSymbol, SIZE, supplySymbol, type Dir, type Sym } from './symbols';
 import { roomFor } from './text';
 
 /** US Letter, landscape, in hundredths of an inch. */
@@ -39,7 +39,7 @@ export interface Schematic {
 }
 
 export interface SchematicOptions {
-  /** A part's or supply's reference name (R1, U2, PS1). */
+  /** A part's or bench source's reference name (R1, U2, PS1). */
   refOf(id: string): string;
   title: string;
   /** When it was drawn, in words, for the title block. */
@@ -55,7 +55,7 @@ interface Item {
   nets: number[];
   desk: { x: number; z: number };
   group: string;
-  /** True for a bench supply: tucked into the board it powers when a row has room. */
+  /** True for a bench supply or a signal generator: tucked into the board it's wired to when a row has room. */
   supply?: boolean;
   /** 0 above the channel, 1 across it, 2 below. */
   band: number;
@@ -154,8 +154,11 @@ function makeItems(
     item.foot = footprint(item, nets);
     items.push(item);
   }
-  for (const s of doc.supplies ?? []) {
-    const sym = supplySymbol(s.volts);
+  const sources = [
+    ...(doc.supplies ?? []).map((s) => ({ ...s, sym: supplySymbol(s.volts) })),
+    ...(doc.generators ?? []).map((g) => ({ ...g, sym: generatorSymbol(g) })),
+  ];
+  for (const { sym, ...s } of sources) {
     const sNets = [netOf(s.id, 0), netOf(s.id, 1)];
     if (sNets.every((n) => n < 0)) continue;
     // Share the main sheet with the board it powers (the one sharing its nets, or nearest on the desk).
@@ -404,7 +407,7 @@ function placeItems(items: Item[], nets: SchNet[]): Item[][] {
     const byBand: Item[][] = [0, 1, 2].map((b) =>
       list.filter((it) => !it.supply && it.band === b).sort((a, b) => a.desk.x - b.desk.x),
     );
-    // Tuck bench supplies into a row that already has room so they don't add a row or split sheets.
+    // Tuck supplies and generators into a row that already has room so they don't add a row or split sheets.
     for (const s of list.filter((it) => it.supply)) {
       const order = [s.band, ...[0, 1, 2].filter((b) => b !== s.band)];
       const fit = order.find((b) => {

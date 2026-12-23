@@ -18,6 +18,7 @@
 // voltage — is predicted directly. Nothing is stepped in between, so a 555 ticking at a few hundred
 // hertz costs a few hundred small calculations a second.
 
+import type { Curve } from '../recording';
 import { eigen } from './eigen';
 
 /** Conductance of a diode that's off. */
@@ -94,6 +95,8 @@ interface TimeState {
   readonly beta: Float64Array;
   t0: number;
   configured: boolean;
+  /** Its nets' curves since t0, those that have been asked for. */
+  curves: Map<number, NetCurve | null>;
   evaluatedAt: number;
   /** When the next watched voltage is crossed (Infinity if never). */
   next: number;
@@ -106,6 +109,16 @@ interface TimeState {
   settleAt: number;
   predict: boolean;
 }
+
+/** How a net moves till something disturbs it (see recording.ts). */
+export interface NetCurve extends Curve {
+  /** Where it settles, or what it swings about, volts, and how far it swings to either side for good. */
+  readonly middle: number;
+  readonly reach: number;
+}
+
+/** What's left of a mode once it can't be seen any more, volts. */
+const SEEN = 1e-3;
 
 /** What a transistor is made of; see Network.addTransistor. */
 export interface TransistorSpec {
@@ -639,6 +652,7 @@ export class Network {
             beta: new Float64Array(M),
             t0: 0,
             configured: false,
+            curves: new Map(),
             evaluatedAt: -Infinity,
             next: Infinity,
             nextDiode: -1,
@@ -771,37 +785,78 @@ export class Network {
    * among the parts of its curve that still add a visible amount. 0 if it's holding steady.
    */
   rateAt(n: number, t: number): number {
-    return this.moving(n, t).rate;
-  }
-
-  /** The fastest its voltage goes round, radians a second: what a sine drives it with, or it rings at. */
-  turnsAt(n: number, t: number): number {
-    return this.moving(n, t).turns;
-  }
-
-  private moving(n: number, t: number): { rate: number; turns: number } {
-    const still = { rate: 0, turns: 0 };
     const c = this.clusterOf[n];
     const cluster = c >= 0 ? this.clusters[c] : undefined;
     const s = cluster?.t;
-    if (!cluster || !s?.configured) return still;
+    if (!cluster || !s?.configured) return 0;
     const i = cluster.nets.indexOf(n);
-    if (i < 0 || cluster.floating[i]) return still;
-    const M = s.lambda.length;
-    let [rate, turns] = [0, 0];
+    if (i < 0 || cluster.floating[i]) return 0;
+    let rate = 0;
+    for (const { size, lambda, omega } of this.modesOf(s, i))
+      if (size * Math.exp(-lambda * (t - s.t0)) > SEEN) rate = Math.max(rate, Math.abs(lambda), omega);
+    return rate;
+  }
+
+  /** The modes that move net `i` of a cluster, and how much of each it had at t0, volts; a ringing pair is one. */
+  private *modesOf(s: TimeState, i: number): Generator<{ size: number; lambda: number; omega: number }> {
+    const { G, h, lambda, omega } = s;
+    const M = lambda.length;
     for (let l = 0; l < M; l++) {
-      const pair = s.omega[l] > 0;
+      const pair = omega[l] > 0;
       const size = pair
-        ? Math.hypot(s.G[i * M + l], s.G[i * M + l + 1]) * Math.hypot(s.h[l], s.h[l + 1])
-        : Math.abs(s.G[i * M + l] * s.h[l]);
-      const part = size * Math.exp(-s.lambda[l] * (t - s.t0));
-      if (part > 1e-3) {
-        rate = Math.max(rate, Math.abs(s.lambda[l]), s.omega[l]);
-        turns = Math.max(turns, s.omega[l]);
-      }
+        ? Math.hypot(G[i * M + l], G[i * M + l + 1]) * Math.hypot(h[l], h[l + 1])
+        : Math.abs(G[i * M + l] * h[l]);
+      yield { size, lambda: lambda[l], omega: omega[l] };
       if (pair) l++;
     }
-    return { rate, turns };
+  }
+
+  /**
+   * How net `n` moves till something disturbs it, to be read later, however far on the circuit is by then. The same
+   * one each time till then; null for a net that doesn't move by itself.
+   */
+  curveOf(n: number): NetCurve | null {
+    const c = this.clusterOf[n];
+    const cluster = c >= 0 ? this.clusters[c] : undefined;
+    const s = cluster?.t;
+    if (!cluster || !s?.configured) return null;
+    let curve = s.curves.get(n);
+    if (curve === undefined) s.curves.set(n, (curve = this.drawCurve(cluster, s, cluster.nets.indexOf(n))));
+    return curve;
+  }
+
+  private drawCurve(cluster: Cluster, s: TimeState, i: number): NetCurve | null {
+    if (i < 0 || cluster.floating[i]) return null;
+    let [turns, until, reach, rate] = [0, -Infinity, 0, 0];
+    for (const { size, lambda, omega } of this.modesOf(s, i)) {
+      if (size <= SEEN) continue;
+      if (!omega) {
+        rate = Math.max(rate, Math.abs(lambda));
+        continue;
+      }
+      turns = Math.max(turns, omega);
+      if (lambda <= 0) reach += size;
+      until = Math.max(until, lambda > 0 ? s.t0 + Math.log(size / SEEN) / lambda : Infinity);
+    }
+    const M = s.lambda.length;
+    const [middle, t0] = [s.x0[i], s.t0];
+    const [g, h, lambda, omega] = [s.G.slice(i * M, (i + 1) * M), s.h.slice(), s.lambda.slice(), s.omega.slice()];
+    const at = (t: number): number => {
+      let v = middle;
+      for (let l = 0; l < M; l++) {
+        const left = Math.exp(-lambda[l] * (t - t0));
+        if (!omega[l]) {
+          v -= g[l] * h[l] * left;
+          continue;
+        }
+        const cos = Math.cos(omega[l] * (t - t0)) * left;
+        const sin = Math.sin(omega[l] * (t - t0)) * left;
+        v -= g[l] * (h[l] * cos + h[l + 1] * sin) + g[l + 1] * (h[l + 1] * cos - h[l] * sin);
+        l++;
+      }
+      return v;
+    };
+    return { at, turns, until, rate, middle, reach };
   }
 
   /** Voltage across a capacitor (as added: a minus b), right now. */
@@ -1300,6 +1355,7 @@ export class Network {
     }
     s.t0 = t;
     s.evaluatedAt = t;
+    s.curves.clear();
     s.configured = true;
     s.predict = true;
 
