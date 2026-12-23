@@ -150,6 +150,25 @@ type ModeListener = (is2D: boolean) => void;
 /** Told how far over the desk is, 0 (3D) to 1 (2D), as it goes, and when it's there. */
 type TurnListener = (turned: number, done: boolean) => void;
 
+/**
+ * Where the magnifier goes for a finger at `at`: above it, or beside it when that would go off the top. All of it
+ * stays on the desk, for a finger right at the edge of a phone.
+ */
+export function loupeSpot(
+  at: Point,
+  desk: { left: number; right: number; top: number },
+): { left: number; top: number } {
+  const half = LOUPE.size / 2;
+  let x = at.x;
+  let y = at.y - LOUPE.lift;
+  if (y - half < desk.top) {
+    y = at.y;
+    x = at.x + (at.x + LOUPE.lift + half > desk.right ? -LOUPE.lift : LOUPE.lift);
+  }
+  x = Math.max(desk.left + half, Math.min(desk.right - half, x));
+  return { left: x - half, top: Math.max(desk.top, y - half) };
+}
+
 export class View {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -743,16 +762,8 @@ export class View {
     }
     this.loupe.at = at;
     this.loupe.canvas.hidden = false;
-    const r = this.canvas.getBoundingClientRect();
-    const half = LOUPE.size / 2;
-    // Above the finger; beside it when that would go off the top.
-    let x = at.x;
-    let y = at.y - LOUPE.lift;
-    if (y - half < r.top) {
-      y = at.y;
-      x = at.x + (at.x + LOUPE.lift + half > r.right ? -LOUPE.lift : LOUPE.lift);
-    }
-    Object.assign(this.loupe.canvas.style, { left: `${x - half}px`, top: `${y - half}px` });
+    const { left, top } = loupeSpot(at, this.canvas.getBoundingClientRect());
+    Object.assign(this.loupe.canvas.style, { left: `${left}px`, top: `${top}px` });
     this.invalidate();
   }
 
