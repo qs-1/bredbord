@@ -2139,6 +2139,7 @@ export class Simulator {
 
   /** Where each watched pin on a net switches, for predicting when a capacitor gets there. */
   private readonly thresholdsOf = (n: number, out: number[]): void => {
+    if (this.stops.has(n)) out.push(LOGIC_HIGH, LOGIC_LOW);
     const volts = this.net!.volts;
     for (const { chip, pin } of this.watched[n]) {
       const gnd = chip.model.passive ? 0 : volts[chip.nets[chip.model.gnd]];
@@ -2153,7 +2154,6 @@ export class Simulator {
       if (chip.model.crossings && chip.state) for (const v of chip.model.crossings(pin, chip.state)) out.push(gnd + v);
     }
   };
-    if (this.stops.has(n)) out.push(LOGIC_HIGH, LOGIC_LOW);
 
   /**
    * Remembers each problem to keep at its worst and puts back the ones not happening right now, so a
