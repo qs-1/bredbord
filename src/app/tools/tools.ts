@@ -31,6 +31,7 @@ import {
   type Id,
   type PartContents,
   type PartDoc,
+  type GeneratorDoc,
   type SupplyDoc,
   type WireColor,
   type WireDoc,
@@ -58,6 +59,7 @@ import {
   SCOPE_VOLTS_PER_DIV,
   stepSetting,
 } from '../../engine/scope';
+import { GENERATOR_SIZE, WAVES } from '../../engine/generator';
 import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../../engine/supply';
 import { writeFlag } from '../../ui/settings';
 import type { ScreenTag } from '../../ui/tags';
@@ -69,6 +71,7 @@ import { Markers, MAX_PROBES, ProbePins, type MarkerTone } from '../../view/mark
 import { ghostify } from '../../view/materials';
 import type { ScopeControl, ScopeKnob } from '../../view/scope';
 import type { SupplyKnob } from '../../view/supply';
+import { isGeneratorKnob, type GeneratorControl, type GeneratorKnob } from '../../view/generator';
 import type { View } from '../../view/view';
 import { bendPoints, WIRE_RADIUS, type PendingWire } from '../../view/wires';
 import type { HoleHit, ItemRef, SceneSync } from '../scene-sync';
@@ -96,10 +99,12 @@ import {
   railHolesResize,
   railSizeResize,
   scopeKeyChange,
+  setGeneratorSettings,
   setScopeSettings,
   setSupplySettings,
   turnBoard,
   type RailResize,
+  type GeneratorChange,
   type ScopeChange,
 } from './edits';
 import { Fit, MISSES_BOARD } from './fit';
@@ -220,6 +225,8 @@ type Gesture =
   | (Pressed & { kind: 'instrument'; id: Id; from: THREE.Vector3; was: { x: number; z: number }; moved: boolean })
   /** A potentiometer's knob being turned while the circuit runs. */
   | (Pressed & { kind: 'knob'; id: Id; was: number })
+  /** A signal generator's knob being turned. */
+  | (Pressed & { kind: 'generator-knob'; id: Id; knob: GeneratorKnob; was: number })
   /** A bench supply's knob being turned. */
   | (Pressed & { kind: 'supply-knob'; id: Id; knob: SupplyKnob; was: number })
   /**
@@ -274,6 +281,16 @@ const LEG_REACH = 1.2;
 const PIN_REACH = 1.2;
 /** How far (mm) from the pointer a hole is picked when placing: enough to reach across the centre channel. */
 const PLACE_REACH = 4.5;
+/** What a signal generator's knob comes to, turned from `was` by a drag of `pixels`: its frequency tenfold every 120. */
+const generatorDragged = (knob: GeneratorKnob, was: number, pixels: number): number =>
+  knob === 'hz' ? Number((was * 10 ** (pixels / 120)).toPrecision(3)) : Math.round((was + pixels * 0.05) * 20) / 20;
+/** And by a notch of the wheel: 0.1 V, or one in the second digit of its frequency (coarse: in the first, or 1 V). */
+function generatorNotched(knob: GeneratorKnob, was: number, by: number, coarse: boolean): number {
+  if (knob !== 'hz') return was + by * (coarse ? 1 : 0.1);
+  // Down from 1000 goes to 990, as up from 990 goes to 1000.
+  const digit = 10 ** Math.floor(Math.log10(by < 0 ? was * 0.9999 : was) + 1e-9);
+  return was + by * digit * (coarse ? 1 : 0.1);
+}
 const SCOPE_KNOB_SET: ReadonlySet<string> = new Set(['time', 'level', 'volts1', 'volts2', 'position1', 'position2']);
 const isScopeKnob = (control: ScopeControl): control is ScopeKnob => SCOPE_KNOB_SET.has(control);
 /** How far (pixels, right or up) a scope knob is dragged for each step it turns. */
@@ -302,12 +319,20 @@ const DIP_SLOT_REACH = 2.4;
 const movedFrom = (p: Pressed, e: { clientX: number; clientY: number; pointerType?: string }): boolean =>
   Math.hypot(e.clientX - p.x, e.clientY - p.y) > (e.pointerType === 'touch' ? DRAG_START_TOUCH : DRAG_START);
 
+type Instrument = Exclude<DeskKind, 'board'>;
+const isInstrument = (kind: ItemRef['kind']): kind is Instrument =>
+  kind === 'supply' || kind === 'meter' || kind === 'scope' || kind === 'generator';
+/** Whether the pointer is on one of an instrument's knobs, keys or its dial, rather than its case. */
+const onControl = (item: ItemRef): boolean =>
+  !!(item.knob ?? (item.dial || undefined) ?? item.button ?? item.control ?? item.setting);
+
 /** What a board or bench instrument is called in the hint bar. */
 const DESK_NAMES: Record<DeskKind, string> = {
   board: 'breadboard',
   supply: 'bench supply',
   meter: 'multimeter',
   scope: 'oscilloscope',
+  generator: 'signal generator',
 };
 
 /** A part's name in a sentence: "the resistor", "the 74LS00", "the LED". */
@@ -1455,6 +1480,24 @@ export class Tools {
     );
   }
 
+  /** Changes a signal generator's settings. Turning its knobs isn't an edit to undo either. */
+  setGenerator(id: Id, change: GeneratorChange, history = false): void {
+    this.store.update(
+      (doc) => {
+        const g = doc.generators?.find((x) => x.id === id);
+        if (g) setGeneratorSettings(g, change);
+      },
+      { history },
+    );
+  }
+
+  /** A press of one of a generator's keys: on to the next wave (`back`: the one before), or its output on or off. */
+  private pressGenerator(g: GeneratorDoc, key: GeneratorControl, back: boolean): void {
+    if (key === 'output') this.setGenerator(g.id, { off: !g.off });
+    else if (key === 'wave')
+      this.setGenerator(g.id, { wave: WAVES[(WAVES.indexOf(g.wave) + (back ? 2 : 1)) % WAVES.length] });
+  }
+
   /**
    * A click on one of a scope's knobs or keys. A knob goes a step clockwise (`back`: anticlockwise), but pushing
    * the level knob takes it to the middle of the signal, and a position knob back to the middle of the screen.
@@ -1573,6 +1616,8 @@ export class Tools {
         return !!doc.meters?.some((m) => m.id === item.id);
       case 'scope':
         return !!doc.scopes?.some((s) => s.id === item.id);
+      case 'generator':
+        return !!doc.generators?.some((g) => g.id === item.id);
       case 'board':
         return doc.boards.some((b) => b.id === item.id);
       case 'wire':
@@ -1742,6 +1787,11 @@ export class Tools {
       case 'supply-knob':
         this.setSupply(g.id, { [g.knob]: g.was + (e.clientX - g.x - (e.clientY - g.y)) * SUPPLY_STEP[g.knob].pixel });
         return;
+      case 'generator-knob': {
+        const to = generatorDragged(g.knob, g.was, e.clientX - g.x - (e.clientY - g.y));
+        if (movedFrom(g, e)) this.setGenerator(g.id, { [g.knob]: to });
+        return;
+      }
       case 'scope-knob': {
         if (!g.moved && !movedFrom(g, e)) return;
         g.moved = true;
@@ -1780,9 +1830,10 @@ export class Tools {
         const s = doc.supplies?.find((x) => x.id === g.id);
         const meter = doc.meters?.find((x) => x.id === g.id);
         const scope = doc.scopes?.find((x) => x.id === g.id);
-        const target = s ?? meter ?? scope;
+        const generator = doc.generators?.find((x) => x.id === g.id);
+        const target = s ?? meter ?? scope ?? generator;
         if (!target) return;
-        const kind: DeskKind = scope ? 'scope' : meter ? 'meter' : 'supply';
+        const kind: DeskKind = generator ? 'generator' : scope ? 'scope' : meter ? 'meter' : 'supply';
         const x = g.was.x + point.x - g.from.x;
         const z = g.was.z + point.z - g.from.z;
         const spot = clearDeskSpot(doc, kind, x, z, { self: g.id, snapping: this.snapping });
@@ -1873,10 +1924,8 @@ export class Tools {
     // on anything else a drag moves the view and a click or tap selects it, so nothing gets shifted by
     // a press that was only looking around. Knobs, buttons and switches still work straight away.
     const looking = (e.pointerType === 'touch' || this.selectFirst) && !this.selected.some((s) => s.id === item.id);
-    if (item.kind === 'supply' || item.kind === 'meter' || item.kind === 'scope') {
-      const control =
-        !!this.benchTerminal() ||
-        (item.kind === 'supply' ? !!item.knob : item.kind === 'meter' ? !!item.dial || !!item.button : !!item.control);
+    if (isInstrument(item.kind)) {
+      const control = !!this.benchTerminal() || onControl(item);
       if ((looking || this.playOnly) && !control) return capture({ kind: 'pan', ...at, last: at, active: false });
       return this.pressInstrument(item, e, capture);
     }
@@ -1916,7 +1965,7 @@ export class Tools {
     });
   }
 
-  /** A press on a bench supply, meter or scope: on a terminal, knob, dial or button, or on its case to move it. */
+  /** A press on a bench instrument: on a terminal, knob, dial or button, or on its case to move it. */
   private pressInstrument(item: ItemRef, e: PointerEvent, capture: (g: Gesture) => void): void {
     const at = { x: e.clientX, y: e.clientY };
     const slide = (was: { x: number; z: number } | undefined): void => {
@@ -1949,6 +1998,14 @@ export class Tools {
         return capture({ kind: 'scope-knob', ...at, id: item.id, knob, side: item.side ?? 1, turned: 0, moved: false });
       }
       this.pressScope(item.id, item.control);
+      return capture({ kind: 'control' });
+    }
+    if (item.kind === 'generator') {
+      const g = this.sync.generator(item.id);
+      if (!g || !item.setting) return slide(g);
+      if (isGeneratorKnob(item.setting))
+        return capture({ kind: 'generator-knob', ...at, id: item.id, knob: item.setting, was: g[item.setting] });
+      this.pressGenerator(g, item.setting, e.shiftKey);
       return capture({ kind: 'control' });
     }
     if (item.knob) {
@@ -1998,6 +2055,7 @@ export class Tools {
         if (!g.moved) this.pressScope(g.id, g.knob, g.side < 0);
         return this.refresh();
       case 'supply-knob':
+      case 'generator-knob':
       case 'control':
         return this.refresh();
       case 'drag':
@@ -2144,6 +2202,7 @@ export class Tools {
         supply: s.supplyBounds,
         meter: s.meterBounds,
         scope: s.scopeBounds,
+        generator: s.generatorBounds,
       }[item.kind].call(s, item.id);
       if (bounds) box.union(bounds);
     }
@@ -2295,6 +2354,8 @@ export class Tools {
     const s = this.sync;
     if (ends.some((r) => s.meter(r.board) && r.hole === 'COM')) return 'black';
     if (ends.some((r) => s.scope(r.board) && r.hole === 'GND')) return 'black';
+    const generator = ends.find((r) => s.generator(r.board));
+    if (generator) return generator.hole === 'GND' ? 'black' : 'red';
     const supply = ends.find((r) => s.supply(r.board));
     if (supply) return supply.hole === '-' ? 'black' : 'red';
     if (ends.some((r) => s.meter(r.board))) return 'red';
@@ -2323,6 +2384,16 @@ export class Tools {
       const by = Math.sign(this.wheelSum) * (e.shiftKey ? step.coarse : step.notch);
       this.wheelSum = 0;
       this.setSupply(item.id, { [item.knob]: this.supplyValue(item.id, item.knob) - by });
+      return;
+    }
+    if (item?.kind === 'generator' && item.setting && isGeneratorKnob(item.setting)) {
+      e.preventDefault();
+      this.wheelSum += e.deltaY;
+      if (Math.abs(this.wheelSum) < 40 && Math.abs(e.deltaY) < 40) return;
+      const by = -Math.sign(this.wheelSum);
+      this.wheelSum = 0;
+      const was = this.sync.generator(item.id)?.[item.setting] ?? 0;
+      this.setGenerator(item.id, { [item.setting]: generatorNotched(item.setting, was, by, e.shiftKey) });
       return;
     }
     if (item?.kind === 'scope' && item.control && SCOPE_KNOB_SET.has(item.control)) {
@@ -3120,9 +3191,10 @@ export class Tools {
         });
       return true;
     }
-    if (only.kind === 'supply' || only.kind === 'meter' || only.kind === 'scope') {
+    if (isInstrument(only.kind)) {
       const kind = only.kind;
-      const list = (d: typeof doc) => (kind === 'supply' ? d.supplies : kind === 'meter' ? d.meters : d.scopes);
+      const list = (d: typeof doc) =>
+        ({ supply: d.supplies, meter: d.meters, scope: d.scopes, generator: d.generators })[kind];
       const o = list(doc)?.find((d) => d.id === only.id);
       if (!o) return true;
       const want = { x: round2(o.x + x * PITCH), z: round2(o.z + z * PITCH) };
@@ -3370,18 +3442,18 @@ export class Tools {
         return !!item.dial;
       case 'scope':
         return !!item.control && SCOPE_KNOB_SET.has(item.control);
+      case 'generator':
+        return !!item.setting && isGeneratorKnob(item.setting);
     }
     return false;
   }
 
-  /** In the select tool, the bench supply, meter or scope terminal under the pointer, if any (not a knob or dial on it). */
+  /** In the select tool, the bench instrument's terminal under the pointer, if any (not a knob or dial on it). */
   private benchTerminal(): HoleHit | null {
     const h = this.hover;
     const item = this.hoverItem;
     if (this.mode !== 'select' || !h?.terminal || !item || item.id !== h.ref.board) return null;
-    if (item.kind === 'supply' && item.knob) return null;
-    if (item.kind === 'meter' && (item.dial || item.button)) return null;
-    if (item.kind === 'scope' && item.control) return null;
+    if (onControl(item)) return null;
     return h;
   }
 
@@ -3401,9 +3473,7 @@ export class Tools {
     const item = this.hoverItem;
     if (!item) return '';
     if (this.benchTerminal()) return 'crosshair';
-    if (item.kind === 'supply') return item.knob ? 'pointer' : 'grab';
-    if (item.kind === 'meter') return item.dial || item.button ? 'pointer' : 'grab';
-    if (item.kind === 'scope') return item.control ? 'pointer' : 'grab';
+    if (isInstrument(item.kind)) return onControl(item) ? 'pointer' : 'grab';
     if (this.jumperAt(item)) return 'pointer';
     const kind = item.kind === 'part' ? this.fit.partDef(item.id)?.kind : undefined;
     if (kind === 'button' && this.onButtonCap(item.id)) return 'pointer';
@@ -3572,7 +3642,9 @@ export class Tools {
           ? new THREE.Vector3(METER_SIZE.x, METER_SIZE.y, METER_SIZE.z)
           : kind === 'scope'
             ? new THREE.Vector3(SCOPE_SIZE.x, SCOPE_SIZE.y + 8, SCOPE_SIZE.z + 8)
-            : new THREE.Vector3(SUPPLY_SIZE.x, SUPPLY_SIZE.y + 2, SUPPLY_SIZE.z);
+            : kind === 'generator'
+              ? new THREE.Vector3(GENERATOR_SIZE.x, GENERATOR_SIZE.y + 2, GENERATOR_SIZE.z)
+              : new THREE.Vector3(SUPPLY_SIZE.x, SUPPLY_SIZE.y + 2, SUPPLY_SIZE.z);
     const box = new THREE.Mesh(
       owned(new THREE.BoxGeometry(size.x, size.y, size.z)),
       owned(new THREE.MeshStandardMaterial()),
@@ -3789,6 +3861,13 @@ export class Tools {
         ['Hold 1 s', 'Auto range'],
       ];
     if (item?.kind === 'meter' && item.button) return [['Click', 'Press']];
+    if (item?.kind === 'generator' && item.setting)
+      return isGeneratorKnob(item.setting)
+        ? [
+            ['Drag or scroll', 'Turn'],
+            ['Shift-scroll', 'Coarser'],
+          ]
+        : [['Click', item.setting === 'wave' ? 'Next wave' : 'Output on or off']];
     if (item?.kind === 'scope' && item.control === 'level')
       return [
         ['Click', 'Middle of the signal'],

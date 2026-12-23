@@ -184,6 +184,7 @@ export interface CircuitDoc {
   supplies?: SupplyDoc[];
   meters?: MeterDoc[];
   scopes?: ScopeDoc[];
+  generators?: GeneratorDoc[];
   nextId: number;
 }
 

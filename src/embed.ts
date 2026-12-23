@@ -55,7 +55,7 @@ export type ToDesk =
   | { type: 'example'; index: number }
   | { type: 'place'; part: string }
   | { type: 'board'; board: BoardType }
-  | { type: 'carry'; what: 'supply' | 'meter' | 'scope' }
+  | { type: 'carry'; what: 'supply' | 'meter' | 'scope' | 'generator' }
   | { type: 'probe' }
   /** Note mode: the next tap on a hole starts a note there. */
   | { type: 'note' }

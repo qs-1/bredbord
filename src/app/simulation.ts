@@ -554,7 +554,8 @@ export class Simulation {
       !this.powerModules.length &&
       !this.nanos.length &&
       !this.picoParts.length &&
-      !this.store.doc.supplies?.length
+      !this.store.doc.supplies?.length &&
+      !this.store.doc.generators?.length
     )
       return false;
     this.started = on;
@@ -911,14 +912,16 @@ export class Simulation {
       ] as const) {
         if (net < 0) continue;
         const rate = Math.max(this.sim.netRate(net), this.sim.netRate(watch.ground));
-        for (const t of [...readingsBetween(from, to, rate), to])
+        const turns = Math.max(this.sim.netTurns(net), this.sim.netTurns(watch.ground));
+        for (const t of [...readingsBetween(from, to, rate, turns), to])
           this.sampleTrace(trace, this.sim.netVoltsAt(net, t) - this.sim.netVoltsAt(watch.ground, t), t);
       }
     }
     for (const watch of this.meterNets) {
       if (watch.v < 0 || watch.com < 0) continue;
       const rate = Math.max(this.sim.netRate(watch.v), this.sim.netRate(watch.com));
-      for (const t of [...readingsBetween(from, to, rate), to])
+      const turns = Math.max(this.sim.netTurns(watch.v), this.sim.netTurns(watch.com));
+      for (const t of [...readingsBetween(from, to, rate, turns), to])
         this.sampleTrace(watch.trace, this.sim.netVoltsAt(watch.v, t) - this.sim.netVoltsAt(watch.com, t), t);
     }
   }

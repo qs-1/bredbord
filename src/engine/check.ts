@@ -194,6 +194,8 @@ export class Checker {
     for (const scope of doc.scopes ?? [])
       for (const hole of ['GND', 'CH1', 'CH2']) this.meant.add(conn.netOf({ board: scope.id, hole }));
     // A bench supply's leads feed whatever column they're in, with no rail in between.
+    for (const generator of doc.generators ?? [])
+      for (const hole of ['OUT', 'GND']) this.meant.add(conn.netOf({ board: generator.id, hole }));
     for (const supply of doc.supplies ?? [])
       for (const hole of ['+', '-']) this.meant.add(conn.netOf({ board: supply.id, hole }));
     this.findRails();

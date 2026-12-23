@@ -217,6 +217,7 @@ export class Highlights {
         this.sync.supplyBounds(id) ??
         this.sync.meterBounds(id) ??
         this.sync.scopeBounds(id) ??
+        this.sync.generatorBounds(id) ??
         this.sync.boardBounds(id);
       if (!box) return null;
       // A part's box hugs its body; anything else gets a little more room. Nothing dips below the

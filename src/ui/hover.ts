@@ -134,7 +134,8 @@ export class HoverCard {
     if (h.terminal) {
       const meter = this.sync.meter(h.ref.board);
       const scope = this.sync.scope(h.ref.board);
-      const what = meter ? 'Multimeter' : scope ? 'Oscilloscope' : 'Bench supply';
+      const generator = this.sync.generator(h.ref.board);
+      const what = meter ? 'Multimeter' : scope ? 'Oscilloscope' : generator ? 'Signal generator' : 'Bench supply';
       return `${what}, ${h.ref.hole} terminal`;
     }
     const doc = this.store.doc;

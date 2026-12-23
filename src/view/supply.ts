@@ -4,7 +4,6 @@
 // the supply is seen from above.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { canvasFont } from '../fonts';
 import type { Id, SupplyDoc } from '../engine/circuit';
 import { boxObstacle, type Obstacle } from './routing';
@@ -17,6 +16,7 @@ import {
 } from '../engine/supply';
 import { groundAll } from './grounding';
 import {
+  bindingPost,
   controlUnder,
   displayWindow,
   disposeWindow,
@@ -25,6 +25,8 @@ import {
   knobLine,
   knobMarkMaterial,
   knobMaterial,
+  KNOB_SWEEP as SWEEP,
+  knobScale,
   PANEL_INK,
   panelText,
   printedPanel,
@@ -60,10 +62,6 @@ export function supplyObstacles(doc: { x: number; z: number }): Obstacle[] {
   return [boxObstacle(x - S.x / 2, x + S.x / 2, z - S.z / 2, z + S.z / 2, S.y + 6, 0), ...knobs];
 }
 
-/** Knob travel, either side of straight up. */
-const SWEEP = (135 * Math.PI) / 180;
-/** Scale ticks around each knob: where they start, and how far the long and short ones reach. */
-const TICK = { from: KNOB_R + 1.1, major: KNOB_R + 2.6, minor: KNOB_R + 1.9 };
 const DISPLAY = { x: 0, y: 41, w: 66, h: 12 };
 const LED_AT = { x: -4.2, y: 18 };
 const PX = 10;
@@ -78,11 +76,6 @@ export interface SupplyShown {
   cc: boolean;
 }
 
-const postMetal = new THREE.MeshStandardMaterial({ color: 0xd6c48a, metalness: 1, roughness: 0.3 });
-const postRed = new THREE.MeshStandardMaterial({ color: 0xd22a35, roughness: 0.4 });
-const postBlack = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.4 });
-/** Pale caps on coloured bases, as the knobs are. */
-const postHole = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9 });
 const ledOff = new THREE.MeshStandardMaterial({ color: 0x2c3a2f, roughness: 0.3 });
 const ledOn = new THREE.MeshBasicMaterial({ color: 0x4dff88, toneMapped: false });
 const ledCc = new THREE.MeshBasicMaterial({ color: 0xff4a3d, toneMapped: false });
@@ -92,10 +85,6 @@ let shared: {
   panel: THREE.Mesh;
   knob: THREE.BufferGeometry;
   mark: THREE.BufferGeometry;
-  postBase: THREE.BufferGeometry;
-  postCap: THREE.BufferGeometry;
-  postMetal: THREE.BufferGeometry;
-  postHole: THREE.BufferGeometry;
   led: THREE.BufferGeometry;
 } | null = null;
 
@@ -103,18 +92,8 @@ let shared: {
 function print(g: CanvasRenderingContext2D, X: (x: number) => number, Y: (y: number) => number, px: number): void {
   for (const [name, at] of Object.entries(SUPPLY_KNOBS)) {
     // A scale of ticks around each knob, its name above it.
-    for (let k = 0; k <= 20; k++) {
-      const a = -SWEEP + (2 * SWEEP * k) / 20;
-      const r0 = TICK.from * px;
-      const r1 = (k % 5 === 0 ? TICK.major : TICK.minor) * px;
-      g.strokeStyle = k % 5 === 0 ? PANEL_INK.text : PANEL_INK.soft;
-      g.lineWidth = k % 5 === 0 ? 4 : 2.5;
-      g.beginPath();
-      g.moveTo(X(at.x) + Math.sin(a) * r0, Y(at.y) - Math.cos(a) * r0);
-      g.lineTo(X(at.x) + Math.sin(a) * r1, Y(at.y) - Math.cos(a) * r1);
-      g.stroke();
-    }
-    panelText(g, name === 'volts' ? 'VOLTAGE' : 'CURRENT', X(at.x), Y(at.y + TICK.major + 1.8), 2.2);
+    const top = knobScale(g, X(at.x), Y(at.y), px, KNOB_R);
+    panelText(g, name === 'volts' ? 'VOLTAGE' : 'CURRENT', X(at.x), Y(at.y + top + 1.8), 2.2);
   }
   // The binding posts share an outline, as on real ones.
   g.strokeStyle = PANEL_INK.soft;
@@ -135,16 +114,6 @@ function geometries(): NonNullable<typeof shared> {
     panel: printedPanel(S, print),
     knob: ribbedKnob(KNOB_R, KNOB_DEPTH),
     mark: knobLine(KNOB_R, KNOB_DEPTH),
-    postBase: new THREE.CylinderGeometry(4.9, 5.2, 1.6, 36).rotateX(Math.PI / 2).translate(0, 0, 0.8),
-    // The cap screws down onto a wire on the stud, and a plug goes into the hole through it.
-    postCap: ribbedKnob(3.5, 4.8).translate(0, 0, 3.3),
-    postMetal: mergeGeometries(
-      [
-        new THREE.CylinderGeometry(1.7, 1.7, 3, 16).rotateX(Math.PI / 2).translate(0, 0, 2.6),
-        new THREE.RingGeometry(1.35, 2.2, 24).translate(0, 0, 8.05).toNonIndexed(),
-      ].map((g) => (g.index ? g.toNonIndexed() : g)),
-    )!,
-    postHole: new THREE.CircleGeometry(1.4, 20).translate(0, 0, 8),
     led: new THREE.SphereGeometry(1.2, 16, 10),
   };
   return shared;
@@ -196,11 +165,7 @@ class SupplyModel {
 
     for (const name of ['+', '-'] as TerminalName[]) {
       const t = SUPPLY_TERMINALS[name];
-      const post = new THREE.Group();
-      add(g.postBase, name === '+' ? postRed : postBlack, post);
-      add(g.postMetal, postMetal, post);
-      add(g.postHole, postHole, post);
-      add(g.postCap, knobMaterial, post);
+      const post = bindingPost(name === '+');
       post.position.set(t.x, t.y, FRONT);
       this.group.add(post);
     }

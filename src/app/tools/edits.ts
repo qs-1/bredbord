@@ -13,8 +13,17 @@ import {
   specOf,
   type BoardType,
 } from '../../engine/breadboard';
-import { allocId, type CircuitDoc, type HoleRef, type Id, type ScopeDoc, type SupplyDoc } from '../../engine/circuit';
+import {
+  allocId,
+  type CircuitDoc,
+  type GeneratorDoc,
+  type HoleRef,
+  type Id,
+  type ScopeDoc,
+  type SupplyDoc,
+} from '../../engine/circuit';
 import { clippedTo, clipTarget, pieceAcross, rejoinRails } from '../../engine/rails';
+import { GENERATOR_USUAL, withinReach } from '../../engine/generator';
 import { DEFAULT_TRIGGER, type ScopeTrigger } from '../../engine/scope';
 import { SUPPLY_MAX_AMPS, SUPPLY_MAX_VOLTS, SUPPLY_MIN_AMPS } from '../../engine/supply';
 import type { ItemRef } from '../scene-sync';
@@ -42,6 +51,11 @@ export function addDeskItem(
   if (kind === 'meter') {
     const id = allocId(doc, 'm');
     (doc.meters ??= []).push({ id, x: at.x, z: at.z, mode: 'dcv' });
+    return { kind, id };
+  }
+  if (kind === 'generator') {
+    const id = allocId(doc, 'g');
+    (doc.generators ??= []).push({ id, x: at.x, z: at.z, ...GENERATOR_USUAL });
     return { kind, id };
   }
   const id = allocId(doc, 'o');
@@ -162,6 +176,9 @@ export function deleteItem(doc: CircuitDoc, sel: ItemRef): void {
     case 'scope':
       doc.scopes = (doc.scopes ?? []).filter((s) => s.id !== sel.id);
       return offBench(sel.id);
+    case 'generator':
+      doc.generators = (doc.generators ?? []).filter((g) => g.id !== sel.id);
+      return offBench(sel.id);
     case 'board': {
       const gone = new Set([sel.id, ...clippedTo(doc, sel.id).map((b) => b.id)]);
       doc.boards = doc.boards.filter((b) => !gone.has(b.id));
@@ -240,6 +257,14 @@ export function setSupplySettings(s: SupplyDoc, change: Partial<Pick<SupplyDoc, 
     s.volts = Math.round(Math.max(0, Math.min(SUPPLY_MAX_VOLTS, change.volts)) * 100) / 100;
   if (change.limit !== undefined)
     s.limit = Math.round(Math.max(SUPPLY_MIN_AMPS, Math.min(SUPPLY_MAX_AMPS, change.limit)) * 1000) / 1000;
+}
+
+export type GeneratorChange = Partial<Omit<GeneratorDoc, 'id' | 'x' | 'z'>>;
+
+/** Changes a signal generator's settings, kept to what it can do. */
+export function setGeneratorSettings(g: GeneratorDoc, change: GeneratorChange): void {
+  Object.assign(g, withinReach({ ...g, ...change }));
+  if (!g.off) delete g.off;
 }
 
 export type ScopeChange = Partial<Omit<ScopeDoc, 'id' | 'x' | 'z' | 'trigger'>> & { trigger?: Partial<ScopeTrigger> };

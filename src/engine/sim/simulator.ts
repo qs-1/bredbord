@@ -3,7 +3,8 @@
 // diode is next crossed, and only then is anything worked out again. At each such moment the chips
 // react in passes, one gate delay each, until nothing changes, so flip-flops see clean edges.
 
-import type { CircuitDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
+import type { CircuitDoc, GeneratorDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
+import { GENERATOR_OHMS, waveOf } from '../generator';
 import type { Connectivity } from '../netlist';
 import { SHUNT_A, SHUNT_MA } from '../meter';
 import {
@@ -706,6 +707,7 @@ export function electricalKey(doc: CircuitDoc): string {
     (doc.supplies ?? []).map((s) => [s.id, s.volts, s.limit, !!s.off]),
     (doc.meters ?? []).map((m) => m.id),
     (doc.scopes ?? []).map((s) => s.id),
+    (doc.generators ?? []).map((g) => [g.id, g.wave, g.hz, g.volts, g.offset, !!g.off]),
   ]);
 }
 
@@ -759,6 +761,8 @@ export class Simulator {
    * `shorted`: its leads are joined.
    */
   private supplies: SupplyRun[] = [];
+  /** Signal generators in use: where each puts its wave, what its GND is at, and until when the wave goes on as it is. */
+  private generators: { doc: GeneratorDoc; drive: number; ground: number; until: number }[] = [];
   /** When a supply holding its current looks again, and how long it waits between looks. */
   private ccWake = Infinity;
   private ccGap = CC_RECHECK;
@@ -823,9 +827,9 @@ export class Simulator {
     const partNets = doc.parts.map((p) => p.pins.map(netOf));
     const users = (this.users = new Int32Array(netIndex.size + 1));
     for (const nets of partNets) for (const n of nets) if (n >= 0) users[n]++;
-    // A supply's or a meter's lead counts too.
-    for (const id of [...(doc.supplies ?? []), ...(doc.meters ?? [])].map((x) => x.id))
-      for (const hole of ['+', '-', 'COM', 'V', 'mA', 'A']) {
+    // A supply's, a meter's or a generator's lead counts too.
+    for (const id of [...(doc.supplies ?? []), ...(doc.meters ?? []), ...(doc.generators ?? [])].map((x) => x.id))
+      for (const hole of ['+', '-', 'COM', 'V', 'mA', 'A', 'OUT', 'GND']) {
         const n = netOf({ board: id, hole });
         if (n >= 0 && n < users.length) users[n]++;
       }
@@ -834,11 +838,14 @@ export class Simulator {
     const runs = (part: PartDoc): boolean =>
       PARTS[part.def]?.kind === 'power' ? !!(on ?? (part.state ?? 0) & 1) : on !== false;
     // A Nano and a Pico are powered over USB whenever the simulation runs, and their pins power the board.
-    const sources = sourcesOf(doc, conn, runs).filter((s) => s.kind !== 'supply' || on !== false);
+    const sources = sourcesOf(doc, conn, runs).filter(
+      (s) => (s.kind !== 'supply' && s.kind !== 'generator') || on !== false,
+    );
     const levels = levelsOf(sources, doc, conn);
     const fixed = new Map([...levels.volts].map(([root, volts]) => [netIndex.get(root)!, volts]));
     const before = this.supplies;
     this.supplies = [];
+    this.generators = [];
     if (levels.clash) {
       problems.push({ partId: levels.clash.id, message: shortOf(levels.clash, doc) });
       fixed.clear();
@@ -891,6 +898,14 @@ export class Simulator {
     }
 
     const net = (this.net = new Network(netIndex.size, fixed));
+    for (const g of doc.generators ?? []) {
+      const at = netOf({ board: g.id, hole: 'OUT' });
+      // On something that's held where it is, it can't move it.
+      if (fixed.has(at) || !sources.some((s) => s.id === g.id)) continue;
+      const ground = fixed.get(netOf({ board: g.id, hole: 'GND' })) ?? 0;
+      const { wave, until } = waveOf(g, ground, this.time);
+      this.generators.push({ doc: g, ground, until, drive: net.addDrive(at, 1 / GENERATOR_OHMS, wave) });
+    }
     // A supply that was holding its current goes on from the voltage it had got down to: its circuit isn't
     // given the full voltage again for a moment by an edit.
     for (const s of this.supplies) {
@@ -1065,6 +1080,12 @@ export class Simulator {
     return net && n >= 0 ? net.rateAt(n, this.time) : 0;
   }
 
+  /** How fast the wave a net's voltage goes up and down with is, radians a second; 0 if it doesn't. */
+  netTurns(n: number): number {
+    const net = this.net;
+    return net && n >= 0 ? net.turnsAt(n, this.time) : 0;
+  }
+
   /** The net a hole is on, for reading it often with `netVolts`: -1 if nothing electrical is there. */
   netOf(ref: HoleRef): number {
     const root = this.conn ? this.conn.netOf(ref) : -1;
@@ -1109,6 +1130,7 @@ export class Simulator {
       net.advanceTo(this.time);
       net.fire(this.time, this.touched);
       if (this.contacts.size) this.chatter();
+      if (this.generators.length) this.turnWaves();
       for (const chip of this.clocked) if ((chip.state?.wake ?? Infinity) <= this.time) this.mark(chip);
       if (!this.settle()) this.oscillating = true;
       this.regulate();
@@ -1152,10 +1174,21 @@ export class Simulator {
     }
   }
 
+  /** A wave that has come to a corner, a square one's edge or a triangle's top, goes on from there. */
+  private turnWaves(): void {
+    for (const g of this.generators) {
+      if (g.until > this.time) continue;
+      const { wave, until } = waveOf(g.doc, g.ground, this.time);
+      this.net!.setDrive(g.drive, wave);
+      g.until = until;
+    }
+  }
+
   /** When a microcontroller (but `except`) next does something by itself, or the network does, for `except`. */
   private nextWake(except?: ChipRun): number {
     let next = except ? Math.min(this.ccWake, this.net?.nextEvent() ?? Infinity) : this.ccWake;
     for (const { edges } of this.contacts.values()) if (edges[0] < next) next = edges[0];
+    for (const { until } of this.generators) if (until < next) next = until;
     for (const chip of this.clocked) {
       if (chip === except) continue;
       const wake = chip.powered ? (chip.state?.wake ?? Infinity) : Infinity;

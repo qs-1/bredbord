@@ -7,6 +7,7 @@ import type { CircuitDoc, Id } from '../../engine/circuit';
 import { METER_SIZE } from '../../engine/meter';
 import { PARTS } from '../../engine/parts';
 import { clippedTo } from '../../engine/rails';
+import { GENERATOR_SIZE } from '../../engine/generator';
 import { SCOPE_SIZE } from '../../engine/scope';
 import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../../engine/supply';
 import { partObstacles, POWER_OUTLINE } from '../../view/components';
@@ -100,7 +101,7 @@ export function deskSpot(
 }
 
 /** Things that sit on the desk by themselves, rather than in a board's holes. */
-export type DeskKind = 'board' | 'supply' | 'meter' | 'scope';
+export type DeskKind = 'board' | 'supply' | 'meter' | 'scope' | 'generator';
 
 /** Clear gap between desk objects, so cases never visually intersect. */
 export const DESK_GAP = 5;
@@ -115,6 +116,7 @@ export function footprint(kind: DeskKind, type: BoardType = 'bb830'): { x: numbe
   // one another while being placed or dragged.
   if (kind === 'supply') return { x: SUPPLY_SIZE.x, z: SUPPLY_SIZE.z + 16 };
   if (kind === 'meter') return { x: METER_SIZE.x, z: METER_SIZE.z };
+  if (kind === 'generator') return { x: GENERATOR_SIZE.x, z: GENERATOR_SIZE.z + 16 };
   return { x: SCOPE_SIZE.x, z: SCOPE_SIZE.z + 16 };
 }
 
@@ -146,6 +148,7 @@ export function clearDeskSpot(doc: CircuitDoc, kind: DeskKind, x: number, z: num
     ...(doc.supplies ?? []).map((s) => ({ kind: 'supply' as const, id: s.id, x: s.x, z: s.z })),
     ...(doc.meters ?? []).map((m) => ({ kind: 'meter' as const, id: m.id, x: m.x, z: m.z })),
     ...(doc.scopes ?? []).map((s) => ({ kind: 'scope' as const, id: s.id, x: s.x, z: s.z })),
+    ...(doc.generators ?? []).map((g) => ({ kind: 'generator' as const, id: g.id, x: g.x, z: g.z })),
   ]
     .filter((o) => !('id' in o) || o.id !== opts.self)
     .map((o) => ({
@@ -326,6 +329,7 @@ export function deskBounds(doc: CircuitDoc): { minX: number; maxX: number; minZ:
     ...(doc.supplies ?? []).map((s) => ({ x: s.x, z: s.z, size: footprint('supply') })),
     ...(doc.meters ?? []).map((m) => ({ x: m.x, z: m.z, size: footprint('meter') })),
     ...(doc.scopes ?? []).map((s) => ({ x: s.x, z: s.z, size: footprint('scope') })),
+    ...(doc.generators ?? []).map((g) => ({ x: g.x, z: g.z, size: footprint('generator') })),
   ];
   if (!things.length) return null;
   return {

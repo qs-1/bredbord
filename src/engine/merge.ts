@@ -31,7 +31,7 @@ export function mergeInto(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: num
   const out: Merged = { boards: [], parts: [], wires: [], instruments: [] };
   // Desk objects first, so holes on them can be renamed.
   for (const b of src.boards) out.boards.push((b.id = fresh(b.id)));
-  for (const list of [src.supplies, src.meters, src.scopes])
+  for (const list of [src.supplies, src.meters, src.scopes, src.generators])
     for (const o of list ?? []) out.instruments.push((o.id = fresh(o.id)));
   const hole = (r: HoleRef): HoleRef => ({ board: rename.get(r.board) ?? r.board, hole: r.hole });
   for (const b of src.boards) {
@@ -45,6 +45,7 @@ export function mergeInto(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: num
     [src.supplies, (doc.supplies ??= [])],
     [src.meters, (doc.meters ??= [])],
     [src.scopes, (doc.scopes ??= [])],
+    [src.generators, (doc.generators ??= [])],
   ] as const) {
     for (const o of list ?? []) {
       o.x += dx;
@@ -77,7 +78,7 @@ export function mergeInto(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: num
     (doc.notes ??= []).push(n);
   }
   // Tidy: no empty lists left behind for kinds neither circuit has.
-  for (const key of ['supplies', 'meters', 'scopes', 'probes', 'notes'] as const)
+  for (const key of ['supplies', 'meters', 'scopes', 'generators', 'probes', 'notes'] as const)
     if (doc[key]?.length === 0) delete doc[key];
   return out;
 }

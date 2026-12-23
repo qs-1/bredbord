@@ -94,6 +94,12 @@ export const meterRef = (doc: CircuitDoc, id: string): string =>
     id,
   )}`;
 
+export const generatorRef = (doc: CircuitDoc, id: string): string =>
+  `FG${numberIn(
+    (doc.generators ?? []).map((g) => g.id),
+    id,
+  )}`;
+
 export const scopeRef = (doc: CircuitDoc, id: string): string =>
   `OS${numberIn(
     (doc.scopes ?? []).map((m) => m.id),

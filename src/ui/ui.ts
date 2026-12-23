@@ -1142,7 +1142,8 @@ export class UI {
       doc.wires.length ||
       doc.supplies?.length ||
       doc.meters?.length ||
-      doc.scopes?.length
+      doc.scopes?.length ||
+      doc.generators?.length
     );
   }
 

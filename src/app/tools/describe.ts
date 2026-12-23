@@ -17,6 +17,7 @@ import {
   type ModuleDef,
   type PartDef,
 } from '../../engine/parts';
+import { WAVE_NAMES } from '../../engine/generator';
 import { formatFrequency, formatTime, formatVolts } from '../../engine/scope';
 import { sketchOf } from '../../engine/sim/nano';
 import type { ScreenTag } from '../../ui/tags';
@@ -116,8 +117,9 @@ export function describeHoleHit(d: Describing, h: HoleHit): string[] {
     const v = live ? sim.result.volts(h.ref) : null;
     const meter = sync.meter(h.ref.board);
     const scope = sync.scope(h.ref.board);
-    const label = meter || scope ? h.ref.hole : h.ref.hole === '+' ? '+' : '−';
-    const name = meter ? 'Multimeter' : scope ? 'Oscilloscope' : 'Bench supply';
+    const generator = sync.generator(h.ref.board);
+    const label = h.ref.hole === '-' ? '−' : h.ref.hole;
+    const name = meter ? 'Multimeter' : scope ? 'Oscilloscope' : generator ? 'Signal generator' : 'Bench supply';
     const sw = live ? sim.switching(h.ref) : null;
     return [name, `${label} terminal`, ...(sw ? [describeSwitching(sw)] : v !== null ? [describeVolts(v)] : [])];
   }
@@ -167,6 +169,24 @@ export function describeItem(d: Describing, item: ItemRef): string[] {
     }
     case 'scope':
       return describeScope(d, item);
+    case 'generator': {
+      const g = sync.generator(item.id);
+      if (!g) return [];
+      const height = `${g.volts.toFixed(2)} V peak to peak`;
+      switch (item.setting) {
+        case 'wave':
+          return ['Wave', WAVE_NAMES[g.wave]];
+        case 'output':
+          return ['Output', g.off ? 'Off' : 'On'];
+        case 'hz':
+          return ['Frequency', formatFrequency(g.hz)];
+        case 'volts':
+          return ['Amplitude', height];
+        case 'offset':
+          return ['Offset', `${g.offset.toFixed(2).replace('-', '−')} V`];
+      }
+      return ['Signal generator', `${WAVE_NAMES[g.wave]}, ${formatFrequency(g.hz)}`, g.off ? 'Off' : height];
+    }
     case 'part': {
       const p = doc.parts.find((x) => x.id === item.id);
       return p ? describePart(sim, p) : [];

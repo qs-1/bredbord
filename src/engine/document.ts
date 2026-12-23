@@ -16,6 +16,7 @@ import {
   WIRE_COLORS,
   type BoardDoc,
   type CircuitDoc,
+  type GeneratorDoc,
   type DeskPoint,
   type HoleRef,
   type MeterDoc,
@@ -27,6 +28,7 @@ import {
   type WireDoc,
 } from './circuit';
 import { PARTS, pinCount } from './parts';
+import { GENERATOR_HOLES, GENERATOR_USUAL, WAVES, withinReach } from './generator';
 import { SUPPLY_HOLES, SUPPLY_MAX_AMPS, SUPPLY_MAX_VOLTS, SUPPLY_MIN_AMPS } from './supply';
 import { isMeterMode, METER_HOLES } from './meter';
 import {
@@ -92,6 +94,7 @@ const KNOWN = {
     supplies: true,
     meters: true,
     scopes: true,
+    generators: true,
     nextId: true,
   } satisfies Fields<CircuitDoc>,
   board: { id: true, type: true, x: true, z: true, on: true, turned: true } satisfies Fields<BoardDoc>,
@@ -128,6 +131,16 @@ const KNOWN = {
     ac2: true,
     trigger: true,
   } satisfies Fields<ScopeDoc>,
+  generator: {
+    id: true,
+    x: true,
+    z: true,
+    wave: true,
+    hz: true,
+    volts: true,
+    offset: true,
+    off: true,
+  } satisfies Fields<GeneratorDoc>,
   probe: { id: true, at: true, break: true } satisfies Fields<ProbeDoc>,
   note: { id: true, at: true, text: true, off: true } satisfies Fields<NoteDoc>,
 };
@@ -265,12 +278,37 @@ export function readDoc(raw: unknown): ReadResult {
       knows(t.mode, ['auto', 'normal', 'single']);
     } else dropped.other++;
   }
+  const generators: GeneratorDoc[] = [];
+  for (const g of upTo(doc.generators, MAX.instruments, 'other')) {
+    if (isObject(g) && fresh(g.id) && isPlace(g.x) && isPlace(g.z)) {
+      const { wave: usual, ...set } = GENERATOR_USUAL;
+      const wave = WAVES.find((w) => w === g.wave) ?? usual;
+      knows(g.wave, WAVES);
+      const number = (key: 'hz' | 'volts' | 'offset'): number => {
+        const v = g[key];
+        return isNumber(v) ? v : set[key];
+      };
+      const read = {
+        id: g.id,
+        x: g.x,
+        z: g.z,
+        wave,
+        hz: number('hz'),
+        volts: number('volts'),
+        offset: number('offset'),
+      };
+      generators.push(
+        carryOver<GeneratorDoc>(withinReach({ ...read, ...(g.off === true ? { off: true } : {}) }), g, KNOWN.generator),
+      );
+    } else dropped.other++;
+  }
 
   // A hole is real if its board (or bench supply) is here and has a hole by that name.
   const boardTypes = new Map(boards.map((b) => [b.id, b.type]));
   const supplyIds = new Set(supplies.map((s) => s.id));
   const meterIds = new Set(meters.map((m) => m.id));
   const scopeIds = new Set(scopes.map((s) => s.id));
+  const generatorIds = new Set(generators.map((g) => g.id));
   const hole = (r: unknown): HoleRef | null => {
     if (!isObject(r) || typeof r.board !== 'string' || typeof r.hole !== 'string') return null;
     const type = boardTypes.get(r.board);
@@ -280,7 +318,9 @@ export function readDoc(raw: unknown): ReadResult {
         ? !!SUPPLY_HOLES.hole(r.hole)
         : meterIds.has(r.board)
           ? !!METER_HOLES.hole(r.hole)
-          : scopeIds.has(r.board) && !!SCOPE_HOLES.hole(r.hole);
+          : scopeIds.has(r.board)
+            ? !!SCOPE_HOLES.hole(r.hole)
+            : generatorIds.has(r.board) && !!GENERATOR_HOLES.hole(r.hole);
     return real ? { board: r.board, hole: r.hole } : null;
   };
   const holes = (refs: unknown): HoleRef[] | null => {
@@ -395,6 +435,7 @@ export function readDoc(raw: unknown): ReadResult {
   if (supplies.length) out.supplies = supplies;
   if (meters.length) out.meters = meters;
   if (scopes.length) out.scopes = scopes;
+  if (generators.length) out.generators = generators;
   carryOver(out, doc, KNOWN.doc);
 
   const notes: string[] = [];

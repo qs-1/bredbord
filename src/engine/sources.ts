@@ -12,7 +12,7 @@ export const BOARD_VOLTS = { v5: 5, v3: 3.3 } as const;
 
 export interface Source {
   id: Id;
-  kind: 'power' | 'nano' | 'pico' | 'supply';
+  kind: 'power' | 'nano' | 'pico' | 'supply' | 'generator';
   /** Each hole it holds, and at what, volts above its own ground. */
   holds: readonly { at: HoleRef; volts: number }[];
 }
@@ -63,6 +63,12 @@ export function sourcesOf(doc: CircuitDoc, conn: Connectivity, on: (part: PartDo
             { at: plus, volts: s.volts },
           ],
     });
+  }
+  // A signal generator's wave is above whatever its GND is wired to, which without anything else there is 0 V.
+  for (const g of doc.generators ?? []) {
+    const [ground, signal] = ['GND', 'OUT'].map((hole) => ({ board: g.id, hole }));
+    if (g.off || conn.members(ground).length < 2 || conn.members(signal).length < 2) continue;
+    out.push({ id: g.id, kind: 'generator', holds: [{ at: ground, volts: 0 }] });
   }
   return out;
 }
@@ -116,7 +122,7 @@ export function levelsOf(sources: readonly Source[], doc: CircuitDoc, conn: Conn
   const [minuses, pluses] = [ends(0), ends(1)];
   for (const n of nets) ground(n, minuses.has(n) && pluses.has(n) && users.has(n) ? 2 : 1);
   for (const s of sources) {
-    if (s.kind === 'supply') continue;
+    if (s.kind === 'supply' || s.kind === 'generator') continue;
     const at = s.holds.find((h) => h.volts === 0);
     if (at) ground(conn.netOf(at.at), 3);
   }

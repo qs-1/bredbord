@@ -19,7 +19,7 @@ const RECENT_MAX = 6;
 type Pick =
   | { kind: 'part'; def: () => PartDef }
   | { kind: 'board'; type: BoardType }
-  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' }
+  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' | 'generator' }
   | { kind: 'probe' };
 
 interface Entry {

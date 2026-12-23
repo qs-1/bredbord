@@ -76,7 +76,7 @@ export class Fit {
 
   /** Why something lying on the desk can't go there, if an instrument stands in the way. */
   private instrumentIn(solid: readonly Obstacle[]): string | undefined {
-    const { supplies = [], meters = [], scopes = [] } = this.store.doc;
+    const { supplies = [], meters = [], scopes = [], generators = [] } = this.store.doc;
     const stands = (kind: DeskKind, all: readonly { x: number; z: number }[]): boolean => {
       const { x: w, z: d } = footprint(kind);
       return all.some(({ x, z }) =>
@@ -85,7 +85,8 @@ export class Fit {
     };
     if (stands('supply', supplies)) return 'The bench supply is in the way there';
     if (stands('meter', meters)) return 'The multimeter is in the way there';
-    return stands('scope', scopes) ? 'The oscilloscope is in the way there' : undefined;
+    if (stands('scope', scopes)) return 'The oscilloscope is in the way there';
+    return stands('generator', generators) ? 'The signal generator is in the way there' : undefined;
   }
 
   /** The hole `dx`, `dz` mm from a point on the desk, and why it won't do if it won't. */
@@ -100,9 +101,10 @@ export class Fit {
     return { ref, reason: this.holesReason([ref], ignore) };
   }
 
-  /** Whether a wire end is on a bench supply, meter or scope rather than in a board. */
-  onBench(r: HoleRef): boolean {
-    return !!(this.sync.supply(r.board) || this.sync.meter(r.board) || this.sync.scope(r.board));
+  /** Whether a wire end is on a bench instrument rather than in a board. */
+  onBench({ board: id }: HoleRef): boolean {
+    const s = this.sync;
+    return !!(s.supply(id) ?? s.meter(id) ?? s.scope(id) ?? s.generator(id));
   }
 
   /**

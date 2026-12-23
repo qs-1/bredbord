@@ -771,24 +771,37 @@ export class Network {
    * among the parts of its curve that still add a visible amount. 0 if it's holding steady.
    */
   rateAt(n: number, t: number): number {
+    return this.moving(n, t).rate;
+  }
+
+  /** The fastest its voltage goes round, radians a second: what a sine drives it with, or it rings at. */
+  turnsAt(n: number, t: number): number {
+    return this.moving(n, t).turns;
+  }
+
+  private moving(n: number, t: number): { rate: number; turns: number } {
+    const still = { rate: 0, turns: 0 };
     const c = this.clusterOf[n];
     const cluster = c >= 0 ? this.clusters[c] : undefined;
     const s = cluster?.t;
-    if (!cluster || !s?.configured) return 0;
+    if (!cluster || !s?.configured) return still;
     const i = cluster.nets.indexOf(n);
-    if (i < 0 || cluster.floating[i]) return 0;
+    if (i < 0 || cluster.floating[i]) return still;
     const M = s.lambda.length;
-    let rate = 0;
+    let [rate, turns] = [0, 0];
     for (let l = 0; l < M; l++) {
       const pair = s.omega[l] > 0;
       const size = pair
         ? Math.hypot(s.G[i * M + l], s.G[i * M + l + 1]) * Math.hypot(s.h[l], s.h[l + 1])
         : Math.abs(s.G[i * M + l] * s.h[l]);
       const part = size * Math.exp(-s.lambda[l] * (t - s.t0));
-      if (part > 1e-3) rate = Math.max(rate, Math.abs(s.lambda[l]), s.omega[l]);
+      if (part > 1e-3) {
+        rate = Math.max(rate, Math.abs(s.lambda[l]), s.omega[l]);
+        turns = Math.max(turns, s.omega[l]);
+      }
       if (pair) l++;
     }
-    return rate;
+    return { rate, turns };
   }
 
   /** Voltage across a capacitor (as added: a minus b), right now. */

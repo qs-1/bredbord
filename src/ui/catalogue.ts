@@ -70,7 +70,7 @@ export type CataloguePick =
   | { kind: 'part'; part: string }
   | { kind: 'led' }
   | { kind: 'board'; type: BoardType }
-  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' }
+  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' | 'generator' }
   | { kind: 'probe' };
 
 export interface CatalogueEntry {
@@ -91,7 +91,7 @@ function build(): CatalogueEntry[] {
   const board = (id: string, type: BoardType, name: string, sub: string, pic: PictureName, keywords: string) =>
     out.push({ id, name, sub, section: 'Boards and power', pic, keywords, pick: { kind: 'board', type } });
   const desk = (
-    what: 'supply' | 'meter' | 'scope',
+    what: 'supply' | 'meter' | 'scope' | 'generator',
     name: string,
     sub: string,
     section: Section,
@@ -117,6 +117,14 @@ function build(): CatalogueEntry[] {
   });
   desk('meter', 'Multimeter', 'Volts, ohms, amps', 'Instruments', 'meter', 'voltmeter ammeter dmm continuity');
   desk('scope', 'Oscilloscope', '2 channels', 'Instruments', 'scope', 'scope');
+  desk(
+    'generator',
+    'Signal generator',
+    'Up to 1 MHz',
+    'Instruments',
+    'generator',
+    'function waveform sine square triangle awg oscillator frequency clock',
+  );
 
   part('resistor', 'Resistor', 'Any value', 'Basics', 'res', 'ohm');
   out.push({

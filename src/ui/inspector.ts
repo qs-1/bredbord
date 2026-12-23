@@ -4,7 +4,9 @@
 
 import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
 import { WIRE_COLORS, type Id, type PartDoc } from '../engine/circuit';
+import { GENERATOR_RANGE, GENERATOR_USUAL, WAVE_NAMES, WAVES } from '../engine/generator';
 import { meterDisplay, METER_MODES, MODE_NAMES } from '../engine/meter';
+import { formatVolts } from '../engine/scope';
 import {
   CERAMIC_VALUES,
   ELECTROLYTIC_VALUES,
@@ -51,7 +53,7 @@ import { still } from './motion';
 import { icon, paintIcons, WIRE_CSS } from './px';
 import { levelOf } from './hover';
 import { readFlag, writeFlag } from './settings';
-import { meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
+import { generatorRef, meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
 import { aboutPart } from './about';
 
@@ -268,6 +270,10 @@ export class Inspector {
         const scope = doc.scopes?.find((x) => x.id === sel.id);
         return scope ? `scope|${JSON.stringify(scope)}` : '';
       }
+      case 'generator': {
+        const g = doc.generators?.find((x) => x.id === sel.id);
+        return g ? `generator|${sel.id}|${g.wave}|${!!g.off}|${live}` : '';
+      }
       case 'wire': {
         const wire = doc.wires.find((w) => w.id === sel.id);
         return wire ? `wire|${wire.id}|${wire.color}` : '';
@@ -328,6 +334,10 @@ export class Inspector {
         case 'supply':
           this.header('Bench supply', supplyRef(doc, sel.id), { rotate: false, del: true });
           this.supplyCard(sel.id, card);
+          break;
+        case 'generator':
+          this.header('Signal generator', generatorRef(doc, sel.id), { rotate: false, del: true });
+          this.generatorCard(sel.id, card);
           break;
         case 'meter':
           this.header('Multimeter', meterRef(doc, sel.id), { rotate: false, del: true });
@@ -523,6 +533,46 @@ export class Inspector {
       return `${r.volts.toFixed(2)} V, ${amps}`;
     });
     for (const p of sim.result.problems) if (p.partId === id) card.warn(p.message);
+  }
+
+  private generatorCard(id: Id, card: Card): void {
+    const { store, tools, sim, sync } = this.deps;
+    const now = () => store.doc.generators?.find((x) => x.id === id) ?? { ...GENERATOR_USUAL, off: false };
+    card.row(
+      'Wave',
+      choice(
+        WAVES.map((w) => [w, WAVE_NAMES[w]] as const),
+        now().wave,
+        (wave) => tools.setGenerator(id, { wave }, true),
+      ),
+    );
+    for (const [key, label, unit] of [
+      ['hz', 'Frequency', 'Hz'],
+      ['volts', 'Peak to peak', 'V'],
+      ['offset', 'Offset', 'V'],
+    ] as const) {
+      const [min, max] = GENERATOR_RANGE[key];
+      card.row(
+        label,
+        numberField(
+          card.live,
+          () => now()[key],
+          { min, max, step: 0.1, unit, label },
+          (v) => tools.setGenerator(id, { [key]: v }, true),
+        ),
+      );
+    }
+    card.row(
+      '',
+      checkbox(!now().off, 'Output on', (on) => tools.setGenerator(id, { off: !on }, true)),
+    );
+    card.reading('Giving', () => {
+      const g = now();
+      if (!sim.isOn || g.off) return 'Nothing';
+      const wired = ['OUT', 'GND'].every((hole) => sync.connectivity.members({ board: id, hole }).length > 1);
+      if (!wired) return 'Its leads aren’t wired';
+      return `${formatVolts(g.offset - g.volts / 2)} to ${formatVolts(g.offset + g.volts / 2)}`;
+    });
   }
 
   private meterCard(id: Id, card: Card): void {

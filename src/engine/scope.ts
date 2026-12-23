@@ -148,11 +148,12 @@ export function addSample(trace: Samples, t: number, v: number): void {
 
 /**
  * Moments between `from` and `to` (both left out) to read a voltage that moves smoothly at `rate`
- * (1 / its time constant) so its curve draws true: about a dozen a time constant, at most 64.
+ * (1 / its time constant) so its curve draws true: about a dozen a time constant, at most 64. One that goes round
+ * at `turns` radians a second doesn't settle: it's read all the way, 25 times a cycle.
  */
-export function readingsBetween(from: number, to: number, rate: number): number[] {
+export function readingsBetween(from: number, to: number, rate: number, turns = 0): number[] {
   if (!(rate > 0) || !(to > from)) return [];
-  const n = Math.min(64, Math.ceil((to - from) * rate * 12));
+  const n = Math.max(Math.min(64, Math.ceil((to - from) * rate * 12)), Math.ceil((to - from) * turns * 4));
   const out: number[] = [];
   for (let k = 1; k < n; k++) out.push(from + ((to - from) * k) / n);
   return out;

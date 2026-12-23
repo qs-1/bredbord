@@ -5,6 +5,7 @@ import type { CircuitDoc, HoleRef, Id } from './circuit';
 import { SUPPLY_HOLES, type HoleSet } from './supply';
 import { METER_HOLES } from './meter';
 import { SCOPE_HOLES } from './scope';
+import { GENERATOR_HOLES } from './generator';
 
 interface BoardSlot {
   id: Id;
@@ -26,6 +27,7 @@ export class Connectivity {
       ...(doc.supplies ?? []).map((s) => ({ id: s.id, spec: SUPPLY_HOLES })),
       ...(doc.meters ?? []).map((m) => ({ id: m.id, spec: METER_HOLES })),
       ...(doc.scopes ?? []).map((s) => ({ id: s.id, spec: SCOPE_HOLES })),
+      ...(doc.generators ?? []).map((g) => ({ id: g.id, spec: GENERATOR_HOLES })),
     ];
     for (const b of holders) {
       const slot = { id: b.id, offset: total, spec: b.spec };
