@@ -184,6 +184,22 @@
                     </button>
                   </div>
                 </div>
+                <div class="field mouse-only">
+                  <div class="flabel" id="wheel-l">Scrolling in 2D</div>
+                  <div class="choices three" role="radiogroup" aria-labelledby="wheel-l">
+                    <button
+                      class="choice on"
+                      role="radio"
+                      aria-checked="true"
+                      data-wheel="auto"
+                      data-tip="Zooms with a mouse, moves the desk with a trackpad"
+                    >
+                      <b>Automatic</b>
+                    </button>
+                    <button class="choice" role="radio" aria-checked="false" data-wheel="zooms"><b>Zooms</b></button>
+                    <button class="choice" role="radio" aria-checked="false" data-wheel="moves"><b>Moves</b></button>
+                  </div>
+                </div>
                 <div class="msep" style="margin: 16px 0 12px"></div>
                 <div class="field">
                   <div class="flabel">Chips</div>
@@ -209,14 +225,20 @@
                   <div>
                     <h5>Moving around</h5>
                     <dl class="keys">
-                      <dt>Right-drag</dt>
-                      <dd>Orbit</dd>
+                      <dt><span class="keycap">T</span></dt>
+                      <dd>2D or 3D</dd>
                       <dt>Drag the desk</dt>
                       <dd>Pan</dd>
                       <dt>Scroll</dt>
                       <dd>Zoom</dd>
-                      <dt><span class="keycap">T</span></dt>
-                      <dd>Top view</dd>
+                      <dt>Two fingers on a trackpad</dt>
+                      <dd>Pan in 2D, zoom by pinching</dd>
+                      <dt>Right-drag</dt>
+                      <dd>Orbit in 3D</dd>
+                      <dt>Arrow keys</dt>
+                      <dd>Pan, with nothing selected</dd>
+                      <dt><span class="keycap">+</span> <span class="keycap">−</span></dt>
+                      <dd>Zoom</dd>
                       <dt>Number pad <span class="keycap">1</span> <span class="keycap">3</span></dt>
                       <dd>From the front, from the right</dd>
                       <dt><span class="keycap">F</span></dt>
@@ -416,11 +438,9 @@
 
             <div class="camera">
               <div class="grp zoom" role="group" aria-label="View">
-                <button class="on" data-view="3d" data-tip="3D view" aria-label="3D view" aria-pressed="true">
-                  <span class="ic" data-ic="cube"></span>
-                </button>
-                <button data-view="top" data-tip="Top view" data-key="T" aria-label="Top view" aria-pressed="false">
-                  <span class="ic" data-ic="topview"></span>
+                <button data-view="2d" data-tip="Flat, from above" data-key="T" aria-pressed="false">2D</button>
+                <button class="on" data-view="3d" data-tip="To turn and look round" data-key="T" aria-pressed="true">
+                  3D
                 </button>
                 <button id="schematic" data-tip="Schematic" data-key="S" aria-label="Schematic" aria-pressed="false">
                   <span class="ic" data-ic="schematic"></span>
@@ -430,10 +450,10 @@
                 <button id="fit" data-tip="Fit" data-key="Home" aria-label="Fit">
                   <span class="ic" data-ic="fit"></span>
                 </button>
-                <button id="zoom-in" data-tip="Zoom in" aria-label="Zoom in">
+                <button id="zoom-in" data-tip="Zoom in" data-key="+" aria-label="Zoom in">
                   <span class="ic" data-ic="plus"></span>
                 </button>
-                <button id="zoom-out" data-tip="Zoom out" aria-label="Zoom out">
+                <button id="zoom-out" data-tip="Zoom out" data-key="−" aria-label="Zoom out">
                   <span class="ic" data-ic="minus"></span>
                 </button>
               </div>

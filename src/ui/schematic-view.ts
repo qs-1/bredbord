@@ -28,6 +28,9 @@ export interface SchematicSource {
   subscribe?(fn: () => void): () => void;
 }
 
+/** An arrow key shows this much more of what's that way, px, as on the desk. */
+const KEY_PAN = 90;
+
 export class SchematicView {
   private root: HTMLElement | null = null;
   private sch: Schematic | null = null;
@@ -79,24 +82,45 @@ export class SchematicView {
         window.clearTimeout(this.timer);
         this.timer = window.setTimeout(() => this.redraw(), 200);
       }) ?? null;
-    window.addEventListener('keydown', this.esc, true);
+    window.addEventListener('keydown', this.onKey, true);
     this.changed(true);
   }
 
-  private readonly esc = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape' || (e.target as HTMLElement).closest?.('input, textarea, select')) return;
-    if (document.querySelector('.menu.open')) return;
+  /** The keys that move the view, for the sheet: the desk behind it would only be found moved later. */
+  private readonly onKey = (e: KeyboardEvent): void => {
+    if ((e.target as HTMLElement).closest?.('input, textarea, select')) return;
+    if (document.querySelector('.menu.open') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const does = this.keys[e.key];
+    if (!does) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    this.close();
+    does();
   };
+
+  private readonly keys: Readonly<Record<string, () => void>> = {
+    Escape: () => this.close(),
+    Home: () => this.fit(),
+    '+': () => this.zoom(0.7),
+    '=': () => this.zoom(0.7),
+    '-': () => this.zoom(1 / 0.7),
+    ArrowUp: () => this.pan(0, KEY_PAN),
+    ArrowDown: () => this.pan(0, -KEY_PAN),
+    ArrowLeft: () => this.pan(KEY_PAN, 0),
+    ArrowRight: () => this.pan(-KEY_PAN, 0),
+  };
+
+  private pan(dx: number, dy: number): void {
+    this.x += dx;
+    this.y += dy;
+    this.place();
+  }
 
   close(): void {
     if (!this.root) return;
     window.clearTimeout(this.timer);
     this.unsubscribe?.();
     this.unsubscribe = null;
-    window.removeEventListener('keydown', this.esc, true);
+    window.removeEventListener('keydown', this.onKey, true);
     this.root.remove();
     this.root = null;
     this.sch = null;

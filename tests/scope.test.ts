@@ -11,10 +11,8 @@ import {
   nearestStep,
   readingsBetween,
   SCOPE_HOLES,
-  SCOPE_TERMINALS,
   SCOPE_TIMEBASES,
   SCOPE_VOLTS_PER_DIV,
-  scopeTerminalPos,
   stepSetting,
   valueAt,
   type Samples,
@@ -27,13 +25,6 @@ describe('oscilloscope terminals', () => {
     expect(SCOPE_HOLES.groups).toEqual([[0], [1], [2]]);
     expect(isScopeTerminal('CH2')).toBe(true);
     expect(isScopeTerminal('V')).toBe(false);
-  });
-
-  it('places its coloured jacks relative to its desk position', () => {
-    const p = scopeTerminalPos({ x: 120, z: -45 }, 'CH1');
-    expect(p.x).toBe(120 + SCOPE_TERMINALS.CH1.x);
-    expect(p.y).toBe(SCOPE_TERMINALS.CH1.y);
-    expect(p.z).toBe(-45 + SCOPE_TERMINALS.CH1.z);
   });
 });
 

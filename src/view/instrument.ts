@@ -36,6 +36,15 @@ const glassMaterial = new THREE.MeshStandardMaterial({
   transparent: true,
   depthWrite: false,
 });
+
+/**
+ * How much the instruments' glass reflects, `tipped` this far (see pose.ts). On the way over, the room's lights sweep
+ * across a whole screen in a few frames, and it looks like a flicker, not a reflection.
+ */
+export function calmGlass(tipped: number): void {
+  glassMaterial.opacity = 1 - Math.sin(Math.PI * tipped) ** 0.5;
+}
+
 export const knobMaterial = new THREE.MeshStandardMaterial({ color: 0xe4e3e0, roughness: 0.42 });
 export const knobMarkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a4f59, roughness: 0.5 });
 

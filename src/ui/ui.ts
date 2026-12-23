@@ -46,7 +46,8 @@ import { CircuitsUI } from './circuits-ui';
 import type { SceneSync } from '../app/scene-sync';
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
-import type { Tools } from '../app/tools/tools';
+import { ZOOM_STEP, type Tools } from '../app/tools/tools';
+import type { WheelSetting } from '../app/tools/wheel';
 import { emptyDoc, WIRE_COLORS, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
 import { codeFromSearch } from '../community/links';
@@ -563,7 +564,9 @@ export class UI {
   /** The desk's circuit gets its picture once it has settled for a moment. */
   private pictureSoon(wait = 3000): void {
     window.clearTimeout(this.pictureTimer);
-    this.pictureTimer = window.setTimeout(() => this.takePicture(), wait);
+    // Not halfway to 2D or 3D: everything would jump there for it.
+    const take = (): void => (this.view.settled ? this.takePicture() : this.pictureSoon(1000));
+    this.pictureTimer = window.setTimeout(take, wait);
   }
 
   /**
@@ -733,6 +736,14 @@ export class UI {
       .forEach((b) =>
         b.addEventListener('click', () => this.setWires(b.dataset.wires === 'classic' ? 'classic' : 'tidy')),
       );
+    const wheel = readSetting('wheel');
+    this.setWheel(wheel === 'zooms' || wheel === 'moves' ? wheel : 'auto');
+    document.querySelectorAll<HTMLButtonElement>('[data-wheel]').forEach((b) =>
+      b.addEventListener('click', () => {
+        this.setWheel(b.dataset.wheel as WheelSetting);
+        writeSetting('wheel', b.dataset.wheel!);
+      }),
+    );
     $('#set-magnifier').addEventListener('click', () => {
       this.tools.magnifier = !this.tools.magnifier;
       writeFlag('magnifier', this.tools.magnifier);
@@ -789,12 +800,13 @@ export class UI {
     const sch = this.schematic;
     $('#fit').addEventListener('click', () => (sch.isOpen ? sch.fit() : this.view.fit(this.sync.boardsBox())));
     $('#desk').append(new Gizmo(this.view).root);
-    $('#zoom-in').addEventListener('click', () => (sch.isOpen ? sch.zoom(0.7) : this.view.zoom(0.7)));
-    $('#zoom-out').addEventListener('click', () => (sch.isOpen ? sch.zoom(1 / 0.7) : this.view.zoom(1 / 0.7)));
+    this.view.onMode((is2D) => writeSetting('view', is2D ? '2d' : '3d'));
+    $('#zoom-in').addEventListener('click', () => (sch.isOpen ? sch.zoom(0.7) : this.view.zoom(ZOOM_STEP)));
+    $('#zoom-out').addEventListener('click', () => (sch.isOpen ? sch.zoom(1 / 0.7) : this.view.zoom(1 / ZOOM_STEP)));
     document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) =>
       b.addEventListener('click', () => {
         sch.close();
-        this.view.setTopView(b.dataset.view === 'top');
+        this.view.set2D(b.dataset.view === '2d');
       }),
     );
     $('#schematic').addEventListener('click', () => sch.toggle());
@@ -1094,6 +1106,16 @@ export class UI {
     this.view.invalidateShadows();
   }
 
+  /** What scrolling does in 2D: zooms, moves the desk, or goes by whether it's a mouse or a trackpad. */
+  private setWheel(to: WheelSetting): void {
+    this.tools.wheel.setting = to;
+    document.querySelectorAll<HTMLButtonElement>('[data-wheel]').forEach((b) => {
+      const on = b.dataset.wheel === to;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+  }
+
   /** Graphics: High draws smoother wires at full resolution; Low uses simpler wires and fewer pixels. */
   private setGraphics(g: 'high' | 'low', save = true): void {
     this.sync.wires.setQuality(g === 'low' ? 'fast' : 'smooth');
@@ -1270,7 +1292,7 @@ export class UI {
         this.swapping--;
       }
       // A phone starts from straight above, as the app does.
-      this.view.fit(this.sync.boardsBox(), false, PHONE || undefined);
+      this.view.fit(this.sync.boardsBox(), false);
     }).then(() => this.pictureSoon(2500));
     return this.swap;
   }
@@ -1550,13 +1572,12 @@ export class UI {
   }
 
   private syncViewButtons(): void {
-    const top = this.view.isTopView();
     const sch = this.schematic?.isOpen ?? false;
     const s = $('#schematic');
     s.classList.toggle('on', sch);
     s.setAttribute('aria-pressed', String(sch));
     document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => {
-      const on = !sch && (b.dataset.view === 'top') === top;
+      const on = !sch && (b.dataset.view === '2d') === this.view.is2D;
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
     });

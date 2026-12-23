@@ -18,6 +18,8 @@ const KEYS = {
   magnifier: 'bredbord/magnifier',
   selectFirst: 'bredbord/select-first',
   polarityOnHover: 'breadboard-sim/polarity-on-hover',
+  view: 'bredbord/view',
+  wheel: 'bredbord/wheel',
   lampOff: 'bredbord/lamp-off',
   muted: 'bredbord/muted',
   recentParts: 'breadboard-sim/recent-parts',

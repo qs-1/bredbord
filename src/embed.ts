@@ -349,7 +349,7 @@ async function start(): Promise<void> {
       on: sim.isOn,
       canUndo: tools.canUndo,
       canRedo: store.canRedo,
-      top: view.isTopView(),
+      top: view.is2D,
       paused: sim.isOn && sim.isPaused,
       scale: sim.timeScale,
       behind: sim.behind,
@@ -478,8 +478,9 @@ async function start(): Promise<void> {
     tools.dropUnfinished();
     store.replace(read.doc);
     loading = false;
-    // In the app a circuit opens seen from straight above, the easiest view to work in on a phone.
-    view.fit(sync.boardsBox(), false, playing ? undefined : true);
+    // In the app a circuit opens in 2D, the easiest to work in on a phone.
+    view.set2D(!playing, false);
+    view.fit(sync.boardsBox(), false);
     state();
     post({ type: 'loaded', doc: store.doc, key, whole: read.whole });
   };
@@ -660,7 +661,7 @@ async function start(): Promise<void> {
       case 'fit':
         return view.fit(sync.boardsBox());
       case 'top':
-        return view.setTopView(m.on);
+        return view.set2D(m.on);
       case 'look':
         tools.playOnly = m.on || playing;
         if (m.on) tools.deselect();

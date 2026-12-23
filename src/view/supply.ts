@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { canvasFont } from '../fonts';
 import type { Id, SupplyDoc } from '../engine/circuit';
+import { boxOf, lyingObstacle, pointOn, rayOn, setPose } from './pose';
 import { boxObstacle, type Obstacle } from './routing';
 import {
   SUPPLY_MAX_AMPS,
@@ -47,7 +48,8 @@ const KNOB_DEPTH = 7;
  * What wires keep out of: the case with room over its vents, and the knobs sticking out of the front.
  * The binding posts stay open, since leads clip on to them.
  */
-export function supplyObstacles(doc: { x: number; z: number }): Obstacle[] {
+export function supplyObstacles(doc: { x: number; z: number }, lying = false): Obstacle[] {
+  if (lying) return [lyingObstacle(doc, S, KNOB_DEPTH)];
   const { x, z } = doc;
   const knobs = Object.values(SUPPLY_KNOBS).map((k) =>
     boxObstacle(
@@ -174,8 +176,8 @@ class SupplyModel {
     groundAll(this.group);
   }
 
-  place(doc: SupplyDoc): void {
-    this.group.position.set(doc.x, 0, doc.z);
+  place(doc: SupplyDoc, tipped = 0): void {
+    setPose(this.group, doc, S, tipped);
     this.knobs.volts.rotation.z = -(-SWEEP + (2 * SWEEP * doc.volts) / SUPPLY_MAX_VOLTS);
     this.knobs.limit.rotation.z = -(-SWEEP + (2 * SWEEP * doc.limit) / SUPPLY_MAX_AMPS);
   }
@@ -242,12 +244,22 @@ export interface SupplyHit {
   distance: number;
 }
 
+/** What of the desk a supply answers for under the pointer, and how far out its knobs are, as its own model has them. */
+const ROOM = new THREE.Box3(
+  new THREE.Vector3(-S.x / 2, 0, -S.z / 2),
+  new THREE.Vector3(S.x / 2, S.y + 2, FRONT + KNOB_DEPTH),
+);
+const KNOB_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, 1), -(FRONT + KNOB_DEPTH * 0.6));
+
 /** Every supply on the desk. */
 export class SupplyLayer {
   readonly group = new THREE.Group();
   private models = new Map<Id, SupplyModel>();
   private docs: SupplyDoc[] = [];
   private readonly raycaster = new THREE.Raycaster();
+  /** Whether they lie on their backs (see pose.ts), and how far they've got: 0 standing, 1 lying. */
+  private lying = false;
+  private tipped = 0;
 
   update(supplies: readonly SupplyDoc[]): void {
     this.docs = supplies.slice();
@@ -259,7 +271,7 @@ export class SupplyLayer {
         model.show({ on: false, volts: doc.volts, amps: doc.limit, cc: false });
         this.group.add(model.group);
       }
-      model.place(doc);
+      model.place(doc, this.tipped);
       next.set(doc.id, model);
     }
     for (const [id, model] of this.models) {
@@ -270,6 +282,12 @@ export class SupplyLayer {
     this.models = next;
   }
 
+  lay(lying: boolean, tipped = lying ? 1 : 0): void {
+    this.lying = lying;
+    this.tipped = tipped;
+    for (const doc of this.docs) this.models.get(doc.id)?.place(doc, tipped);
+  }
+
   show(id: Id, shown: SupplyShown): void {
     this.models.get(id)?.show(shown);
   }
@@ -278,39 +296,31 @@ export class SupplyLayer {
   pick(ray: THREE.Ray): SupplyHit | null {
     let best: SupplyHit | null = null;
     const hit = new THREE.Vector3();
-    for (const doc of this.docs) {
-      const box = new THREE.Box3(
-        new THREE.Vector3(doc.x - S.x / 2, 0, doc.z - S.z / 2),
-        new THREE.Vector3(doc.x + S.x / 2, S.y + 2, doc.z + FRONT + KNOB_DEPTH),
-      );
-      if (!ray.intersectBox(box, hit)) continue;
-      const distance = hit.distanceTo(ray.origin);
+    for (const [id, model] of this.models) {
+      const own = rayOn(model.group, ray);
+      if (!own.intersectBox(ROOM, hit)) continue;
+      const distance = hit.distanceTo(own.origin);
       if (best && distance >= best.distance) continue;
       // What's really under the ray first, then a little room round each knob, for the front as seen from the
       // front.
-      const model = this.models.get(doc.id);
-      let on: SupplyHit['on'] = (model && controlUnder<SupplyKnob>(this.raycaster, ray, model.group)) ?? 'case';
-      const face =
-        on === 'case' && ray.direction.z < 0
-          ? ray.intersectPlane(
-              new THREE.Plane(new THREE.Vector3(0, 0, 1), -(doc.z + FRONT + KNOB_DEPTH * 0.6)),
-              new THREE.Vector3(),
-            )
-          : null;
+      let on: SupplyHit['on'] = controlUnder<SupplyKnob>(this.raycaster, ray, model.group) ?? 'case';
+      const face = on === 'case' && own.direction.z < 0 ? own.intersectPlane(KNOB_PLANE, new THREE.Vector3()) : null;
       if (face)
         for (const [name, at] of Object.entries(SUPPLY_KNOBS) as [SupplyKnob, { x: number; y: number }][])
-          if (Math.hypot(face.x - (doc.x + at.x), face.y - at.y) < KNOB_R + 1) on = name;
-      best = { id: doc.id, on, point: hit.clone(), distance };
+          if (Math.hypot(face.x - at.x, face.y - at.y) < KNOB_R + 1) on = name;
+      best = { id, on, point: ray.at(distance, new THREE.Vector3()), distance };
     }
     return best;
   }
 
-  /** Grows `box` to take in every supply, or just `only`. */
-  expand(box: THREE.Box3, only?: SupplyDoc): void {
-    for (const doc of only ? [only] : this.docs) {
-      box.expandByPoint(new THREE.Vector3(doc.x - S.x / 2, 0, doc.z - S.z / 2));
-      box.expandByPoint(new THREE.Vector3(doc.x + S.x / 2, S.y, doc.z + FRONT + 10));
-    }
+  /** Grows `box` to take in every supply, or just `only`: once they have settled, or tipped this far. */
+  expand(box: THREE.Box3, only?: SupplyDoc, tipped = this.lying ? 1 : 0): void {
+    for (const doc of only ? [only] : this.docs) box.union(boxOf(doc, S, tipped, 0, 10));
+  }
+
+  /** Where one of its posts is, for a supply that's at `at`: once it has settled, or tipped this far. */
+  post(at: { x: number; z: number }, name: TerminalName, tipped = this.lying ? 1 : 0): THREE.Vector3 {
+    return pointOn(at, S, SUPPLY_TERMINALS[name], tipped);
   }
 }
 

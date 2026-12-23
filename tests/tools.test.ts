@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Store } from '../src/app/store';
 import { describePin, describeVolts, polarityTags } from '../src/app/tools/describe';
 import { clearDeskSpot, DESK_GAP, footprint, railSpan, supplySpotBeside } from '../src/app/tools/desk';
@@ -23,7 +23,11 @@ import {
 import { Tools } from '../src/app/tools/tools';
 import { boardSpec } from '../src/engine/breadboard';
 import { createDoc, type CircuitDoc, type HoleRef, type ScopeDoc } from '../src/engine/circuit';
+import { GENERATOR_SIZE } from '../src/engine/generator';
+import { METER_SIZE } from '../src/engine/meter';
 import { PARTS, type DipDef } from '../src/engine/parts';
+import { SCOPE_SIZE } from '../src/engine/scope';
+import { SUPPLY_SIZE } from '../src/engine/supply';
 import { detachRails } from '../src/engine/rails';
 
 const h = (hole: string, board = 'b1'): HoleRef => ({ board, hole });
@@ -361,7 +365,10 @@ function createToolsFixture(doc: CircuitDoc = createDoc()) {
     fit: () => {},
     panBy: () => {},
     setLeftButtonPans: () => {},
-    toggleTopView: () => {},
+    toggle2D: () => {},
+    is2D: false,
+    onMode: () => {},
+    onTurn: () => {},
     frameFace: () => {},
     peek: () => {},
   };
@@ -371,10 +378,15 @@ function createToolsFixture(doc: CircuitDoc = createDoc()) {
     setPowerJumper: () => {},
     setDragGlow: () => {},
   };
-  const canvas: any = mockElement();
+  const listeners = new Map<string, (e: any) => void>();
+  const canvas: any = {
+    ...mockElement(),
+    addEventListener: (type: string, fn: (e: any) => void) => void listeners.set(type, fn),
+    setPointerCapture: () => {},
+  };
 
   const tools = new Tools(view, store, sync, sim, canvas);
-  return { tools, store, sync, view, setSurface };
+  return { tools, store, sync, view, setSurface, listeners };
 }
 
 describe('seeing a hole that something stands in front of', () => {
@@ -530,5 +542,382 @@ describe('board group selection and movement', () => {
       (tools as any).startDrag({ item: { kind: 'part', id: 'r1' } }, new THREE.Vector3(0, 0, 0));
     }).not.toThrow();
     expect((tools as any).gesture).toBeNull();
+  });
+});
+
+describe('working in 2D', () => {
+  /** Tools over a desk where two holes are `apart` px from each other, and what was asked of the view. */
+  function flat(apart: number) {
+    const made = createToolsFixture();
+    const { view, listeners, tools } = made;
+    const asked: [string, ...unknown[]][] = [];
+    const note =
+      (name: string, back?: unknown) =>
+      (...args: unknown[]) => {
+        asked.push([name, ...args]);
+        return back;
+      };
+    Object.assign(view, {
+      is2D: true,
+      mmPerPixel: () => 2.54 / apart,
+      coveredRight: () => 0,
+      coveredBottom: () => 0,
+      zoomAt: note('zoomAt'),
+      startGlides: () => {},
+      undoGlides: note('undoGlides'),
+      slideBy: note('slideBy', [0, 0]),
+      panBy: note('panBy'),
+      fit: note('fit'),
+      touchMove: note('touchMove'),
+    });
+    let now = 1000;
+    const send = (type: string, x: number, y: number, after = 16, more: object = {}): void =>
+      listeners.get(type)!({
+        pointerType: 'touch',
+        pointerId: 1,
+        button: 0,
+        clientX: x,
+        clientY: y,
+        timeStamp: (now += after),
+        preventDefault: () => {},
+        ...more,
+      });
+    const tap = (x: number, y: number, held = 60): void => {
+      send('pointerdown', x, y);
+      send('pointerup', x, y, held);
+    };
+    const names = () => asked.map(([name]) => name);
+    return { ...made, t: tools as any, asked, names, send, tap };
+  }
+
+  it('zooms in at a finger’s tap where the holes are too small to tell apart, and wires where they aren’t', () => {
+    const small = flat(5);
+    small.t.mode = 'wire';
+    small.tap(300, 200);
+    expect(small.names()).toEqual(['zoomAt']);
+    expect(small.asked[0][1]).toMatchObject({ x: 300, y: 200 });
+    // To where a fingertip can pick one.
+    expect((small.asked[0][2] as number) * 5).toBeGreaterThanOrEqual(24);
+
+    const big = flat(24);
+    big.t.mode = 'wire';
+    big.tap(300, 200);
+    expect(big.names()).toEqual([]);
+  });
+
+  it('leaves a finger that takes its time, aiming by the magnifier, to land where it is', () => {
+    const { t, tap, names } = flat(5);
+    t.mode = 'wire';
+    tap(300, 200, 700);
+    expect(names()).toEqual([]);
+  });
+
+  it('goes in at a double tap on the desk, and back out to everything at another', () => {
+    const far = flat(5);
+    far.tap(300, 200);
+    expect(far.names()).toEqual([]);
+    far.tap(304, 203, 60);
+    expect(far.names()).toEqual(['zoomAt']);
+
+    const near = flat(24);
+    near.tap(300, 200);
+    near.tap(304, 203, 60);
+    expect(near.names()).toEqual(['fit']);
+
+    // Two taps in two places are two taps.
+    const apart = flat(5);
+    apart.tap(300, 200);
+    apart.tap(420, 203, 60);
+    expect(apart.names()).toEqual([]);
+  });
+
+  it('takes a finger to have let go where it was, not where it rolled to as it lifted', () => {
+    const { t, send } = flat(24);
+    const at: number[] = [];
+    t.mode = 'wire';
+    const track = t.track.bind(t);
+    t.track = (e: { clientX: number }) => (at.push(e.clientX), track(e));
+    send('pointerdown', 300, 200);
+    for (let i = 0; i < 10; i++) send('pointermove', 340, 200, 30);
+    send('pointermove', 346, 203, 10);
+    send('pointerup', 348, 204, 8);
+    expect(at.at(-1)).toBe(340);
+    // Still on its way somewhere, it lands where it lifts.
+    send('pointerdown', 300, 200);
+    for (let i = 1; i <= 10; i++) send('pointermove', 300 + 12 * i, 200);
+    send('pointerup', 420, 200, 8);
+    expect(at.at(-1)).toBe(420);
+  });
+
+  it('pans by two fingers without zooming, till they really open or close', () => {
+    const { send, asked } = flat(24);
+    const other = { pointerId: 2 };
+    send('pointerdown', 300, 300);
+    send('pointerdown', 400, 300, 16, other);
+    for (let i = 1; i <= 5; i++) {
+      send('pointermove', 300 + 10 * i, 300);
+      send('pointermove', 400 + 10 * i + (i % 2) * 3, 300, 16, other);
+    }
+    expect(asked.every(([name, , , twist, pinch]) => name === 'touchMove' && !twist && !pinch)).toBe(true);
+    for (let i = 1; i <= 5; i++) send('pointermove', 450 + 10 * i, 300, 16, other);
+    expect(asked.at(-1)![4]).toBe(true);
+  });
+
+  it('moves the desk by a trackpad and zooms by a mouse, and turns a knob only by a wheel on it', () => {
+    const { t, send, names, asked } = flat(24);
+    const wheel = (e: object, after = 300) =>
+      send('wheel', 300, 200, after, { deltaX: 0, deltaY: 0, deltaMode: 0, wheelDeltaY: 0, ...e });
+    wheel({ deltaX: 3, deltaY: 9, wheelDeltaY: -9 });
+    expect(asked.at(-1)).toEqual(['slideBy', -3, -9]);
+    wheel({ deltaY: -100, wheelDeltaY: 120 });
+    expect(names()).toEqual(['slideBy', 'zoomAt']);
+    // What looked like a notch was a slide beginning: its zoom is taken back.
+    wheel({ deltaY: 41, wheelDeltaY: -41 }, 16);
+    expect(names().slice(2)).toEqual(['undoGlides', 'slideBy']);
+    asked.length = 2;
+    let turned = 0;
+    t.turnMeter = () => turned++;
+    t.hoverItem = { kind: 'meter', id: 'm1', dial: true };
+    wheel({ deltaY: 2, deltaX: 1 });
+    expect(turned).toBe(0);
+    wheel({ deltaY: 100, wheelDeltaY: -120 });
+    expect(turned).toBe(1);
+    expect(names()).toEqual(['slideBy', 'zoomAt', 'slideBy']);
+  });
+
+  it('turns a knob by a mouse’s wheel with Shift held, and whatever the wheel is set to do on the desk', () => {
+    const { t, send, names } = flat(24);
+    const knob = (e: object): unknown => {
+      const set: unknown[] = [];
+      t.setSupply = (_: string, to: unknown) => set.push(to);
+      t.supplyValue = () => 5;
+      t.hoverItem = { kind: 'supply', id: 's1', knob: 'volts' };
+      send('wheel', 300, 200, 300, { deltaX: 0, deltaY: 0, deltaMode: 0, wheelDeltaY: 0, ...e });
+      return set[0];
+    };
+    const plain = knob({ deltaY: -100, wheelDeltaY: 120 });
+    expect(plain).toBeDefined();
+    const coarse = knob({ deltaY: -100, wheelDeltaY: 120, shiftKey: true });
+    expect(coarse).toEqual({ volts: 6 });
+    expect(coarse).not.toEqual(plain);
+    // Some browsers turn it sideways themselves.
+    expect(knob({ deltaX: -100, wheelDeltaX: 120, shiftKey: true })).toEqual(coarse);
+    t.wheel.setting = 'moves';
+    expect(knob({ deltaY: -100, wheelDeltaY: 120 })).toEqual(plain);
+    expect(names()).toEqual([]);
+    // Fingers sliding over it still move the desk.
+    expect(knob({ deltaX: 1, deltaY: 3, wheelDeltaY: -3 })).toBeUndefined();
+    expect(names()).toEqual(['slideBy']);
+  });
+
+  it('knows a mouse in Firefox, which counts in lines only if asked for the unit before the distance', () => {
+    const { t, names } = flat(24);
+    let lines: boolean | null = null;
+    // A quarter of a notch, from a wheel that turns smoothly: only the unit tells it from a trackpad.
+    t.onWheel({
+      get deltaMode() {
+        return (lines ??= true) ? 1 : 0;
+      },
+      get deltaY() {
+        return (lines ??= false) ? 0.75 : 25;
+      },
+      deltaX: 0,
+      wheelDeltaY: -30,
+      timeStamp: 5000,
+      clientX: 300,
+      clientY: 200,
+      preventDefault: () => {},
+    });
+    expect(names()).toEqual(['zoomAt']);
+  });
+
+  it('takes a finger that had rested to have let go where it rested, though it sent nothing the while', () => {
+    const { t, send } = flat(24);
+    const at: number[] = [];
+    t.mode = 'wire';
+    const track = t.track.bind(t);
+    t.track = (e: { clientX: number }) => (at.push(e.clientX), track(e));
+    send('pointerdown', 300, 200);
+    send('pointermove', 340, 200, 30);
+    send('pointermove', 343, 201, 600);
+    send('pointermove', 346, 203, 16);
+    send('pointerup', 346, 203, 4);
+    expect(at.at(-1)).toBe(340);
+  });
+
+  it('puts a carried supply’s leads in like any wire: in to tell the holes apart, and never as a double tap', () => {
+    const lead = (apart: number) => {
+      const made = flat(apart);
+      const put: number[] = [];
+      made.t.dragIn = { kind: 'supply', at: null, carried: true };
+      made.t.track = (e: { clientX: number }) => {
+        made.t.hover = { ref: { board: 'b1', hole: `a${e.clientX}` }, world: new THREE.Vector3() };
+      };
+      made.t.refresh = () => {};
+      made.t.click = () => put.push(1);
+      return { ...made, put };
+    };
+    const small = lead(5);
+    small.tap(300, 200);
+    expect(small.names()).toEqual(['zoomAt']);
+    expect(small.put).toHaveLength(0);
+    const big = lead(24);
+    big.tap(300, 200);
+    big.tap(312, 200);
+    expect(big.put).toHaveLength(2);
+    expect(big.names()).toEqual([]);
+  });
+
+  it('doesn’t slide the desk from under a finger put down at the edge, wherever the one before was', () => {
+    const frames: ((now: number) => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (fn: (now: number) => void) => frames.push(fn));
+    vi.stubGlobal('window', { ...window, setTimeout: () => 0 });
+    vi.stubGlobal('clearTimeout', () => {});
+    try {
+      const { t, send, names } = flat(24);
+      t.mode = 'wire';
+      t.pending = { ref: { board: 'b1', hole: 'a1' }, world: new THREE.Vector3() };
+      const wait = (ms: number): void => {
+        const from = performance.now();
+        for (let at = 0; at <= ms; at += 16) for (const fn of frames.splice(0)) fn(from + at);
+      };
+      const rest = (): void => {
+        send('pointermove', 793, 300);
+        send('pointermove', 792, 300);
+        wait(600);
+      };
+      send('pointerdown', 400, 300);
+      send('pointermove', 401, 300);
+      send('pointerup', 401, 300);
+      t.pending = { ref: { board: 'b1', hole: 'a1' }, world: new THREE.Vector3() };
+      send('pointerdown', 792, 300);
+      rest();
+      expect(names()).not.toContain('slideBy');
+      send('pointerup', 792, 300);
+      // Brought there from the middle, it does.
+      t.pending = { ref: { board: 'b1', hole: 'a1' }, world: new THREE.Vector3() };
+      send('pointerdown', 400, 300);
+      send('pointermove', 420, 300);
+      rest();
+      expect(names()).toContain('slideBy');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('draws a wire from where its post is by now, though the instrument has lain down since', () => {
+    const { t, sync } = flat(24);
+    const start = { ref: { board: 's1', hole: '+' }, world: new THREE.Vector3(0, 18, 0) };
+    t.pending = start;
+    expect(t.placeOf(start).y).toBe(18);
+    sync.holeWorld = () => new THREE.Vector3(0, 28, -26);
+    expect(t.placeOf(start).y).toBe(28);
+    t.markers.setStart = vi.fn();
+    t.refresh();
+    expect(t.markers.setStart.mock.calls.at(-1)[0].y).toBe(28);
+  });
+
+  it('moves nothing by the arrow keys where the circuit is only played', () => {
+    const { t, asked, store } = flat(24);
+    t.playOnly = true;
+    t.selection = { kind: 'board', id: store.doc.boards[0].id };
+    const was = JSON.stringify(store.doc);
+    t.onKeyDown({ key: 'ArrowRight', code: 'ArrowRight', target: null, preventDefault: () => {} });
+    expect(JSON.stringify(store.doc)).toBe(was);
+    expect(asked).toEqual([['panBy', -90, 0]]);
+  });
+
+  it('pans by the arrow keys with nothing selected', () => {
+    const { t, asked } = flat(24);
+    const key = (k: string) =>
+      t.onKeyDown({ key: k, code: k, target: null, preventDefault: () => {}, ctrlKey: false, metaKey: false });
+    key('ArrowRight');
+    key('ArrowUp');
+    expect(asked).toEqual([
+      ['panBy', -90, 0],
+      ['panBy', 0, 90],
+    ]);
+  });
+});
+
+describe('instruments kept out of each other', () => {
+  const SIZES = { scopes: SCOPE_SIZE, supplies: SUPPLY_SIZE, generators: GENERATOR_SIZE, meters: METER_SIZE };
+  /** Any two cases, or a case and a board, that are inside each other as they stand in 3D. */
+  function clashes(doc: CircuitDoc): string[] {
+    const boxes = [
+      ...Object.entries(SIZES).flatMap(([list, size]) =>
+        ((doc as any)[list] ?? []).map((o: any) => ({ ...o, w: size.x, d: size.z })),
+      ),
+      ...doc.boards.map((b) => ({ ...b, w: boardSpec(b.type).length, d: boardSpec(b.type).width })),
+    ];
+    return boxes.flatMap((a, i) =>
+      boxes
+        .slice(i + 1)
+        .filter((b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 - 0.05 && Math.abs(a.z - b.z) < (a.d + b.d) / 2 - 0.05)
+        .map((b) => `${a.id} in ${b.id}`),
+    );
+  }
+
+  // Lying on their backs in 2D they're shallower than they stand, so there they'd look clear when they aren't.
+  it.each([true, false])('wherever they’re dragged, in 2D: %s', (is2D) => {
+    const doc = createDoc();
+    doc.scopes = [{ id: 'scope', x: -120, z: -180, timebase: 0.1, voltsPerDiv: 2 } as ScopeDoc];
+    doc.supplies = [{ id: 'supply', x: 60, z: -180, volts: 5, limit: 1 }];
+    doc.generators = [{ id: 'generator', x: -240, z: 60, hz: 1000, volts: 2, offset: 0, wave: 'sine' }];
+    doc.meters = [{ id: 'meter', x: 200, z: -150, mode: 'dcv' }];
+    expect(clashes(doc)).toEqual([]);
+    const { tools, store, view, setSurface } = createToolsFixture(doc);
+    view.is2D = is2D;
+    const t = tools as any;
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let moved = 0;
+    for (let n = 0; n < 400; n++) {
+      const d = store.doc;
+      const all = [...d.scopes!, ...d.supplies!, ...d.generators!, ...d.meters!];
+      const own = all[Math.floor(random() * all.length)];
+      const onto = [...all, ...d.boards].filter((o) => o.id !== own.id)[Math.floor(random() * all.length)];
+      const was = { x: own.x, z: own.z };
+      t.gesture = { kind: 'instrument', x: 0, y: 0, id: own.id, from: new THREE.Vector3(), was, moved: false };
+      const to = { x: onto.x - own.x + (random() - 0.5) * 140, z: onto.z - own.z + (random() - 0.5) * 180 };
+      for (let k = 1; k <= 4; k++) {
+        setSurface(new THREE.Vector3((to.x * k) / 4, 0, (to.z * k) / 4));
+        t.moveInstrument(t.gesture);
+        expect(clashes(store.doc)).toEqual([]);
+      }
+      t.gesture = null;
+      const now = [...store.doc.scopes!, ...store.doc.supplies!, ...store.doc.generators!, ...store.doc.meters!];
+      if (now.find((o) => o.id === own.id)!.x !== was.x) moved++;
+    }
+    expect(moved).toBeGreaterThan(300);
+  });
+
+  it('shows the desk one takes up standing while something’s moved in 2D, and only then', () => {
+    const doc = createDoc();
+    doc.supplies = [{ id: 'supply', x: 60, z: -180, volts: 5, limit: 1 }];
+    // As tall as it's deep: on its back it covers all it does standing.
+    doc.scopes = [{ id: 'scope', x: -120, z: -180, timebase: 0.1, voltsPerDiv: 2 } as ScopeDoc];
+    const { tools, view } = createToolsFixture(doc);
+    const t = tools as any;
+    const shown = (): THREE.Box3[] => t.deskTaken();
+    const drag = { kind: 'instrument', x: 0, y: 0, id: 'supply', from: new THREE.Vector3(), was: { x: 60, z: -180 } };
+    view.is2D = true;
+    expect(shown()).toEqual([]);
+    t.gesture = { ...drag, moved: false };
+    expect(shown()).toEqual([]);
+    t.gesture = { ...drag, moved: true };
+    const [box, ...rest] = shown();
+    expect(rest).toEqual([]);
+    // From the back of the standing case to the top edge of the lying one.
+    expect(box.min.z).toBeCloseTo(-180 - SUPPLY_SIZE.z / 2, 9);
+    expect(box.max.z).toBeCloseTo(-180 + SUPPLY_SIZE.z / 2 - SUPPLY_SIZE.y, 9);
+    expect(box.max.x - box.min.x).toBeCloseTo(SUPPLY_SIZE.x, 9);
+    view.is2D = false;
+    expect(shown()).toEqual([]);
+    // One being brought in shows its own as well.
+    view.is2D = true;
+    t.gesture = null;
+    t.dragIn = { kind: 'generator', at: { x: 0, z: 200 } };
+    expect(shown()).toHaveLength(2);
   });
 });

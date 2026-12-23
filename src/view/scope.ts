@@ -51,6 +51,8 @@ import {
   printedPanel,
   ribbedKnob,
 } from './instrument';
+import { boxOf, lyingObstacle, pointOn, rayOn, setPose } from './pose';
+import { boxObstacle, type Obstacle } from './routing';
 
 const FRONT = S.z / 2;
 const PANEL = panelOf(S);
@@ -766,8 +768,8 @@ class ScopeModel {
     groundAll(this.root);
   }
 
-  set(doc: ScopeDoc): void {
-    this.root.position.set(doc.x, 0, doc.z);
+  set(doc: ScopeDoc, tipped = 0): void {
+    setPose(this.root, doc, S, tipped);
     this.doc = doc;
     // Endless knobs: each step turns them a little further.
     const turn = (list: readonly number[], v: number): number => -list.indexOf(v) * (Math.PI / 10);
@@ -899,12 +901,29 @@ class ScopeModel {
 
 /* ----------------------------------------------------------------------------- layer --- */
 
+/** What of the desk a scope answers for under the pointer, as its own model has it. */
+const ROOM = new THREE.Box3(
+  new THREE.Vector3(-S.x / 2, 0, -S.z / 2),
+  new THREE.Vector3(S.x / 2, S.y + 4, FRONT + KNOB_DEPTH),
+);
+
+/** What wires keep out of: the case, and room over it. */
+export const scopeObstacle = (at: { x: number; z: number }, lying = false): Obstacle =>
+  lying
+    ? lyingObstacle(at, S, KNOB_DEPTH)
+    : boxObstacle(at.x - S.x / 2, at.x + S.x / 2, at.z - S.z / 2, at.z + S.z / 2, S.y + 8, 0);
+
 /** Every scope on the desk. */
 export class ScopeLayer extends THREE.Group {
   private readonly models = new Map<Id, ScopeModel>();
   private readonly raycaster = new THREE.Raycaster();
+  private docs: readonly ScopeDoc[] = [];
+  /** Whether they lie on their backs (see pose.ts), and how far they've got: 0 standing, 1 lying. */
+  private lying = false;
+  private tipped = 0;
 
   update(docs: readonly ScopeDoc[]): void {
+    this.docs = docs.slice();
     const seen = new Set<Id>();
     for (const doc of docs) {
       seen.add(doc.id);
@@ -914,13 +933,22 @@ export class ScopeLayer extends THREE.Group {
         this.models.set(doc.id, model);
         this.add(model.root);
       }
-      model.set(doc);
+      model.set(doc, this.tipped);
     }
     for (const [id, model] of this.models) {
       if (seen.has(id)) continue;
       this.remove(model.root);
       model.dispose();
       this.models.delete(id);
+    }
+  }
+
+  lay(lying: boolean, tipped = lying ? 1 : 0): void {
+    this.lying = lying;
+    this.tipped = tipped;
+    for (const doc of this.docs) {
+      const root = this.models.get(doc.id)?.root;
+      if (root) setPose(root, doc, S, tipped);
     }
   }
 
@@ -960,46 +988,41 @@ export class ScopeLayer extends THREE.Group {
     let best: ScopeHit | null = null;
     const hit = new THREE.Vector3();
     for (const [id, model] of this.models) {
-      const { x, z } = model.root.position;
-      const box = new THREE.Box3(
-        new THREE.Vector3(x - S.x / 2, 0, z - S.z / 2),
-        new THREE.Vector3(x + S.x / 2, S.y + 4, z + FRONT + KNOB_DEPTH),
-      );
-      if (!ray.intersectBox(box, hit)) continue;
-      const distance = hit.distanceTo(ray.origin);
+      const own = rayOn(model.root, ray);
+      if (!own.intersectBox(ROOM, hit)) continue;
+      const distance = hit.distanceTo(own.origin);
       if (best && distance >= best.distance) continue;
       // What's really under the ray first: a knob stands in front of the key below it, and the case in front
       // of both from behind.
       let control = controlUnder<ScopeControl>(this.raycaster, ray, model.root);
       // Then a little room round each, for the front as seen from the front.
       const at = (depth: number): THREE.Vector3 | null =>
-        ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -(z + FRONT + depth)), new THREE.Vector3());
-      const fromFront = ray.direction.z < 0;
+        own.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -(FRONT + depth)), new THREE.Vector3());
+      const fromFront = own.direction.z < 0;
       const knobFace = fromFront && !control ? at(KNOB_DEPTH * 0.6) : null;
       if (knobFace)
         for (const [k, c] of Object.entries(SCOPE_KNOBS) as [ScopeKnob, (typeof SCOPE_KNOBS)[ScopeKnob]][])
-          if (Math.hypot(knobFace.x - (x + c.x), knobFace.y - c.y) < c.r + 0.8) control = k;
+          if (Math.hypot(knobFace.x - c.x, knobFace.y - c.y) < c.r + 0.8) control = k;
       const buttonFace = fromFront && !control ? at(BUTTON_DEPTH) : null;
       if (buttonFace)
         for (const [b, c] of Object.entries(SCOPE_BUTTONS) as [ScopeButton, (typeof SCOPE_BUTTONS)[ScopeButton]][])
-          if (Math.abs(buttonFace.x - (x + c.x)) < c.w / 2 + 0.5 && Math.abs(buttonFace.y - c.y) < c.h / 2 + 0.5)
-            control = b;
+          if (Math.abs(buttonFace.x - c.x) < c.w / 2 + 0.5 && Math.abs(buttonFace.y - c.y) < c.h / 2 + 0.5) control = b;
       // Which half of a knob: by where the ray meets its face.
       const knob = control && control in SCOPE_KNOBS ? (control as ScopeKnob) : null;
-      const side = knob ? ((at(depthOf(knob)) ?? hit).x < x + SCOPE_KNOBS[knob].x ? -1 : 1) : undefined;
-      best = { id, control, ...(side ? { side } : {}), distance, point: hit.clone() };
+      const side = knob ? ((at(depthOf(knob)) ?? hit).x < SCOPE_KNOBS[knob].x ? -1 : 1) : undefined;
+      best = { id, control, ...(side ? { side } : {}), distance, point: ray.at(distance, new THREE.Vector3()) };
     }
     return best;
   }
 
-  /** Grows `box` to take in every scope, or just `only`. */
-  expand(box: THREE.Box3, only?: Id): void {
-    for (const [id, model] of this.models) {
-      if (only && id !== only) continue;
-      const { x, z } = model.root.position;
-      box.expandByPoint(new THREE.Vector3(x - S.x / 2, 0, z - S.z / 2));
-      box.expandByPoint(new THREE.Vector3(x + S.x / 2, S.y + 4, z + FRONT + 10));
-    }
+  /** Grows `box` to take in every scope, or just `only`: once they have settled, or tipped this far. */
+  expand(box: THREE.Box3, only?: Id, tipped = this.lying ? 1 : 0): void {
+    for (const doc of this.docs) if (!only || doc.id === only) box.union(boxOf(doc, S, tipped, 4, 10));
+  }
+
+  /** Where one of its sockets is: once it has settled, or tipped this far. */
+  post(at: { x: number; z: number }, name: ScopeTerminalName, tipped = this.lying ? 1 : 0): THREE.Vector3 {
+    return pointOn(at, S, SCOPE_TERMINALS[name], tipped);
   }
 }
 

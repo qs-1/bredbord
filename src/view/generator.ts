@@ -8,6 +8,7 @@ import {
   GENERATOR_SIZE as S,
   GENERATOR_TERMINALS,
   GENERATOR_USUAL,
+  type GeneratorTerminalName,
   isRecorded,
   isSound,
   speedSays,
@@ -36,6 +37,7 @@ import {
   segments,
   SEGMENTS,
 } from './instrument';
+import { boxOf, lyingObstacle, pointOn, rayOn, setPose } from './pose';
 import { boxObstacle, type Obstacle } from './routing';
 
 const FRONT = S.z / 2;
@@ -53,7 +55,8 @@ const DISPLAY = { x: -13, y: 40.5, w: 70, h: 13 };
 const PX = 10;
 
 /** What wires keep out of: the case, and what sticks out of its front. Its posts stay open, for leads to clip on to. */
-export function generatorObstacles({ x, z }: { x: number; z: number }): Obstacle[] {
+export function generatorObstacles({ x, z }: { x: number; z: number }, lying = false): Obstacle[] {
+  if (lying) return [lyingObstacle({ x, z }, S, KNOB.depth)];
   const r = KNOB.r + 0.4;
   return [
     boxObstacle(x - S.x / 2, x + S.x / 2, z - S.z / 2, z + S.z / 2, S.y + 6, 0),
@@ -183,8 +186,8 @@ class GeneratorModel {
     groundAll(this.group);
   }
 
-  place(doc: GeneratorDoc): void {
-    this.group.position.set(doc.x, 0, doc.z);
+  place(doc: GeneratorDoc, tipped = 0): void {
+    setPose(this.group, doc, S, tipped);
     for (const name of Object.keys(this.knobs) as GeneratorKnob[])
       this.knobs[name].rotation.z = KNOB_SWEEP * (1 - 2 * turnOf(doc, name));
     this.output.material = doc.off ? KEYS.off : KEYS.green;
@@ -278,12 +281,18 @@ export interface GeneratorHit {
   distance: number;
 }
 
+/** What of the desk a generator answers for under the pointer, as its own model has it. */
+const ROOM = new THREE.Box3(new THREE.Vector3(-S.x / 2, 0, -S.z / 2), new THREE.Vector3(S.x / 2, S.y + 2, FRONT + 10));
+
 /** Every signal generator on the desk. */
 export class GeneratorLayer {
   readonly group = new THREE.Group();
   private models = new Map<Id, GeneratorModel>();
   private docs: readonly GeneratorDoc[] = [];
   private readonly raycaster = new THREE.Raycaster();
+  /** Whether they lie on their backs (see pose.ts), and how far they've got: 0 standing, 1 lying. */
+  private lying = false;
+  private tipped = 0;
 
   update(generators: readonly GeneratorDoc[]): void {
     this.docs = generators.slice();
@@ -291,7 +300,7 @@ export class GeneratorLayer {
     for (const doc of generators) {
       let model = this.models.get(doc.id);
       if (!model) this.group.add((model = new GeneratorModel()).group);
-      model.place(doc);
+      model.place(doc, this.tipped);
       next.set(doc.id, model);
     }
     for (const [id, model] of this.models) {
@@ -302,31 +311,35 @@ export class GeneratorLayer {
     this.models = next;
   }
 
+  lay(lying: boolean, tipped = lying ? 1 : 0): void {
+    this.lying = lying;
+    this.tipped = tipped;
+    for (const doc of this.docs) this.models.get(doc.id)?.place(doc, tipped);
+  }
+
   /** The generator under the ray, and which knob or key if it's on one. */
   pick(ray: THREE.Ray): GeneratorHit | null {
     let best: GeneratorHit | null = null;
     const hit = new THREE.Vector3();
-    for (const doc of this.docs) {
-      if (!ray.intersectBox(this.boxOf(doc), hit)) continue;
-      const distance = hit.distanceTo(ray.origin);
+    for (const [id, model] of this.models) {
+      const own = rayOn(model.group, ray);
+      if (!own.intersectBox(ROOM, hit)) continue;
+      const distance = hit.distanceTo(own.origin);
       if (best && distance >= best.distance) continue;
-      const model = this.models.get(doc.id);
-      const control = model && controlUnder<GeneratorControl>(this.raycaster, ray, model.group);
-      best = { id: doc.id, point: hit.clone(), distance, ...(control ? { control } : {}) };
+      const control = controlUnder<GeneratorControl>(this.raycaster, ray, model.group);
+      best = { id, point: ray.at(distance, new THREE.Vector3()), distance, ...(control ? { control } : {}) };
     }
     return best;
   }
 
-  private boxOf(doc: { x: number; z: number }): THREE.Box3 {
-    return new THREE.Box3(
-      new THREE.Vector3(doc.x - S.x / 2, 0, doc.z - S.z / 2),
-      new THREE.Vector3(doc.x + S.x / 2, S.y + 2, doc.z + FRONT + 10),
-    );
+  /** Grows `box` to take in every generator, or just `only`: once they have settled, or tipped this far. */
+  expand(box: THREE.Box3, only?: GeneratorDoc, tipped = this.lying ? 1 : 0): void {
+    for (const doc of only ? [only] : this.docs) box.union(boxOf(doc, S, tipped, 2, 10));
   }
 
-  /** Grows `box` to take in every generator, or just `only`. */
-  expand(box: THREE.Box3, only?: GeneratorDoc): void {
-    for (const doc of only ? [only] : this.docs) box.union(this.boxOf(doc));
+  /** Where one of its posts is: once it has settled, or tipped this far. */
+  post(at: { x: number; z: number }, name: GeneratorTerminalName, tipped = this.lying ? 1 : 0): THREE.Vector3 {
+    return pointOn(at, S, GENERATOR_TERMINALS[name], tipped);
   }
 }
 

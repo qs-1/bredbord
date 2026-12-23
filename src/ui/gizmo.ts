@@ -17,7 +17,7 @@ const TURN = 0.012;
 
 const [ACROSS, UP, DEEP] = ['#ad5147', '#54784a', '#4a6f9c'];
 const SIDES = [
-  { from: new THREE.Vector3(0, 1, 0), letter: 'T', name: 'From above', color: UP, key: 'T' },
+  { from: new THREE.Vector3(0, 1, 0), letter: 'T', name: 'From above, in 2D', color: UP, key: 'T' },
   { from: new THREE.Vector3(0, 0, 1), letter: 'F', name: 'From the front', color: DEEP },
   { from: new THREE.Vector3(1, 0, 0), letter: 'R', name: 'From the right', color: ACROSS },
   { from: new THREE.Vector3(0, 0, -1), letter: 'B', name: 'From behind', color: DEEP },
@@ -50,6 +50,10 @@ export class Gizmo {
     }
     this.root.addEventListener('pointerdown', (e) => this.press(e));
     view.onCameraChange(() => this.draw());
+    // In 2D there's no turning the desk.
+    const show = (is2D: boolean): void => void (this.root.inert = is2D);
+    view.onMode(show);
+    show(view.is2D);
     this.draw();
   }
 

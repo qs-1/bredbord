@@ -60,7 +60,7 @@ import {
   stepSetting,
 } from '../../engine/scope';
 import { GENERATOR_SIZE, wavesOf } from '../../engine/generator';
-import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../../engine/supply';
+import { SUPPLY_SIZE } from '../../engine/supply';
 import { writeFlag } from '../../ui/settings';
 import type { ScreenTag } from '../../ui/tags';
 import { buildPart, buttonCapAt, potKnobAt, powerJumperAt, pushKnobAt, slideLeverAt } from '../../view/components';
@@ -70,6 +70,7 @@ import { moduleControlAt } from '../../view/modules';
 import { owned, tube } from '../../view/geometry';
 import { Markers, MAX_PROBES, ProbePins, type MarkerTone } from '../../view/markers';
 import { ghostify } from '../../view/materials';
+import { boxOf, roomBehind } from '../../view/pose';
 import type { ScopeControl, ScopeKnob } from '../../view/scope';
 import type { SupplyKnob } from '../../view/supply';
 import { isGeneratorKnob, type GeneratorControl } from '../../view/generator';
@@ -128,6 +129,7 @@ import {
 import { Highlights } from './highlights';
 import { boardWithParts, mergeInto, type Merged } from '../../engine/merge';
 import { bendable, flips, placementFor, straddles, twoLegged, type Placement } from './placement';
+import { wheelPixels, WheelReader } from './wheel';
 
 export type ToolMode = 'select' | 'wire' | 'probe' | 'note' | 'place';
 
@@ -265,6 +267,8 @@ type GestureOf<K extends Gesture['kind']> = Extract<Gesture, { kind: K }>;
 
 /** Radians two fingers have to twist before the view turns with them, so a pinch doesn't turn it by accident. */
 const TWIST_START = 0.25;
+/** How far they have to go apart or together, px, before they zoom in 2D as well as pan. */
+const PINCH_START = 14;
 /** Pixels apart two fingers have to be for their twist to count. */
 const TWIST_SPAN = 80;
 /** Pixels the pointer has to travel before a press becomes a drag. */
@@ -283,6 +287,10 @@ const SUPPLY_STEP: Record<SupplyKnob, { pixel: number; notch: number; coarse: nu
 };
 /** How close (mm) the pointer has to be to a wire's bend handle to grab it. */
 const HANDLE_REACH = 1.8;
+/** In 2D it's also so many px, for a mouse and for a finger, however far out the view is; up to so many times as far. */
+const HANDLE_PX = 7;
+const HANDLE_PX_TOUCH = 20;
+const HANDLE_MOST = 2.5;
 /**
  * How close (mm) to a hole's middle the pointer counts as on it, for wires: about the hole as drawn
  * (its funnel is 1.62 mm across), leaving a strip between neighbours where a bend goes just where
@@ -309,10 +317,46 @@ const ARROWS: Record<string, Arrow | undefined> = {
   arrowright: 'right',
 };
 
+/** With nothing selected, an arrow key shows this much more of what's that way, px. */
+const ARROW_PAN = 90;
+const ARROW_PANS: Record<Arrow, [number, number]> = {
+  up: [0, ARROW_PAN],
+  down: [0, -ARROW_PAN],
+  left: [ARROW_PAN, 0],
+  right: [-ARROW_PAN, 0],
+};
+
 const round1 = (v: number): number => Math.round(v * 10) / 10;
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 const desk = (v: THREE.Vector3): DeskPoint => ({ x: round1(v.x), z: round1(v.z) });
 /** The keys that work on a circuit played on its page: the view, power, pause and step. */
+/**
+ * In 2D, carrying something this near the edge of the view (px) moves the desk along under it, up to so many px a
+ * second right at the edge: a wire can go to a hole that isn't on the screen. Nearer for a finger, as a phone's screen
+ * is mostly edge.
+ */
+const EDGE = 44;
+const EDGE_TOUCH = 26;
+const EDGE_SPEED = 900;
+/** How long it has to be there first, ms: passing over the edge on the way out moves nothing. */
+const EDGE_WAIT = 220;
+
+/** With holes closer together on the screen than this, px, a tap can't tell them apart: it zooms in there instead. */
+const HOLES_APART_TO_TAP = 14;
+/** How far apart it leaves them. */
+const HOLES_APART_ZOOMED = 24;
+/** A finger held down longer than this, ms, aims with the magnifier, and what it lets go on is meant. */
+const TAP_MS = 220;
+/** A finger rolls as it lifts: it's taken to have let go where it was this long before, ms, if that's within so many px. */
+const ROLL_MS = 70;
+const ROLL_PX = 12;
+/** Two taps no further apart than this, in ms and px, are a double tap. */
+const DOUBLE_TAP_MS = 320;
+const DOUBLE_TAP_PX = 30;
+
+/** How far + and − zoom. */
+export const ZOOM_STEP = 0.7;
+
 /** How long (ms) a finger rests on a hole, drawing a wire, to bend the wire there instead of ending it. */
 const BEND_HOLD_MS = 450;
 
@@ -324,7 +368,7 @@ const NUMPAD_SIDES: Readonly<Record<string, THREE.Vector3>> = {
   Numpad9: new THREE.Vector3(0, 0, -1),
 };
 
-const PLAY_KEYS = new Set([' ', 'p', 'k', '.', 't', 'h', 'home']);
+const PLAY_KEYS = new Set([' ', 'p', 'k', '.', 't', 'h', 'home', '+', '=', '-', ...Object.keys(ARROWS)]);
 
 /** How far a joystick's stick is dragged to lean all the way, px, and how long it's held still to be pushed down, ms. */
 const STICK_PIXELS = 55;
@@ -340,6 +384,9 @@ const DIP_SLOT_REACH = 2.4;
 /** Whether the pointer has moved far enough from where it was pressed to count as a drag. */
 const movedFrom = (p: Pressed, e: { clientX: number; clientY: number; pointerType?: string }): boolean =>
   Math.hypot(e.clientX - p.x, e.clientY - p.y) > (e.pointerType === 'touch' ? DRAG_START_TOUCH : DRAG_START);
+
+/** The instruments that stand up, and lie down in 2D. */
+const INSTRUMENT_SIZE = { scope: SCOPE_SIZE, supply: SUPPLY_SIZE, generator: GENERATOR_SIZE } as const;
 
 type Instrument = Exclude<DeskKind, 'board'>;
 const isInstrument = (kind: ItemRef['kind']): kind is Instrument =>
@@ -534,7 +581,7 @@ export class Tools {
   }
 
   /** Where the button went down, and which button. */
-  private down: (Pressed & { button: number }) | null = null;
+  private down: (Pressed & { button: number; at: number }) | null = null;
   /** Scroll on a meter dial piled up toward the next position. */
   private wheelSum = 0;
   private readonly boxEl = document.createElement('div');
@@ -574,12 +621,27 @@ export class Tools {
   private readonly fingers = new Map<number, { x: number; y: number }>();
   /** Two fingers are moving the view; nothing else happens until the last finger is lifted. */
   private viewFingers = false;
+  /** How far the two fingers have gone apart, px, and whether that's far enough to zoom. */
+  private opened = 0;
+  private pinching = false;
   /** How far the two fingers have twisted, in radians; past TWIST_START they turn the view too. */
   private twisted = 0;
   /** The Select button is on (see `selecting`). */
   private multiSelect = false;
   /** Show the magnifier while a finger aims at a hole (a setting). */
   magnifier = true;
+  /** What the wheel, or two fingers on a trackpad, do in 2D. */
+  readonly wheel = new WheelReader();
+  /** The wheel is turning a knob, not the view: so it goes on till it rests, whatever comes under the pointer. */
+  private wheelOnKnob = false;
+  /** The last move of what's being carried near the edge of the view, and when the desk was last moved for it. */
+  private atEdge: { e: PointerEvent | { clientX: number; clientY: number }; since: number; then: number } | null = null;
+  /** What's carried has been away from the edges: aiming at a hole that's beside one doesn't move the desk. */
+  private beenInside = false;
+  /** Where a finger has just been, the latest last. */
+  private trail: (Pressed & { at: number })[] = [];
+  /** The last quick tap of a finger, for a second one on the same spot. */
+  private lastTap: (Pressed & { at: number }) | null = null;
   /** Lock: a mouse drag only moves what's already selected, as a finger's does (remembered). */
   selectFirst = false;
 
@@ -616,8 +678,10 @@ export class Tools {
     canvas.addEventListener('pointermove', (e) => {
       if (!this.fingerMove(e)) this.onPointerMove(e);
       this.aimLoupe(e);
+      this.followEdge(e);
     });
     canvas.addEventListener('pointerdown', (e) => {
+      this.leaveEdge();
       if (!this.fingerDown(e)) this.onPointerDown(e);
       this.aimLoupe(e);
     });
@@ -635,6 +699,7 @@ export class Tools {
       this.refresh();
     });
     canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    this.bindSafariPinch();
     canvas.addEventListener('dblclick', (e) => this.onDoubleClick(e));
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
@@ -650,6 +715,8 @@ export class Tools {
       this.endPointer();
     });
     view.onCameraChange(() => this.refresh());
+    // The camera can be there before the instruments have settled, and what's drawn round one goes by how it lies.
+    view.onTurn((_, done) => done && this.refresh());
     store.subscribe(() => {
       if (this.selection && !this.exists(this.selection)) this.selection = null;
       if (this.group.some((g) => !this.exists(g))) this.setGroup(this.group.filter((g) => this.exists(g)));
@@ -708,6 +775,7 @@ export class Tools {
 
   /** Starts dragging a part, a breadboard or a bench instrument in from the parts panel. */
   beginDragIn(what: PartDef | DeskKind): void {
+    this.leaveEdge();
     if (typeof what === 'string') {
       this.setMode('select');
       this.selection = null;
@@ -752,6 +820,8 @@ export class Tools {
     if (over) this.track(e);
     else this.pointerInside = false;
     this.refresh();
+    if (over) this.followEdge(e);
+    else this.atEdge = null;
   }
 
   /** A probe dragged in from the parts panel let go: over a hole it probes it. Back to selecting either way. */
@@ -1659,6 +1729,7 @@ export class Tools {
     this.touching = e.pointerType === 'touch';
     if (!this.touching) return false;
     this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.trail = [{ x: e.clientX, y: e.clientY, at: e.timeStamp }];
     if (this.viewFingers) return true;
     if (this.fingers.size < 2) return false;
     // A second finger: whatever the first one started is let go of unchanged, and the view moves.
@@ -1668,6 +1739,8 @@ export class Tools {
     this.cancelBendHold();
     this.viewFingers = true;
     this.twisted = 0;
+    this.opened = 0;
+    this.pinching = false;
     this.view.stopGliding();
     this.refresh();
     return true;
@@ -1678,7 +1751,12 @@ export class Tools {
     if (e.pointerType !== 'touch' || !was) return false;
     const now = { x: e.clientX, y: e.clientY };
     this.fingers.set(e.pointerId, now);
-    if (!this.viewFingers) return false;
+    if (!this.viewFingers) {
+      // From where it was ROLL_MS ago, however long it had rested there: a still finger sends nothing.
+      const rested = this.trail.findLastIndex((p) => e.timeStamp - p.at >= ROLL_MS);
+      this.trail = [...this.trail.slice(Math.max(0, rested)), { ...now, at: e.timeStamp }];
+      return false;
+    }
     const [a, b] = [...this.fingers.keys()];
     if (b === undefined || (e.pointerId !== a && e.pointerId !== b)) return true;
     const other = this.fingers.get(e.pointerId === a ? b : a)!;
@@ -1689,7 +1767,11 @@ export class Tools {
     // Close together, the angle between the fingers is mostly noise.
     const close = Math.hypot(to[1].x - to[0].x, to[1].y - to[0].y) < TWIST_SPAN;
     if (!close) this.twisted += Math.atan2(Math.sin(turn), Math.cos(turn));
-    this.view.touchMove(from, to, !close && Math.abs(this.twisted) > TWIST_START);
+    // In 2D, fingers sliding together don't zoom by the little they drift apart or together.
+    this.opened +=
+      Math.hypot(to[1].x - to[0].x, to[1].y - to[0].y) - Math.hypot(from[1].x - from[0].x, from[1].y - from[0].y);
+    this.pinching ||= !this.view.is2D || Math.abs(this.opened) > PINCH_START;
+    this.view.touchMove(from, to, !close && Math.abs(this.twisted) > TWIST_START, this.pinching);
     return true;
   }
 
@@ -1699,6 +1781,116 @@ export class Tools {
     if (!this.viewFingers) return false;
     if (!this.fingers.size) this.viewFingers = false;
     return true;
+  }
+
+  /** Where a finger that has just lifted was aiming: it rolls as it goes, often on to the next hole. */
+  private letGoAt(e: PointerEvent): { clientX: number; clientY: number } {
+    if (e.pointerType !== 'touch') return e;
+    const settled = this.trail.filter((p) => e.timeStamp - p.at >= ROLL_MS).at(-1) ?? this.trail[0];
+    const rolled = settled && Math.hypot(e.clientX - settled.x, e.clientY - settled.y) < ROLL_PX;
+    return rolled ? { clientX: settled.x, clientY: settled.y } : e;
+  }
+
+  /** Whether something is being carried that may be meant for a place off the edge of the view. */
+  private get carryingAcross(): boolean {
+    const g = this.gesture;
+    switch (g?.kind) {
+      case 'drag':
+      case 'group':
+      case 'board-group':
+        return true;
+      case 'bend':
+      case 'instrument':
+        return g.moved;
+      case 'span':
+      case 'box':
+        return g.active;
+      case 'pan':
+        return false;
+    }
+    if (g || this.viewFingers) return false;
+    // Dragged in from the parts list; or aimed with a finger, which can't move the view at the same time.
+    const aimed = this.touching && this.fingers.size === 1 && (!!this.pending || this.mode === 'place');
+    return (!!this.dragIn && !this.dragIn.carried) || this.droppingPart || !!this.copyDrag || aimed;
+  }
+
+  /** A new press: one that starts at the edge of the view, for something there, doesn't move the desk. */
+  private leaveEdge(): void {
+    this.beenInside = false;
+    this.atEdge = null;
+  }
+
+  /** Moves the desk along while something is carried near the edge of the view (2D only). */
+  private followEdge(e: PointerEvent | { clientX: number; clientY: number }): void {
+    const carrying = this.view.is2D && this.carryingAcross;
+    const near = carrying && !!this.towardsEdge(e);
+    if (!near) this.beenInside = carrying;
+    if (!near || !this.beenInside) {
+      this.atEdge = null;
+      return;
+    }
+    if (this.atEdge) {
+      this.atEdge.e = e;
+      return;
+    }
+    const since = performance.now();
+    this.atEdge = { e, since, then: since };
+    const step = (now: number): void => {
+      const { atEdge } = this;
+      const way = atEdge && this.carryingAcross ? this.towardsEdge(atEdge.e) : null;
+      if (!atEdge || !way) {
+        this.atEdge = null;
+        return;
+      }
+      const for_ = Math.min(50, Math.max(0, now - atEdge.then)) / 1000;
+      atEdge.then = now;
+      const by = now - atEdge.since < EDGE_WAIT ? 0 : EDGE_SPEED * for_;
+      const [dx, dy] = by ? this.view.slideBy(-way.x * by, -way.y * by) : [0, 0];
+      if (dx || dy) {
+        // A box being drawn starts where it did on the desk.
+        const box = this.gestureOf('box');
+        if (box) [box.x, box.y] = [box.x + dx, box.y + dy];
+        // What's carried stays under the pointer, over a new spot.
+        if (this.dragIn || this.droppingPart) {
+          this.track(atEdge.e);
+          this.refresh();
+        } else this.onPointerMove(atEdge.e as PointerEvent);
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  /** How hard the pointer pushes at the edges of the view, -1 to 1 each way, or null if it's away from them. */
+  private towardsEdge(e: { clientX: number; clientY: number }): { x: number; y: number } | null {
+    const r = this.canvas.getBoundingClientRect();
+    const edge = this.touching ? EDGE_TOUCH : EDGE;
+    const push = (at: number, low: number, high: number): number => {
+      const [before, after] = [at - low, high - at];
+      if (before < edge) return -(Math.min(1, (edge - before) / edge) ** 2);
+      return after < edge ? Math.min(1, (edge - after) / edge) ** 2 : 0;
+    };
+    const x = push(e.clientX, r.left, r.right - this.view.coveredRight());
+    const y = push(e.clientY, r.top, r.bottom - this.view.coveredBottom());
+    return x || y ? { x, y } : null;
+  }
+
+  /** Safari says a pinch on a trackpad in events of its own; everything else as a wheel with Ctrl down. */
+  private bindSafariPinch(): void {
+    type Gesture = Event & { scale: number; clientX: number; clientY: number };
+    let scale = 1;
+    const on = (type: string, fn: (e: Gesture) => void): void =>
+      this.canvas.addEventListener(type, (e) => {
+        // On an iPad the fingers themselves have been read already.
+        if (!this.view.is2D || this.fingers.size) return;
+        e.preventDefault();
+        fn(e as Gesture);
+      });
+    on('gesturestart', (e) => (scale = e.scale));
+    on('gesturechange', (e) => {
+      this.view.zoomAt({ x: e.clientX, y: e.clientY }, e.scale / scale);
+      scale = e.scale;
+    });
   }
 
   /**
@@ -1873,7 +2065,7 @@ export class Tools {
   }
 
   private onPointerDown(e: PointerEvent): void {
-    this.down = { x: e.clientX, y: e.clientY, button: e.button };
+    this.down = { x: e.clientX, y: e.clientY, button: e.button, at: e.timeStamp };
     this.cancelBendHold();
     if (this.mode === 'wire' && this.pending && e.pointerType === 'touch' && e.button === 0) {
       // Held still on a hole, the wire bends there when the finger lifts, as Alt+click does with a mouse.
@@ -2103,6 +2295,7 @@ export class Tools {
     const down = this.down;
     this.down = null;
     const held = this.bendHold?.fired ?? false;
+    const at = this.letGoAt(e);
     this.cancelBendHold();
     if (e.button === 1) this.middleDown = false;
     if (this.releaseRange() || this.releaseButton()) return;
@@ -2134,7 +2327,7 @@ export class Tools {
       case 'control':
         return this.refresh();
       case 'drag':
-        this.track(e);
+        this.track(at);
         return this.drop(g);
       case 'knob':
         // Turned, it was a turn. Clicked without turning it: the pot is picked, like any part, for its card.
@@ -2149,7 +2342,7 @@ export class Tools {
       case 'span':
         if (!g.active) break;
         // Dragged out from one hole to another: place it with its legs bent to reach.
-        this.track(e);
+        this.track(at);
         this.gesture = g;
         this.refresh();
         if (this.hover) this.placeAt(this.hover);
@@ -2171,13 +2364,52 @@ export class Tools {
     const aimed = e.pointerType === 'touch' && (this.mode !== 'select' || !!this.pasting);
     if (!down || down.button !== e.button || (movedFrom(down, e) && !aimed)) return;
     // Taps and pens can click without moving first, so re-aim at the click itself.
-    this.track(e);
+    this.track(at);
     this.refresh();
+    if (e.pointerType === 'touch' && this.doubleTap(e)) return;
+    // So are the leads of a bench supply being put down, a hole at a time.
+    const picking =
+      aimed || (e.pointerType === 'touch' && this.dragIn?.kind === 'supply' && this.dragIn.carried && !!this.hover);
+    if (picking && !this.hover?.terminal && e.timeStamp - down.at < TAP_MS && this.zoomToTell(e)) return;
     if (e.button === 0 && !this.spaceHeld) {
       this.bendHere = held;
       this.click(e.shiftKey || this.multiSelect, e.ctrlKey || e.metaKey);
       this.bendHere = false;
     } else if (e.button === 2) this.cancel();
+  }
+
+  /** How far apart two holes are on the screen, px. */
+  private holesApart(): number {
+    return PITCH / this.view.mmPerPixel();
+  }
+
+  /**
+   * A finger tapping a bare board or the desk twice, in 2D: goes in there, or back out to everything. Browsers on
+   * phones don't all send a double-click for it. True if that's what this tap was.
+   */
+  private doubleTap(e: PointerEvent): boolean {
+    const was = this.lastTap;
+    this.lastTap = null;
+    const bare = !this.hoverItem || this.hoverItem.kind === 'board';
+    if (!this.view.is2D || this.mode !== 'select' || this.pasting || this.dragIn || !bare) return false;
+    const again =
+      was && e.timeStamp - was.at < DOUBLE_TAP_MS && Math.hypot(e.clientX - was.x, e.clientY - was.y) < DOUBLE_TAP_PX;
+    if (!again) {
+      this.lastTap = { x: e.clientX, y: e.clientY, at: e.timeStamp };
+      return false;
+    }
+    // The first tap picked the board, or let go of what was picked.
+    this.deselect();
+    if (!this.zoomToTell(e)) this.view.fit(this.sync.boardsBox());
+    return true;
+  }
+
+  /** In 2D, zooms in where a finger tapped if the holes there are too small to tell which was meant. True if it did. */
+  private zoomToTell(e: { clientX: number; clientY: number }): boolean {
+    const apart = this.holesApart();
+    if (!this.view.is2D || apart >= HOLES_APART_TO_TAP) return false;
+    this.view.zoomAt({ x: e.clientX, y: e.clientY }, HOLES_APART_ZOOMED / apart, true);
+    return true;
   }
 
   private cancelBendHold(): void {
@@ -2246,8 +2478,8 @@ export class Tools {
 
   /** Frames what's selected, or everything when nothing is. */
   private focus(): void {
-    // One bench instrument on its own: straight at its front, so its screen and knobs read.
-    const only = this.selected.length === 1 ? this.selected[0] : null;
+    // One bench instrument on its own: straight at its front, so its screen and knobs read. In 2D it faces up already.
+    const only = this.selected.length === 1 && !this.view.is2D ? this.selected[0] : null;
     const face =
       only && only.kind !== 'part' && only.kind !== 'wire' && only.kind !== 'board'
         ? this.sync.instrumentFace(only.id)
@@ -2335,7 +2567,7 @@ export class Tools {
     if (sel?.kind !== 'wire' || !this.pointerInside) return null;
     const ray = this.view.rayFrom(this.ndc);
     let best: { wire: Id; index: number; mid: boolean } | null = null;
-    let bestDistance = HANDLE_REACH ** 2;
+    let bestDistance = this.handleReach(HANDLE_REACH) ** 2;
     this.sync.wires.bendHandles(sel.id).forEach((p, index) => {
       const d = ray.distanceSqToPoint(p);
       if (d < bestDistance) {
@@ -2372,7 +2604,16 @@ export class Tools {
     const ray = this.view.rayFrom(this.ndc);
     const d = legs.at.map((p) => ray.distanceSqToPoint(p));
     const end = d[0] <= d[1] ? 0 : 1;
-    return d[end] < LEG_REACH ** 2 ? { id: legs.id, end } : null;
+    // Between the two there has to be some of it left to take hold of.
+    const reach = Math.min(this.handleReach(LEG_REACH), Math.max(LEG_REACH, legs.at[0].distanceTo(legs.at[1]) / 3));
+    return d[end] < reach ** 2 ? { id: legs.id, end } : null;
+  }
+
+  /** How near a handle the pointer has to be, mm, to have it: `mm`, or in 2D more where that's little on the screen. */
+  private handleReach(mm: number): number {
+    if (!this.view.is2D) return mm;
+    const px = this.touching ? HANDLE_PX_TOUCH : HANDLE_PX;
+    return Math.min(HANDLE_MOST * mm, Math.max(mm, px * this.view.mmPerPixel()));
   }
 
   /** Where the pointer is on the desk: on a board's top over a board, on the desk itself elsewhere. */
@@ -2440,12 +2681,35 @@ export class Tools {
   }
 
   private onWheel(e: WheelEvent): void {
+    // With Shift some browsers turn it sideways.
+    const [across, down] = wheelPixels(e);
+    const dy = down || (e.shiftKey ? across : 0);
+    if (this.view.is2D) {
+      // What's left of a slide doesn't take the desk from under something just picked up.
+      if (this.down && (e as { momentum?: boolean }).momentum) return e.preventDefault();
+      const going = this.wheel.carriesOn(e);
+      const move = this.wheel.read(e);
+      // A mouse's wheel turns a knob whatever it does on the desk.
+      const turns = !!dy && (move.does === 'zoom' || this.wheel.device === 'mouse');
+      if (!going) this.wheelOnKnob = turns && !(e.ctrlKey || e.metaKey) && this.overKnob();
+      if (!this.wheelOnKnob) {
+        e.preventDefault();
+        if (!going) this.view.startGlides();
+        if (move.does === 'zoom') {
+          this.view.zoomAt({ x: e.clientX, y: e.clientY }, move.factor, move.glides);
+          return;
+        }
+        if (move.misread) this.view.undoGlides();
+        this.view.slideBy(move.dx, move.dy);
+        return;
+      }
+    }
     const item = this.hoverItem;
     if (item?.kind === 'meter' && item.dial) {
       e.preventDefault();
       // One position a notch; a trackpad's many small steps add up to one.
-      this.wheelSum += e.deltaY;
-      if (Math.abs(this.wheelSum) < 40 && Math.abs(e.deltaY) < 40) return;
+      this.wheelSum += dy;
+      if (Math.abs(this.wheelSum) < 40 && Math.abs(dy) < 40) return;
       this.turnMeter(item.id, this.wheelSum > 0 ? -1 : 1);
       this.wheelSum = 0;
       return;
@@ -2453,8 +2717,8 @@ export class Tools {
     if (item?.kind === 'supply' && item.knob) {
       e.preventDefault();
       // One step a notch; a trackpad's many small steps add up to one, rather than each being a notch.
-      this.wheelSum += e.deltaY;
-      if (Math.abs(this.wheelSum) < 40 && Math.abs(e.deltaY) < 40) return;
+      this.wheelSum += dy;
+      if (Math.abs(this.wheelSum) < 40 && Math.abs(dy) < 40) return;
       const step = SUPPLY_STEP[item.knob];
       const by = Math.sign(this.wheelSum) * (e.shiftKey ? step.coarse : step.notch);
       this.wheelSum = 0;
@@ -2463,8 +2727,8 @@ export class Tools {
     }
     if (item?.kind === 'generator' && item.setting && isGeneratorKnob(item.setting)) {
       e.preventDefault();
-      this.wheelSum += e.deltaY;
-      if (Math.abs(this.wheelSum) < 40 && Math.abs(e.deltaY) < 40) return;
+      this.wheelSum += dy;
+      if (Math.abs(this.wheelSum) < 40 && Math.abs(dy) < 40) return;
       const by = -Math.sign(this.wheelSum);
       this.wheelSum = 0;
       const g = this.sync.generator(item.id);
@@ -2474,13 +2738,13 @@ export class Tools {
     }
     if (item?.kind === 'scope' && item.control && SCOPE_KNOB_SET.has(item.control)) {
       e.preventDefault();
-      this.turnScope(item.id, item.control as ScopeKnob, -Math.sign(e.deltaY), e.shiftKey);
+      this.turnScope(item.id, item.control as ScopeKnob, -Math.sign(dy), e.shiftKey);
       this.refresh();
       return;
     }
     if (item?.kind !== 'part' || this.fit.partDef(item.id)?.kind !== 'pot') return;
     e.preventDefault();
-    this.sim.setKnob(item.id, (this.fit.part(item.id)?.state ?? 500) - Math.sign(e.deltaY) * KNOB_PER_NOTCH);
+    this.sim.setKnob(item.id, (this.fit.part(item.id)?.state ?? 500) - Math.sign(dy) * KNOB_PER_NOTCH);
   }
 
   // ---- keyboard ----
@@ -2518,7 +2782,13 @@ export class Tools {
     if (e.altKey) return;
     const arrow = ARROWS[key];
     if (arrow) {
+      // In the parts list, say, they're for scrolling it.
+      const elsewhere = target && target !== document.body && target !== this.canvas;
       if (this.nudge(arrow)) e.preventDefault();
+      else if (!elsewhere) {
+        this.view.panBy(...ARROW_PANS[arrow]);
+        e.preventDefault();
+      }
       return;
     }
     if (key === 'n' && e.shiftKey) {
@@ -2620,13 +2890,20 @@ export class Tools {
         } else this.deleteSelection();
         return true;
       case 't':
-        this.view.toggleTopView();
+        this.view.toggle2D();
         return true;
       case 'f':
         this.focus();
         return true;
       case 'home':
         this.view.fit(this.sync.boardsBox());
+        return true;
+      case '+':
+      case '=':
+        this.view.zoom(ZOOM_STEP);
+        return true;
+      case '-':
+        this.view.zoom(1 / ZOOM_STEP);
         return true;
     }
     const n = Number(key);
@@ -3236,7 +3513,9 @@ export class Tools {
    */
   private nudge(arrow: Arrow): boolean {
     const items = this.selected;
-    if (this.mode !== 'select' || !items.length || this.gesture || this.dragIn || this.pasting) return false;
+    // Only played, nothing's moved: the arrows are the view's.
+    if (this.playOnly || this.mode !== 'select' || !items.length || this.gesture || this.dragIn || this.pasting)
+      return false;
     const { x, z } = this.screenAxis(arrow);
     if (items.every((g) => g.kind !== 'board' && this.groupable(g))) {
       const from = groupAsIs(this.store.doc, new Set(items.map((g) => g.id)));
@@ -3611,7 +3890,8 @@ export class Tools {
     });
     const marked = h && !placingBody && !passing && show ? h : null;
     this.markers.setHover(marked ? marked.world : null, tone);
-    this.markers.setStart(this.pending?.world ?? this.dragIn?.lead?.world ?? null);
+    const start = this.pending ?? this.dragIn?.lead;
+    this.markers.setStart(start ? this.placeOf(start) : null);
     const net = marked ? this.sync.connectivity.members(marked.ref) : [];
     this.markers.setNet(net.map((r) => this.sync.holeWorld(r)).filter((v): v is THREE.Vector3 => !!v));
     this.probePins.set((this.store.doc.probes ?? []).map((p) => this.sync.holeWorld(p.at)));
@@ -3741,11 +4021,18 @@ export class Tools {
             : kind === 'generator'
               ? new THREE.Vector3(GENERATOR_SIZE.x, GENERATOR_SIZE.y + 2, GENERATOR_SIZE.z)
               : new THREE.Vector3(SUPPLY_SIZE.x, SUPPLY_SIZE.y + 2, SUPPLY_SIZE.z);
+    const middle = new THREE.Vector3(at.x + (span?.cx ?? 0), size.y / 2, at.z + (span?.cz ?? 0));
+    if (this.view.is2D && !board && kind !== 'meter') {
+      // It'll lie on its back.
+      const lies = boxOf(at, INSTRUMENT_SIZE[kind as keyof typeof INSTRUMENT_SIZE], 1, 0, 0);
+      lies.getSize(size);
+      lies.getCenter(middle);
+    }
     const box = new THREE.Mesh(
       owned(new THREE.BoxGeometry(size.x, size.y, size.z)),
       owned(new THREE.MeshStandardMaterial()),
     );
-    box.position.set(at.x + (span?.cx ?? 0), size.y / 2, at.z + (span?.cz ?? 0));
+    box.position.copy(middle);
     const group = new THREE.Group();
     group.add(box);
     ghostify(group, at.valid);
@@ -3764,11 +4051,11 @@ export class Tools {
       const point = h && this.snapping ? h.world : this.snapBend(this.deskPoint());
       if (!point || this.atLastPoint(point)) return null;
       const color = this.leadColor(start.ref, start.ref) ?? this.wireColor;
-      return { path: [start.world, ...this.bends, new THREE.Vector3(point.x, H, point.z)], color, open: true };
+      return { path: [this.placeOf(start), ...this.bends, new THREE.Vector3(point.x, H, point.z)], color, open: true };
     }
     const valid = !!h.terminal || !this.fit.holesReason([h.ref]);
     return {
-      path: [start.world, ...this.bends, h.world],
+      path: [this.placeOf(start), ...this.bends, h.world],
       color: this.leadColor(start.ref, h.ref) ?? this.wireColor,
       valid,
     };
@@ -3779,16 +4066,20 @@ export class Tools {
     if (!d.carried || d.kind !== 'supply' || !d.at) return null;
     const h = this.hover;
     if (!h || (!d.lead && h.terminal) || (d.lead && sameHole(d.lead.ref, h.ref))) return null;
-    const t = SUPPLY_TERMINALS[d.lead ? '-' : '+'];
-    const post = new THREE.Vector3(d.at.x + t.x, t.y, d.at.z + t.z);
+    const post = this.sync.supplies.post(d.at, d.lead ? '-' : '+');
     const valid = d.at.valid && (!!h.terminal || !this.fit.holesReason([h.ref]));
     return { path: [post, h.world], color: d.lead ? 'black' : 'red', valid };
   }
 
   /** Whether a bend at `point` would sit on the wire's last point so far. */
   private atLastPoint(point: THREE.Vector3): boolean {
-    const last = this.bends[this.bends.length - 1] ?? this.pending?.world;
+    const last = this.bends[this.bends.length - 1] ?? (this.pending && this.placeOf(this.pending));
     return !!last && Math.hypot(last.x - point.x, last.z - point.z) < 0.5;
+  }
+
+  /** Where a hole or post clicked earlier is by now: an instrument's posts move as it lies down for 2D. */
+  private placeOf(hit: HoleHit): THREE.Vector3 {
+    return this.sync.holeWorld(hit.ref, this.sync.tipped) ?? hit.world;
   }
 
   /** Boxes round what's selected and pointed at, sleeves on selected wires, and handles to drag. */
@@ -3807,6 +4098,7 @@ export class Tools {
     const mid = sel ? this.runUnderPointer() : null;
     this.highlights.setHandles(handles, sel?.kind === 'part', mid ? [mid] : []);
     this.highlights.setPins(this.cardPinPoints());
+    this.highlights.setTaken(this.deskTaken());
     // A board isn't boxed just for being under the pointer: it nearly always is.
     const item = this.hoverItem;
     const hov =
@@ -3820,6 +4112,27 @@ export class Tools {
       sel && sel.kind !== 'wire' ? sel.id : '',
       hov && hov.kind !== 'wire' ? hov.id : '',
       group.filter((g) => g.kind === 'part' || g.kind === 'board').map((g) => g.id),
+    );
+  }
+
+  /**
+   * In 2D, while something's being put on the desk or moved there: the desk behind each instrument that it takes up
+   * standing, in 3D. Nothing else fits there, and with the instruments on their backs nothing would say why.
+   */
+  private deskTaken(): THREE.Box3[] {
+    const { dragIn } = this;
+    const moving = dragIn || this.gestureOf('instrument')?.moved || this.gestureOf('board-group');
+    if (!this.view.is2D || !moving) return [];
+    const { supplies = [], generators = [], scopes = [] } = this.store.doc;
+    const coming = dragIn?.at && dragIn.kind in INSTRUMENT_SIZE ? { [dragIn.kind]: [dragIn.at] } : {};
+    const all: Partial<Record<string, readonly { x: number; z: number }[]>>[] = [
+      { supply: supplies, generator: generators, scope: scopes },
+      coming,
+    ];
+    return all.flatMap((these) =>
+      Object.entries(INSTRUMENT_SIZE).flatMap(([kind, size]) =>
+        (these[kind] ?? []).flatMap((at) => roomBehind(at, size) ?? []),
+      ),
     );
   }
 

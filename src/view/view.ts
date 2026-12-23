@@ -3,8 +3,10 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PITCH } from '../engine/breadboard';
 import { Desk } from './desk';
 import { FlatCamera } from './flat-camera';
+import { glideAt, glideSpeed, type Glide } from './glide';
 import { Grounding, GROUNDING, groundUniforms } from './grounding';
 import { holeFlat, setHoleDepth } from './holes';
 import { BOARD_LAYER, Lens } from './lens';
@@ -14,6 +16,16 @@ import { setMaxAnisotropy } from './textures';
 
 const ANGLED = new THREE.Vector3(0, 0.82, 0.57).normalize();
 const TOP_DOWN = new THREE.Vector3(0, 1, 0.002).normalize();
+const TOP_ANGLE = Math.acos(TOP_DOWN.y);
+/** The furthest down towards the edge of the desk the camera goes in 3D, from straight above. */
+const LOWEST = Math.PI * 0.46;
+
+/** How much of the view, across and up, what's on the desk can be moved out to the edge of in 2D, and no further. */
+const KEPT_IN_VIEW = 0.2;
+/** How much smaller than fitting the view everything can get in 2D. */
+const SMALLEST = 3;
+/** How long a wheel's notch takes to zoom most of the way, ms. */
+const GLIDE_MS = 50;
 
 /** How much of the uncovered canvas a fitted box may span, across and up: a margin of 6% on each side. */
 const FIT_FILL = 0.88;
@@ -25,6 +37,9 @@ const FIT_FILL = 0.88;
  */
 const FLAT_AT = Math.cos(THREE.MathUtils.degToRad(4));
 const FLAT_FROM = Math.cos(THREE.MathUtils.degToRad(18));
+
+/** How much of the lamp's shadows on the desk and the boards goes, seen flat. */
+const FLAT_SHADE = 0.5;
 
 const SCENE_THEMES: Record<
   Theme,
@@ -83,16 +98,57 @@ interface Point {
 const MIN_SPAN = 60;
 
 const LOUPE = { size: 150, zoom: 1.7, lift: 124 };
+/** It magnifies more where it takes more to have two holes this far apart in it, px, up to so many times. */
+const LOUPE_HOLES_APART = 17;
+const LOUPE_MOST = 4;
 
-interface Tween {
-  /** Where the camera is from what it looks at: it goes round it, not through it. */
-  from: THREE.Spherical;
-  to: THREE.Spherical;
-  fromTarget: THREE.Vector3;
-  toTarget: THREE.Vector3;
-  start: number;
+/** How far the camera is from what it looks at, and from which way (it goes round it, not through it), and what that is. */
+const WAYS = ['radius', 'phi', 'theta', 'x', 'y', 'z'] as const;
+type Ways<T> = Record<(typeof WAYS)[number], T>;
+
+/** Something under way: `start` is the first frame it's drawn in, so one that took long to get ready doesn't leap. */
+interface Timed {
+  start: number | null;
   duration: number;
+  /** How far through its time it has got, 0 to 1. */
+  t: number;
 }
+
+interface Tween extends Timed {
+  ways: Ways<Glide>;
+  /** Where that leaves the camera, from what it'll look at. */
+  to: THREE.Spherical;
+  toTarget: THREE.Vector3;
+}
+
+/** The desk going from 3D to 2D or back. */
+interface Turning extends Timed {
+  way: Glide;
+}
+
+/** How long that takes, ms. */
+const TURN_MS = 520;
+
+/** Whether whoever is looking has asked for less movement on the screen. */
+const lessMotion = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** How far through its time something is in the frame drawn now. */
+function advance(timed: Timed, now: number): number {
+  timed.start ??= now;
+  return (timed.t = THREE.MathUtils.clamp((now - timed.start) / timed.duration, 0, 1));
+}
+
+/** A glide from `from` to `to`, off at the speed this one had. */
+const carryOn = (from: number, to: number, was: Glide | undefined, then: Timed | null, duration: number): Glide => ({
+  from,
+  to,
+  speed: was && then ? (glideSpeed(was, then.t) * duration) / then.duration : 0,
+});
+
+/** Told when the view goes to 2D or back. */
+type ModeListener = (is2D: boolean) => void;
+/** Told how far over the desk is, 0 (3D) to 1 (2D), as it goes, and when it's there. */
+type TurnListener = (turned: number, done: boolean) => void;
 
 export class View {
   readonly renderer: THREE.WebGLRenderer;
@@ -116,6 +172,26 @@ export class View {
   private dirty = true;
   private continuous = 0;
   private tween: Tween | null = null;
+  /**
+   * 2D: the desk as a plan, seen flat from straight above. Nothing tilts or turns it, a drag with any button moves
+   * it, and what's on it can't be lost off the side.
+   */
+  private flat = false;
+  /** Which way the camera looked from before 2D, for going back to. */
+  private angle = ANGLED.clone();
+  private readonly modeListeners = new Set<ModeListener>();
+  private readonly turnListeners = new Set<TurnListener>();
+  /** How far from 3D (0) to 2D (1) the desk is, and what takes it there. */
+  private turned = 0;
+  private turning: Turning | null = null;
+  /** Everything on the desk, to be kept in view in 2D. */
+  private readonly contents = new THREE.Box3();
+  /** What's left of a wheel's zoom, as the log of it, and the spot on the screen it's about. */
+  private glide: { at: Point; left: number; then: number } | null = null;
+  /** The zooms the wheel has made since it last rested, to be taken back if it was no wheel. */
+  private glided: { at: Point; by: number }[] = [];
+  /** Whether the wheel zooms: not while something under the pointer wants it. */
+  private wheelZooms = true;
   private theme: Theme = 'light';
   /** How far on the desk lamp is, 0 to 1, and where it's heading. */
   private lamp = 1;
@@ -216,7 +292,7 @@ export class View {
     c.screenSpacePanning = false;
     c.minDistance = 25;
     c.maxDistance = 2500;
-    c.maxPolarAngle = Math.PI * 0.46;
+    c.maxPolarAngle = LOWEST;
     c.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
     // Fingers are read by Tools: one pans or moves things, two pan, pinch and twist (see touchMove).
     c.touches = { ONE: null, TWO: null } as unknown as typeof c.touches;
@@ -236,6 +312,7 @@ export class View {
       if (spot) zooming._dollyDirection.copy(spot).sub(this.camera.position).normalize();
     };
     c.addEventListener('change', () => {
+      if (this.flat && !this.tween && !this.capturing) this.keepInView();
       this.syncProjection();
       this.lastMove = performance.now();
       this.invalidate();
@@ -272,7 +349,7 @@ export class View {
   setLamp(on: boolean, now = false): void {
     this.lampTo = on ? 1 : 0;
     this.lampAt = performance.now();
-    if (now || matchMedia('(prefers-reduced-motion: reduce)').matches) this.lamp = this.lampTo;
+    if (now || lessMotion()) this.lamp = this.lampTo;
     this.light();
     for (const fn of this.lampListeners) fn(on);
   }
@@ -310,7 +387,9 @@ export class View {
     const ratio = this.renderer.getPixelRatio();
     const full = Math.min(window.devicePixelRatio, 2);
     if (ratio < full) this.renderer.setPixelRatio(full);
-    this.grounding?.step(this.scene, true);
+    // Never of things halfway over between 2D and 3D.
+    this.turnTo(1);
+    this.grounding?.step(this.scene, { all: true });
     this.lens.hide();
     this.draw();
     if (ratio < full) {
@@ -385,6 +464,26 @@ export class View {
     this.dirty = true;
   }
 
+  /**
+   * The instruments tip over with the view: `lay` puts them where they're going (null if there are none). Their soft
+   * shadows go over with them, and all that's left to do at the end is `redrawLamp`.
+   */
+  turnShadows(lay: (() => void) | null): void {
+    if (this.grounding) this.grounding.turnOver(this.flat, this.towards(this.turned), lay);
+    else lay?.();
+  }
+
+  /** Ask for the lamp's shadows on things to be redrawn, where the soft ones round them needn't be. */
+  redrawLamp(): void {
+    this.renderer.shadowMap.needsUpdate = true;
+    this.dirty = true;
+  }
+
+  /** How much of the way to 2D or 3D, whichever it's going to, the desk has come when it's `turned` this far. */
+  private towards(turned: number): number {
+    return this.flat ? turned : 1 - turned;
+  }
+
   /** A different circuit is on the desk now, not the old one changed. */
   newCircuit(): void {
     this.grounding?.forget();
@@ -406,17 +505,137 @@ export class View {
     this.controls.update();
   }
 
-  /** The scroll wheel zooms, unless something under the cursor wants it (a knob to turn). */
+  /** The scroll wheel zooms, unless something under the cursor wants it (a knob to turn). In 2D Tools reads it. */
   setWheelZooms(on: boolean): void {
-    this.controls.enableZoom = on;
+    this.wheelZooms = on;
+    this.controls.enableZoom = on && !this.flat;
+  }
+
+  /**
+   * Moves the desk by exactly (dx, dy) pixels, as two fingers on a trackpad do: their own glide is glide enough.
+   * Returns how far it went, which is less where that would take everything out of view.
+   */
+  slideBy(dx: number, dy: number): [number, number] {
+    if (!this.takeOver()) return [0, 0];
+    const { target } = this.controls;
+    const was = target.clone();
+    this.shift(dx, dy);
+    this.controls.update();
+    const perPixel = this.mmPerPixel();
+    return [(was.x - target.x) / perPixel, (was.z - target.z) / perPixel];
+  }
+
+  /**
+   * Zooms in (factor > 1) or out about a spot on the screen (client pixels), which stays where it is. `glides`: a
+   * wheel's notch, eased over a few frames; a pinch comes in steps small enough already.
+   */
+  zoomAt(at: Point, factor: number, glides = false): void {
+    if (!this.takeOver()) return;
+    if (glides) {
+      const left = (this.glide?.left ?? 0) + Math.log(factor);
+      this.glide = { at, left, then: this.glide?.then ?? performance.now() };
+      return this.invalidate();
+    }
+    this.glide = null;
+    this.scaleAbout(at, factor);
+  }
+
+  /** Lets go of a glide the camera is on, as it's being moved by hand; false while it's still turning to be above. */
+  private takeOver(): boolean {
+    if (!this.tween) return true;
+    if (this.camera.position.clone().sub(this.controls.target).normalize().y < FLAT_AT) return false;
+    this.tween = null;
+    this.hold();
+    return true;
+  }
+
+  /** The wheel starts to turn after a rest. */
+  startGlides(): void {
+    this.glided = [];
+  }
+
+  /** Takes back what the wheel has zoomed since it last rested. */
+  undoGlides(): void {
+    this.glide = null;
+    for (const { at, by } of this.glided.reverse()) this.scaleAbout(at, Math.exp(-by));
+    this.glided = [];
+  }
+
+  private scaleAbout(at: Point, factor: number): void {
+    const pivot = this.focusPoint(at);
+    if (!pivot) return;
+    const { target } = this.controls;
+    const distance = this.camera.position.distanceTo(target);
+    const k = this.reach(distance / factor) / distance;
+    this.camera.position.sub(pivot).multiplyScalar(k).add(pivot);
+    target.sub(pivot).multiplyScalar(k).add(pivot);
+    this.controls.update();
+  }
+
+  /** The nearest distance to this one the camera may be at from what it looks at. */
+  private reach(distance: number): number {
+    const { minDistance, maxDistance } = this.controls;
+    let most = maxDistance;
+    if (this.flat && !this.contents.isEmpty()) {
+      const { x, z } = this.contents.getSize(new THREE.Vector3());
+      const up = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+      most = Math.min(most, SMALLEST * Math.max(z / 2 / up, x / 2 / (up * this.visibleArea().aspect), 60));
+    }
+    return THREE.MathUtils.clamp(distance, minDistance, most);
+  }
+
+  /** Slides the camera and what it looks at by a move of (dx, dy) pixels, at the scale of what it looks at. */
+  private shift(dx: number, dy: number): void {
+    const cam = this.camera;
+    const { target } = this.controls;
+    const perPixel = this.mmPerPixel();
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrix, 0);
+    right.y = 0;
+    right.normalize();
+    const ahead = new THREE.Vector3().crossVectors(cam.up, right).normalize();
+    const by = right.multiplyScalar(-dx * perPixel).addScaledVector(ahead, dy * perPixel);
+    cam.position.add(by);
+    target.add(by);
+    cam.updateMatrixWorld();
+  }
+
+  /** How far across the desk a pixel is, where the camera looks at it. */
+  mmPerPixel(distance = this.camera.position.distanceTo(this.controls.target)): number {
+    return (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)) / (this.canvas.clientHeight || 1);
+  }
+
+  /** Slides the view back as far as it takes for some of what's on the desk to be in it. */
+  private keepInView(): void {
+    const { target } = this.controls;
+    const kept = this.withinView(target, this.mmPerPixel());
+    this.camera.position.add(kept.clone().sub(target));
+    target.copy(kept);
+  }
+
+  /** The nearest spot to `target` to look at in 2D with some of what's on the desk in view. */
+  private withinView(target: THREE.Vector3, perPixel: number): THREE.Vector3 {
+    if (this.contents.isEmpty()) return target.clone();
+    const { covered, below } = this.visibleArea();
+    const { min, max } = this.contents;
+    const [w, h] = [this.canvas.clientWidth * perPixel, this.canvas.clientHeight * perPixel];
+    const hold = (at: number, near: number, far: number, low: number, high: number): number => {
+      const kept = (far - near) * KEPT_IN_VIEW;
+      // Its near side no further on than where the far edge of the view leaves it that much room, and the other way.
+      return THREE.MathUtils.clamp(at, low + kept - far, high - kept - near);
+    };
+    const x = hold(target.x, -w / 2, w / 2 - covered * perPixel, min.x, max.x);
+    const z = hold(target.z, -h / 2, h / 2 - below * perPixel, min.z, max.z);
+    return new THREE.Vector3(x, target.y, z);
   }
 
   /**
    * Two fingers moved from `from` to `to` (client pixels): the view pans with their midpoint, zooms by
    * how far apart they've gone, and turns about the vertical by how much they've twisted, all around
-   * the spot under the fingers, so it stays under them. `twist` false leaves the turn out.
+   * the spot under the fingers, so it stays under them. `twist` false leaves the turn out, as 2D always does, and
+   * `pinch` false the zoom.
    */
-  touchMove(from: readonly [Point, Point], to: readonly [Point, Point], twist: boolean): void {
+  touchMove(from: readonly [Point, Point], to: readonly [Point, Point], twist: boolean, pinch = true): void {
+    if (this.flat && !this.takeOver()) return;
     const mid = (p: readonly [Point, Point]): Point => ({ x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
     const span = (p: readonly [Point, Point]): number => Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y);
     const angle = (p: readonly [Point, Point]): number => Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x);
@@ -426,29 +645,17 @@ export class View {
     const cam = this.camera;
     // Pan as a one-finger drag does: by the midpoint's move, at the scale of what the camera looks at.
     // (Following the exact spot under the fingers throws the view about when it's near the horizon.)
+    this.shift(m1.x - m0.x, m1.y - m0.y);
     const distance = cam.position.distanceTo(c.target);
-    const perPixel = (2 * distance * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2)) / (this.canvas.clientHeight || 1);
-    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrix, 0);
-    right.y = 0;
-    right.normalize();
-    const ahead = new THREE.Vector3().crossVectors(cam.up, right).normalize();
-    const shift = right.multiplyScalar(-(m1.x - m0.x) * perPixel).addScaledVector(ahead, (m1.y - m0.y) * perPixel);
-    cam.position.add(shift);
-    c.target.add(shift);
-    cam.updateMatrixWorld();
     // Zoom and twist round the spot between the fingers, kept near what the camera looks at.
     const pivot = this.groundPoint(m1) ?? c.target.clone();
     const reach = pivot.distanceTo(c.target);
     if (reach > distance * 0.6) pivot.lerp(c.target, 1 - (distance * 0.6) / reach);
-    const want = THREE.MathUtils.clamp(
-      distance / (Math.max(MIN_SPAN, span(to)) / Math.max(MIN_SPAN, span(from))),
-      c.minDistance,
-      c.maxDistance,
-    );
-    const k = want / distance;
+    const opened = pinch ? Math.max(MIN_SPAN, span(to)) / Math.max(MIN_SPAN, span(from)) : 1;
+    const k = this.reach(distance / opened) / distance;
     cam.position.sub(pivot).multiplyScalar(k).add(pivot);
     c.target.sub(pivot).multiplyScalar(k).add(pivot);
-    if (twist) {
+    if (twist && !this.flat) {
       // Screen y points down, so a clockwise twist has a positive angle, which swings the camera
       // anticlockwise (seen from above) round the spot: the desk turns clockwise on screen, with the fingers.
       const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle(to) - angle(from));
@@ -477,7 +684,9 @@ export class View {
     const distance = offset.length();
     if (!(distance > 0)) return;
     const near = THREE.MathUtils.clamp(distance / 60, 2, 40);
-    const flat = THREE.MathUtils.smoothstep(offset.y / distance, FLAT_FROM, FLAT_AT);
+    // On the way between 2D and 3D it flattens bit by bit from the start, not all at once near the top.
+    const above = THREE.MathUtils.smoothstep(offset.y / distance, FLAT_FROM, FLAT_AT);
+    const flat = 1 - (1 - above) * (1 - this.turned);
     const nearMoved = Math.abs(near - cam.near) > 0.5;
     // A flat view's size on screen goes with `focus`, so it follows every zoom exactly.
     const focusMoved = flat > 0 && cam.focus !== distance;
@@ -485,6 +694,8 @@ export class View {
     if (nearMoved) cam.near = near;
     cam.flat = flat;
     holeFlat.value = flat;
+    // Seen flat, the lamp's long shadows only muddle the wiring and make the boards look as if they hover.
+    groundUniforms.uShade.value = 1 - flat * FLAT_SHADE;
     cam.focus = distance;
     cam.updateProjectionMatrix();
   }
@@ -563,6 +774,7 @@ export class View {
 
   /** Fits the key light's shadow camera around everything on the desk. */
   setShadowBounds(box: THREE.Box3): void {
+    this.contents.copy(box);
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const r = sphere.radius + 40;
@@ -589,7 +801,7 @@ export class View {
    * Frames `box` in the part of the canvas no panel or dock covers, as close as it fits: each of its
    * corners, seen from where the camera will be, within FIT_FILL of the edges.
    */
-  fit(box: THREE.Box3, animate = true, top = this.isTopView()): void {
+  fit(box: THREE.Box3, animate = true, top = this.flat): void {
     if (box.isEmpty()) return;
     const dir = top ? TOP_DOWN : ANGLED;
     const { aspect, visible } = this.visibleArea();
@@ -679,44 +891,124 @@ export class View {
     }
   }
 
-  /** Moves the camera towards (factor < 1) or away from (factor > 1) what it's looking at. */
+  /** Moves the camera towards (factor < 1) or away from (factor > 1) what it's looking at, or on its way to. */
   zoom(factor: number): void {
-    const target = this.controls.target.clone();
-    const offset = this.camera.position.clone().sub(target);
-    const distance = THREE.MathUtils.clamp(
-      offset.length() * factor,
-      this.controls.minDistance,
-      this.controls.maxDistance,
-    );
-    this.animateTo(target.clone().addScaledVector(offset.normalize(), distance), target, 220);
+    const { target, dir, distance } = this.heading();
+    this.glideTo(target, dir, this.reach(distance * factor), 220);
   }
 
-  isTopView(): boolean {
-    return this.camera.position.clone().sub(this.controls.target).normalize().y > 0.985;
+  /** Goes to look at `target` from so far that way: in 2D at a spot it may stay at, or it would jump there at the end. */
+  private glideTo(target: THREE.Vector3, dir: THREE.Vector3, distance: number, duration: number): void {
+    const at = this.flat ? this.withinView(target, this.mmPerPixel(distance)) : target;
+    const from = at.clone().addScaledVector(dir, distance);
+    if (duration) return this.animateTo(from, at, duration);
+    this.tween = null;
+    this.camera.position.copy(from);
+    this.controls.target.copy(at);
+    this.hold();
+    this.controls.update();
+    this.invalidate();
   }
 
-  setTopView(on: boolean): void {
-    if (on === this.isTopView()) return;
-    const target = this.controls.target.clone();
-    const distance = this.camera.position.distanceTo(target);
-    this.animateTo(target.clone().addScaledVector(on ? TOP_DOWN : ANGLED, distance), target);
+  /** What the camera looks at, from which way and how far: where it's going, if it's on its way somewhere. */
+  private heading(): { target: THREE.Vector3; dir: THREE.Vector3; distance: number } {
+    const { tween } = this;
+    const target = (tween?.toTarget ?? this.controls.target).clone();
+    const dir = tween
+      ? new THREE.Vector3().setFromSpherical(tween.to)
+      : this.camera.position.clone().sub(this.controls.target);
+    const distance = dir.length();
+    return { target, dir: dir.normalize(), distance };
   }
 
-  toggleTopView(): void {
-    this.setTopView(!this.isTopView());
+  get is2D(): boolean {
+    return this.flat;
   }
 
-  /** Looks at the same spot from as far, from the side `from` points to: from the edge of the desk, or from above. */
+  /** False on the way to 2D or 3D. */
+  get settled(): boolean {
+    return !this.turning;
+  }
+
+  /** Called when the view goes to 2D or back to 3D. */
+  onMode(fn: ModeListener): void {
+    this.modeListeners.add(fn);
+  }
+
+  /** Called in every frame on the way there, before it's drawn. */
+  onTurn(fn: TurnListener): void {
+    this.turnListeners.add(fn);
+  }
+
+  /** Goes to 2D, or back to 3D as it was last seen: the same middle, as near. */
+  set2D(on: boolean, animate = !lessMotion()): void {
+    if (on === this.flat) return;
+    const { target, dir, distance } = this.heading();
+    // Turned to look straight down already, 3D would look no different from 2D.
+    if (on) this.angle.copy(dir.y > 0.985 ? ANGLED : dir);
+    this.setMode(on, animate);
+    // No further off than 2D goes, or the next zoom, even out, would leap in to there.
+    this.glideTo(target, on ? TOP_DOWN : this.angle, this.reach(distance), animate ? TURN_MS : 0);
+  }
+
+  toggle2D(): void {
+    this.set2D(!this.flat);
+  }
+
+  private setMode(on: boolean, animate: boolean): void {
+    if (on === this.flat) return;
+    this.flat = on;
+    this.glide = null;
+    this.hold();
+    const { turning } = this;
+    const way = carryOn(this.turned, on ? 1 : 0, turning?.way, turning, TURN_MS);
+    this.turning = { way, start: null, duration: TURN_MS, t: 0 };
+    for (const fn of this.modeListeners) fn(on);
+    if (!animate) this.turnTo(1);
+  }
+
+  /** Draws the desk this far (0 to 1) through its way to 2D or 3D. */
+  private turnTo(t: number): void {
+    if (!this.turning) return;
+    const done = t >= 1;
+    this.turned = THREE.MathUtils.clamp(glideAt(this.turning.way, t), 0, 1);
+    if (done) this.turning = null;
+    this.grounding?.tip(done ? 1 : this.towards(this.turned));
+    for (const fn of this.turnListeners) fn(this.turned, done);
+    this.syncProjection();
+    this.invalidate();
+  }
+
+  /** Sets what the mouse can do to the camera, and in 2D holds it straight above with the back of the desk up. */
+  private hold(): void {
+    const c = this.controls;
+    const held = this.flat && !this.tween;
+    c.enableRotate = !this.flat;
+    c.enableZoom = this.wheelZooms && !this.flat;
+    c.mouseButtons = { ...c.mouseButtons, RIGHT: this.flat ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE };
+    // On its way there it isn't above yet.
+    c.minPolarAngle = held ? TOP_ANGLE : 0;
+    c.maxPolarAngle = held ? TOP_ANGLE : LOWEST;
+    c.minAzimuthAngle = held ? 0 : -Infinity;
+    c.maxAzimuthAngle = held ? 0 : Infinity;
+  }
+
+  /**
+   * Looks at the same spot from as far, from the side `from` points to: from the edge of the desk, or from above,
+   * which is 2D.
+   */
   lookFromSide(from: THREE.Vector3): void {
-    if (from.y > 0.5) return this.setTopView(true);
-    const { target, maxPolarAngle } = this.controls;
-    const distance = this.camera.position.distanceTo(target);
-    const dir = new THREE.Vector3().setFromSphericalCoords(1, maxPolarAngle, Math.atan2(from.x, from.z));
-    this.animateTo(target.clone().addScaledVector(dir, distance), target);
+    if (from.y > 0.5) return this.set2D(true);
+    const { target, distance } = this.heading();
+    const animate = !lessMotion();
+    this.setMode(false, animate);
+    const dir = new THREE.Vector3().setFromSphericalCoords(1, LOWEST, Math.atan2(from.x, from.z));
+    this.glideTo(target, dir, distance, animate ? TURN_MS : 0);
   }
 
   /** Turns the camera round what it's looking at, by so many radians about the vertical and up or down. */
   turn(across: number, up: number): void {
+    if (this.flat) return;
     this.tween = null;
     const { target, minPolarAngle, maxPolarAngle } = this.controls;
     const at = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(target));
@@ -739,14 +1031,21 @@ export class View {
     const to = around(pos, target);
     // The short way round.
     to.theta -= 2 * Math.PI * Math.round((to.theta - from.theta) / (2 * Math.PI));
-    this.tween = {
-      from,
-      to,
-      fromTarget: this.controls.target.clone(),
-      toTarget: target.clone(),
-      start: performance.now(),
-      duration,
-    };
+    const was = this.tween;
+    const places = (s: THREE.Spherical, { x, y, z }: THREE.Vector3): Ways<number> => ({
+      radius: s.radius,
+      phi: s.phi,
+      theta: s.theta,
+      x,
+      y,
+      z,
+    });
+    const [a, b] = [places(from, this.controls.target), places(to, target)];
+    const ways = Object.fromEntries(
+      WAYS.map((w) => [w, carryOn(a[w], b[w], was?.ways[w], was, duration)]),
+    ) as Ways<Glide>;
+    this.tween = { ways, to, toTarget: target.clone(), start: null, duration, t: 0 };
+    this.hold();
     this.invalidate();
   }
 
@@ -831,16 +1130,30 @@ export class View {
     requestAnimationFrame(this.frame);
     if (this.held || this.hushed || this.resting) return;
     let moving = false;
+    if (this.turning) {
+      this.turnTo(advance(this.turning, now));
+      moving = true;
+    }
     if (this.tween) {
-      const tw = this.tween;
-      const t = Math.min(1, (now - tw.start) / tw.duration);
-      const k = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-      const between = (key: 'radius' | 'phi' | 'theta'): number => THREE.MathUtils.lerp(tw.from[key], tw.to[key], k);
-      this.controls.target.lerpVectors(tw.fromTarget, tw.toTarget, k);
+      const t = advance(this.tween, now);
+      const { ways } = this.tween;
+      const at = (w: (typeof WAYS)[number]): number => glideAt(ways[w], t);
+      this.controls.target.set(at('x'), at('y'), at('z'));
       this.camera.position
-        .setFromSphericalCoords(between('radius'), between('phi'), between('theta'))
+        .setFromSphericalCoords(at('radius'), Math.max(TOP_ANGLE, at('phi')), at('theta'))
         .add(this.controls.target);
-      if (t >= 1) this.tween = null;
+      if (t >= 1) {
+        this.tween = null;
+        this.hold();
+      }
+      moving = true;
+    }
+    if (this.glide) {
+      const g = this.glide;
+      const step = Math.abs(g.left) < 0.002 ? g.left : g.left * (1 - Math.exp(-Math.max(1, now - g.then) / GLIDE_MS));
+      this.glide = step === g.left ? null : { at: g.at, left: g.left - step, then: now };
+      this.scaleAbout(g.at, Math.exp(step));
+      this.glided.push({ at: g.at, by: step });
       moving = true;
     }
     moving = this.controls.update() || moving;
@@ -861,7 +1174,7 @@ export class View {
     const inMotion = this.lowResWhileMoving && now - this.lastMove < STILL_MS;
     if (this.setScale(inMotion ? this.motionScale : 1)) this.dirty = true;
     // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.
-    if (this.grounding?.step(this.scene, false, moving)) this.dirty = true;
+    if (this.grounding?.step(this.scene, { moving, wait: !!this.turning })) this.dirty = true;
     if (this.lens.step(now)) this.dirty = true;
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
@@ -925,7 +1238,8 @@ export class View {
    */
   private watchPace(now: number, moving: boolean): void {
     const gap = now - this.lastFrameAt;
-    if (!moving || gap > 250 || this.grounding?.busy) return;
+    // Nor on the way between 2D and 3D: going to Low there would cut it short.
+    if (!moving || gap > 250 || this.grounding?.busy || this.turning) return;
     this.pace.push(gap);
     if (this.pace.length < SLOW_FRAMES) return;
     const middle = this.pace.sort((a, b) => a - b)[SLOW_FRAMES >> 1];
@@ -986,7 +1300,7 @@ export class View {
     const h = r.height;
     if (!w || !h) return;
     const size = LOUPE.size;
-    const zoom = LOUPE.zoom;
+    const zoom = THREE.MathUtils.clamp((LOUPE_HOLES_APART * this.mmPerPixel()) / PITCH, LOUPE.zoom, LOUPE_MOST);
     const cam = this.camera.clone();
     cam.setViewOffset(
       w * zoom,

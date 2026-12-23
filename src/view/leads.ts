@@ -147,6 +147,15 @@ function wayRound(p: Spot, q: Spot, walls: readonly Area[]): Corner[] {
   return way;
 }
 
+/**
+ * Where a lead has come straight out of its post. On the face of an instrument that's lying down (see pose.ts), that's
+ * past the bottom edge, so it hangs down off the face and isn't laid across the screen.
+ */
+function outOf(p: V, walls: readonly Area[]): Spot {
+  const on = walls.find((a) => outside(p, a) === 0);
+  return { x: p.x, z: Math.max(p.z + OUT, on ? on.maxZ + ROOM : -Infinity) };
+}
+
 /** The path with its corners bent as wide as there's room for, as points close together. */
 function rounded(path: readonly Spot[]): Spot[] {
   const n = path.length;
@@ -310,9 +319,9 @@ export class Leads {
     const ways = leads.map(({ path, open }) => {
       const [a, b] = [path[0], path[path.length - 1]];
       const stops: Spot[] = path.slice(1, -1).map(({ x, z }) => ({ x, z, bend: ROUND_BEND }));
-      if (onPost(a)) stops.unshift({ x: a.x, z: a.z + OUT });
+      if (onPost(a)) stops.unshift(outOf(a, walls));
       else stops.unshift(a);
-      if (!open && onPost(b)) stops.push({ x: b.x, z: b.z + OUT });
+      if (!open && onPost(b)) stops.push(outOf(b, walls));
       else stops.push(b);
       return stops.flatMap((p, k) => (k ? [...wayRound(stops[k - 1], p, walls), p] : [p]));
     });
