@@ -102,7 +102,7 @@ export function lowPassFilter(): CircuitDoc {
   lead(from, 'OUT', 'a26', 'red');
   lead(from, 'GND', 'T-18', 'black');
   lead(scope, 'CH1', 'b26', 'yellow');
-  lead(scope, 'CH2', 'a32', 'blue');
+  lead(scope, 'CH2', 'a32', 'purple');
   lead(scope, 'GND', 'T-34', 'black');
   return doc;
 }
