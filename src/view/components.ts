@@ -1645,17 +1645,17 @@ function switchPieces(n: number, pins: readonly V[], state: number): Piece[] {
 }
 
 // ---- Arduino Nano ----
-// Local frame: x from the USB end (pin 1) towards pin 15, pins 1–15 at +z. The board rides on its
-// header's plastic strips, which sit on the breadboard.
+// Local frame: x from the end with the ICSP header (pin 1, TX) towards the USB end (pin 15, D12), pins 1–15
+// at +z. The board rides on its header's plastic strips, which sit on the breadboard.
 
 const NANO = { length: 43.2, width: 18, spacer: 2.5, pcb: 1.6, span: 6 * PITCH };
 const NANO_TOP = NANO.spacer + NANO.pcb;
 /** The four little LEDs by the reset button, in the Nano's frame. */
 export const NANO_LEDS = {
-  tx: new THREE.Vector3(-10, NANO_TOP + 0.3, -3.6),
-  rx: new THREE.Vector3(-10, NANO_TOP + 0.3, -1.2),
-  pwr: new THREE.Vector3(-10, NANO_TOP + 0.3, 1.2),
-  l: new THREE.Vector3(-10, NANO_TOP + 0.3, 3.6),
+  tx: new THREE.Vector3(-10, NANO_TOP + 0.3, 3.6),
+  rx: new THREE.Vector3(-10, NANO_TOP + 0.3, 1.2),
+  pwr: new THREE.Vector3(-10, NANO_TOP + 0.3, -1.2),
+  l: new THREE.Vector3(-10, NANO_TOP + 0.3, -3.6),
 } as const;
 export type NanoLed = keyof typeof NANO_LEDS;
 export const NANO_LED_COLORS: Record<NanoLed, LedColor> = { tx: 'yellow', rx: 'yellow', pwr: 'green', l: 'red' };
@@ -1698,11 +1698,11 @@ function nanoParts(): {
         box(15 * PITCH, NANO.spacer, 2.5, 0, NANO.spacer / 2, -NANO.span / 2),
         // ATmega328P (the 5 mm QFN, turned 45°, clear of the pin names) and the ICSP header's plastic
         new THREE.BoxGeometry(5, 1, 5).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.5, 0),
-        box(5, 2.5, 7.6, 18.5, NANO_TOP + 1.25, 0),
+        box(5, 2.5, 7.6, -18.5, NANO_TOP + 1.25, 0),
         // reset button body (the voltage regulator is on the underside)
         box(6, 1.6, 3.6, -3.5, NANO_TOP + 0.8, 0),
         // the inside of the USB socket's mouth
-        new THREE.BoxGeometry(0.06, 2.9, 6.5).translate(-NANO.length / 2 - 1.31, NANO_TOP + 2, 0),
+        new THREE.BoxGeometry(0.06, 2.9, 6.5).translate(NANO.length / 2 + 1.31, NANO_TOP + 2, 0),
       ])!,
     ),
     metal: cached('nano-metal', () =>
@@ -1716,7 +1716,7 @@ function nanoParts(): {
         ]),
         // ICSP pins and the QFN's pads
         ...[-1, 0, 1].flatMap((k) =>
-          [-1, 1].map((side) => box(0.64, 6, 0.64, 18.5 + side * 1.27, NANO_TOP + 3, k * PITCH)),
+          [-1, 1].map((side) => box(0.64, 6, 0.64, -18.5 + side * 1.27, NANO_TOP + 3, k * PITCH)),
         ),
         new THREE.BoxGeometry(5.8, 0.2, 5.8).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.1, 0),
       ])!,
@@ -1724,8 +1724,8 @@ function nanoParts(): {
     chrome: cached('nano-chrome', () =>
       mergeGeometries([
         // mini USB socket, overhanging the end, and the 16 MHz crystal
-        new RoundedBoxGeometry(9.2, 4, 7.7, 2, 0.5).translate(-NANO.length / 2 + 3.3, NANO_TOP + 2, 0),
-        new RoundedBoxGeometry(4.6, 1.3, 2.2, 2, 0.6).rotateY(Math.PI / 2).translate(12.5, NANO_TOP + 0.65, 0),
+        new RoundedBoxGeometry(9.2, 4, 7.7, 2, 0.5).translate(NANO.length / 2 - 3.3, NANO_TOP + 2, 0),
+        new RoundedBoxGeometry(4.6, 1.3, 2.2, 2, 0.6).rotateY(Math.PI / 2).translate(11.3, NANO_TOP + 0.65, 0),
       ])!,
     ),
     button: cached('nano-button', () =>
@@ -1783,7 +1783,7 @@ const lcdPieces = (pins: readonly V[]): Piece[] => {
 };
 
 // ---- Raspberry Pi Pico ----
-// Local frame as the Nano's: x from the USB end (pin 1) towards pin 20, pins 1–20 at +z. Its rows
+// Local frame: x from the USB end (pin 1) towards pin 20, pins 1–20 at +z. Its rows
 // are 0.7" apart, so it takes rows c and h and leaves two free holes each side.
 
 const PICO = { length: 51, width: 21, spacer: 2.5, pcb: 1, span: 7 * PITCH };
