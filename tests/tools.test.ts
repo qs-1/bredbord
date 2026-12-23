@@ -340,6 +340,7 @@ function createToolsFixture(doc: CircuitDoc = createDoc()) {
     setLeftButtonPans: () => {},
     toggleTopView: () => {},
     frameFace: () => {},
+    peek: () => {},
   };
   const sim: any = {
     onChange: () => {},
@@ -352,6 +353,34 @@ function createToolsFixture(doc: CircuitDoc = createDoc()) {
   const tools = new Tools(view, store, sync, sim, canvas);
   return { tools, store, sync, view, setSurface };
 }
+
+describe('seeing a hole that something stands in front of', () => {
+  it('is only while something is aimed at it, and only when it’s really hidden', () => {
+    const { tools, sync } = createToolsFixture(createDoc());
+    const t = tools as any;
+    // Looking straight down from 100 mm at a hole on the board.
+    const ray = new THREE.Ray(new THREE.Vector3(0, 100, 0), new THREE.Vector3(0, -1, 0));
+    const hole = new THREE.Vector3(0, 8.5, 0);
+    const over = (y: number, kind = 'part') => (sync.pickItem = () => ({ kind, id: 'x', point: hole.clone().setY(y) }));
+    sync.covered = new Map();
+    t.hover = { ref: { board: 'b1', hole: 'a5' }, world: hole };
+    t.mode = 'wire';
+    over(20);
+    expect(t.aimedBehind(ray)).toBe(hole);
+    // Plugged in right beside it, or nothing there but the board.
+    over(10);
+    expect(t.aimedBehind(ray)).toBeNull();
+    over(20, 'board');
+    expect(t.aimedBehind(ray)).toBeNull();
+    over(20);
+    t.mode = 'select';
+    expect(t.aimedBehind(ray)).toBeNull();
+    // Under a part's body there's no hole to plug into.
+    t.mode = 'wire';
+    sync.covered = new Map([['b1:a5', 'x']]);
+    expect(t.aimedBehind(ray)).toBeNull();
+  });
+});
 
 describe('board group selection and movement', () => {
   it('shift-click-selects multiple boards into a group and toggles them', () => {

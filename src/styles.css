@@ -816,6 +816,59 @@ kbd {
   justify-items: start;
   z-index: 10;
 }
+/* the little desk in the corner: which way it's seen from */
+.gizmo {
+  position: absolute;
+  right: calc(var(--pw) + 12px);
+  bottom: calc(var(--dh) + 12px);
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  z-index: 6;
+  cursor: grab;
+  touch-action: none;
+  transition: background-color 0.12s var(--ease);
+}
+.gizmo:hover,
+.gizmo.turning {
+  background: rgba(31, 29, 26, 0.07);
+}
+.gizmo.turning,
+.gizmo.turning button {
+  cursor: grabbing;
+}
+.gizmo canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.gizmo button {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--ink-2);
+  font: 500 10px/1 var(--mono);
+}
+.gizmo button.far {
+  background: var(--press);
+  color: var(--ink-3);
+}
+.gizmo button:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+/* two fingers turn the desk there */
+.phone .gizmo {
+  display: none;
+}
 .zoom {
   flex-direction: column;
 }

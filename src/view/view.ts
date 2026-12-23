@@ -7,6 +7,7 @@ import { Desk } from './desk';
 import { FlatCamera } from './flat-camera';
 import { Grounding, GROUNDING, groundUniforms } from './grounding';
 import { holeFlat, setHoleDepth } from './holes';
+import { BOARD_LAYER, Lens } from './lens';
 import { LIGHT_DIRECTION, type Theme } from './materials';
 import { disposeStudio, studio } from './studio';
 import { setMaxAnisotropy } from './textures';
@@ -84,9 +85,10 @@ const MIN_SPAN = 60;
 const LOUPE = { size: 150, zoom: 1.7, lift: 124 };
 
 interface Tween {
-  fromPos: THREE.Vector3;
+  /** Where the camera is from what it looks at: it goes round it, not through it. */
+  from: THREE.Spherical;
+  to: THREE.Spherical;
   fromTarget: THREE.Vector3;
-  toPos: THREE.Vector3;
   toTarget: THREE.Vector3;
   start: number;
   duration: number;
@@ -110,6 +112,7 @@ export class View {
   private readonly desk: Desk | null;
   /** Soft shadows and the LEDs' light, painted ahead; not on the landing page, whose board turns over. */
   private readonly grounding: Grounding | null;
+  private readonly lens = new Lens();
   private dirty = true;
   private continuous = 0;
   private tween: Tween | null = null;
@@ -201,7 +204,8 @@ export class View {
     }
     const grounding = transparent ? null : new Grounding(r, s, GROUNDING[options.low ? 'low' : 'high']);
     this.grounding = grounding?.works ? grounding : null;
-    s.add(this.world, this.overlay);
+    s.add(this.world, this.overlay, this.lens.disc);
+    for (const lit of [this.key, this.hemi]) lit.layers.enable(BOARD_LAYER);
     this.setTheme('light');
 
     const c = (this.controls = new OrbitControls(this.camera, canvas));
@@ -300,6 +304,7 @@ export class View {
     const full = Math.min(window.devicePixelRatio, 2);
     if (ratio < full) this.renderer.setPixelRatio(full);
     this.grounding?.step(this.scene, true);
+    this.lens.hide();
     this.draw();
     if (ratio < full) {
       // The canvas keeps the full-size drawing until the next frame; copy it before shrinking back.
@@ -694,11 +699,43 @@ export class View {
     this.setTopView(!this.isTopView());
   }
 
+  /** Looks at the same spot from as far, from the side `from` points to: from the edge of the desk, or from above. */
+  lookFromSide(from: THREE.Vector3): void {
+    if (from.y > 0.5) return this.setTopView(true);
+    const { target, maxPolarAngle } = this.controls;
+    const distance = this.camera.position.distanceTo(target);
+    const dir = new THREE.Vector3().setFromSphericalCoords(1, maxPolarAngle, Math.atan2(from.x, from.z));
+    this.animateTo(target.clone().addScaledVector(dir, distance), target);
+  }
+
+  /** Turns the camera round what it's looking at, by so many radians about the vertical and up or down. */
+  turn(across: number, up: number): void {
+    this.tween = null;
+    const { target, minPolarAngle, maxPolarAngle } = this.controls;
+    const at = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(target));
+    at.theta += across;
+    at.phi = THREE.MathUtils.clamp(at.phi + up, minPolarAngle, maxPolarAngle);
+    at.makeSafe();
+    this.camera.position.setFromSpherical(at).add(target);
+    this.controls.update();
+  }
+
+  /** Lets the board be seen at a spot that something stands in front of; null once nobody's pointing there. */
+  peek(at: THREE.Vector3 | null): void {
+    this.lens.look(at);
+  }
+
   animateTo(pos: THREE.Vector3, target: THREE.Vector3, duration = 450): void {
+    const around = (p: THREE.Vector3, of: THREE.Vector3): THREE.Spherical =>
+      new THREE.Spherical().setFromVector3(p.clone().sub(of));
+    const from = around(this.camera.position, this.controls.target);
+    const to = around(pos, target);
+    // The short way round.
+    to.theta -= 2 * Math.PI * Math.round((to.theta - from.theta) / (2 * Math.PI));
     this.tween = {
-      fromPos: this.camera.position.clone(),
+      from,
+      to,
       fromTarget: this.controls.target.clone(),
-      toPos: pos.clone(),
       toTarget: target.clone(),
       start: performance.now(),
       duration,
@@ -791,8 +828,11 @@ export class View {
       const tw = this.tween;
       const t = Math.min(1, (now - tw.start) / tw.duration);
       const k = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-      this.camera.position.lerpVectors(tw.fromPos, tw.toPos, k);
+      const between = (key: 'radius' | 'phi' | 'theta'): number => THREE.MathUtils.lerp(tw.from[key], tw.to[key], k);
       this.controls.target.lerpVectors(tw.fromTarget, tw.toTarget, k);
+      this.camera.position
+        .setFromSphericalCoords(between('radius'), between('phi'), between('theta'))
+        .add(this.controls.target);
       if (t >= 1) this.tween = null;
       moving = true;
     }
@@ -815,6 +855,7 @@ export class View {
     if (this.setScale(inMotion ? this.motionScale : 1)) this.dirty = true;
     // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.
     if (this.grounding?.step(this.scene, false, moving)) this.dirty = true;
+    if (this.lens.step(now)) this.dirty = true;
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
     if (inMotion) this.timeMovingFrame(now);
@@ -906,6 +947,7 @@ export class View {
     this.grounding?.paintSpill();
     this.uploadScreens();
     if (this.loupe?.at) this.drawLoupe(this.loupe.canvas, this.loupe.at);
+    this.lens.prepare(this.renderer, this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
   }
 

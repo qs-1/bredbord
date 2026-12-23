@@ -1,0 +1,121 @@
+// The little model of the desk in the corner: which way it's seen from. Clicking a side looks from there, and dragging
+// it turns the desk. The board in the middle lies as the real ones do.
+
+import * as THREE from 'three';
+import type { View } from '../view/view';
+import { el } from './dom';
+
+/** Half its width, how far out its sides are, and half a side's button, px. */
+const HALF = 42;
+const REACH = 30;
+const BUTTON = 9;
+/** A board on it, as a share of its reach: across, and front to back. */
+const BOARD = { x: 0.6, z: 0.24 } as const;
+/** How far one drag across it turns the desk, radians a pixel. */
+const TURN = 0.012;
+
+const SIDES = [
+  { from: new THREE.Vector3(0, 1, 0), letter: 'T', name: 'From above', key: 'T' },
+  { from: new THREE.Vector3(0, 0, 1), letter: 'F', name: 'From the front' },
+  { from: new THREE.Vector3(1, 0, 0), letter: 'R', name: 'From the right' },
+  { from: new THREE.Vector3(0, 0, -1), letter: 'B', name: 'From behind' },
+  { from: new THREE.Vector3(-1, 0, 0), letter: 'L', name: 'From the left' },
+] as const;
+
+export class Gizmo {
+  readonly root = el('div', 'gizmo');
+  private readonly canvas = el('canvas');
+  private readonly sides: { from: THREE.Vector3; button: HTMLButtonElement }[] = [];
+  private readonly turned = new THREE.Quaternion();
+  private readonly v = new THREE.Vector3();
+
+  constructor(private readonly view: View) {
+    this.root.setAttribute('role', 'group');
+    this.root.setAttribute('aria-label', 'Look from');
+    this.root.dataset.tipBeside = '';
+    this.root.append(this.canvas);
+    for (const side of SIDES) {
+      const button = el('button', '', side.letter);
+      button.dataset.tip = side.name;
+      if ('key' in side) button.dataset.key = side.key;
+      button.setAttribute('aria-label', side.name);
+      // From the keyboard; the mouse's are in `press`.
+      button.addEventListener('click', (e) => e.detail === 0 && view.lookFromSide(side.from));
+      this.root.append(button);
+      this.sides.push({ from: side.from, button });
+    }
+    this.root.addEventListener('pointerdown', (e) => this.press(e));
+    view.onCameraChange(() => this.draw());
+    this.draw();
+  }
+
+  /** A press on a side looks from it; one that's dragged turns the desk instead, wherever it began. */
+  private press(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const side = this.sides.find((s) => s.button === e.target);
+    let [x, y] = [e.clientX, e.clientY];
+    let far = 0;
+    const move = (m: PointerEvent): void => {
+      const [dx, dy] = [m.clientX - x, m.clientY - y];
+      [x, y] = [m.clientX, m.clientY];
+      far += Math.abs(dx) + Math.abs(dy);
+      if (far > 3) this.view.turn(-dx * TURN, -dy * TURN);
+    };
+    const up = (): void => {
+      this.root.removeEventListener('pointermove', move);
+      this.root.classList.remove('turning');
+      if (side && far <= 3) this.view.lookFromSide(side.from);
+    };
+    this.root.setPointerCapture(e.pointerId);
+    this.root.classList.add('turning');
+    this.root.addEventListener('pointermove', move);
+    this.root.addEventListener('pointerup', up, { once: true });
+    this.root.addEventListener('pointercancel', up, { once: true });
+  }
+
+  private draw(): void {
+    const { canvas, view, turned, v } = this;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== HALF * 2 * ratio) canvas.width = canvas.height = HALF * 2 * ratio;
+    const g = canvas.getContext('2d')!;
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g.clearRect(0, 0, HALF * 2, HALF * 2);
+    turned.copy(view.camera.quaternion).invert();
+    const at = (x: number, y: number, z: number): [number, number, number] => {
+      v.set(x, y, z).applyQuaternion(turned);
+      return [HALF + v.x * REACH, HALF - v.y * REACH, v.z];
+    };
+    const line = (points: readonly [number, number, number][], close: boolean): void => {
+      g.beginPath();
+      points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      if (close) g.closePath();
+    };
+    // Light under dark, so it shows on the desk with the lamp on or off.
+    const stroke = (width: number): void => {
+      g.strokeStyle = 'rgba(251, 250, 247, 0.55)';
+      g.lineWidth = width + 2;
+      g.stroke();
+      g.strokeStyle = '#57524a';
+      g.lineWidth = width;
+      g.stroke();
+    };
+    const { x, z } = BOARD;
+    line([at(-x, 0, -z), at(x, 0, -z), at(x, 0, z), at(-x, 0, z)], true);
+    g.fillStyle = 'rgba(251, 250, 247, 0.8)';
+    g.fill();
+    stroke(1);
+    line([at(-x, 0, 0), at(x, 0, 0)], false);
+    stroke(1);
+    for (const { from, button } of this.sides) {
+      const edge = from.y ? 0 : from.x ? x : z;
+      const tip = at(from.x, from.y, from.z);
+      // From the board's edge out to the button.
+      line([at(from.x * edge, 0, from.z * edge), at(from.x * 0.72, from.y * 0.72, from.z * 0.72)], false);
+      stroke(1);
+      button.style.transform = `translate(${(tip[0] - BUTTON).toFixed(1)}px, ${(tip[1] - BUTTON).toFixed(1)}px)`;
+      button.style.zIndex = String(10 + Math.round(tip[2] * 5));
+      button.classList.toggle('far', tip[2] < -0.25);
+    }
+  }
+}

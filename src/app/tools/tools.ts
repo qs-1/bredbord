@@ -302,7 +302,18 @@ const desk = (v: THREE.Vector3): DeskPoint => ({ x: round1(v.x), z: round1(v.z) 
 /** How long (ms) a finger rests on a hole, drawing a wire, to bend the wire there instead of ending it. */
 const BEND_HOLD_MS = 450;
 
+/** The number pad looks from the sides, as in Blender and Godot. */
+const NUMPAD_SIDES: Readonly<Record<string, THREE.Vector3>> = {
+  Numpad1: new THREE.Vector3(0, 0, 1),
+  Numpad3: new THREE.Vector3(1, 0, 0),
+  Numpad7: new THREE.Vector3(0, 1, 0),
+  Numpad9: new THREE.Vector3(0, 0, -1),
+};
+
 const PLAY_KEYS = new Set([' ', 'p', 'k', '.', 't', 'h', 'home']);
+
+/** How much nearer than a hole (mm) a thing has to be to be in front of it, not only plugged in beside it. */
+const IN_FRONT = 5;
 
 /** How near (mm) a click has to land to a DIP switch's slider slot to flip it rather than select the switch. */
 const DIP_SLOT_REACH = 2.4;
@@ -2423,6 +2434,12 @@ export class Tools {
       if (this.onShortcut(key, e.shiftKey)) e.preventDefault();
       return;
     }
+    const side = NUMPAD_SIDES[e.code];
+    if (side) {
+      this.view.lookFromSide(side);
+      e.preventDefault();
+      return;
+    }
     // Alt is for Alt-drag; on its own it shouldn't move focus to the browser's menu bar.
     if (e.key === 'Alt') e.preventDefault();
     if (e.altKey) return;
@@ -3411,6 +3428,7 @@ export class Tools {
     this.sim.setDragGlow(dragPart?.item.id ?? null, dragPart?.target?.world ?? null);
     this.view.setWheelZooms(!this.overKnob());
     this.updateMarkers();
+    this.view.peek(ray && this.aimedBehind(ray));
     this.updatePreview();
     this.updateHighlights();
     this.tags = this.describeTags();
@@ -3420,6 +3438,18 @@ export class Tools {
     this.canvas.style.cursor = this.cursor();
     this.view.invalidate();
     for (const fn of this.listeners) fn();
+  }
+
+  /** The hole a wire's end, a part or a probe is being aimed at, if something stands in front of it. */
+  private aimedBehind(ray: THREE.Ray): THREE.Vector3 | null {
+    const h = this.hover;
+    const aiming = this.mode !== 'select' || !!this.drag || !!this.dragIn || !!this.pasting;
+    if (!h || h.terminal || !aiming || this.gesture?.kind === 'pan') return null;
+    // Under a part there's no hole to see: it's covered.
+    if (this.sync.covered.has(holeKey(h.ref))) return null;
+    const item = this.sync.pickItem(ray);
+    if (!item?.point || item.kind === 'board') return null;
+    return ray.origin.distanceTo(item.point) < ray.origin.distanceTo(h.world) - IN_FRONT ? h.world : null;
   }
 
   /** Whether the pointer is over something the wheel turns, so it shouldn't zoom. */

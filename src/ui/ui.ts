@@ -71,6 +71,7 @@ import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
 import { whileBusy } from '../loading';
 import { $, capitalise, download, el, safeFileName, setText } from './dom';
+import { Gizmo } from './gizmo';
 import { HoldChips } from './hold-chips';
 import { HoverCard } from './hover';
 import { Inspector, WIRE_CSS } from './inspector';
@@ -785,6 +786,7 @@ export class UI {
     // Fit and zoom act on the schematic while it's open.
     const sch = this.schematic;
     $('#fit').addEventListener('click', () => (sch.isOpen ? sch.fit() : this.view.fit(this.sync.boardsBox())));
+    $('#desk').append(new Gizmo(this.view).root);
     $('#zoom-in').addEventListener('click', () => (sch.isOpen ? sch.zoom(0.7) : this.view.zoom(0.7)));
     $('#zoom-out').addEventListener('click', () => (sch.isOpen ? sch.zoom(1 / 0.7) : this.view.zoom(1 / 0.7)));
     document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) =>

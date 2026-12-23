@@ -146,9 +146,15 @@ function showTip(t: HTMLElement): void {
   const r = t.getBoundingClientRect();
   const w = tip.offsetWidth;
   const h = tip.offsetHeight;
-  const x = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+  let x = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
   let y = r.bottom + 6;
   if (y + h > innerHeight - 8) y = r.top - h - 6;
+  // Buttons all round each other: beside the lot of them, not over the others.
+  const group = t.closest('[data-tip-beside]')?.getBoundingClientRect();
+  if (group) {
+    x = group.left - w - 6;
+    y = Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2);
+  }
   tip.style.left = `${x}px`;
   tip.style.top = `${y}px`;
 }
