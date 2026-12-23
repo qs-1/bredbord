@@ -94,6 +94,8 @@ const parts = Object.fromEntries(
     d.id,
     {
       kind: d.kind,
+      // A module's letters on a schematic, when they aren't U.
+      ref: d.ref,
       title: d.title,
       subtitle: d.subtitle,
       // The app loads the mono font under its own name.
@@ -119,7 +121,7 @@ const tiles = Object.fromEntries(
 await writeFile(
   join(root, 'mobile', 'src', 'generated', 'parts.ts'),
   `// Made by scripts/build-embed.mjs from src/engine/parts.ts and src/ui/pictures.ts. Don't edit.\n` +
-    `export const PARTS: Record<string, { kind: string; title: string; subtitle: string; svg: string }> = ${JSON.stringify(parts, null, 2)};\n\n` +
+    `export const PARTS: Record<string, { kind: string; ref?: string; title: string; subtitle: string; svg: string }> = ${JSON.stringify(parts, null, 2)};\n\n` +
     `/** Tile pictures for boards and instruments. */\n` +
     `export const TILES: Record<string, string> = ${JSON.stringify(tiles, null, 2)};\n`,
 );
