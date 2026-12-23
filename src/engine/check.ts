@@ -75,6 +75,9 @@ interface Way {
   ohms: number;
 }
 
+/** Grounds joined by less than this are one: a meter measuring the current, or a resistor to measure it across. */
+const SAME_GROUND = 10;
+
 const isTwoLegged = (def: PartDef): boolean =>
   def.kind === 'resistor' || def.kind === 'led' || def.kind === 'diode' || def.kind === 'capacitor';
 
@@ -611,6 +614,8 @@ export class Checker {
       join(nets);
       for (const n of grounds) if (same(n) !== same(grounds[0])) ground.set(same(n), same(grounds[0]));
     }
+    for (const [n, ways] of this.ways)
+      for (const { to, ohms } of ways) if (ohms <= SAME_GROUND && same(to) !== same(n)) ground.set(same(to), same(n));
     const [first, ...rest] = sources;
     const other = rest.find(
       (s) => find(s.nets[0]) === find(first.nets[0]) && same(s.grounds[0]) !== same(first.grounds[0]),

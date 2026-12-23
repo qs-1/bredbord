@@ -19,6 +19,16 @@ describe('Transistors', () => {
     expect(q.overCurrent).toBe(false);
   });
 
+  it('says when nothing holds back the current into its base', () => {
+    const b = withTransistor();
+    b.toRail('b30', 'T-', 30).toRail('b31', 'T+', 30);
+    b.part('rc', 'resistor', ['b32', 'b40'], { value: 1000 }).toRail('c40', 'T+', 40);
+    const said = b.run().problems.filter((p) => p.partId === 'q');
+    expect(said.map((p) => p.message).join()).toMatch(
+      /^Too much base current: \d+ mA\. Put a resistor in line with its base, such as 1 kΩ\.$/,
+    );
+  });
+
   it('cuts off with the base held at the emitter', () => {
     const b = withTransistor();
     b.wire('b30', rail('T-', 30));

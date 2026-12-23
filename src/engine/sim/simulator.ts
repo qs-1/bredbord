@@ -81,6 +81,9 @@ const NO_SUPPLY = 0.3;
  */
 const TRANSISTOR_JUNCTIONS = { betaR: 3, emitter: { vf: 0.65, ohms: 50 }, collector: { vf: 0.58, ohms: 5 } };
 
+/** More than this into a base is one with no resistor to hold it back, amps: nothing here needs a tenth of it. */
+const BASE_LIMIT = 0.2;
+
 /** Whether a push button's contacts chatter as they meet and part, as a real one's do; otherwise it's a clean switch. */
 export const bounces = (part: PartDoc): boolean => PARTS[part.def]?.kind === 'button' && !!((part.state ?? 0) & 1);
 
@@ -461,6 +464,8 @@ export interface SimResult {
   modules: Map<Id, object>;
   problems: Problem[];
   settled: boolean;
+  /** Something's wrong that only counts once it has lasted: worth reading again soon, even if nothing changes. */
+  waits: boolean;
 }
 
 /** The TFT's backlight: white LEDs behind a small resistor on the module. */
@@ -758,6 +763,8 @@ export class Simulator {
   /** Power pins of boards that give only so much, and since when each has given more. */
   private feeds: { partId: Id; net: number; name: string; amps: number }[] = [];
   private overSince = new Map<number, number>();
+  /** Since when each part has made more heat than it can get rid of. One switched on for a moment at a time isn't hot. */
+  private hotSince = new Map<Id, number>();
   /** Problems to keep listed, seen since the last rebuild, by part and kind, each at its worst. */
   private kept = new Map<string, { problem: Problem; amount: number }>();
   /**
@@ -892,6 +899,7 @@ export class Simulator {
     this.draws = [];
     this.boardOf.clear();
     this.overSince.clear();
+    this.hotSince.clear();
     for (const id of this.nvram.keys()) if (!doc.parts.some((p) => p.id === id)) this.nvram.delete(id);
 
     if (!live) {
@@ -1275,6 +1283,7 @@ export class Simulator {
   snapshot(): SimResult {
     const net = this.net;
     net?.advanceTo(this.time);
+    this.waits = false;
     const problems = [...this.staticProblems];
     const leds = new Map<Id, LedReading>();
     const segments = new Map<Id, LedReading[]>();
@@ -1331,10 +1340,16 @@ export class Simulator {
             keep: collector,
           });
         }
+        if (base > BASE_LIMIT)
+          problems.push({
+            partId: t.id,
+            message: `Too much base current: ${(base * 1000).toFixed(0)} mA. Put a resistor in line with its base, such as 1 kΩ.`,
+            keep: base,
+          });
       }
       for (const r of this.resistors) {
         const watts = (net.steady[r.a] - net.steady[r.b]) ** 2 / r.ohms;
-        if (watts > RESISTOR_WATTS)
+        if (this.staysHot(r.id, watts > RESISTOR_WATTS))
           problems.push({
             partId: r.id,
             message: `Too hot: ${watts.toFixed(1)} W in a resistor made for ¼ W.`,
@@ -1429,8 +1444,9 @@ export class Simulator {
         if (!module) continue;
         const board = this.boardOf.get(chip.part.id);
         if (!board) modules.set(chip.part.id, module);
-        const trouble = module.trouble?.();
-        if (trouble) problems.push({ partId: board ?? chip.part.id, ...trouble });
+        const { heat, ...trouble } = module.trouble?.() ?? { message: '' };
+        if (trouble.message && (this.staysHot(chip.part.id, !!heat) || !heat))
+          problems.push({ partId: board ?? chip.part.id, ...trouble });
       }
       for (const chip of this.chips) {
         const lcd = chip.model === LCD_MODEL && chip.powered ? chip.state?.lcd : undefined;
@@ -1485,6 +1501,7 @@ export class Simulator {
       modules,
       problems,
       settled: !this.oscillating && !this.tooFast,
+      waits: this.waits,
     };
   }
 
@@ -1583,6 +1600,26 @@ export class Simulator {
     return worst;
   }
 
+  private waits = false;
+
+  /** Whether what has gone on since then has gone on for long enough to matter. */
+  private lasted(since: number): boolean {
+    const enough = this.time - since >= OVERLOAD_AFTER;
+    if (!enough) this.waits = true;
+    return enough;
+  }
+
+  /** Whether something that's `hot` right now has been since long enough ago to matter. */
+  private staysHot(id: Id, hot: boolean): boolean {
+    if (!hot) {
+      this.hotSince.delete(id);
+      return false;
+    }
+    const since = this.hotSince.get(id) ?? this.time;
+    this.hotSince.set(id, since);
+    return this.lasted(since);
+  }
+
   /** Power pins giving more than their board can, for longer than it takes something to start. */
   private overloads(problems: Problem[]): void {
     const shared = (n: number): boolean =>
@@ -1595,7 +1632,7 @@ export class Simulator {
       }
       const since = this.overSince.get(net) ?? this.time;
       this.overSince.set(net, since);
-      if (this.time - since < OVERLOAD_AFTER) continue;
+      if (!this.lasted(since)) continue;
       const shown = now < 1 ? `${(now * 1000).toFixed(0)} mA` : `${now.toFixed(1)} A`;
       problems.push({
         partId,

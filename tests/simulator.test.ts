@@ -950,7 +950,26 @@ describe('Too much for what gives it', () => {
     ] as const) {
       const b = load(ohms);
       b.sim.run(b.doc, new Connectivity(b.doc), new Set(), true);
+      expect(kept(b)).toEqual([]);
+      b.sim.advance(0.5);
       expect(kept(b)).toEqual(words);
+    }
+    // 0.6 W for half of every millisecond.
+    const b = new Bench();
+    b.doc.supplies = [{ id: 's1', x: -150, z: 0, volts: 9, limit: 1 }];
+    b.doc.generators = [{ id: 'g1', x: 150, z: 0, wave: 'square', hz: 1000, volts: 5, offset: 2.5 }];
+    const wire = (id: string, board: string, hole: string, to: string): void =>
+      void b.doc.wires.push({ id, a: { board, hole }, b: h(to), color: 'red' });
+    wire('w1', 's1', '+', 'e20');
+    wire('w2', 's1', '-', 'T-2');
+    wire('w3', 'g1', 'OUT', 'e25');
+    wire('w4', 'g1', 'GND', 'T-3');
+    b.part('q', '2N2222', ['a10', 'a11', 'a12']).toRail('b10', 'T-');
+    b.part('rb', 'resistor', ['b11', 'b25'], { value: 1000 }).part('r', 'resistor', ['b12', 'b20'], { value: 135 });
+    b.sim.run(b.doc, new Connectivity(b.doc), new Set(), true);
+    for (let i = 0; i < 100; i++) {
+      b.sim.advance(0.0163);
+      expect(kept(b)).toEqual([]);
     }
   });
 

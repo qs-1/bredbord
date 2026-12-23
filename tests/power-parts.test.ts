@@ -67,6 +67,28 @@ describe('a MOSFET', () => {
     expect(b.sim.snapshot().settled).toBe(true);
   });
 
+  it('gives a load under its source what’s on its gate less a bit under 2 V', () => {
+    const b = on(12)
+      .part('m', 'IRLZ44N', ['a10', 'a11', 'a12'])
+      .toRail('b11', 'T+')
+      .part('r', 'resistor', ['b12', 'b18'], { value: 100 })
+      .toRail('c18', 'T-');
+    // 5 V on the gate.
+    b.part('r1', 'resistor', ['b10', 'b20'], { value: 5000 }).toRail('c20', 'T-');
+    b.part('r2', 'resistor', ['c10', 'c25'], { value: 7000 }).toRail('d25', 'T+');
+    const r = run(b);
+    // A square law: 12/2 · (5 − v − 1.7)² amps go through the 100 Ω.
+    expect(r.volts(h('c12'))).toBeCloseTo(3.23, 2);
+    expect(r.settled).toBe(true);
+    expect(r.problems).toEqual([]);
+    // Fed from its own drain, it sits where it just conducts.
+    const self = on(9).part('m', 'IRLZ44N', ['a10', 'a11', 'a12']).toRail('b12', 'T-').wire('b10', 'b11');
+    self.part('r', 'resistor', ['c11', 'c18'], { value: 1000 }).toRail('d18', 'T+');
+    const s = run(self);
+    expect(s.volts(h('d11'))).toBeCloseTo(1.735, 2);
+    expect(s.settled).toBe(true);
+  });
+
   it('conducts backwards through the diode in it', () => {
     const b = switched(5);
     // Drain and source swapped round.
@@ -107,7 +129,10 @@ describe('a voltage regulator', () => {
   });
 
   it('gets hot, and gives no more than it can into a short', () => {
-    const hot = run(regulated('L7805', 12, 10));
+    const tenOhms = regulated('L7805', 12, 10);
+    run(tenOhms);
+    tenOhms.sim.advance(0.5);
+    const hot = tenOhms.sim.snapshot();
     expect(hot.problems.map((p) => p.message)).toContain('Too hot: 3.5 W, limit 2.5 W without a heatsink.');
     const b = regulated('L7805', 9, 0.1);
     const r = run(b);
@@ -115,6 +140,50 @@ describe('a voltage regulator', () => {
     expect(out(r)).toBeLessThan(0.3);
     b.doc.parts[1].value = 100;
     expect(out(run(b))).toBeCloseTo(5, 2);
+  });
+
+  it('fills the capacitor on its output to its voltage and no further', () => {
+    const b = regulated('L7805', 9, 100);
+    b.part('c', 'cap-electrolytic', ['d12', 'd25'], { value: 1e-4 }).toRail('e25', 'T-');
+    b.part('ci', 'cap-electrolytic', ['c10', 'c26'], { value: 1e-4 }).toRail('d26', 'T-');
+    run(b);
+    b.sim.advance(1e-4);
+    // At the 1.5 A it can give, about.
+    expect(b.v('b30')).toBeGreaterThan(1);
+    expect(b.v('b30')).toBeLessThan(1.7);
+    b.sim.advance(0.5);
+    expect(b.v('b30')).toBeCloseTo(5, 2);
+    const r = b.sim.snapshot();
+    expect(r.supplies.get('s')!.amps).toBeCloseTo(0.0545, 2);
+    expect(r.problems).toEqual([]);
+  });
+
+  it('makes do with an input that can’t give it enough', () => {
+    // 100 Ω before it leaves it (12 − v) / 100 amps, of which 30 Ω after it gets v less what it loses.
+    const b = regulated('L7805', 12, 30);
+    b.doc.wires = b.doc.wires.filter((w) => ![w.a.hole, w.b.hole].includes('b10'));
+    b.part('rs', 'resistor', ['b10', 'b5'], { value: 100 }).toRail('c5', 'T+', 5);
+    const r = run(b);
+    expect(r.settled).toBe(true);
+    expect(r.volts(h('c10'))).toBeCloseTo(4.06, 1);
+    expect(out(r)).toBeCloseTo(2.32, 1);
+    // And a supply at its limit lets its voltage down till it takes no more than that.
+    const s = regulated('L7805', 9, 10);
+    s.doc.supplies![0].limit = 0.2;
+    const held = run(s).supplies.get('s')!;
+    expect(held.amps).toBeCloseTo(0.2, 2);
+    expect(held.volts).toBeCloseTo(3.8, 0);
+  });
+
+  it('lets something higher hold its output up', () => {
+    const b = regulated('L7805', 9, 1e6);
+    b.doc.supplies!.push({ id: 's2', x: 150, z: 0, volts: 6, limit: 1 });
+    b.doc.wires.push({ id: 's2p', a: { board: 's2', hole: '+' }, b: h('j40'), color: 'red' });
+    b.doc.wires.push({ id: 's2m', a: { board: 's2', hole: '-' }, b: h('T-2'), color: 'black' });
+    b.part('r2', 'resistor', ['i40', 'i45'], { value: 100 }).wire('h45', 'c30');
+    const r = run(b);
+    expect(r.settled).toBe(true);
+    expect(out(r)).toBeCloseTo(6, 2);
   });
 
   it('runs chips, and doesn’t mind something else holding its output up', () => {

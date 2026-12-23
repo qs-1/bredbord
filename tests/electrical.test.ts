@@ -39,6 +39,33 @@ describe('Electrical network', () => {
     expect(n.diodeCurrent(0)).toBeCloseTo(3 / 480, 5);
   });
 
+  it('sees two things that happen at the very same voltage', () => {
+    // An amplifier that gives all it can till its output is at 2 V, where a diode from 5 V to it stops carrying.
+    const n = new Network(
+      3,
+      new Map([
+        [0, 0],
+        [1, 5],
+      ]),
+    );
+    n.addBranch(2, 0, 1 / 10_000);
+    n.addCapacitor(2, 0, 2e-8, 0);
+    n.addDiode(1, 2, 3, 1 / 15);
+    n.setAmp(n.addAmp(1, 0, 2, 1e5, 1 / 40), { high: 3.6, low: 0, mid: 2.5, source: 0.04, sink: 0.02 });
+    n.compile(0);
+    const none = (): void => {};
+    n.predict(0, none);
+    while (n.nextEvent() < 0.01) {
+      const t = n.nextEvent();
+      n.advanceTo(t);
+      n.fire(t, none);
+      n.solveDirty(t, none);
+      n.predict(t, none);
+    }
+    n.advanceTo(0.01);
+    expect(n.volts[2]).toBeCloseTo((3.6 * 10_000) / 10_040, 3);
+  });
+
   it('keeps a reverse-biased LED dark', () => {
     const n = network(
       3,

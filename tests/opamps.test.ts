@@ -80,6 +80,17 @@ describe('an op-amp on a breadboard', () => {
     expect(hard.v('h35') + 0.4).toBeCloseTo(0.4, 5);
   });
 
+  it('stops at its highest while it charges a capacitor with nothing on its + input', () => {
+    const b = new Amp('LM358');
+    b.wire(b.pin(2), b.divider(40, 1));
+    b.part('c', 'cap-electrolytic', [b.pin(1), 'f35'], { value: 1e-5 }).toRail('g35', 'B-', 35);
+    b.part('r', 'resistor', [b.pin(1), 'f30'], { value: 10_000 }).toRail('g30', 'B-', 30);
+    b.run();
+    b.sim.advance(0.5);
+    // It went on up at 40 mA, to 400 V.
+    expect(b.v(pinHole('LM358', 20, 1))).toBeCloseTo(3.6, 1);
+  });
+
   it('needs its supply', () => {
     const b = new Amp('LM741');
     b.run();

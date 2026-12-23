@@ -455,6 +455,18 @@ describe('power from more than one place', () => {
     const hint =
       'The Nano and the bench supply have no ground in common. Join the bench supply’s − to the Nano’s GND with a wire.';
     expect(said(b)).toContain(hint);
+    // Through a meter measuring the current between them, or a small resistor, they're joined all the same.
+    b.doc.meters = [{ id: 'm', x: 150, z: 0, mode: 'ma' }];
+    b.doc.wires.push({ id: 'wm1', a: { board: 'm', hole: 'mA' }, b: h('e16'), color: 'red' });
+    b.doc.wires.push({ id: 'wm2', a: { board: 'm', hole: 'COM' }, b: h('j38'), color: 'black' });
+    expect(said(b)).toEqual([]);
+    b.doc.meters = [];
+    b.doc.wires.splice(-2);
+    expect(said(b)).toContain(hint);
+    b.part('shunt', 'resistor', ['d16', 'd22'], { value: 1 }).wire('e22', 'j38');
+    expect(said(b)).toEqual([]);
+    b.doc.parts.pop();
+    b.doc.wires.pop();
     b.wire('e16', 'j38');
     expect(said(b)).toEqual([]);
   });

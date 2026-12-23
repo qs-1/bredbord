@@ -15,6 +15,9 @@ const K = 12;
 /** Its slope once it's holding the current rather than the voltage, as a share of that current for each volt. */
 const LAMBDA = 0.01;
 const LEAK = 1e-9;
+/** Volts from gate to source, and shares of how far that's past VTH from drain to source, to look at it again at. */
+const GATES = [1.7, 1.75, 1.8, 1.9, 2, 2.2, 2.5, 3, 4];
+const DRAINS = [1, 0.5, 0.25, 0.1, 0.03, 0.01];
 /** The heat a TO-220 gets rid of with nothing bolted to it, watts. */
 const BARE_WATTS = 2.5;
 
@@ -23,15 +26,22 @@ class Mosfet implements ModuleState {
   vgs = 0;
   volts = 0;
   amps = 0;
+  /**
+   * How much of a change from drain to source is there from gate to source too, 0 to 1: none with its source on
+   * ground, all of it with its drain on + and a load under its source. Its tangent has to have that in it.
+   */
+  follows = 0;
+  at = NaN;
 
   says(): string {
     if (this.vgs <= VTH) return 'Off';
     return this.volts < 0.3 ? 'On' : 'Partly on';
   }
-  trouble(): { message: string; keep: number } | null {
+  trouble(): { message: string; keep: number; heat: true } | null {
     const watts = Math.abs(this.volts * this.amps);
     if (watts <= BARE_WATTS) return null;
-    return { message: `Too hot: ${watts.toFixed(1)} W, limit ${BARE_WATTS} W without a heatsink.`, keep: watts };
+    const message = `Too hot: ${watts.toFixed(1)} W, limit ${BARE_WATTS} W without a heatsink.`;
+    return { message, keep: watts, heat: true };
   }
 }
 
@@ -45,17 +55,22 @@ export const MOSFET_MODEL: ChipModel = {
   joins: [[DRAIN, SOURCE]],
   // The diode every power MOSFET has in it, from source to drain.
   diodes: [{ anode: SOURCE, cathode: DRAIN, vf: 0.7, ohms: 0.02 }],
-  // A gate charging through a resistor is looked at again at each of these.
+  // One of its pins moving slowly, by a capacitor, is looked at again at each of these.
   thresholds: (pin, io) => {
-    const s = io.volts(SOURCE);
-    return pin === GATE && Number.isFinite(s) ? [1.7, 1.75, 1.8, 1.9, 2, 2.2, 2.5, 3, 4].map((v) => s + v) : [];
+    const [g, s] = [io.volts(GATE), io.volts(SOURCE)];
+    if (!Number.isFinite(s) || (pin !== GATE && !Number.isFinite(g))) return [];
+    if (pin === DRAIN) return g - s > VTH ? DRAINS.map((share) => s + share * (g - s - VTH)) : [];
+    return GATES.map((v) => (pin === GATE ? s + v : g - v));
   },
   init: () => ({ module: new Mosfet() }),
   eval(io, s) {
     const m = s.module as Mosfet;
     const [g, d, src] = [GATE, DRAIN, SOURCE].map((pin) => io.volts(pin));
-    if (Number.isFinite(g) && Number.isFinite(src)) m.vgs = g - src;
-    m.volts = Number.isFinite(d - src) ? d - src : 0;
+    const [vgs, volts] = [Number.isFinite(g - src) ? g - src : m.vgs, Number.isFinite(d - src) ? d - src : 0];
+    // Looked at again in the same moment, what has moved is what it did itself.
+    if (io.now === m.at && Math.abs(volts - m.volts) > 1e-6)
+      m.follows = Math.max(0, Math.min(1, (vgs - m.vgs) / (volts - m.volts)));
+    [m.vgs, m.volts, m.at] = [vgs, volts, io.now];
     m.amps = io.amps!(0);
     const over = m.vgs - VTH;
     if (over <= 0) return io.join!(0, LEAK);
@@ -63,7 +78,8 @@ export const MOSFET_MODEL: ChipModel = {
     // Under `over` volts it's a resistance that rises with the current; past that the current hardly grows.
     const holding = (K / 2) * over * over;
     const amps = v < over ? K * (over * v - (v * v) / 2) : holding * (1 + LAMBDA * (v - over));
-    const slope = v < over ? Math.max(K * (over - v), LAMBDA * holding) : LAMBDA * holding;
+    const slope =
+      (v < over ? Math.max(K * (over - v), LAMBDA * holding) : LAMBDA * holding) + m.follows * K * Math.min(v, over);
     io.join!(0, slope, v - amps / slope);
   },
 };
@@ -80,6 +96,8 @@ const [PASS, OUT, DRAW] = [0, 1, 2];
 /** The current it needs for itself, as a resistance from its input to ground. */
 const IDLE_G = 1 / 2000;
 const OUT_G = 50;
+/** An output this close to where it's going counts as there, volts: a milliamp's worth. */
+const SETTLED = 1e-3 / OUT_G;
 /** How much of what a switching one takes in it gives out. */
 const SWITCHER = 0.85;
 
@@ -88,6 +106,8 @@ export class Regulator implements ModuleState {
   vout = 0;
   amps = 0;
   state: 'off' | 'even' | 'low' | 'full' = 'off';
+  /** Something else holds its output up, higher than it would. */
+  held = false;
   constructor(readonly volts: number) {}
 
   says(): string {
@@ -95,10 +115,11 @@ export class Regulator implements ModuleState {
     if (this.state === 'low') return `Input too low: giving ${this.vout.toFixed(1)} V`;
     return `Giving ${this.vout.toFixed(1)} V, ${(this.amps * 1000).toFixed(0)} mA`;
   }
-  trouble(): { message: string; keep: number } | null {
+  trouble(): { message: string; keep: number; heat: true } | null {
     const watts = (this.vin - this.vout) * this.amps;
     if (watts <= BARE_WATTS) return null;
-    return { message: `Too hot: ${watts.toFixed(1)} W, limit ${BARE_WATTS} W without a heatsink.`, keep: watts };
+    const message = `Too hot: ${watts.toFixed(1)} W, limit ${BARE_WATTS} W without a heatsink.`;
+    return { message, keep: watts, heat: true };
   }
 }
 
@@ -108,6 +129,11 @@ export class Regulator implements ModuleState {
  */
 export function regulator(pins: Pins, volts: number, drop: number, limit: number, boosts?: number): ChipModel {
   const TINY = 1e-6;
+  /** What it loses at the least, before what it loses by its current. */
+  const least = Math.max(0, drop - 0.3);
+  /** The input it stops at, and the one that's enough for all of its voltage. */
+  const stops = boosts ?? 1.5;
+  const enough = boosts ?? volts + least;
   return {
     family: 'HC',
     vcc: 0,
@@ -120,31 +146,48 @@ export function regulator(pins: Pins, volts: number, drop: number, limit: number
       [pins.out, pins.gnd],
       [pins.in, pins.gnd],
     ],
-    thresholds: (pin, io) => (pin === pins.in ? [1, boosts ?? volts + drop].map((v) => io.volts(pins.gnd) + v) : []),
+    oneWay: [PASS],
+    clocked: true,
+    // With capacitors about, its output and its input get to where it does something else by and by.
+    thresholds: (pin, io) => {
+      const [vin, gnd, vout] = [pins.in, pins.gnd, pins.out].map((p) => io.volts(p));
+      if (pin === pins.in) return [gnd + stops, gnd + enough, vout + least].filter(Number.isFinite);
+      return pin === pins.out ? [gnd + volts, vin - least].filter(Number.isFinite) : [];
+    },
     init: () => ({ module: new Regulator(volts) }),
     eval(io: ChipIO, s: ChipState) {
       const r = s.module as Regulator;
       const gnd = io.volts(pins.gnd);
       const vin = (r.vin = io.volts(pins.in) - gnd || 0);
       const vout = (r.vout = io.volts(pins.out) - gnd || 0);
-      const given = r.state === 'even' ? -io.amps!(1) : io.amps!(0);
+      const given = r.state === 'even' ? -io.amps!(OUT) : io.amps!(PASS);
       r.amps = Math.max(0, given);
       const was = r.state;
-      if (!(vin > (boosts ?? 1.5))) r.state = 'off';
-      else if (!boosts && vin < volts + drop) r.state = 'low';
-      // Shorted, or near it: it gives what it can and no more, until the load lets the voltage back up.
-      else if (was === 'even' && given > limit) r.state = 'full';
-      else if (was !== 'full' || vout >= volts) r.state = 'even';
+      const giving = was === 'even' || was === 'full';
+      // An input that can't give so much falls to nothing under it: then it's to make do with less.
+      if (!(vin > stops)) r.state = giving && boosts === undefined ? 'low' : 'off';
+      // Shorted, or near it: it gives what it can and no more, until its output is up to all it can have.
+      else if (was === 'full' ? vout < (boosts ? volts : Math.min(volts, vin - least)) : given > limit)
+        r.state = 'full';
+      else r.state = vin >= enough && (was !== 'low' || vout >= volts) ? 'even' : 'low';
       const { state } = r;
       // Something else holding its output up: nothing flows back through it.
-      const held = state === 'even' && was === 'even' && given < -1e-6;
-      if (state === 'low') io.join!(PASS, 2, Math.max(0, drop - 0.3));
-      else if (state === 'full') io.join!(PASS, 1e-4, vin - vout - limit / 1e-4);
+      r.held = state === 'even' && was === 'even' && (r.held ? vout > volts + 1e-6 : given < -1e-6);
+      // Currents that hold still, and yet get less if the input falls: what feeds it may be at a limit of its own.
+      if (state === 'low') io.join!(PASS, 2, least);
+      else if (state === 'full') io.join!(PASS, limit / Math.max(0.1, vin - vout - least), least);
       else io.join!(PASS, 0);
-      io.join!(OUT, state === 'even' ? (held ? TINY : OUT_G) : 0, volts);
+      io.join!(OUT, state === 'even' ? (r.held ? TINY : OUT_G) : 0, volts);
       // What it gives out comes in at its input.
       const taken = boosts ? (r.amps * volts) / (vin * SWITCHER) : r.amps;
-      io.join!(DRAW, IDLE_G, state === 'even' ? -taken / IDLE_G : 0);
+      const from = boosts ? 0 : least;
+      const draws = state === 'even' ? taken / (vin - from) : 0;
+      io.join!(DRAW, IDLE_G + draws, (draws * from) / (IDLE_G + draws));
+      // While a capacitor on its output fills, it takes less and less.
+      const moves = io.rate?.(pins.out) ?? 0;
+      const far = Math.abs(io.steady(pins.out) - io.volts(pins.out)) > SETTLED;
+      const next = Math.max(1e-4, Math.min(5e-3, (state === 'full' ? 0.1 : 0.3) / moves));
+      s.wake = (state === 'even' || state === 'full') && (moves || far) ? io.now + next : Infinity;
     },
   };
 }

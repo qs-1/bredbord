@@ -1656,8 +1656,8 @@ export class Network {
     const { beta, G } = s;
     const out = this.thresholds;
     /** When what `beta` says and `alpha` make passes `theta`, if that's before anything else. */
-    const crosses = (alpha: number, theta: number, past = PAST): boolean => {
-      const at = crossing(alpha, beta, s.lambda, s.omega, M, s.t0, theta, t, past);
+    const crosses = (alpha: number, theta: number, past = PAST, above?: boolean): boolean => {
+      const at = crossing(alpha, beta, s.lambda, s.omega, M, s.t0, theta, t, past, above);
       if (Math.abs(at) >= s.next) return false;
       s.next = Math.abs(at);
       s.nextDiode = s.nextAmp = -1;
@@ -1680,14 +1680,23 @@ export class Network {
       const ib = this.clusterOf[b] >= 0 ? this.localOf[b] : -1;
       const alpha = (ia >= 0 ? s.x0[ia] : this.fixed[a]) - (ib >= 0 ? s.x0[ib] : this.fixed[b]);
       for (let l = 0; l < M; l++) beta[l] = -((ia >= 0 ? G[ia * M + l] : 0) - (ib >= 0 ? G[ib * M + l] : 0));
-      if (this.spread(s) && crosses(alpha, this.dVf[d])) s.nextDiode = d;
+      if (this.spread(s) && crosses(alpha, this.dVf[d], PAST, this.dOn[d] === 1)) s.nextDiode = d;
     }
+    if (c.amps.length) this.modesAt(s, t);
+    // An input with nothing on it has no voltage to show, but there's one its amplifier goes by.
+    const inside = (n: number): number => {
+      if (this.clusterOf[n] < 0) return this.fixed[n];
+      const i = this.localOf[n];
+      let v = s.x0[i];
+      for (let l = 0; l < M; l++) v -= G[i * M + l] * s.e[l];
+      return v;
+    };
     for (const k of c.amps) {
       const lim = this.aLim[k];
       if (!lim) continue;
       const gain = this.aGain[k];
-      /** When `coefs` of its + input, − input and output, and `rest`, pass `theta`, its output comes to do `next`. */
-      const watch = (coefs: readonly [number, number, number], theta: number, next: Region): void => {
+      /** When `coefs` of its + input, − input and output pass `theta`, which they're `above` now, it comes to do `next`. */
+      const watch = (coefs: readonly [number, number, number], theta: number, above: boolean, next: Region): void => {
         let alpha = 0;
         beta.fill(0);
         [this.aP[k], this.aM[k], this.aO[k]].forEach((n, i) => {
@@ -1697,28 +1706,48 @@ export class Network {
           if (at >= 0) for (let l = 0; l < M; l++) beta[l] -= coef * G[at * M + l];
         });
         // Well past it, as what an amplifier does next hangs on which side it's on.
-        if (!this.spread(s) || !crosses(alpha, theta, 1e-8 * Math.max(1, Math.abs(coefs[0]), Math.abs(coefs[2]) / OUT)))
-          return;
+        const past = 1e-8 * Math.max(1, Math.abs(coefs[0]), Math.abs(coefs[2]) / OUT);
+        if (!this.spread(s) || !crosses(alpha, theta, past, above)) return;
         s.nextAmp = k;
         s.nextRegion = next;
       };
       const region = this.aRegion[k];
       const limited = region === Region.Source || region === Region.Sink;
-      const across = this.at(this.aP[k]) - this.at(this.aM[k]);
+      const across = inside(this.aP[k]) - inside(this.aM[k]);
       const top = (lim.high - lim.mid) / gain;
       const bottom = (lim.low - lim.mid) / gain;
       const inner = !limited ? region : across > top ? Region.High : across < bottom ? Region.Low : Region.Linear;
       if (inner !== Region.Low)
-        watch([1, -1, 0], top, limited ? region : inner === Region.High ? Region.Linear : Region.High);
+        watch(
+          [1, -1, 0],
+          top,
+          inner === Region.High,
+          limited ? region : inner === Region.High ? Region.Linear : Region.High,
+        );
       if (inner !== Region.High)
-        watch([1, -1, 0], bottom, limited ? region : inner === Region.Low ? Region.Linear : Region.Low);
+        watch(
+          [1, -1, 0],
+          bottom,
+          inner !== Region.Low,
+          limited ? region : inner === Region.Low ? Region.Linear : Region.Low,
+        );
       // What it wants less what's there, against what its output can bring about.
       const own = inner === Region.Linear ? gain : 0;
       const base = inner === Region.High ? lim.high : inner === Region.Low ? lim.low : lim.mid;
       if (region !== Region.Sink)
-        watch([own, -own, -1], lim.source / this.aG[k] - base, region === Region.Source ? inner : Region.Source);
+        watch(
+          [own, -own, -1],
+          lim.source / this.aG[k] - base,
+          region === Region.Source,
+          region === Region.Source ? inner : Region.Source,
+        );
       if (region !== Region.Source)
-        watch([own, -own, -1], -lim.sink / this.aG[k] - base, region === Region.Sink ? inner : Region.Sink);
+        watch(
+          [own, -own, -1],
+          -lim.sink / this.aG[k] - base,
+          region !== Region.Sink,
+          region === Region.Sink ? inner : Region.Sink,
+        );
     }
   }
 
@@ -1749,7 +1778,9 @@ const OUT = 0.01;
 /**
  * The first time after `from` that α + Σ βₖ·e^{−λₖ(t − t0)} crosses θ, landing just past it so
  * whoever is watching sees it crossed. A mode that rings (ω) has its cosine and sine in βₖ and βₖ₊₁. Infinity if
- * it never does; minus a time if it hasn't by then, and only looking again from there will tell.
+ * it never does; minus a time if it hasn't by then, and only looking again from there will tell. `side` says which
+ * side of θ it's down as being on (true is above): something else happening just then can leave it a hair past θ
+ * with nobody having seen it cross.
  */
 export function crossing(
   alpha: number,
@@ -1761,6 +1792,7 @@ export function crossing(
   threshold: number,
   from: number,
   past = PAST,
+  side?: boolean,
 ): number {
   const q = (t: number): number => {
     let v = alpha;
@@ -1775,8 +1807,10 @@ export function crossing(
     return v;
   };
   const start = q(from) - threshold;
-  if (start === 0 || !Number.isFinite(start)) return Infinity;
-  const above = start > 0;
+  // What stopped it there was a `past` over θ too, if it was for the very same voltage, and a bit for rounding.
+  const hair = Math.abs(start) <= 4 * past;
+  if ((start === 0 && side === undefined) || !Number.isFinite(start)) return Infinity;
+  const above = hair && side !== undefined ? side : start > 0;
   const theta = threshold + (above ? -past : past);
   if (n === 1 && lambda[0] > 0) {
     // One exponential heads straight for α, so it crosses only if θ lies between here and there.
