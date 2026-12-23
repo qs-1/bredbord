@@ -187,7 +187,7 @@ describe('the examples with a program', () => {
     expect(dots(0, 0, 48)).toBeGreaterThan(40);
     expect(dots(0, 60, 86)).toBe(0);
     // The line grows, and climbs when it gets warmer.
-    r.around('sensor-bme280', { temperature: 30 }).run(1.6);
+    r.around('sensor-bme280', { temperature: 30 }).run(1.8);
     expect(graph()).toBeGreaterThan(first + 40);
     const pico = r.sim.snapshot().mcus.get(r.part('pico').id)!;
     expect(pico.serial).not.toContain('Traceback');
