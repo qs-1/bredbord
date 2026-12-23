@@ -33,6 +33,15 @@ export type Live = (update: () => void) => void;
  */
 export const READING_MS = 400;
 
+/** A reading to three figures, in the size of unit that suits it: 12.3 mA, 5.00 V, 410 µA. */
+export function formatAmount(amount: number, unit: 'V' | 'A' | 'W'): string {
+  const a = Math.abs(amount);
+  if (!(a >= 5e-7)) return `0 ${unit}`;
+  const [scale, size] = a >= 0.9995 ? [1, ''] : a >= 0.9995e-3 ? [1e3, 'm'] : [1e6, 'µ'];
+  const text = a * scale >= 999.5 ? (amount * scale).toFixed(0) : (amount * scale).toPrecision(3);
+  return `${text.replace('-', '−')} ${size}${unit}`;
+}
+
 /** A value and the text it's shown with. */
 export type Option<V> = readonly [value: V, label: string];
 

@@ -395,7 +395,8 @@ export function formatVolts(volts: number, space = ' '): string {
 
 export function formatFrequency(hz: number, space = ' '): string {
   if (!Number.isFinite(hz) || hz <= 0) return '—';
-  const [scale, unit] = hz >= 1e6 ? [1e-6, 'MHz'] : hz >= 1e3 ? [1e-3, 'kHz'] : [1, 'Hz'];
+  // By what it rounds to: a hair under 1 kHz isn't 1000 Hz.
+  const [scale, unit] = hz >= 999950 ? [1e-6, 'MHz'] : hz >= 999.95 ? [1e-3, 'kHz'] : [1, 'Hz'];
   return `${+(hz * scale).toPrecision(4)}${space}${unit}`;
 }
 

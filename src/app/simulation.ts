@@ -3,7 +3,16 @@
 // charging), and lights up LEDs and displays to match.
 
 import * as THREE from 'three';
-import type { Edge, HoleRef, Id, MeterDoc, PartDoc, ProbeDoc, WireDoc } from '../engine/circuit';
+import {
+  holeKey,
+  type Edge,
+  type HoleRef,
+  type Id,
+  type MeterDoc,
+  type PartDoc,
+  type ProbeDoc,
+  type WireDoc,
+} from '../engine/circuit';
 import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import type { ModuleState } from '../engine/sim/modules';
 import { setWallClock } from '../engine/sim/modules/ds3231';
@@ -63,6 +72,8 @@ const SWITCHING_RISES = 2;
 const SWITCHING_MS = 480;
 /** A problem that comes and goes stays listed this long after it was last there, ms: long enough to read. */
 const PROBLEM_MS = 1200;
+/** What a card shows is recorded this long after the card last asked for it, ms. */
+const WATCH_MS = 2000;
 /** Circuit time a step covers when nothing is due to switch by itself, seconds. */
 const STEP_FALLBACK = 0.001;
 
@@ -178,6 +189,8 @@ export class Simulation {
   private meterNets: MeterWatch[] = [];
   /** Volts across the leads of each meter on resistance, diode test or continuity, from its own test current. */
   private readonly testVolts = new Map<Id, number>();
+  /** Pairs of places a card is showing the voltage between, and when each was last asked for. */
+  private readonly between = new Map<string, { a: HoleRef; b: HoleRef; trace: Recording; asked: number }>();
   private hit: BreakHit | null = null;
   private readonly breakListeners = new Set<(hit: BreakHit) => void>();
   private paused = false;
@@ -884,8 +897,31 @@ export class Simulation {
         this.meterTraces.set(m.id, (trace = { mode: m.mode, all: new Recording({ perTurn: 64, same: 1e-5 }) }));
       this.meterNets.push({ id: m.id, input: new Input(this.sim, trace.all, net, com) });
     }
+    for (const [key, { a, b, trace }] of this.between) {
+      const [net, com] = [a, b].map((ref) => this.sim.netOf(ref));
+      if (net >= 0 && com >= 0) this.meterNets.push({ id: key, input: new Input(this.sim, trace, net, com) });
+    }
     const any = this.probeNets.length || this.scopeNets.length || this.meterNets.length;
     this.sim.between = any ? (from, to) => this.record(from, to) : null;
+  }
+
+  /**
+   * The voltage from `b` up to `a` as a multimeter would show it, for a card: the average, and the RMS, where it
+   * goes up and down faster than that can be read. Recorded from when it's first asked for till it no longer is.
+   */
+  across(a: HoleRef, b: HoleRef): { mean: number; rms: number } | null {
+    if (!this.started || !this.result.live) return null;
+    const key = `${holeKey(a)}|${holeKey(b)}`;
+    let watch = this.between.get(key);
+    if (!watch) {
+      this.between.set(key, (watch = { a, b, trace: new Recording({ perTurn: 64, same: 1e-5 }), asked: 0 }));
+      this.watchMeters();
+    }
+    watch.asked = performance.now();
+    const now = (this.result.volts(a) ?? NaN) - (this.result.volts(b) ?? NaN);
+    if (!Number.isFinite(now)) return null;
+    const seen = measureTurns(watch.trace, DC_WINDOW, this.sim.time);
+    return seen && seen.lasted > 2.5 * seen.period ? seen : { mean: now, rms: Math.abs(now) };
   }
 
   /** What a meter has to show right now, for its display and its card. */
@@ -960,6 +996,10 @@ export class Simulation {
     for (const { input } of this.probeNets) input.recording.settle(time, PROBE_LOOK);
     for (const { inputs, look } of this.scopeNets) for (const { recording } of inputs) recording.settle(time, look);
     for (const { input } of this.meterNets) input.recording.settle(time, 0);
+    const old = performance.now() - WATCH_MS;
+    const gone = [...this.between].filter(([, { asked }]) => asked < old);
+    for (const [key] of gone) this.between.delete(key);
+    if (gone.length) this.watchMeters();
   }
 
   /** Whether the net hole `ref` is on switches faster than the screen can show, and how. */

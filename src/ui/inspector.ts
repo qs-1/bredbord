@@ -6,7 +6,7 @@ import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip, type BoardType } 
 import { WIRE_COLORS, type HoleRef, type Id, type PartDoc } from '../engine/circuit';
 import { GENERATOR_RANGE, GENERATOR_USUAL, WAVE_NAMES, WAVES } from '../engine/generator';
 import { meterDisplay, METER_MODES, MODE_NAMES } from '../engine/meter';
-import { formatVolts } from '../engine/scope';
+import { formatFrequency, formatVolts } from '../engine/scope';
 import {
   CERAMIC_VALUES,
   ELECTROLYTIC_VALUES,
@@ -35,7 +35,17 @@ import type { Store } from '../app/store';
 import { programmable } from '../code/programs';
 import type { Switching } from '../app/simulation';
 import { describeSwitching } from '../app/tools/describe';
-import { Card, READING_MS, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
+import {
+  Card,
+  READING_MS,
+  checkbox,
+  choice,
+  formatAmount,
+  numberField,
+  select,
+  valueSelect,
+  type InspectorDeps,
+} from './card';
 import {
   blockDrawing,
   barGraphLayout,
@@ -61,6 +71,7 @@ import { aboutPart } from './about';
 
 export { WIRE_CSS };
 
+const NOTHING = { mean: 0, rms: 0 };
 const LED_COLORS: readonly LedColor[] = ['red', 'green', 'yellow', 'blue', 'white'];
 
 /** Parts that get a card while being placed: the ones with something to choose, or pins to read. */
@@ -644,12 +655,19 @@ export class Inspector {
         if (live && part)
           card.reading('Current', () => {
             const current = sim.result.leds.get(part.id)?.current ?? 0;
-            return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
+            return current > 1e-5 ? formatAmount(current, 'A') : 'Off';
           });
         return '';
       }
       case 'resistor':
         this.resistance(value ?? 470, card);
+        if (live && part) {
+          const ohms = value ?? 470;
+          const seen = (): { mean: number; rms: number } => sim.across(part.pins[0], part.pins[1]) ?? NOTHING;
+          card.reading('Voltage', () => formatAmount(Math.abs(seen().mean), 'V'));
+          card.reading('Current', () => formatAmount(Math.abs(seen().mean) / ohms, 'A'));
+          card.reading('Heat', () => formatAmount(seen().rms ** 2 / ohms, 'W'));
+        }
         return '';
       case 'network':
         card.note('Eight resistors with pin 1 common to all of them');
@@ -672,17 +690,19 @@ export class Inspector {
       case 'diode':
         card.row(
           'Type',
-          choice(
+          select(
             [
-              ['1N4148', '1N4148'],
-              ['1N4007', '1N4007'],
-              ['1N4733A', 'Zener'],
+              ['1N4148', '1N4148, signal'],
+              ['1N4007', '1N4007, rectifier'],
+              ['1N4733A', '1N4733A, Zener'],
             ],
             def.id,
             (id) => t.setDef(id),
+            'Type',
           ),
         );
-        card.note(def.zener ? `Zener diode, 1N4733A: ${def.zener} V` : def.subtitle);
+        if (live && part)
+          card.reading('Voltage', () => formatAmount(sim.across(part.pins[0], part.pins[1])?.mean ?? 0, 'V'));
         return '';
       case 'transistor': {
         if (def.pnp) card.row('Type', '2N3906, 200 mA');
@@ -699,6 +719,23 @@ export class Inspector {
               'Type',
             ),
           );
+        if (live && part) {
+          const [emitter, , collector] = part.pins;
+          const reading = () => sim.result.transistors.get(part.id) ?? { base: 0, collector: 0 };
+          const busy = () => part.pins.map((pin) => sim.switching(pin)).find(Boolean);
+          card.reading('Doing', () => {
+            const sw = busy();
+            if (sw) return `Switching, ${formatFrequency(sw.hz)}`;
+            if (reading().collector < 1e-6) return 'Off';
+            // Fully on, there's next to nothing left across it.
+            return Math.abs(sim.across(collector, emitter)?.mean ?? 0) < 0.4 ? 'Fully on' : 'Partly on';
+          });
+          for (const [label, key] of [
+            ['Into the base', 'base'],
+            ['Through it', 'collector'],
+          ] as const)
+            card.reading(label, () => (busy() ? 'On and off' : formatAmount(reading()[key], 'A')));
+        }
         const names = ['Emitter', 'Base', 'Collector'];
         card.fold('Pins', (into) =>
           into.append(pinList(names, part, this.deps, card, true, def.pnp ? PNP_LAYOUT : NPN_LAYOUT)),
@@ -761,7 +798,7 @@ export class Inspector {
           ),
         );
         card.fold('Pins', (into) =>
-          into.append(pinList(['A', 'Common', 'B'], part, this.deps, card, true, slideLayout(position))),
+          into.append(pinList(['Left', 'Common', 'Right'], part, this.deps, card, true, slideLayout(position))),
         );
         return '';
       }
@@ -781,7 +818,14 @@ export class Inspector {
         );
         card.fold('Pins', (into) =>
           into.append(
-            pinList(['1', 'Common', '3', '4', 'Common', '6'], part, this.deps, card, false, pushSwitchLayout(position)),
+            pinList(
+              ['Out', 'Common', 'In', 'In', 'Common', 'Out'],
+              part,
+              this.deps,
+              card,
+              false,
+              pushSwitchLayout(position),
+            ),
           ),
         );
         return '';
