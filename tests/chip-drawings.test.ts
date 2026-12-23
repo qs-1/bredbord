@@ -5,6 +5,7 @@ import { PARTS } from '../src/engine/parts';
 import { CHIP_MODELS, GATE_LAYOUTS } from '../src/engine/sim/chips';
 import { BLOCK_LAYOUTS, NETWORK_LAYOUT, NPN_LAYOUT, PNP_LAYOUT } from '../src/ui/chip-drawings';
 import { GATES_WIDTH, type BlockLayout } from '../src/ui/gates';
+import { CHIP_SYMBOLS } from '../src/ui/pictures';
 
 /** Every corner of a path, as [x, y]. */
 function corners(d: string): [number, number][] {
@@ -56,6 +57,11 @@ describe('the drawing of what’s inside a part', () => {
     const drawn = Object.keys(CHIP_MODELS).filter((id) => PARTS[id]?.kind === 'dip');
     const without = drawn.filter((id) => !GATE_LAYOUTS[id] && !BLOCK_LAYOUTS[id]);
     expect(without.sort()).toEqual(['28C16', '62256', 'AT28C256', 'W65C02S']);
+  });
+
+  it('has the same gate on a chip’s tile as inside it', () => {
+    const inside = Object.entries(GATE_LAYOUTS).map(([id, { gate }]) => [id, gate]);
+    expect(CHIP_SYMBOLS).toEqual(Object.fromEntries(inside));
   });
 
   it('has a wire to every leg of a transistor and a resistor network', () => {

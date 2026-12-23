@@ -30,20 +30,78 @@ function board(x0: number, x1: number, rails: boolean): string {
   return s;
 }
 
-/** A DIP chip: its body, notch and legs, with its number on top. */
+type Symbol = 'nand' | 'nor' | 'and' | 'or' | 'xor' | 'not' | 'buffer' | 'amp';
+/** Chips that are several of one thing, which their picture shows: easier to find than one number among forty. */
+export const CHIP_SYMBOLS: Readonly<Record<string, Symbol>> = {
+  '74LS00': 'nand',
+  '74LS02': 'nor',
+  '74LS04': 'not',
+  '74LS14': 'not',
+  '74LS08': 'and',
+  '74LS10': 'nand',
+  '74LS11': 'and',
+  '74LS27': 'nor',
+  '74LS32': 'or',
+  '74LS86': 'xor',
+  '74LS125': 'buffer',
+  LM358: 'amp',
+  MCP6002: 'amp',
+  TL072: 'amp',
+  LM741: 'amp',
+  LM393: 'amp',
+};
+
+/** A gate's symbol, white on the chip, with its middle at x, 24 and its wires. */
+function symbolPicture(kind: Symbol, x: number, inputs: number): string {
+  const l = x - 7;
+  const or = (at: number): string => `M${at} 18.5q6.5 0 11 5.5q-4.5 5.5 -11 5.5q3 -5.5 0 -11z`;
+  const [body, tip] = {
+    and: [`M${l} 18.5h5.5a5.5 5.5 0 0 1 0 11h-5.5z`, l + 11],
+    nand: [`M${l} 18.5h5.5a5.5 5.5 0 0 1 0 11h-5.5z`, l + 11],
+    or: [or(l), l + 11],
+    nor: [or(l), l + 11],
+    xor: [`${or(l + 1)}M${l - 1.4} 18.5q3 5.5 0 11`, l + 12],
+    not: [`M${l} 18.5l10 5.5l-10 5.5z`, l + 10],
+    buffer: [`M${l} 18.5l10 5.5l-10 5.5z`, l + 10],
+    amp: [`M${l} 17l12 7l-12 7z`, l + 12],
+  }[kind] as [string, number];
+  const back = kind === 'or' || kind === 'nor' ? l + 1.2 : l;
+  const rows = inputs === 3 ? [20.6, 24, 27.4] : inputs === 2 ? [21.3, 26.7] : [24];
+  const bubble = kind === 'nand' || kind === 'nor' || kind === 'not';
+  const from = bubble ? tip + 2.8 : tip;
+  const wires = rows.map((y) => `M${l - 3.6} ${y}H${back}`).join('') + `M${from} 24h${(x + 11 - from).toFixed(1)}`;
+  return (
+    `<path d="${wires}${body}" fill="none" stroke="#e9e6df" stroke-width="1.2" stroke-linejoin="round"/>` +
+    (bubble ? `<circle cx="${tip + 1.4}" cy="24" r="1.4" fill="none" stroke="#e9e6df" stroke-width="1.1"/>` : '')
+  );
+}
+
+/** A DIP chip: its body, notch and legs, with what it is on top: a gate's symbol, or its number. */
 export function chipPicture(label: string, pins: number): string {
   const n = pins / 2;
-  const p = Math.min(3.2, 50 / n);
-  const w = n * p + 3;
+  const p = Math.min(5.2, 56 / n);
+  const w = Math.max(n * p + 2, 28);
   const x = 32 - w / 2;
+  const first = 32 - (p * (n - 1)) / 2;
+  const legs = Math.min(1.9, p * 0.55);
   let s = '';
   for (let i = 0; i < n; i++) {
-    const px = (x + 1.5 + p * i + p / 2 - 0.8).toFixed(2);
-    s += `<rect x="${px}" y="15.5" width="1.6" height="3" fill="#b5b3ae"/><rect x="${px}" y="29.5" width="1.6" height="3" fill="#b5b3ae"/>`;
+    const px = (first + p * i - legs / 2).toFixed(2);
+    s += `<rect x="${px}" y="11.5" width="${legs}" height="4" fill="#b5b3ae"/><rect x="${px}" y="32.5" width="${legs}" height="4" fill="#b5b3ae"/>`;
   }
-  const size = label.length > 7 ? 3.6 : w < 30 ? 4 : 4.6;
-  s += `<rect x="${x}" y="17.5" width="${w}" height="13" rx="1.2" fill="#262422"/><path d="M${x} 21.5a2.5 2.5 0 0 1 0 5z" fill="#47443f"/><text x="33" y="25.7" text-anchor="middle" font-family="${MONO}" font-size="${size}" fill="#d6d3cd">${label}</text>`;
-  return s;
+  s += `<rect x="${x}" y="14.5" width="${w}" height="19" rx="1.4" fill="#262422"/><path d="M${x} 21a3 3 0 0 1 0 6z" fill="#47443f"/>`;
+  const symbol = CHIP_SYMBOLS[label];
+  const middle = 32 + 1.5;
+  if (symbol) {
+    const three = label === '74LS10' || label === '74LS11' || label === '74LS27';
+    return s + symbolPicture(symbol, middle, symbol === 'not' || symbol === 'buffer' ? 1 : three ? 3 : 2);
+  }
+  // As big as its number fits, a letter of this font being 0.6 of its size across.
+  const size = Math.min(7.5, (w - 7) / (label.length * 0.6));
+  return (
+    s +
+    `<text x="${middle}" y="${(24 + size * 0.34).toFixed(2)}" text-anchor="middle" font-family="${MONO}" font-size="${size.toFixed(2)}" fill="#e9e6df">${label}</text>`
+  );
 }
 
 const leg = (x: number, y1: number, y2: number): string =>
@@ -173,7 +231,8 @@ export const PICTURES = {
     return s + text(0, 'Hello,') + text(1, 'world');
   })(),
   nano:
-    `<rect x="4" y="15" width="56" height="18" rx="1.5" fill="#1f5fa8"/><rect x="1" y="20" width="9" height="8" rx="1" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="27" y="19" width="10" height="10" rx=".8" fill="#1d1c1a" transform="rotate(45 32 24)"/><rect x="45" y="21.5" width="4" height="5" rx=".6" fill="#efede8"/>` +
+    `<rect x="4" y="15" width="56" height="18" rx="1.5" fill="#1f5fa8"/><rect x="1" y="20" width="9" height="8" rx="1" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="27" y="19" width="10" height="10" rx=".8" fill="#1d1c1a" transform="rotate(45 32 24)"/><rect x="42" y="21.5" width="5.5" height="5" rx=".6" fill="#262422"/><circle cx="44.75" cy="24" r="1.3" fill="#efede8"/><rect x="53.5" y="19.8" width="5" height="8.4" rx=".4" fill="#262422"/>` +
+    many(3, (i) => sq(54.9, 21.4 + i * 2.6, 1, '#c6c3bd') + sq(57.2, 21.4 + i * 2.6, 1, '#c6c3bd')) +
     many(15, (i) => sq(13 + i * 3.1, 17, 1.3, '#e5c86b') + sq(13 + i * 3.1, 31, 1.3, '#e5c86b')),
   // A Raspberry Pi Pico: the green board, its USB socket at the left and two rows of 20 pads.
   pico:
