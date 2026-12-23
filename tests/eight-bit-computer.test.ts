@@ -92,10 +92,9 @@ describe('8-bit computer example', () => {
     doc = saved();
   });
 
-  it('is last in the examples, and opens as its file', async () => {
+  it('is in the examples, and opens as its file', async () => {
     expect(EXAMPLES.map((e) => e.title)).toEqual(EXAMPLE_LIST.map((e) => e.title));
-    const example = EXAMPLES.at(-1)!;
-    expect(example.title).toBe('8-bit computer');
+    const example = EXAMPLES.find((e) => e.title === '8-bit computer')!;
     const [a, b] = [await example.make(), await example.make()];
     expect(a).toEqual(doc);
     // Each opening is its own: changing one leaves the next as it was.
