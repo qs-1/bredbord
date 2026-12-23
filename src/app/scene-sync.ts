@@ -304,6 +304,10 @@ export class SceneSync {
       doc.wires.filter((w) => w.id !== this.hidden),
       (r) => this.holeWorld(r),
       obstacles,
+      doc.boards.flatMap((b) => {
+        const box = this.boardBounds(b.id);
+        return box ? [{ minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z }] : [];
+      }),
     );
     this.connectivity = new Connectivity(doc);
     this.occupancy = occupancy(doc);
