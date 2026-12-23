@@ -666,6 +666,7 @@ export class UI {
 
   private bindMenu(): void {
     for (const list of [$('#menu-ex')]) {
+      list.style.setProperty('--rows', String(Math.ceil(EXAMPLES.length / 2)));
       for (const example of EXAMPLES) {
         const b = el('button', 'mi', example.title);
         b.setAttribute('role', 'menuitem');

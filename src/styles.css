@@ -805,6 +805,16 @@ kbd {
 .empty .menu.open {
   transform: translate(-50%, 0);
 }
+/* Two columns, read down: there are too many examples for one to fit under the middle of the desk. */
+#menu-ex {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--rows), auto);
+}
+/* Over the camera buttons and the little desk in the corner. */
+.empty:has(.menu.open) {
+  z-index: 11;
+}
 
 /* the camera, top-left of the desk: the view, then fit and zoom */
 .camera {
