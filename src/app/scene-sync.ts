@@ -37,6 +37,7 @@ import { ScopeLayer, type ScopeControl } from '../view/scope';
 import { WireLayer, type Obstacle } from '../view/wires';
 import { boxObstacle, obstaclesMeet } from '../view/routing';
 import { coveredHoles } from '../view/covered';
+import { facingOf } from '../view/facing';
 import type { Store } from './store';
 
 export interface HoleHit {
@@ -69,13 +70,6 @@ export interface ItemRef {
 /** Rows a to j, counted from 0 with the channel between them. */
 const ROWS_ACROSS = TERMINAL_GRID_ROW.j;
 
-/** Which end of its board a power module is at, -1 for the left: the first rail holes are there, unless the board is turned. */
-export const powerFacing = (pins: readonly HoleRef[], boards: readonly BoardDoc[]): number => {
-  const left = pins[0]?.hole === 'T+1';
-  const turned = !!boards.find((b) => b.id === pins[0]?.board)?.turned;
-  return left !== turned ? -1 : 1;
-};
-
 interface PartEntry {
   signature: string;
   pieces: Piece[];
@@ -86,6 +80,8 @@ interface PartEntry {
   legs: Piece[];
   /** Its solid pieces, which wires go round and other parts keep out of. */
   solid: Obstacle[];
+  /** What it stands on, which is where pointing at it stops: the breadboard, or the desk for one that lies beside it. */
+  floor: number;
 }
 
 /**
@@ -217,11 +213,11 @@ export class SceneSync {
         state: p.state,
         pressed: this.pressed.has(p.id),
         held: this.held.has(p.id),
-        facing: def.kind === 'power' ? powerFacing(p.pins, doc.boards) : undefined,
+        facing: facingOf(def, p.pins, world, doc.boards),
       };
       const place = `${p.def}|${p.value ?? ''}|${p.state ?? ''}|${world.map((v) => `${v.x.toFixed(2)},${v.z.toFixed(2)}`).join(';')}`;
       covering.push(place);
-      const signature = `${place}|${options.pressed}|${options.held}`;
+      const signature = `${place}|${options.pressed}|${options.held}|${options.facing ?? ''}`;
       const old = this.parts.get(p.id);
       const entry =
         old?.signature === signature
@@ -229,13 +225,23 @@ export class SceneSync {
           : (() => {
               const pieces = partPieces(def, world, options);
               const body = bodyPieces(pieces);
+              const solid = partObstacles(def, world, options);
+              const bounds = piecesBounds(pieces);
+              const beside = def.kind === 'module' && !!def.beside;
+              // Room for what turns on it too, which isn't among its pieces.
+              if (beside)
+                for (const o of solid)
+                  bounds
+                    .expandByPoint(new THREE.Vector3(o.minX, o.bottom, o.minZ))
+                    .expandByPoint(new THREE.Vector3(o.maxX, o.top, o.maxZ));
               return {
                 signature,
                 pieces,
-                bounds: piecesBounds(pieces),
+                bounds,
                 outline: outlineBounds(pieces),
                 legs: pieces.filter((p) => !body.includes(p)),
-                solid: partObstacles(def, world, options),
+                solid,
+                floor: beside ? 0 : H,
               };
             })();
       parts.set(p.id, entry);
@@ -495,6 +501,11 @@ export class SceneSync {
     return this.parts.get(id)?.outline.clone();
   }
 
+  /** How high what a part stands on is: the breadboard's surface, or the desk's for one lying beside it. */
+  partFloor(id: Id): number {
+    return this.parts.get(id)?.floor ?? H;
+  }
+
   /** The hole nearest to where the ray meets the board surface. */
   pickHole(ray: THREE.Ray, reach = 1.4): HoleHit | null {
     const p = ray.intersectPlane(this.surface, new THREE.Vector3());
@@ -523,12 +534,12 @@ export class SceneSync {
     for (const [id, e] of this.parts) {
       if (id === this.hidden) continue;
       const box = e.bounds.clone().expandByScalar(LEG_REACH);
-      box.min.y = Math.max(box.min.y, H);
+      box.min.y = Math.max(box.min.y, e.floor);
       if (!ray.intersectsBox(box)) continue;
       // The whole box, legs and all, can be far bigger than the part (long legs run off at an angle):
       // only its body's box or the legs themselves count.
       const body = e.outline.clone();
-      body.min.y = Math.max(body.min.y, H);
+      body.min.y = Math.max(body.min.y, e.floor);
       let distance: number | null = ray.intersectBox(body, hit) ? hit.distanceTo(ray.origin) : null;
       const leg = nearPieces(ray, e.legs);
       if (leg !== null && (distance === null || leg < distance)) distance = leg;

@@ -12,7 +12,7 @@ interface PartBase {
 
 export interface DipDef extends PartBase {
   readonly kind: 'dip';
-  readonly family: 'logic' | 'timing' | 'memory' | 'cpu';
+  readonly family: 'logic' | 'timing' | 'analog' | 'memory' | 'cpu';
   /** Text printed on the package. */
   readonly label: string;
   readonly pins: number;
@@ -124,6 +124,8 @@ export interface DiodeDef extends PartBase {
   /** Series resistance once it conducts, ohms. */
   readonly ohms: number;
   readonly glass: boolean;
+  /** A Zener's voltage: backwards it holds off anything less, and conducts past it. */
+  readonly zener?: number;
 }
 
 /** Three legs in a row: end, wiper, end. `value` is the full resistance; `state` the knob, 0–1000. */
@@ -224,11 +226,17 @@ export interface AmpDef extends PartBase {
 export interface ModuleDef extends PartBase {
   readonly kind: 'module';
   readonly pinNames: readonly string[];
+  /** The letters it goes by on a schematic, if not U. */
+  readonly ref?: string;
   /**
    * For one with its pins either side of the centre channel, like a relay: the pins of a DIP, by number, that it
    * has. Left out, its pins are a single row.
    */
   readonly across?: { readonly pins: number; readonly wide: boolean; readonly legs: readonly number[] };
+  /** How many columns its pins are apart, if not side by side: a buzzer's legs are three. */
+  readonly apart?: number;
+  /** It lies on the desk beside the board, plugged in by its lead, so it always faces off the edge nearer its pins. */
+  readonly beside?: true;
   readonly senses?: readonly Sense[];
 }
 
@@ -296,8 +304,8 @@ export const PICO_PIN_NAMES: readonly string[] = [
   'VSYS',
   'VBUS',
 ];
-/** Pico pins of VBUS (5 V from USB), the 3.3 V output and the grounds. */
-export const PICO_POWER = { vbus: 40, v3: 36, gnd: [3, 8, 13, 18, 23, 28, 33, 38] } as const;
+/** Pico pins of VBUS (5 V from USB), the 3.3 V output and the grounds, and VSYS, which is where to power it without USB. */
+export const PICO_POWER = { vbus: 40, vsys: 39, v3: 36, gnd: [3, 8, 13, 18, 23, 28, 33, 38] } as const;
 
 /** TFT header pins 1–8, as printed on the common red 1.8" module. */
 export const TFT_PIN_NAMES: readonly string[] = ['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL'];
@@ -505,6 +513,9 @@ function led(color: LedColor): LedDef {
     color,
   };
 }
+
+/** The pins nearly every double op-amp and comparator has. */
+const DOUBLE_AMP = ['1OUT', '1IN−', '1IN+', 'V−', '2IN+', '2IN−', '2OUT', 'V+'];
 
 export const PART_LIST: readonly PartDef[] = [
   dip('74LS00', 'SN74LS00N', 'Quad 2-input NAND', GATES),
@@ -871,6 +882,47 @@ export const PART_LIST: readonly PartDef[] = [
     'VCC',
   ]),
   dip('NE555', 'NE555P', 'Timer', ['GND', 'TRIG', 'OUT', 'RESET', 'CTRL', 'THR', 'DIS', 'VCC'], 'timing'),
+  dip('LM358', 'LM358P', 'Dual op-amp', DOUBLE_AMP, 'analog'),
+  dip('MCP6002', 'MCP6002', 'Dual op-amp, rail to rail', DOUBLE_AMP, 'analog'),
+  dip('TL072', 'TL072CP', 'Dual op-amp, JFET inputs', DOUBLE_AMP, 'analog'),
+  dip('LM741', 'LM741CN', 'Op-amp', ['NULL', 'IN−', 'IN+', 'V−', 'NULL', 'OUT', 'V+', 'NC'], 'analog'),
+  dip('LM393', 'LM393P', 'Dual comparator', DOUBLE_AMP, 'analog'),
+  dip('L293D', 'L293D', 'Motor driver, 2 motors both ways', [
+    'EN1,2',
+    '1A',
+    '1Y',
+    'GND',
+    'GND',
+    '2Y',
+    '2A',
+    'VCC2',
+    'EN3,4',
+    '3A',
+    '3Y',
+    'GND',
+    'GND',
+    '4Y',
+    '4A',
+    'VCC1',
+  ]),
+  dip('ULN2003A', 'ULN2003AN', '7 Darlington drivers', [
+    'IN1',
+    'IN2',
+    'IN3',
+    'IN4',
+    'IN5',
+    'IN6',
+    'IN7',
+    'GND',
+    'COM',
+    'OUT7',
+    'OUT6',
+    'OUT5',
+    'OUT4',
+    'OUT3',
+    'OUT2',
+    'OUT1',
+  ]),
   dip(
     '74LS189',
     'SN74LS189N',
@@ -931,6 +983,16 @@ export const PART_LIST: readonly PartDef[] = [
   { kind: 'pot', id: 'pot', title: 'Potentiometer', subtitle: 'Turn the knob' },
   { kind: 'diode', id: '1N4148', title: '1N4148', subtitle: 'Signal diode', vf: 0.62, ohms: 4, glass: true },
   { kind: 'diode', id: '1N4007', title: '1N4007', subtitle: 'Rectifier diode', vf: 0.7, ohms: 0.3, glass: false },
+  {
+    kind: 'diode',
+    id: '1N4733A',
+    title: '1N4733A',
+    subtitle: 'Zener diode, 5.1 V',
+    vf: 0.7,
+    ohms: 1,
+    glass: true,
+    zener: 5.1,
+  },
   { kind: 'transistor', id: '2N3904', title: '2N3904', subtitle: 'NPN, 200 mA', pnp: false, beta: 150, maxAmps: 0.2 },
   { kind: 'transistor', id: '2N2222', title: '2N2222', subtitle: 'NPN, 600 mA', pnp: false, beta: 150, maxAmps: 0.6 },
   { kind: 'transistor', id: '2N3906', title: '2N3906', subtitle: 'PNP, 200 mA', pnp: true, beta: 120, maxAmps: 0.2 },
@@ -983,6 +1045,136 @@ export const PART_LIST: readonly PartDef[] = [
     title: 'OLED screen',
     subtitle: '0.96" 128 × 64, SSD1306',
     pinNames: ['GND', 'VCC', 'SCL', 'SDA'],
+  },
+  {
+    kind: 'module',
+    id: 'servo-sg90',
+    title: 'Micro servo',
+    subtitle: 'SG90, turns 180°',
+    pinNames: ['GND', 'VCC', 'SIG'],
+    ref: 'MT',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'motor-dc',
+    title: 'DC motor',
+    subtitle: '130 size, 4.5 to 9 V',
+    pinNames: ['+', '−'],
+    ref: 'MT',
+    beside: true,
+    senses: [{ key: 'load', label: 'Hold the shaft', unit: '%', min: 0, max: 100, step: 5, usual: 0 }],
+  },
+  {
+    kind: 'module',
+    id: 'stepper-28byj48',
+    title: 'Stepper motor',
+    subtitle: '28BYJ-48 with a ULN2003 board',
+    pinNames: ['IN1', 'IN2', 'IN3', 'IN4', '−', '+'],
+    ref: 'MT',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'relay-5v',
+    title: 'Relay',
+    subtitle: '5 V coil, 2 changeover contacts',
+    pinNames: ['COIL A', 'COM1', 'NC1', 'NO1', 'NO2', 'NC2', 'COM2', 'COIL B'],
+    ref: 'K',
+    across: { pins: 16, wide: false, legs: [1, 4, 6, 8, 9, 11, 13, 16] },
+  },
+  {
+    kind: 'module',
+    id: 'buzzer-active',
+    title: 'Active buzzer',
+    subtitle: 'Beeps by itself, 3 to 5 V',
+    pinNames: ['+', '−'],
+    ref: 'BZ',
+    apart: 3,
+  },
+  {
+    kind: 'module',
+    id: 'buzzer-passive',
+    title: 'Passive buzzer',
+    subtitle: 'Plays the tone it’s driven with',
+    pinNames: ['+', '−'],
+    ref: 'BZ',
+    apart: 3,
+  },
+  {
+    kind: 'module',
+    id: 'lcd-1602-i2c',
+    title: 'I2C LCD',
+    subtitle: '16 × 2 characters, with a PCF8574',
+    pinNames: ['GND', 'VCC', 'SDA', 'SCL'],
+    senses: [{ key: 'contrast', label: 'Contrast', unit: '%', min: 0, max: 100, step: 1, usual: 84 }],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-mpu6050',
+    title: 'Tilt sensor',
+    subtitle: 'Accelerometer and gyroscope, MPU-6050',
+    pinNames: ['INT', 'AD0', 'XCL', 'XDA', 'SDA', 'SCL', 'GND', 'VCC'],
+    senses: ['X', 'Y'].map((axis) => ({
+      key: axis.toLowerCase(),
+      label: `Tilt about ${axis}`,
+      unit: '°',
+      min: -90,
+      max: 90,
+      step: 1,
+      usual: 0,
+    })),
+  },
+  {
+    kind: 'module',
+    id: 'sensor-bme280',
+    title: 'Weather sensor',
+    subtitle: 'Temperature, humidity and pressure, BME280',
+    pinNames: ['SDA', 'SCL', 'GND', 'VIN'],
+    senses: [
+      { key: 'temperature', label: 'Temperature', unit: '°C', min: -40, max: 85, step: 0.5, usual: 22 },
+      { key: 'humidity', label: 'Humidity', unit: '%', min: 0, max: 100, step: 1, usual: 45 },
+      { key: 'pressure', label: 'Pressure', unit: 'hPa', min: 300, max: 1100, step: 1, usual: 1013 },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-ds3231',
+    title: 'Real-time clock',
+    subtitle: 'DS3231, keeps the time and date',
+    pinNames: ['32K', 'SQW', 'SCL', 'SDA', 'VCC', 'GND'],
+    senses: [
+      {
+        key: 'cell',
+        label: 'Coin cell',
+        unit: '',
+        min: 0,
+        max: 1,
+        step: 1,
+        usual: 1,
+        choices: [
+          [1, 'In'],
+          [0, 'None'],
+        ],
+      },
+      { key: 'temperature', label: 'Temperature', unit: '°C', min: -40, max: 85, step: 0.5, usual: 22 },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'IRLZ44N',
+    title: 'IRLZ44N',
+    subtitle: 'N-channel MOSFET, 47 A',
+    pinNames: ['G', 'D', 'S'],
+    ref: 'Q',
+  },
+  { kind: 'module', id: 'L7805', title: 'L7805', subtitle: '5 V regulator, 1.5 A', pinNames: ['IN', 'GND', 'OUT'] },
+  {
+    kind: 'module',
+    id: 'LD1117V33',
+    title: 'LD1117V33',
+    subtitle: '3.3 V regulator, 800 mA',
+    pinNames: ['GND', 'OUT', 'IN'],
   },
 ];
 

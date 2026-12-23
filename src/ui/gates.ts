@@ -52,6 +52,12 @@ export function gatesDrawing(layout: GateLayout, pins: number): SVGSVGElement {
     });
 
     const { body, tip } = symbol(layout.gate, y, !!layout.schmitt);
+    // Which input is which, by the order they came out in.
+    if (layout.gate === 'amp')
+      order.forEach((p, i) => {
+        const at = y + (i - 0.5) * gap;
+        body.push(path(`M${BODY + 2} ${at}h4${p === gate.inputs[1] ? `M${BODY + 4} ${at - 2}v4` : ''}`, 'mark'));
+      });
     const out = rowY(gate.output);
     if (home(gate.output)) lines.push(`M${tip} ${y}H${tip + 4}V${out}H0`);
     else lines.push(`M${tip} ${y}H${W - 10}V${out}H${W}`);
@@ -99,6 +105,10 @@ function symbol(kind: GateLayout['gate'], y: number, schmitt: boolean): { body: 
       body.push(path(`M${x} ${y - 7}L${x + 14} ${y}L${x} ${y + 7}Z`));
       tip = x + 14;
       if (schmitt) body.push(path(`M${x + 1} ${y + 2}h4v-4h2M${x + 3} ${y + 2}v-4h4`, 'mark'));
+      break;
+    case 'amp':
+      body.push(path(`M${x} ${y - 11}L${x + 20} ${y}L${x} ${y + 11}Z`));
+      tip = x + 20;
       break;
   }
   if (kind === 'nand' || kind === 'nor' || kind === 'not') {

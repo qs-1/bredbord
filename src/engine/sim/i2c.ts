@@ -11,7 +11,7 @@ import type { ChipIO, ChipModel, ChipState } from './chips';
 /** Times are the circuit's, seconds. */
 export interface I2cDevice {
   /** Whether it answers to this 7-bit address. */
-  hears(address: number): boolean;
+  hears(address: number, now: number): boolean;
   /** It has been called, to be written to or read from. */
   begin?(reading: boolean, now: number): void;
   /** A byte written to it; false to refuse it (no ACK). */
@@ -81,7 +81,7 @@ export class I2cTarget {
       this.ack = this.device.write(this.acc, now);
       return;
     }
-    this.ack = this.called = this.device.hears(this.acc >> 1);
+    this.ack = this.called = this.device.hears(this.acc >> 1, now);
     this.next = this.acc & 1 ? Phase.Read : Phase.Write;
     if (this.called) this.device.begin?.(this.next === Phase.Read, now);
   }
@@ -129,9 +129,17 @@ export function i2cModel(spec: {
   inputs?: readonly number[];
   outputs?: readonly number[];
   bias?: ChipModel['bias'];
-  eval?(io: ChipIO, module: I2cModule): void;
+  /** What its pull-ups go to, for a board with a regulator that works its bus from that. Its supply if not said. */
+  pullUp?: (vcc: number) => number;
+  /** It does things by itself too: `eval` sets `s.wake`. */
+  clocked?: boolean;
+  /**
+   * Run when it gets power, when an input or what's round it changes, and when it's woken. While it's handed whole
+   * bytes that isn't at every one of them.
+   */
+  eval?(io: ChipIO, module: I2cModule, s: ChipState): void;
 }): ChipModel {
-  const { sda, scl } = spec;
+  const { sda, scl, pullUp = (vcc: number) => vcc } = spec;
   const port = (s: ChipState): I2cTarget => (s.module as I2cModule).port;
   return {
     family: 'CMOS',
@@ -140,12 +148,13 @@ export function i2cModel(spec: {
     inputs: [sda, scl, ...(spec.inputs ?? [])],
     outputs: [sda, ...(spec.outputs ?? [])],
     minVcc: spec.minVcc,
-    bias: [...[sda, scl].map((pin) => ({ pin, volts: (vcc: number) => vcc, g: 1 / PULL_UP })), ...(spec.bias ?? [])],
+    bias: [...[sda, scl].map((pin) => ({ pin, volts: pullUp, g: 1 / PULL_UP })), ...(spec.bias ?? [])],
+    clocked: spec.clocked,
     init: () => ({ module: spec.make() }),
     i2c: { sda, scl, port },
     eval(io, s) {
       io.set(sda, port(s).step(io.get(sda), io.get(scl), io.now) ? 0 : null);
-      spec.eval?.(io, s.module as I2cModule);
+      spec.eval?.(io, s.module as I2cModule, s);
     },
   };
 }

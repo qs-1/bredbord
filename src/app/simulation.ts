@@ -6,8 +6,10 @@ import * as THREE from 'three';
 import type { Edge, HoleRef, Id, MeterDoc, PartDoc, ProbeDoc, WireDoc } from '../engine/circuit';
 import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import type { ModuleState } from '../engine/sim/modules';
+import { setWallClock } from '../engine/sim/modules/ds3231';
+import { setRun } from '../engine/sim/open-pin';
 import type { Cpu65 } from '../engine/sim/cpu65';
-import { ampSound } from '../engine/sim/amp';
+import { soundSince, type Sounding } from '../engine/sim/sound';
 import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pico/chip';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
@@ -29,6 +31,7 @@ import {
 } from '../view/components';
 import { Glow, type GlowItem } from '../view/glow';
 import { LcdScreens, type ScreenItem } from '../view/lcd-screen';
+import { facingOf } from '../view/facing';
 import { ModuleViews, type ModuleItem } from '../view/modules';
 import { TftScreens, type TftItem } from '../view/tft-screen';
 import { AmpSound, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
@@ -137,8 +140,11 @@ export class Simulation {
   private readonly screens = new LcdScreens();
   private readonly tftScreens = new TftScreens();
   private readonly moduleViews = new ModuleViews();
-  /** What each amplifier is playing, and how much of its sound has gone to the speakers. */
-  private readonly sounds = new Map<Id, { sound: AmpSound; heard: number }>();
+  /**
+   * What each amplifier and buzzer is playing, how much of its sound has gone to the speakers, and whether it's kept
+   * quiet because the circuit is too slow for it.
+   */
+  private readonly sounds = new Map<Id, { sound: AmpSound; heard: number; quiet: boolean }>();
   /** Each screen's last picture, and the state of its controller it was drawn at. */
   private readonly pictures = new Map<Id, { rgba: Uint8Array; seq: number; at: number }>();
   /** Keys held down for each Pico, so a key held repeating is only sent once. */
@@ -197,6 +203,7 @@ export class Simulation {
     view.world.add(this.screens.group);
     view.world.add(this.tftScreens.group);
     view.world.add(this.moduleViews.group);
+    setWallClock(() => new Date());
     this.sim.watcher = () => this.sample();
     this.sim.update(store.doc, sync.connectivity, undefined, false);
     this.result = this.sim.snapshot();
@@ -499,22 +506,34 @@ export class Simulation {
     return picture;
   }
 
-  /** Sends each amplifier's new sound to the speakers; stops those that aren't playing. */
+  /** Sends the new sound of each amplifier and buzzer to the speakers; stops those that aren't playing. */
   private playSound(): void {
-    const amps = this.started && !this.paused && !this.stillHeld ? this.result.amps : new Map();
+    const made = new Map<Id, Sounding>();
+    const { amps, modules } = this.result;
+    if (this.started && !this.paused && !this.stillHeld) {
+      for (const [id, amp] of amps) made.set(id, amp);
+      for (const [id, { sound }] of modules as Map<Id, ModuleState>) if (sound) made.set(id, sound);
+    }
     for (const [id, entry] of this.sounds)
-      if (!amps.has(id)) {
+      if (!made.has(id)) {
         entry.sound.close();
         this.sounds.delete(id);
       }
-    for (const [id, amp] of amps) {
+    for (const [id, sounding] of made) {
       let entry = this.sounds.get(id);
-      if (!entry) this.sounds.set(id, (entry = { sound: new AmpSound(), heard: amp.written }));
-      const got = ampSound(amp, entry.heard);
+      if (!entry) this.sounds.set(id, (entry = { sound: new AmpSound(), heard: sounding.written, quiet: false }));
+      const got = soundSince(sounding, entry.heard);
       if (!got) continue;
       entry.heard = got.to;
       // Played as fast as the circuit runs: slower than real time, it's lower.
-      entry.sound.play(got.samples, got.hz * Math.min(1, this.speed || 1));
+      let pace = Math.min(1, this.speed || 1);
+      if (!amps.has(id)) {
+        // A buzzer far too slow is only a stutter, so it keeps quiet till the circuit has caught up.
+        pace *= Math.min(1, this.timeScale);
+        entry.quiet = pace < (entry.quiet ? 0.85 : 0.7);
+        if (entry.quiet) continue;
+      }
+      entry.sound.play(got.samples, got.hz * pace);
     }
   }
 
@@ -546,8 +565,9 @@ export class Simulation {
       this.pressed.clear();
       this.held.clear();
     }
-    // Each run's traces start afresh.
+    // Each run's traces start afresh, and what an open analog pin reads is another thing each time.
     if (on) {
+      setRun(Math.floor(Math.random() * 1e6));
       this.poweredAt = this.sim.time;
       this.traces.clear();
       this.scopeTraces.clear();
@@ -635,11 +655,14 @@ export class Simulation {
 
   /**
    * Tells the glow renderer where a dragged part's ghost currently is, so the LED glow follows
-   * the ghost in real time instead of staying at the last committed document position.
+   * the ghost in real time instead of staying at the last committed document position. What moves on
+   * a module goes with it too.
    * Pass `null` to clear when the drag ends.
    */
   setDragGlow(id: Id | null, world: THREE.Vector3[] | null): void {
+    const was = this.dragGlow;
     this.dragGlow = id && world ? { id, world } : null;
+    if (was || this.dragGlow) this.updateScreens();
   }
 
   /** What a memory chip holds right now. */
@@ -1031,8 +1054,8 @@ export class Simulation {
     if (readouts) this.lookOver(read);
     this.result = { ...read, problems: this.listed(read.problems) };
     this.rollSwitching(performance.now());
-    this.updateGlow();
     this.updateScreens();
+    this.updateGlow();
     this.playSound();
     const result = this.result;
     const level = (w: WireDoc): WireLevel => {
@@ -1133,8 +1156,11 @@ export class Simulation {
     for (const part of this.store.doc.parts) {
       const def = PARTS[part.def];
       if (def?.kind !== 'module') continue;
-      const matrix = this.sync.partMatrix(part.id);
-      if (!matrix || this.sync.isHidden(part.id)) continue;
+      const carried = this.dragGlow?.id === part.id ? this.dragGlow.world : null;
+      const matrix = carried
+        ? partPieces(def, carried, { facing: facingOf(def, [], carried, this.store.doc.boards) })[0].matrix
+        : this.sync.partMatrix(part.id);
+      if (!matrix || (!carried && this.sync.isHidden(part.id))) continue;
       const state = (this.result.live && this.result.modules.get(part.id)) || null;
       const lights = this.result.live ? (this.result.segments.get(part.id) ?? []) : [];
       const own = `${part.id}:`;
@@ -1197,6 +1223,25 @@ export class Simulation {
           });
           key += `${part.id}.${led};`;
         }
+      } else if (def.kind === 'module') {
+        // Its LEDs are drawn with it, so they go away with it while it's carried.
+        if (this.sync.isHidden(part.id)) continue;
+        const dome = ledDome(3);
+        this.moduleViews.leds(part.id).forEach(({ at, color, scale, level: lit }, i) => {
+          if (lit <= 0) return;
+          items.push({
+            kind: 'led',
+            size: 3,
+            matrix: matrix
+              .clone()
+              .multiply(new THREE.Matrix4().makeTranslation(at).scale(new THREE.Vector3(scale, scale, scale)))
+              .multiply(new THREE.Matrix4().makeTranslation(dome.clone().negate())),
+            color,
+            level: lit,
+            center: at.clone().applyMatrix4(matrix),
+          });
+          key += `${part.id}.${i}:${lit};`;
+        });
       } else if (def.kind === 'display') {
         const segments = this.result.segments.get(part.id);
         if (!segments) continue;

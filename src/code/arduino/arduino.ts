@@ -80,10 +80,19 @@ const OBJECTS = list(`
   EEPROM: Memory kept without power
 `);
 const HEADERS = list(`
+  AccelStepper.h: Steppers that speed up and slow down
+  pitches.h: Notes for tone()
+  Adafruit_BME280.h: Temperature, humidity and pressure
   Adafruit_GFX.h: Lines, shapes and text on a screen
+  Adafruit_MPU6050.h: The MPU-6050 tilt sensor
+  Adafruit_Sensor.h: What Adafruit's sensor libraries share
   Adafruit_SSD1306.h: OLED screens
   EEPROM.h: Memory kept without power
   LiquidCrystal.h: Character LCDs
+  LiquidCrystal_I2C.h: Character LCDs on I2C
+  MPU6050.h: The MPU-6050, as raw numbers
+  MPU6050_light.h: The MPU-6050, as angles
+  RTClib.h: Real-time clocks, dates and times
   Servo.h: Servo motors
   SoftwareSerial.h: Serial on any pins
   SPI.h: SPI
@@ -161,6 +170,114 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     scrollDisplayRight: Move it all right
     ${PRINTING}
   `),
+  LiquidCrystal_I2C: list(`
+    init: Start
+    begin: Start, in some versions of the library
+    backlight: Light on
+    noBacklight: Light off
+    clear: Empty the screen
+    home: Cursor to the top left
+    setCursor: Column and row, from 0
+    createChar: Draw a character
+    cursor: Show the cursor
+    noCursor: Hide the cursor
+    blink: Blink the cursor
+    noBlink: Stop blinking
+    display: Show the text
+    noDisplay: Hide the text, but keep it
+    scrollDisplayLeft: Move it all left
+    scrollDisplayRight: Move it all right
+    ${PRINTING}
+  `),
+  Adafruit_MPU6050: list(`
+    begin: Start and wake it; false if it doesn't answer
+    getEvent: Read it all: acceleration, rotation, temperature
+    setAccelerometerRange: MPU6050_RANGE_2_G up to 16_G
+    setGyroRange: MPU6050_RANGE_250_DEG up to 2000_DEG
+    setFilterBandwidth: MPU6050_BAND_21_HZ is smooth, 260_HZ is quick
+    setSampleRateDivisor: Fewer readings a second
+    setMotionInterrupt: Pull INT when it's moved
+    setMotionDetectionThreshold: How big a movement counts
+    setMotionDetectionDuration: How long it has to last, in milliseconds
+    getMotionInterruptStatus: Whether it has been moved
+    enableSleep: true to sleep, false to wake
+  `),
+  /** What getEvent fills in. */
+  sensors_event_t: list(`
+    acceleration: .x, .y and .z, in m/s²; 9.8 is gravity
+    gyro: .x, .y and .z, in radians a second
+    temperature: In °C
+    relative_humidity: In percent
+    pressure: In hPa
+    timestamp: When it was read, in milliseconds
+  `),
+  MPU6050: list(`
+    initialize: Start and wake it
+    testConnection: Whether it answers
+    getMotion6: All six numbers, acceleration then rotation
+    getAcceleration: Its three axes; 16384 is gravity
+    getRotation: Its three axes; 131 is a degree a second
+    getTemperature: As a raw number
+    setFullScaleAccelRange: 0 to 3, for 2, 4, 8 or 16 g
+    setFullScaleGyroRange: 0 to 3, for 250 up to 2000 degrees a second
+    setDLPFMode: 0 to 6, from quick to smooth
+    setXAccelOffset: Corrects what it reads lying level
+    setYAccelOffset: Corrects what it reads lying level
+    setZAccelOffset: Corrects what it reads lying level
+    setSleepEnabled: true to sleep, false to wake
+  `),
+  MPU6050_light: list(`
+    begin: Start and wake it; 0 if it answers
+    calcOffsets: Learn what still and level reads like: don't move it
+    update: Read it; call it in loop
+    getAngleX: Tilt about X, in degrees
+    getAngleY: Tilt about Y, in degrees
+    getAngleZ: How far it has turned, in degrees
+    getAccX: Acceleration, in g
+    getAccY: Acceleration, in g
+    getAccZ: Acceleration, in g
+    getGyroX: Rotation, in degrees a second
+    getGyroY: Rotation, in degrees a second
+    getGyroZ: Rotation, in degrees a second
+    getTemp: In °C
+    setAddress: 0x69 with AD0 high
+  `),
+  Adafruit_BME280: list(`
+    begin: Start, with the address, 0x76; false if it doesn't answer
+    readTemperature: In °C
+    readHumidity: In percent
+    readPressure: In pascals; divide by 100 for hPa
+    readAltitude: Metres up, from the pressure at sea level in hPa
+    setSampling: How often and how carefully it measures
+    takeForcedMeasurement: Measure once, now
+  `),
+  RTC_DS3231: list(`
+    begin: Start; false if it doesn't answer
+    now: The date and time
+    adjust: Set the date and time
+    lostPower: Whether it has to be set
+    getTemperature: In °C
+    setAlarm1: Pull SQW low at a time, to the second
+    setAlarm2: Pull SQW low at a time, to the minute
+    alarmFired: Whether alarm 1 or 2 has gone off
+    clearAlarm: Ready for the next time
+    disableAlarm: Alarm off
+    writeSqwPinMode: DS3231_SquareWave1Hz, or DS3231_OFF for alarms
+  `),
+  DateTime: list(`
+    year: 2030
+    month: 1–12
+    day: 1–31
+    hour: 0–23
+    minute: 0–59
+    second: 0–59
+    dayOfTheWeek: 0 is Sunday
+    twelveHour: 1–12
+    isPM: Whether it's past noon
+    unixtime: Seconds since 1970
+    timestamp: The date and time as text
+    toString: Fills in a pattern like "hh:mm:ss"
+  `),
   Adafruit_SSD1306: list(`
     begin: Start, with SSD1306_SWITCHCAPVCC and the address, 0x3C
     display: Send the picture to the screen
@@ -189,12 +306,38 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     setSpeed: Turns a minute
     step: Steps to move
   `),
+  AccelStepper: list(`
+    setMaxSpeed: The most steps a second
+    setAcceleration: Steps a second, each second
+    moveTo: Where to go, in steps
+    move: How far to go from here
+    run: Takes a step if it's time to; call it in loop
+    runToPosition: Goes there before carrying on
+    distanceToGo: Steps still to go
+    currentPosition: Where it is
+    setCurrentPosition: Call here this many steps
+    setSpeed: Steps a second, steady
+    runSpeed: Takes a step at that speed if it's time to
+    stop: Slow down and stop
+    disableOutputs: Coils off, to save current
+  `),
 };
 const KNOWN_OBJECTS: Readonly<Record<string, string>> = {
   Serial: 'HardwareSerial',
   Wire: 'TwoWire',
   SPI: 'SPIClass',
   EEPROM: 'EEPROMClass',
+};
+
+/** What a header brings that it isn't named after. */
+const BROUGHT: Readonly<Record<string, readonly Suggestion[]>> = {
+  'Adafruit_MPU6050.h': list('sensors_event_t: One reading'),
+  'MPU6050_light.h': list('MPU6050: The sensor; give it Wire'),
+  'RTClib.h': list(`
+    RTC_DS3231: The clock
+    DateTime: A date and time
+    TimeSpan: Days, hours, minutes and seconds
+  `),
 };
 
 const GLOBAL: readonly Suggestion[] = [...FUNCTIONS, ...CONSTANTS, ...OBJECTS, ...WORDS];
@@ -258,20 +401,28 @@ function suggest(before: string, source: () => string): { word: string; options:
   const member = /(?:^|\W)([A-Za-z_]\w*)\.(\w*)$/.exec(before);
   if (member) {
     const [, object, word] = member;
-    const type = KNOWN_OBJECTS[object] ?? new RegExp(`\\b([A-Za-z_]\\w*)\\s+${object}\\b`).exec(source())?.[1] ?? '';
-    const options = MEMBERS[type];
+    // It may be one of several: sensors_event_t a, g, temp;
+    const declared = new RegExp(`\\b([A-Za-z_]\\w*)\\s+(?:\\w+\\s*,\\s*)*${object}\\b`);
+    const type = KNOWN_OBJECTS[object] ?? declared.exec(source())?.[1] ?? '';
+    // Two libraries call their class that.
+    const light = type === 'MPU6050' && /<MPU6050_light\.h>/.test(source());
+    const options = MEMBERS[light ? 'MPU6050_light' : type];
     return options ? { word, options } : null;
   }
   const word = /(?:^|[^\w.])(#?[A-Za-z_]\w*)$/.exec(before)?.[1];
   if (!word) return null;
-  const known = new Set(GLOBAL.map((s) => s.label));
+  const included = [...source().matchAll(/^\s*#\s*include\s*[<"]([\w.]+)/gm)].flatMap(
+    ([, header]) => BROUGHT[header] ?? [],
+  );
+  const global = [...GLOBAL, ...included];
+  const known = new Set(global.map((s) => s.label));
   // The word being typed is in the code as well, so it only counts if it's there again.
   const uses = new Map<string, number>();
   for (const name of source().match(/[A-Za-z_]\w{2,}/g) ?? []) uses.set(name, (uses.get(name) ?? 0) + 1);
   const own = [...uses]
     .filter(([name, n]) => !known.has(name) && (name !== word || n > 1))
     .map(([label]) => ({ label }));
-  return { word, options: [...GLOBAL, ...own] };
+  return { word, options: [...global, ...own] };
 }
 
 const INDENT = 2;

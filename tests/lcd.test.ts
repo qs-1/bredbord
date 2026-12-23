@@ -202,3 +202,25 @@ describe('HD44780 controller', () => {
     expect(lcdReading(b.state.lcd!, 5.0, b.now).ghost).toBeGreaterThan(0.2);
   });
 });
+
+describe('the rest of its character ROM', () => {
+  const drawn = (code: number): string[] =>
+    glyph(code, new Uint8Array(64)).map((row) =>
+      row.toString(2).padStart(5, '0').replace(/0/g, '.').replace(/1/g, '#'),
+    );
+
+  it('has the degree sign temperature sketches print, Greek and katakana', () => {
+    expect(drawn(0xdf)).toEqual(['###..', '#.#..', '###..', '.....', '.....', '.....', '.....', '.....']);
+    // Ω, ÷ and the katakana A.
+    expect(drawn(0xf4)).toEqual(['.....', '.....', '.###.', '#...#', '#...#', '.#.#.', '##.##', '.....']);
+    expect(drawn(0xfd)).toEqual(['.....', '..#..', '.....', '#####', '.....', '..#..', '.....', '.....']);
+    expect(drawn(0xb1)).toEqual(['#####', '....#', '..#.#', '..##.', '..#..', '..#..', '.#...', '.....']);
+    // μ has a tail that goes down to where the cursor is.
+    expect(drawn(0xe4)[7]).toBe('#....');
+  });
+
+  it('has nothing where the real one has nothing, and a block at the end', () => {
+    for (const code of [0x10, 0x1f, 0x80, 0x9f, 0xa0, 0xfe]) expect(drawn(code).join('')).not.toContain('#');
+    expect(drawn(0xff).join('')).not.toContain('.');
+  });
+});

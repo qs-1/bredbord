@@ -3,8 +3,9 @@
 // Between a match, the top and the bottom nothing happens but counting, which it can catch up on whenever its
 // count is read.
 //
-// It also gets two things avr8js (0.21.1) leaves out of the modes that count up: a timer whose top is 0 matches on
-// every count, which is how GRBL starts its steps; and one past its top goes on to the end of its range.
+// It also gets things avr8js (0.21.1) leaves out. Of the modes that count up: a timer whose top is 0 matches on
+// every count, which is how GRBL starts its steps; and one past its top goes on to the end of its range. And timer 1
+// notes when a pin changes (`capture`).
 
 import { AVRTimer, type CPU } from 'avr8js';
 
@@ -50,14 +51,31 @@ function ahead(t: Inside): number {
   return Math.max(1, far);
 }
 
-export interface Stoppable {
+/** Timer 1's flag for a change caught, and the interrupt for it, which are one bit in TIFR1 and TIMSK1. */
+const CAUGHT = 0x20;
+/** The modes in which ICR1 is where it counts to, so it can't catch anything. */
+const TO_ICR = [8, 10, 12, 14];
+
+export interface AvrTimer {
   /** Stops its clock, as deep sleep does; what it gives back starts it again from where it was. */
   stop(): () => void;
+  /** The cycle of the count it's in the middle of dealing with: when its pins change. Null outside that. */
+  readonly moment: number | null;
+  /** Whether it's counting, and free to catch changes. */
+  readonly catches: boolean;
+  /** Puts the count as it was at cycle `at`, a moment ago at most, in ICR1. */
+  capture(at: number): void;
 }
 
-export function avrTimer(cpu: CPU, config: Config): Stoppable {
+export function avrTimer(cpu: CPU, config: Config): AvrTimer {
   const t = new AVRTimer(cpu, config) as unknown as Inside;
-  const plain = t.count;
+  const step = t.count;
+  let dealing = false;
+  const plain: Inside['count'] = (...args) => {
+    dealing = true;
+    step(...args);
+    dealing = false;
+  };
 
   const count = (external: boolean): void => {
     const { TOP, tcnt, topValue, divider, timerMode } = t;
@@ -90,7 +108,48 @@ export function avrTimer(cpu: CPU, config: Config): Stoppable {
       return done;
     };
   }
+  const { data } = cpu;
+  const caught = {
+    address: config.captureInterrupt,
+    flagRegister: config.TIFR,
+    flagMask: CAUGHT,
+    enableRegister: config.TIMSK,
+    enableMask: CAUGHT,
+  };
+  // Writing a 1 to a flag clears that one and leaves the rest, which avr8js forgets in what's read back.
+  const flags = cpu.writeHooks[config.TIFR];
+  cpu.writeHooks[config.TIFR] = (value, was, at, mask) => {
+    const cleared = value & (mask ?? 0xff);
+    flags(cleared, was, at, mask);
+    data[config.TIFR] = was & ~cleared;
+    if (config.ICR && cleared & CAUGHT) cpu.clearInterrupt(caught);
+    return true;
+  };
+  if (config.ICR) {
+    const enable = cpu.writeHooks[config.TIMSK];
+    cpu.writeHooks[config.TIMSK] = (value, ...rest) => {
+      cpu.updateInterruptEnable(caught, value);
+      return enable(value, ...rest);
+    };
+  }
+
   return {
+    get moment() {
+      return dealing ? t.lastCycle : null;
+    },
+    get catches() {
+      const mode = ((data[config.TCCRB] & 0x18) >> 1) | (data[config.TCCRA] & 3);
+      return !!config.ICR && !!(data[config.TCCRB] & 7) && !TO_ICR.includes(mode);
+    },
+    capture(at) {
+      if (!this.catches) return;
+      count(false);
+      const since = t.divider ? Math.max(0, Math.ceil((t.lastCycle - at) / t.divider)) : 0;
+      const value = t.tcnt - since + (t.tcnt < since ? t.TOP + 1 : 0);
+      data[config.ICR] = value & 0xff;
+      data[config.ICR + 1] = value >> 8;
+      cpu.setInterruptFlag(caught);
+    },
     stop() {
       if (!t.divider || t.updateDivider) return () => {};
       count(false);

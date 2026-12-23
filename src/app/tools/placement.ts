@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { BOARD_HEIGHT as H, PITCH, specOf, type BoardSpec, type Hole } from '../../engine/breadboard';
 import { sameHole, type HoleRef, type Id } from '../../engine/circuit';
 import { dipFootprint, dipPinHoles, type PartDef } from '../../engine/parts';
+import { facingOf } from '../../view/facing';
 import type { HoleHit } from '../scene-sync';
 import type { Fit } from './fit';
 
@@ -96,6 +97,8 @@ export function placementFor(
   let holes: (Hole | undefined)[];
   let facing: number | undefined;
   let reason: string | undefined;
+  /** Columns from each leg to the next. */
+  let step = 1;
 
   // Chips and buttons over a power rail are shown red at the nearest column, so it's clear they won't go there.
   if (straddles(def) && h.hole.kind !== 'terminal') {
@@ -124,6 +127,7 @@ export function placementFor(
         break;
       }
       case 'power':
+        // The end nearer the pointer.
         facing = h.hole.x < 0 ? -1 : 1;
         holes = powerPins(spec, facing < 0 ? 'left' : 'right').map((n) => spec.hole(n));
         break;
@@ -148,8 +152,9 @@ export function placementFor(
       case 'module': {
         // Its pins along the row, pin 1 where you click; flipped, pin 1 is at the right and the screen faces away.
         const n = def.pinNames.length;
+        step = (def.kind === 'module' && def.apart) || 1;
         const row = Array.from({ length: n }, (_, i) =>
-          spec.holeAt(h.hole.col + way * (o.flipped ? n - 1 - i : i), h.hole.row),
+          spec.holeAt(h.hole.col + way * step * (o.flipped ? n - 1 - i : i), h.hole.row),
         );
         holes = row;
         if (holes.some((x) => !x)) reason = `No room for its ${n} pins in a row there`;
@@ -192,18 +197,16 @@ export function placementFor(
   const found = holes.filter((x): x is Hole => !!x);
   if (found.length !== holes.length) {
     // Legs off the end of the board: still shown, red, carried on in line.
-    return {
-      pins: [],
-      world: inLine(
-        holes.map((x) => x && at(x)),
-        o.flipped ? -PITCH : PITCH,
-      ),
-      valid: false,
-      reason: reason ?? "That doesn't fit there",
-    };
+    const world = inLine(
+      holes.map((x) => x && at(x)),
+      (o.flipped ? -PITCH : PITCH) * step,
+    );
+    facing ??= facingOf(def, [], world, fit.store.doc.boards);
+    return { pins: [], world, valid: false, reason: reason ?? "That doesn't fit there", facing };
   }
   const pins = found.map((hole) => ({ board: h.board.id, hole: hole.name }));
+  facing ??= facingOf(def, pins, found.map(at), fit.store.doc.boards);
   reason ??= fit.holesReason(pins, ignore);
-  reason ??= fit.bodyReason(def, found.map(at), ignore, value, facing);
+  reason ??= fit.bodyReason(def, found.map(at), ignore, value, pins);
   return { pins, world: found.map(at), valid: !reason, reason, facing };
 }

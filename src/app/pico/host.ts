@@ -121,40 +121,74 @@ export const keyBytes = (code: string, down: boolean): Uint8Array | null =>
 const LEAD = 0.09;
 const MOST = 0.3;
 
-/** What an amplifier plays: chunks laid end to end a little ahead of time, so one that's late leaves no gap. */
+/** The way out to the speakers, one for all that play: a browser gives a page only a few. */
+let speakers: AudioContext | null = null;
+let players = 0;
+// A browser lets a page play only once it's been clicked or typed in.
+const wake = (): void => void speakers?.resume();
+
+/** What an amplifier or a buzzer plays: chunks laid end to end a little ahead of time, so one that's late leaves no gap. */
 export class AmpSound {
-  private ctx: AudioContext | null = null;
+  /** Where the next chunk goes, counted in the speakers' own samples. */
   private next = 0;
-  // A browser lets a page play only once it's been clicked or typed in.
-  private readonly wake = (): void => void this.ctx?.resume();
+  /** How far past its last sample the chunk before got, in samples of what's played, and that sample. */
+  private at = 0;
+  private last = 0;
+  private open = true;
 
   constructor() {
-    for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, this.wake, true);
+    if (!players++) for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, wake, true);
   }
 
   play(samples: Float32Array, hz: number): void {
     if (hz < 8000 || hz > 96000 || !samples.length) return;
-    this.ctx ??= new AudioContext();
-    const { ctx } = this;
+    const ctx = (speakers ??= new AudioContext());
     if (ctx.state !== 'running') {
       void ctx.resume();
       return;
     }
-    const now = ctx.currentTime;
-    if (this.next < now) this.next = now + LEAD;
-    if (this.next > now + MOST) return;
-    const buffer = ctx.createBuffer(1, samples.length, hz);
-    buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+    const { sampleRate } = ctx;
+    const now = Math.ceil(ctx.currentTime * sampleRate);
+    if (this.next < now) {
+      this.next = now + Math.round(LEAD * sampleRate);
+      this.at = 0;
+    }
+    if (this.next > now + MOST * sampleRate) return;
+    const out = this.stretch(samples, hz / sampleRate);
+    if (!out.length) return;
+    const buffer = ctx.createBuffer(1, out.length, sampleRate);
+    buffer.copyToChannel(out, 0);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(ctx.destination);
-    source.start(this.next);
-    this.next += samples.length / hz;
+    source.start(this.next / sampleRate);
+    this.next += out.length;
+  }
+
+  /**
+   * The samples at the speakers' own rate, `step` of them for each of its. Each chunk goes on from where the one
+   * before stopped, between two samples if need be: a steady tone would click at every seam otherwise.
+   */
+  private stretch(samples: Float32Array, step: number): Float32Array<ArrayBuffer> {
+    const n = Math.max(0, Math.ceil((samples.length - this.at) / step));
+    const out = new Float32Array(n);
+    let { at } = this;
+    for (let i = 0; i < n; i++, at += step) {
+      const k = Math.floor(at);
+      const before = k ? samples[k - 1] : this.last;
+      out[i] = before + (samples[k] - before) * (at - k);
+    }
+    this.at = Math.max(0, at - samples.length);
+    this.last = samples[samples.length - 1];
+    return out;
   }
 
   close(): void {
-    for (const type of ['pointerdown', 'keydown']) window.removeEventListener(type, this.wake, true);
-    void this.ctx?.close();
-    this.ctx = null;
+    if (!this.open) return;
+    this.open = false;
+    if (--players) return;
+    for (const type of ['pointerdown', 'keydown']) window.removeEventListener(type, wake, true);
+    void speakers?.close();
+    speakers = null;
   }
 }

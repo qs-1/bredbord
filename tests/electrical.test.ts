@@ -120,4 +120,55 @@ describe('Electrical network', () => {
     expect(n.volts[1]).toBeCloseTo(5, 3);
     expect(n.volts[2]).toBeCloseTo(5, 3);
   });
+
+  it('switches a one-way link off without upsetting what remembers its state beside it', () => {
+    const npn = {
+      pnp: false,
+      betaF: 150,
+      betaR: 2,
+      emitter: { vf: 0.65, ohms: 2 },
+      collector: { vf: 0.6, ohms: 2 },
+    };
+    const [VCC, GND, C1, B1, C2, B2, OUT] = [0, 1, 2, 3, 4, 5, 6];
+    let [link, push] = [0, 0];
+    // Two transistors that each hold the other off, and a driver's output joined to one of them.
+    const n = network(
+      7,
+      [
+        [VCC, 5],
+        [GND, 0],
+      ],
+      (n) => {
+        for (const c of [C1, C2]) n.addBranch(VCC, c, 1 / 1000);
+        n.addBranch(C1, B2, 1 / 10_000);
+        n.addBranch(C2, B1, 1 / 10_000);
+        n.addTransistor(C1, B1, GND, npn);
+        n.addTransistor(C2, B2, GND, npn);
+        link = n.addDiode(VCC, OUT, Infinity, 0);
+        n.addBranch(OUT, C1, 1 / 100_000);
+        n.addBranch(OUT, C2, 1 / 100_000);
+        push = n.addSlot(B1);
+      },
+    );
+    const settle = (): boolean[] => {
+      n.solveDirty(0, () => {});
+      expect([...n.volts].every(Number.isFinite)).toBe(true);
+      return [n.volts[C1] < 1, n.volts[C2] < 1];
+    };
+    for (const [volts, held] of [
+      [5, [true, false]],
+      [0, [false, true]],
+    ] as const) {
+      n.setSlot(push, 1 / 100, volts);
+      settle();
+      n.setSlot(push, 0, 0);
+      expect(settle()).toEqual(held);
+      for (let i = 0; i < 3; i++) {
+        n.setDiode(link, 1, 0.5);
+        expect(settle()).toEqual(held);
+        n.setDiode(link, 0, 0);
+        expect(settle()).toEqual(held);
+      }
+    }
+  });
 });

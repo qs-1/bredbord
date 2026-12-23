@@ -129,7 +129,7 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
       return [{ id: 'value', label: 'Capacitance', choices: numbers(values, now, formatFarads), current: String(now) }];
     }
     case 'diode':
-      return [kinds('Type', ['1N4148', '1N4007'], def.id)];
+      return [kinds('Type', ['1N4148', '1N4007', '1N4733A'], def.id)];
     case 'transistor':
       return def.pnp ? [] : [kinds('Type', ['2N3904', '2N2222'], def.id)];
     case 'display':

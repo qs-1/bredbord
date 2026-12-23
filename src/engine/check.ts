@@ -27,6 +27,7 @@ import {
   type PartDef,
 } from './parts';
 import { CHIP_MODELS } from './sim/chips';
+import { levelsOf, sourcesOf } from './sources';
 import { MODULE_MODELS } from './sim/modules';
 import { NANO_POWER } from './sim/nano';
 import type { Problem, SimResult } from './sim/simulator';
@@ -159,6 +160,8 @@ export class Checker {
   private readonly taken = new Set<string>();
   /** The highest voltage there is. */
   private readonly top: number;
+  /** And the lowest: 0 V, or below it with a negative supply. */
+  private readonly bottom: number;
   /** Nets with a power rail on them. */
   private readonly railed = new Set<number>();
   /** Nets with a wire that a hint says goes nowhere: what's on them needs no hint of its own. */
@@ -195,6 +198,7 @@ export class Checker {
       for (const hole of ['+', '-']) this.meant.add(conn.netOf({ board: supply.id, hole }));
     this.findRails();
     this.top = Math.max(0, ...[...this.rails.values()].map((r) => r.volts));
+    this.bottom = Math.min(0, ...[...this.rails.values()].map((r) => r.volts));
 
     if (!this.rails.size) this.nothingOn();
     else {
@@ -249,38 +253,19 @@ export class Checker {
 
   private findRails(): void {
     const { doc, conn } = this;
-    const hold = (at: HoleRef, volts: number): void => {
+    const sources = sourcesOf(doc, conn, () => true);
+    const { volts } = levelsOf(sources, doc, conn);
+    for (const { at } of sources.flatMap((s) => s.holds)) {
       const n = conn.netOf(at);
-      if (n >= 0) this.rails.set(n, { volts, at });
-    };
-    for (const { id, def, pins, state } of doc.parts) {
-      const kind = PARTS[def]?.kind;
-      if (kind === 'power')
-        for (const side of [0, 1] as const) {
-          const volts = powerSideVolts(state, side);
-          if (volts !== null) hold(pins[side * 2], volts);
-          else this.off.set(conn.netOf(pins[side * 2]), id);
-          hold(pins[side * 2 + 1], 0);
-        }
-      if (kind === 'nano') {
-        hold(pins[NANO_POWER.v5 - 1], 5);
-        hold(pins[NANO_POWER.v3 - 1], 3.3);
-        for (const pin of NANO_POWER.gnd) hold(pins[pin - 1], 0);
-      }
-      if (kind === 'pico') {
-        hold(pins[PICO_POWER.vbus - 1], 5);
-        hold(pins[PICO_POWER.v3 - 1], 3.3);
-        for (const pin of PICO_POWER.gnd) hold(pins[pin - 1], 0);
-      }
+      this.rails.set(n, { volts: volts.get(n)!, at });
     }
-    for (const s of doc.supplies ?? []) {
-      const [plus, minus] = ['+', '-'].map((hole) => ({ board: s.id, hole }));
-      if (s.off || conn.members(plus).length < 2 || conn.members(minus).length < 2) continue;
-      hold(plus, s.volts);
-      hold(minus, 0);
-    }
+    for (const { id, def, pins, state } of doc.parts)
+      if (PARTS[def]?.kind === 'power')
+        for (const side of [0, 1] as const)
+          if (powerSideVolts(state, side) === null) this.off.set(conn.netOf(pins[side * 2]), id);
     // With every jumper off there's a ground and nothing else: that isn't power.
-    if (![...this.rails.values()].some((r) => r.volts > 0)) this.rails.clear();
+    const held = [...this.rails.values()].map((r) => r.volts);
+    if (!held.some((v) => v !== 0)) this.rails.clear();
   }
 
   // ---- words ----
@@ -315,6 +300,14 @@ export class Checker {
         partId: module.id,
       });
     const supply = this.doc.supplies?.[0];
+    const board = this.doc.parts.find((p) => p.unplugged);
+    if (board && !supply) {
+      const nano = PARTS[board.def]?.kind === 'nano';
+      return this.say(
+        `The ${nano ? 'Nano' : 'Pico'}’s USB is unplugged, so nothing gets power. Plug it in, or wire a bench supply to its ${nano ? 'VIN' : 'VSYS'} and GND.`,
+        { partId: board.id },
+      );
+    }
     if (!supply) return;
     const leads = ['+', '-'].map((hole) => this.conn.members({ board: supply.id, hole }).length > 1);
     this.say(
@@ -453,9 +446,9 @@ export class Checker {
       let wrong = 0;
       for (const [a, k] of wired) {
         const [anode, cathode] = [this.rests(nets[a], part), this.rests(nets[k], part)];
-        const grounded = !!anode?.length && anode.every((v) => v === 0);
+        const grounded = !!anode?.length && anode.every((v) => v === this.bottom);
         const topped = !!cathode?.length && cathode.every((v) => v === this.top);
-        if (grounded && this.leads(nets[k], part, (v) => v > 0)) wrong++;
+        if (grounded && this.leads(nets[k], part, (v) => v > this.bottom)) wrong++;
         else if (topped && this.leads(nets[a], part, (v) => v < this.top)) wrong++;
         else if (anode?.length && cathode?.length) wrong = -Infinity;
       }

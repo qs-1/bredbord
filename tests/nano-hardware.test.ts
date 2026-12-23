@@ -163,13 +163,13 @@ describe('a Nano running compiled sketches', () => {
     expect(n.run(0.1)).toBe('1\r\n1\r\n');
   }, 60_000);
 
-  it('compiles every example', async () => {
-    for (const { title, source } of EXAMPLES) {
-      const { image, diagnostics } = await compileSketch(source);
-      expect(diagnostics, title).toEqual([]);
-      expect(image!.length, title).toBeGreaterThan(400);
-    }
-  }, 120_000);
+  it.each(EXAMPLES)(
+    'compiles the example $title',
+    async ({ source }) => {
+      expect((await firmware(source)).length).toBeGreaterThan(400);
+    },
+    60_000,
+  );
 
   it('says which line is wrong', async () => {
     const { image, diagnostics } = await compileSketch('void setup() {\n  pinMod(13, OUTPUT);\n}\nvoid loop() {}\n');

@@ -65,9 +65,25 @@ const MOTOR: ChipModel = {
     s.wake = io.now + 1e-3;
   },
 };
+/** A driver that pushes IN's level out through a transistor that loses 1 V, and can't pull. */
+const DRIVER: ChipModel = {
+  family: 'HC',
+  vcc: 1,
+  gnd: 2,
+  minVcc: 3,
+  inputs: [3],
+  outputs: [],
+  joins: [[1, 4]],
+  oneWay: [0],
+  eval(io, s) {
+    io.join!(0, io.get(3) ? 1 / 10 : 0, 1);
+    s.module = { amps: () => io.amps!(0) };
+  },
+};
 const made: Record<string, [ChipModel, Omit<PartDef & { kind: 'module' }, 'kind' | 'id'>]> = {
   'try-keys': [KEYS, { title: 'Keys', subtitle: '', pinNames: ['COM', 'A', 'B', 'LED'] }],
   'try-relay': [RELAY, { title: 'Relay', subtitle: '', pinNames: ['VCC', 'GND', 'IN', 'COM', 'NO', 'NC'] }],
+  'try-driver': [DRIVER, { title: 'Driver', subtitle: '', pinNames: ['VCC', 'GND', 'IN', 'OUT'] }],
   'try-motor': [MOTOR, { title: 'Motor', subtitle: '', pinNames: ['+', '−'] }],
 };
 const [parts, models] = [PARTS as Record<string, PartDef>, MODULE_MODELS as Record<string, ChipModel>];
@@ -126,6 +142,24 @@ describe('a part with no supply of its own', () => {
     b.sim.advance(0.2);
     expect(early).toBeGreaterThan(2);
     expect(b.sim.snapshot().volts(h('d21'))!).toBeLessThan(0.1);
+  });
+});
+
+describe('a link that carries current one way', () => {
+  it('gives its volts less what it loses, and nothing backwards', () => {
+    const b = new Bench().part('d', 'try-driver', ['a20', 'a21', 'a22', 'a23']);
+    b.toRail('b20', 'T+').toRail('b21', 'T-').part('r', 'resistor', ['b23', 'b33'], { value: 90 });
+    b.toRail('c33', 'T-').wire('b22', 'c20');
+    const r = run(b);
+    expect(r.volts(h('d23'))).toBeCloseTo(5 - 1 - 0.4, 6);
+    expect((r.modules.get('d') as { amps(): number }).amps()).toBeCloseTo(0.04, 6);
+    // Held up to 5 V from outside, it lets nothing back.
+    b.doc.wires = b.doc.wires.filter((w) => w.a.hole !== 'c33');
+    b.toRail('c33', 'T+', 40);
+    expect(run(b).volts(h('d23'))).toBeCloseTo(5, 6);
+    b.doc.wires = b.doc.wires.filter((w) => w.a.hole !== 'c33' && w.a.hole !== 'b22');
+    b.toRail('c33', 'T-', 50);
+    expect(run(b).volts(h('d23'))).toBeCloseTo(0, 6);
   });
 });
 

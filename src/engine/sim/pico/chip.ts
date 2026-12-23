@@ -16,6 +16,7 @@ import type { Id, PartDoc } from '../../circuit';
 import { PICO_PIN_NAMES, PICO_POWER } from '../../parts';
 import type { BusLink, ChipIO, ChipModel, I2cBus } from '../chips';
 import type { I2cTarget } from '../i2c';
+import { openVolts } from '../open-pin';
 import type { Jit } from 'rp2040-wasm/jit';
 import type { FromPico, PicoPicture, ToPico } from './apart';
 import {
@@ -47,6 +48,8 @@ export const PICO_LED_GPIO = 25;
 const VBUS_SENSE = 24;
 /** ADC inputs 0–2 are GP26–28; 3 is VSYS through a divider of 3. */
 const ADC_GPIO = 26;
+/** How often the voltage on an open one is worked out again, seconds. */
+const OPEN_EVERY = 1e-4;
 
 /** Serial monitor text kept. */
 export const PICO_SERIAL_KEEP = 12_000;
@@ -628,7 +631,7 @@ export class PicoRun {
     for (let ch = 0; ch < 3; ch++) {
       const pin = PICO_GPIO_PIN[ADC_GPIO + ch];
       const at = (this.wired >> (ADC_GPIO + ch)) & 1 ? io.volts(pin) : NaN;
-      const volts = Number.isFinite(at) ? Math.max(0, Math.min(3.3, at)) : 0;
+      const volts = Number.isFinite(at) ? Math.max(0, Math.min(3.3, at)) : this.aerial(ch);
       if (volts === this.volts[ch]) continue;
       this.volts[ch] = volts;
       const steady = io.steady(pin);
@@ -637,6 +640,15 @@ export class PicoRun {
       if (x) x.rp_adc_input(ch, volts, heading, rate ? 1e6 / rate : 0);
       else (this.tell.adc ??= []).push([ch, volts, heading]);
     }
+  }
+
+  /** The volts at ADC input `ch` with nothing on it: none till the program lets go of the pull-down it starts with. */
+  private aerial(ch: number): number {
+    const { io, pins } = this;
+    if (((pins.oe | pins.up | pins.down) >> (ADC_GPIO + ch)) & 1) return 0;
+    // It moves too slowly for more often than this to matter, and each new one is a message to its thread.
+    const step = Math.floor(io.now / OPEN_EVERY);
+    return openVolts(ch, step * OPEN_EVERY, 3.3);
   }
 
   /**
@@ -775,7 +787,7 @@ export class PicoRun {
 /** How the board looks to the circuit. */
 export const PICO_MODEL: ChipModel = {
   family: 'RP2040',
-  vcc: PICO_POWER.vbus,
+  vcc: PICO_POWER.v3,
   gnd: PICO_POWER.gnd[7],
   inputs: [...HEADER_GPIOS.map((g) => PICO_GPIO_PIN[g]), RUN],
   outputs: HEADER_GPIOS.map((g) => PICO_GPIO_PIN[g]),

@@ -28,7 +28,7 @@ import {
 import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
 import { CUSTOM_IMAGE, IMAGES, sketchOf } from '../engine/sim/nano';
-import { encodeBytes } from '../engine/sim/simulator';
+import { bounces, encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
 import { programmable } from '../code/programs';
 import { describeSwitching } from '../app/tools/describe';
@@ -124,6 +124,11 @@ const CHIP_NOTES: Record<string, string> = {
   '74HC595': 'An 8-bit shift register with a latch',
   '74HC165': 'An 8-bit shift register that loads eight inputs at once and shifts them out one by one',
   NE555: 'A timer, for clocks and delays',
+  LM358: 'Two op-amps that work from one supply. Their outputs reach 0 V, but only to 1.5 V under the supply',
+  MCP6002: 'Two op-amps for 1.8 to 6 V, with inputs and outputs that reach both ends of the supply',
+  TL072: 'Two op-amps for sound, which want a + and a − supply',
+  LM741: 'One op-amp, the classic, which wants 10 V or more across its supply pins',
+  LM393: 'Two comparators. Their outputs only pull down, so give each a resistor up to +',
   W65C02S: 'A 6502 processor',
   AT28C256: '32K EEPROM',
   '28C16': '2K EEPROM',
@@ -611,12 +616,13 @@ export class Inspector {
             [
               ['1N4148', '1N4148'],
               ['1N4007', '1N4007'],
+              ['1N4733A', 'Zener'],
             ],
             def.id,
             (id) => t.setDef(id),
           ),
         );
-        card.note(def.id === '1N4148' ? 'Small signal diode' : 'Rectifier diode');
+        card.note(def.zener ? `Zener diode, 1N4733A: ${def.zener} V` : def.subtitle);
         return '';
       case 'transistor': {
         if (def.pnp) card.row('Type', '2N3906, 200 mA');
@@ -657,7 +663,12 @@ export class Inspector {
           );
           // Kept in step with the button, which a click on the board also lets go of.
           card.live(() => held.setAttribute('aria-checked', String(sim.isHeld(part.id))));
-          card.body.append(held);
+          const bounce = checkbox(bounces(part), 'Contacts bounce', (on) =>
+            this.setPart(part.id, (p) => (p.state = on ? 1 : undefined)),
+          );
+          bounce.title =
+            'A real button’s contacts open and shut a few times in the first milliseconds, so one press can count as several';
+          card.body.append(held, bounce);
         }
         // Each pair of legs is joined inside (the two facing each other over the channel); pressing joins
         // the pairs. Drawn as on the board, whichever order its legs are listed in: the left pair down the
@@ -1088,6 +1099,7 @@ export class Inspector {
   private picoBody(part: PartDoc, card: Card): void {
     const { sim } = this.deps;
     const program = sim.picoProgram(part.id);
+    this.cable(part, card, '1.8 to 5.5 V on VSYS');
     card.reading('Doing', () => (sim.isOn ? sim.picoStatus(part.id) || 'Starting' : 'Nothing, the power is off'));
     this.playButton(part.id, card);
     if (program?.pins.length)
@@ -1117,13 +1129,29 @@ export class Inspector {
   }
 
   /** What a Nano's built-in EEPROM programmer writes, and what it's doing. */
+  private setPart(id: Id, change: (p: PartDoc) => void): void {
+    this.deps.store.update((doc) => {
+      const p = doc.parts.find((x) => x.id === id);
+      if (p) change(p);
+    });
+  }
+
+  /** A microcontroller's USB cable: with it out, it needs power of its own. */
+  private cable(part: PartDoc, card: Card, power: string): void {
+    const usb = checkbox(!part.unplugged, 'USB plugged in', (on) =>
+      this.setPart(part.id, (p) => {
+        if (on) delete p.unplugged;
+        else p.unplugged = true;
+      }),
+    );
+    usb.title = `With it out, power it from ${power}`;
+    card.body.append(usb);
+  }
+
   private nanoBody(part: PartDoc, card: Card): void {
-    const { store, sim } = this.deps;
-    const set = (change: (p: PartDoc) => void): void =>
-      store.update((doc) => {
-        const p = doc.parts.find((x) => x.id === part.id);
-        if (p) change(p);
-      });
+    const { sim } = this.deps;
+    const set = (change: (p: PartDoc) => void): void => this.setPart(part.id, change);
+    this.cable(part, card, '7 to 12 V on VIN, or 5 V on the 5V pin');
     const sketch = sketchOf(part);
     if (!part.firmware && sketch.usesImage) {
       const value = part.value ?? 0;

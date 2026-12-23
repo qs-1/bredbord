@@ -46,6 +46,7 @@ export class Rig {
   readonly sim = new Simulator();
   private readonly free: Map<string, string[]>;
   private next = 34;
+  private pressed: ReadonlySet<string> = new Set();
 
   constructor(
     readonly board: 'nano' | 'pico',
@@ -103,8 +104,13 @@ export class Rig {
 
   /** Takes changes made to `doc` as the desk does, without starting over. */
   changed(): this {
-    this.sim.run(this.doc, new Connectivity(this.doc), new Set(), false);
+    this.sim.run(this.doc, new Connectivity(this.doc), this.pressed, true);
     return this;
+  }
+  /** Holds these buttons down from now on, and no others. */
+  press(ids: ReadonlySet<string>): this {
+    this.pressed = ids;
+    return this.changed();
   }
 
   get now(): SimResult {

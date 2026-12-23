@@ -7,10 +7,13 @@ import { BOARD_HEIGHT as H, specOf, type BoardSpec, type Hole } from '../engine/
 import { holeKey, type CircuitDoc, type Id } from '../engine/circuit';
 import { PARTS } from '../engine/parts';
 import { partObstacles } from './components';
+import { facingOf } from './facing';
 import type { Obstacle } from './routing';
 
 /** How far (mm) round a hole the body has to reach for it to count as under it, so a body's edge passing a hole doesn't. */
 const MARGIN = 0.5;
+/** A body this far (mm) over the board leaves room to plug a wire in under it. */
+const ROOM_UNDER = 7.5;
 
 /** A board's holes in order across it, to find the ones under something without trying them all. */
 const byX = new WeakMap<BoardSpec, { xs: Float64Array; holes: Hole[] }>();
@@ -40,9 +43,10 @@ export function coveredHoles(doc: CircuitDoc, solids?: ReadonlyMap<Id, readonly 
     }
     if (world.length !== part.pins.length) continue;
     const own = new Set(part.pins.map(holeKey));
-    const facing = (part.pins[0]?.hole === 'T+1') !== !!byId.get(part.pins[0]?.board)?.spec.turned ? -1 : 1;
+    const facing = facingOf(def, part.pins, world, doc.boards);
     for (const o of solids?.get(part.id) ??
       partObstacles(def, world, { value: part.value, state: part.state, facing })) {
+      if (o.bottom - H >= ROOM_UNDER) continue;
       // Thin legs never cover a hole: the body has to reach right round it.
       const inside = (x: number, z: number): boolean => o.distance(x, z) === 0;
       for (const b of boards) {

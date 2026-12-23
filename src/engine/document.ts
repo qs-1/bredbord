@@ -109,6 +109,7 @@ const KNOWN = {
     firmwareName: true,
     source: true,
     around: true,
+    unplugged: true,
   } satisfies Fields<PartDoc>,
   supply: { id: true, x: true, z: true, volts: true, limit: true, off: true } satisfies Fields<SupplyDoc>,
   meter: { id: true, x: true, z: true, mode: true } satisfies Fields<MeterDoc>,
@@ -328,6 +329,7 @@ export function readDoc(raw: unknown): ReadResult {
       }
       if (Object.keys(around).length) part.around = around;
     }
+    if (p.unplugged === true && (def.kind === 'nano' || def.kind === 'pico')) part.unplugged = true;
     parts.push(carryOver(part, p, KNOWN.part));
   }
 

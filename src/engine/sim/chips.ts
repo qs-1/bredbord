@@ -3,6 +3,8 @@
 
 import type { PartDoc } from '../circuit';
 import { Cpu65, FLAG } from './cpu65';
+import { L293D_MODEL, ULN2003A_MODEL } from './drivers';
+import { OPAMP_MODELS, type Amplifiers } from './opamps';
 import type { I2cTarget } from './i2c';
 import type { LcdState } from './lcd';
 import type { AmpState } from './amp';
@@ -13,7 +15,7 @@ import type { TftState } from './tft';
 export type Bit = 0 | 1;
 /** What an output pin is doing: driving low, driving high, or letting go (high impedance). */
 export type Drive = Bit | null;
-export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040';
+export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040' | 'ANALOG';
 
 export interface FamilyTraits {
   /** High output level for a given supply voltage, and its source resistance. */
@@ -106,7 +108,7 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
     pull: 20000,
     supply: { min: 1.8, off: 1.8 },
   },
-  // The RP2040's pads run from the Pico's own 3.3 V, whatever its supply: 4 mA drive, 50 kΩ pulls.
+  // The RP2040's pads run from the Pico's own 3.3 V: 4 mA drive, 50 kΩ pulls.
   RP2040: {
     voh: () => 3.3,
     roh: 75,
@@ -115,7 +117,18 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
     input: null,
     threshold: at(1.65),
     pull: 50000,
-    supply: { min: 4.5, off: 4 },
+    supply: { min: 1.8, off: 1.8 },
+  },
+  // Op-amps and comparators, which have no levels: only their supply counts here (see opamps.ts).
+  ANALOG: {
+    voh: (vcc) => vcc,
+    roh: 100,
+    vol: 0,
+    rol: 100,
+    input: null,
+    threshold: half,
+    pull: 20000,
+    supply: { min: 3, off: 3 },
   },
 };
 
@@ -170,6 +183,8 @@ export interface ChipIO {
   join?(k: number, siemens: number, volts?: number): void;
   /** The current through link `k`, amps, from its first pin to its second. */
   amps?(k: number): number;
+  /** What the output of amplifier `k` of its model's `amplifiers` gives once capacitors have charged, amps; below 0 it takes. */
+  gives?(k: number): number;
   /** Whether a button on the part itself (a keypad's key) is being pressed, by its name (see ModuleModel.controls). */
   pressed?(control: string): boolean;
   /** Buses from this chip's pins to a part that reads them whole (see `ChipModel.reads`). */
@@ -308,6 +323,8 @@ export interface AvrRun {
   progress?: number;
   /** How long until it next does something, seconds. */
   step(io: ChipIO): number;
+  /** See `ChipModel.crossings`. */
+  crossings(pin: number): readonly number[];
   /** Text typed into its serial monitor. */
   type(text: string): void;
 }
@@ -327,6 +344,8 @@ export interface ChipModel {
    * something different. Other inputs switch at the family's threshold.
    */
   thresholds?(pin: number, io: ChipIO): readonly number[];
+  /** More voltages it's to hear of an input passing, on top of where it switches: a Nano's analog comparator's. */
+  crossings?(pin: number, s: ChipState): readonly number[];
   /**
    * Schmitt-trigger inputs: an input reads high once it climbs above `rise` and low once it falls
    * below `fall` (volts above the chip's ground), and holds its last reading in between. A floating
@@ -346,6 +365,10 @@ export interface ChipModel {
   bus?: BusTap;
   /** The least supply it works from, volts, if that isn't its family's (see `supplyOf`). */
   minVcc?: number;
+  /** And the most it stands. */
+  maxVcc?: number;
+  /** The op-amps or comparators in it. The circuit works them itself, so their pins aren't `inputs` it reads. */
+  amplifiers?: Amplifiers;
   /**
    * A bus it can take whole: when only a microcontroller's pins are on the other end of its wires, it's
    * handed words through `word` instead of following edges in `eval` (which it still does otherwise).
@@ -365,10 +388,17 @@ export interface ChipModel {
    * winding, a resistance that follows the light. Without power they're open, or as `rest` leaves them.
    */
   joins?: readonly (readonly [number, number])[];
+  /**
+   * Which of its `joins`, by number, only carry current from their first pin to their second, and only past the
+   * volts they're set with: a driver's output transistors and the diodes round them.
+   */
+  oneWay?: readonly number[];
   /** Sets its `joins` as they are without power: the contact a relay rests on. */
   rest?(io: ChipIO): void;
   /** LEDs of its own straight across two of its pins; what each gives is in `SimResult.segments`, in this order. */
   leds?: readonly { anode: number; cathode: number; vf: number; ohms: number }[];
+  /** Diodes of its own across its pins that give no light: a MOSFET's body diode, a driver's clamps. */
+  diodes?: readonly { anode: number; cathode: number; vf: number; ohms: number }[];
   /** Its port on an I2C bus (see i2c.ts). */
   i2c?: { sda: number; scl: number; port(s: ChipState): I2cTarget };
   /** A microcontroller that can hand such a bus over (it's given `io.links` and `io.i2c`). */
@@ -509,9 +539,12 @@ const BUFFERS = [
   [13, 12, 11],
 ] as const;
 
-/** What a gate chip's gates are, for drawing them: each gate's input pins, its output pin, and an enable pin (active low). */
+/**
+ * What a gate chip's gates are, for drawing them: each gate's input pins, its output pin, and an enable pin (active
+ * low). An op-amp's or a comparator's are drawn the same way, its inputs − then +.
+ */
 export interface GateLayout {
-  gate: 'and' | 'nand' | 'or' | 'nor' | 'xor' | 'not' | 'buffer';
+  gate: 'and' | 'nand' | 'or' | 'nor' | 'xor' | 'not' | 'buffer' | 'amp';
   /** Inputs with hysteresis (the 74LS14). */
   schmitt?: boolean;
   gates: readonly { inputs: readonly number[]; output: number; enable?: number }[];
@@ -534,6 +567,12 @@ export const GATE_LAYOUTS: Readonly<Record<string, GateLayout>> = {
   '74LS04': { gate: 'not', gates: inverters },
   '74LS14': { gate: 'not', schmitt: true, gates: inverters },
   '74LS125': { gate: 'buffer', gates: BUFFERS.map(([g, a, y]) => ({ inputs: [a], output: y, enable: g })) },
+  ...Object.fromEntries(
+    Object.entries(OPAMP_MODELS).map(([id, { amplifiers }]): [string, GateLayout] => [
+      id,
+      { gate: 'amp', gates: amplifiers!.units.map(({ plus, minus, out }) => ({ inputs: [minus, plus], output: out })) },
+    ]),
+  ),
 };
 
 const hexInverter: ChipModel = {
@@ -1011,4 +1050,8 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
 
   // 32K × 8 static RAM. Wakes up holding whatever it likes.
   '62256': memory32k(false),
+
+  L293D: L293D_MODEL,
+  ...OPAMP_MODELS,
+  ULN2003A: ULN2003A_MODEL,
 };

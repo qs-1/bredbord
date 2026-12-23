@@ -22,6 +22,7 @@ On a phone, the site opens the app's own screens in the browser.
 - Resistors, capacitors, LEDs, diodes, transistors, potentiometers
 - Push buttons, slide switches, DIP switches, 7-segment displays, LED bar graph, 16×2 LCD
 - 74LS00, 02, 04, 08, 10, 11, 14, 27, 32, 47, 74, 76, 86, 107, 125, 138, 139, 157, 161, 173, 189, 193, 245, 273, 283, 74HC153, 165, 595, NE555
+- LM358, MCP6002, TL072 and LM741 op-amps, LM393 comparator
 - 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU
 - Arduino Nano (Arduino C++ compiled in the browser, or ATmega328P `.hex` files)
 - A bench supply, a multimeter, a two-channel oscilloscope and logic probes

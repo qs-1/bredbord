@@ -14,11 +14,13 @@ import {
   powerText,
   SEGMENT_NAMES,
   SEGMENT_PINS,
+  type ModuleDef,
   type PartDef,
 } from '../../engine/parts';
 import { formatFrequency, formatTime, formatVolts } from '../../engine/scope';
 import { sketchOf } from '../../engine/sim/nano';
 import type { ScreenTag } from '../../ui/tags';
+import { MODULE_VIEWS } from '../../view/modules';
 import type { HoleHit, ItemRef, SceneSync } from '../scene-sync';
 import type { Simulation, Switching } from '../simulation';
 import type { Store } from '../store';
@@ -336,8 +338,21 @@ export function polarityTags(def: PartDef, legs: readonly THREE.Vector3[]): Scre
   ];
 }
 
-/** A tag on every pin of a chip (or Nano, display, transistor, LCD), running out away from its body. */
-export function pinTags(def: PartDef, at: readonly THREE.Vector3[]): ScreenTag[] {
+/**
+ * How far out from its row of pins a module's tags go, mm, more than 0 for the front: just past the body, on the side
+ * it leaves free. It reaches out over the other, or stands up at it.
+ */
+function clearOf(def: ModuleDef): number {
+  const { rooms } = MODULE_VIEWS[def.id];
+  const [back, front] = [-Math.min(...rooms.map((r) => r.z0)), Math.max(...rooms.map((r) => r.z1))];
+  return front < back ? front + 2.5 : -back - 2.5;
+}
+
+/**
+ * A tag on every pin of a chip (or Nano, display, transistor, LCD), running out away from its body. `facing` as from
+ * `facingOf`.
+ */
+export function pinTags(def: PartDef, at: readonly THREE.Vector3[], facing?: number): ScreenTag[] {
   const names = pinNamesOf(def);
   if (!names) return [];
   const centre = at.reduce((c, w) => c.add(w), new THREE.Vector3()).divideScalar(at.length);
@@ -349,13 +364,16 @@ export function pinTags(def: PartDef, at: readonly THREE.Vector3[]): ScreenTag[]
     .setY(0)
     .normalize();
   const across = new THREE.Vector3(-along.z, 0, along.x);
+  const far = def.kind === 'module' && !def.across && facing === undefined ? clearOf(def) : 1.5;
   return at.map((w, i) => {
     const out = across.clone();
     // An LCD's one row of pins: away from the screen, which reaches out over the other side.
-    if (def.kind === 'lcd' || def.kind === 'tft' || def.kind === 'amp' || def.kind === 'module') out.negate();
+    if (facing !== undefined && def.kind === 'module') out.set(0, 0, -Math.sign(facing));
+    else if (def.kind === 'lcd' || def.kind === 'tft' || def.kind === 'amp') out.negate();
+    else if (def.kind === 'module' && !def.across) out.normalize();
     else if (at.length > 3) out.multiplyScalar(Math.sign(w.clone().sub(centre).dot(across)) || 1);
     else if (out.z < 0) out.negate();
-    out.multiplyScalar(1.5);
+    out.multiplyScalar(far);
     return {
       world: w
         .clone()

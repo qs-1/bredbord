@@ -473,6 +473,14 @@ function gateChip(def: PartDef & { kind: 'dip' }, layout: GateLayout, names: str
     glyphs.push({ inputs, enable: g.enable !== undefined ? first : undefined, out: outRow });
     row++;
   }
+  // Pins that aren't a gate's, such as an LM741's two for trimming it.
+  const drawn = new Set([vcc, gnd, ...layout.gates.flatMap((g) => [...g.inputs, g.output, g.enable ?? 0])]);
+  const others = names.flatMap((name, i) => (drawn.has(i + 1) || name === 'NC' ? [] : [i]));
+  for (const i of others) {
+    left.push({ pins: [i], name: names[i] });
+    leftRows.push(row++);
+  }
+  if (others.length) row++;
   const W = 100;
   return box(
     {
@@ -519,7 +527,18 @@ function gateGlyph(
   const prims: Prim[] = [];
   let tip: number;
   const triangle = kind === 'not' || kind === 'buffer';
-  if (triangle) {
+  if (kind === 'amp') {
+    // Its − input at the top and its + input below, each marked where it comes in.
+    const th = span / 2 + 9;
+    tip = bx + 34;
+    pen
+      .M(bx, cy - th)
+      .L(bx, cy + th)
+      .L(tip, cy)
+      .Z();
+    for (const y of ins) pen.line(0, y, bx, y).line(bx + 3, y, bx + 8, y);
+    pen.line(bx + 5.5, ins[1] - 2.5, bx + 5.5, ins[1] + 2.5);
+  } else if (triangle) {
     const th = 9;
     tip = bx + 22;
     pen

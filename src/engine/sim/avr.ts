@@ -3,9 +3,6 @@
 // its own moment. What its serial, SPI and I2C ports do is played out on their pins bit by bit.
 
 import {
-  adcConfig,
-  ADCMuxInputType,
-  AVRADC,
   AVRClock,
   AVREEPROM,
   AVRIOPort,
@@ -28,10 +25,13 @@ import {
   usart0Config,
   watchdogConfig,
 } from 'avr8js';
+import { Adc, Comparator } from './avr-analog';
 import { AvrJit, tick } from './avr-jit';
-import { avrTimer, type Stoppable } from './avr-timer';
+import { I2cSlave, SpiSlave } from './avr-slave';
+import { avrTimer, type AvrTimer } from './avr-timer';
 import type { AvrRun, ChipIO, I2cBus } from './chips';
 import type { I2cDevice } from './i2c';
+import { openVolts } from './open-pin';
 import { OpenReads } from './reads';
 
 export const CPU_HZ = 16_000_000;
@@ -58,14 +58,27 @@ const KEPT_ON_RESET = [
 /** Sleep modes in SMCR where the timers' clock goes on: idle, and the one for quiet ADC readings. */
 const SMCR = 0x53;
 const CLOCK_RUNS = [0, 1];
-/** Registers: PINB, PINC and PIND; which pins can interrupt. */
-const PIN_REGISTERS = [portBConfig.PIN, portCConfig.PIN, portDConfig.PIN];
+/** The analog comparator's register, which says which of two pins is higher, and timer 1's for when a pin changed. */
+const ACSR = 0x50;
+const ICR1 = [0x86, 0x87];
+/** Registers: PINB, PINC and PIND, and after them ACSR, which goes by the pins too; which pins can interrupt. */
+const PIN_REGISTERS = [portBConfig.PIN, portCConfig.PIN, portDConfig.PIN, ACSR];
+const EIFR = 0x3c;
 const EIMSK = 0x3d;
+const EICRA = 0x69;
+/** Bit 6 of TCCR1B: timer 1 catches D8 going high, not low. */
+const ICES1 = 0x40;
 const PCICR = 0x68;
 /** Which of ports B, C and D's pins interrupt it on a change, a register for each. */
 const PCMSK = [0x6b, 0x6c, 0x6d];
 /** How often it's noted whether anything holds the pins it looks at, seconds. */
 const NOTE_EVERY = 1e-3;
+/**
+ * How far it may run on past the circuit while its I2C or SPI port listens to another chip, cycles. The port itself
+ * is never late, only the program in hearing of a byte, by less than an interrupt often is; and with nobody talking
+ * yet, it's nine clocks at best before there's anything to hear.
+ */
+const LISTENING = { i2c: { quiet: 320, called: 64 }, spi: { quiet: 64, called: 16 } };
 
 /** For each word of a program, as an instruction: 1 if it reads a port's pins, 2 if it may, through a pointer. */
 function findLooks(words: Uint16Array): Uint8Array {
@@ -104,10 +117,6 @@ interface Shown {
 /** Waits this many cycles, then goes on. */
 type Wave = Generator<number, void, void>;
 
-function* once(act: () => void): Wave {
-  act();
-}
-
 const bitAt = (value: number, bit: number): 0 | 1 => ((value >> bit) & 1) as 0 | 1;
 
 /** The bits of register `from` that instruction `code` picks out, or 0 if it does something else. */
@@ -142,15 +151,23 @@ export class AvrFirmwareRun implements AvrRun {
   private start = NaN;
   /** The program waits for this cycle: the circuit is still to answer its last change. */
   private resume = 0;
-  /** It has changed its pins, at the cycle it has run to, and the circuit hasn't been told. */
-  private changed = true;
+  /** It has changed its pins, at this cycle, and the circuit hasn't been told. */
+  private changed: number | null = 0;
   /** Something has happened that the circuit is to hear of before the program goes on. */
   private halt = false;
   private shown: Shown | null = null;
   private readonly levels: number[] = [];
   private readonly looks: Uint8Array;
   private readonly jit: AvrJit;
-  private readonly timers: Stoppable[];
+  private readonly timers: AvrTimer[];
+  private readonly adc: Adc;
+  private readonly comparator: Comparator;
+  private readonly i2cSlave: I2cSlave;
+  private readonly spiSlave: SpiSlave;
+  /** The program has its I2C port run a transfer: what's on the wires is its own. */
+  private mastering = false;
+  /** The program reads somewhere when timer 1 caught a pin changing. */
+  private readonly asksWhen: boolean;
   /** Asleep: what starts its timers again, if they've stopped. */
   private asleep: (() => void)[] | null = null;
   /** For each instruction that reads pins, the cycle it was last noted what holds them. */
@@ -159,7 +176,10 @@ export class AvrFirmwareRun implements AvrRun {
   /** What the ports' own hardware puts on its pins. */
   private line = { tx: 1 as 0 | 1, sck: 0 as 0 | 1, mosi: 0 as 0 | 1, sda: 1 as 0 | 1, scl: 1 as 0 | 1 };
   private receiving = false;
-  private readonly pinOf: Record<'rx' | 'tx' | 'sck' | 'mosi' | 'miso' | 'sda' | 'scl', number>;
+  private readonly pinOf: Record<
+    'rx' | 'tx' | 'sck' | 'mosi' | 'miso' | 'ss' | 'sda' | 'scl' | 'icp' | 'int0' | 'int1' | 'ain0' | 'ain1',
+    number
+  >;
 
   constructor(
     readonly key: string,
@@ -184,10 +204,21 @@ export class AvrFirmwareRun implements AvrRun {
       mosi: at('b', 3),
       miso: at('b', 4),
       sck: at('b', 5),
+      ss: at('b', 2),
       sda: at('c', 4),
       scl: at('c', 5),
+      icp: at('b', 0),
+      int0: at('d', 2),
+      int1: at('d', 3),
+      ain0: at('d', 6),
+      ain1: at('d', 7),
     };
-    const touch = (): void => void (this.changed = this.halt = true);
+    const touch = (): void => {
+      // An instruction changes them as it ends, a timer in the middle of one.
+      const at = this.timers?.find((t) => t.moment !== null)?.moment ?? cpu.cycles;
+      this.changed = Math.min(this.changed ?? Infinity, at);
+      this.halt = true;
+    };
     for (const port of Object.values(this.ports)) port.addListener(touch);
     this.timers = [timer0Config, timer1Config, timer2Config].map((config) => avrTimer(cpu, config));
     new AVRWatchdog(cpu, watchdogConfig, new AVRClock(cpu, CPU_HZ, clockConfig));
@@ -200,7 +231,8 @@ export class AvrFirmwareRun implements AvrRun {
       for (let register = 0x20; register < 0x100; register++)
         if (!KEPT_ON_RESET.includes(register)) cpu.writeData(register, 0);
       this.waves = [];
-      this.handing = this.receiving = false;
+      this.i2cSlave.reset();
+      this.handing = this.receiving = this.mastering = false;
       this.called = [];
       Object.assign(this.line, { tx: 1, sck: 0, mosi: 0, sda: 1, scl: 1 });
       touch();
@@ -220,20 +252,28 @@ export class AvrFirmwareRun implements AvrRun {
       eepromConfig,
     );
 
-    const adc = new AVRADC(cpu, adcConfig);
-    const convert = adc.onADCRead;
-    const sample = (input: Parameters<typeof convert>[0]): void => {
-      const volts = (pin: number): number => this.io.volts(pin);
-      // Reading a pin that has nothing on it is how a sketch gets a random number, so that's no mistake.
-      const pin = input.type === ADCMuxInputType.SingleEnded ? pins.adc[input.channel] : undefined;
-      if (pin !== undefined && this.io.connected?.(pin)) this.open.note(pin, volts(pin), this.io.now);
-      pins.adc.forEach((pin, channel) => (adc.channelValues[channel] = volts(pin) || 0));
-      adc.avcc = this.io.vcc;
-      adc.aref = volts(pins.aref) > 0.5 ? volts(pins.aref) : adc.avcc;
-      convert(input);
-    };
-    // The voltage is taken once the circuit has got to where the program is.
-    adc.onADCRead = (input) => this.play(once(() => sample(input)));
+    this.adc = new Adc(cpu, {
+      volts: (channel) => {
+        const { io } = this;
+        const pin = pins.adc[channel];
+        const volts = io.volts(pin);
+        // Reading a pin that has nothing on it is how a sketch gets a random number, so that's no mistake.
+        if (io.connected?.(pin)) this.open.note(pin, volts, io.now);
+        return Number.isNaN(volts) ? openVolts(channel, io.now, io.vcc) : volts;
+      },
+      avcc: () => this.io.vcc,
+      aref: () => (this.io.volts(pins.aref) > 0.5 ? this.io.volts(pins.aref) : this.io.vcc),
+      // The voltage is taken once the circuit has got to where the program is.
+      play: (steps, at) => this.play(steps, at),
+    });
+    const loads = (registers: readonly number[]): boolean =>
+      words.some((code, i) => (code & 0xfe0f) === 0x9000 && registers.includes(words[i + 1]));
+    this.asksWhen = loads(ICR1);
+    // An IN from ACSR, or an LDS.
+    const looksAtAcsr = words.some((code) => (code & 0xfe0f) === 0xb600) || loads([ACSR]);
+    this.comparator = new Comparator(cpu, looksAtAcsr, () =>
+      this.timers[1].capture((this.io.now - this.start) * CPU_HZ),
+    );
 
     this.usart = new AVRUSART(cpu, usart0Config, CPU_HZ);
     this.usart.onByteTransmit = (value) => {
@@ -243,11 +283,29 @@ export class AvrFirmwareRun implements AvrRun {
       this.play(this.sendSerial(value));
     };
     this.spi = new AVRSPI(cpu, spiConfig, CPU_HZ);
+    this.spiSlave = new SpiSlave(cpu, (byte) => this.spi.completeTransfer(byte));
     this.spi.onByte = (value) => {
-      // As a slave it waits for a master, which nothing here is.
-      if (this.spi.isMaster && !this.handSpi(value)) this.play(this.swapSpi(value));
+      if (this.spi.isMaster) {
+        if (!this.handSpi(value)) this.play(this.swapSpi(value));
+        return;
+      }
+      // It goes out when whoever has the clock asks for it.
+      if (!this.spiSlave.load(value)) cpu.data[spiConfig.SPSR] |= 0x40;
+      (this.spi as unknown as { transmissionActive: boolean }).transmissionActive = false;
+      touch();
     };
     const twi = (this.twi = new AVRTWI(cpu, twiConfig, CPU_HZ));
+    this.i2cSlave = new I2cSlave(
+      cpu,
+      (status) => (twi as unknown as { updateStatus(status: number): void }).updateStatus(status),
+      (act) => {
+        function* soon(): Wave {
+          yield 8;
+          act();
+        }
+        this.play(soon());
+      },
+    );
     twi.eventHandler = {
       start: () => {
         if (!this.handStart()) this.play(this.startI2c());
@@ -255,13 +313,14 @@ export class AvrFirmwareRun implements AvrRun {
       stop: () => {
         if (!this.handing) return this.play(this.stopI2c());
         this.hangUp();
-        this.handing = false;
+        this.handing = this.mastering = false;
         this.after(4 * this.quarter, () => twi.completeStop());
       },
       connectToSlave: (address, writing) => {
         const byte = (address << 1) | (writing ? 0 : 1);
         if (!this.handing) return this.play(this.sendI2c(byte, (ack) => twi.completeConnect(ack)));
-        this.called = this.quietBus?.ports().flatMap(({ device }) => (device.hears(address) ? [device] : [])) ?? [];
+        this.called =
+          this.quietBus?.ports().flatMap(({ device }) => (device.hears(address, this.time) ? [device] : [])) ?? [];
         for (const device of this.called) device.begin?.(!writing, this.time);
         this.handed(byte, () => twi.completeConnect(this.called.length > 0));
       },
@@ -288,6 +347,12 @@ export class AvrFirmwareRun implements AvrRun {
         return hook?.(value, was, ...rest);
       };
     }
+    const control = cpu.writeHooks[twiConfig.TWCR];
+    cpu.writeHooks[twiConfig.TWCR] = (value, ...rest) => {
+      const done = control(value, ...rest);
+      if (value & 0x80 && this.i2cSlave.engaged) this.i2cSlave.go(value);
+      return done;
+    };
   }
 
   /** Text typed into the serial monitor. */
@@ -301,27 +366,27 @@ export class AvrFirmwareRun implements AvrRun {
     const { cpu } = this;
     if (Number.isNaN(this.start)) this.start = io.now;
     const now = (io.now - this.start) * CPU_HZ + ROUNDING;
-    this.look(now);
     const before = this.lines;
+    this.look(now);
     for (const wave of this.waves.filter((w) => w.at <= now)) {
       const next = wave.steps.next();
       if (next.done) this.waves.splice(this.waves.indexOf(wave), 1);
       else wave.at += Math.max(1, next.value);
     }
     const due = cpu.cycles <= now && this.resume <= now;
-    const ports = due && this.changed;
+    const ports = this.changed !== null && this.changed <= now && this.resume <= now;
     if (ports) {
-      this.changed = false;
+      this.changed = null;
       this.shown = this.portsNow();
     }
     if (ports || this.lines !== before) {
       this.show();
       // The rest of the circuit answers before the program looks at its pins again.
-      if (due) this.resume = now + 1;
+      if (ports || due) this.resume = now + 1;
     } else if (due) this.run();
     const next = Math.max(
       now - ROUNDING + 1,
-      Math.min(Math.max(cpu.cycles, this.resume), ...this.waves.map((w) => w.at)),
+      Math.min(Math.max(this.changed ?? cpu.cycles, this.resume), ...this.waves.map((w) => w.at)),
     );
     return this.start + next / CPU_HZ - io.now;
   }
@@ -340,12 +405,24 @@ export class AvrFirmwareRun implements AvrRun {
     const next = this.io.horizon ? (this.io.horizon() - this.start) * CPU_HZ : from;
     // A pin can interrupt it or clock a timer at any moment, and the next byte mustn't come before the last is read.
     const watching =
-      data[EIMSK] || data[PCICR] || (data[timer0Config.TCCRB] & 7) > 5 || (data[timer1Config.TCCRB] & 7) > 5;
+      data[EIMSK] ||
+      data[PCICR] ||
+      (data[timer0Config.TCCRB] & 7) > 5 ||
+      (data[timer1Config.TCCRB] & 7) > 5 ||
+      this.catching ||
+      this.comparator.watching ||
+      this.adc.watchesD2;
+    const { spiSlave, i2cSlave } = this;
+    const listening = spiSlave.on
+      ? LISTENING.spi[spiSlave.miso === null ? 'quiet' : 'called']
+      : i2cSlave.listening
+        ? LISTENING.i2c[i2cSlave.engaged ? 'called' : 'quiet']
+        : 0;
     const hearing = usart.rxEnable && (this.typed.length > 0 || this.receiving || usart.rxBusy);
     const until = Math.min(
       from + AHEAD_CYCLES,
       hearing ? from + this.bitCycles * 5 : Infinity,
-      watching ? Math.max(from + 1, next) : Infinity,
+      watching || listening ? Math.max(from + (watching ? 1 : listening), next) : Infinity,
       ...this.waves.map((w) => w.at),
     );
     const { looks, lookedAt } = this;
@@ -365,6 +442,11 @@ export class AvrFirmwareRun implements AvrRun {
       if (!looks[cpu.pc] || !this.readsPins()) return false;
       return cpu.cycles >= next || !(cpu.cycles - lookedAt.get(cpu.pc)! < NOTE_EVERY * CPU_HZ);
     });
+  }
+
+  /** Whether timer 1 is to note when D8 changes, and the program to know. */
+  private get catching(): boolean {
+    return (this.asksWhen || !!(this.cpu.data[timer1Config.TIMSK] & 0x20)) && this.timers[1].catches;
   }
 
   private sleep(): void {
@@ -455,13 +537,57 @@ export class AvrFirmwareRun implements AvrRun {
     this.pins.ports.forEach(({ port, bit, pin }, i) => {
       const level = io.get(pin);
       if (levels[i] === level) return;
+      const first = levels[i] === undefined;
       levels[i] = level;
       this.ports[port].setPin(bit, level === 1);
+      if (!first) this.pinMoved(pin, level === 1, now);
       if (pin === this.pinOf.rx && !level && !this.receiving && this.usart.rxEnable) {
         this.receiving = true;
         this.waves.push({ at: now, steps: this.readSerial() });
       }
     });
+    const { pinOf, i2cSlave, spiSlave, comparator } = this;
+    i2cSlave.step(io.get(pinOf.sda), io.get(pinOf.scl), this.mastering);
+    spiSlave.step(io.get(pinOf.ss), io.get(pinOf.sck), io.get(pinOf.mosi));
+    if (comparator.on) comparator.see(...this.compared());
+  }
+
+  /** Pin `pin` has gone `high` or low: what else in the chip goes by it besides the ports and their interrupts. */
+  private pinMoved(pin: number, high: boolean, now: number): void {
+    const { cpu, pinOf } = this;
+    const { data } = cpu;
+    if (pin === pinOf.icp && high === !!(data[timer1Config.TCCRB] & ICES1)) this.timers[1].capture(now);
+    // The flag goes up whether or not it may interrupt; avr8js does it only when it may.
+    const line = pin === pinOf.int0 ? 0 : pin === pinOf.int1 ? 1 : -1;
+    if (line < 0 || bitAt(data[EIMSK], line)) return;
+    const sense = (data[EICRA] >> (2 * line)) & 3;
+    if (sense === 1 || (sense && (sense === 3) === high))
+      cpu.setInterruptFlag({
+        address: 2 + 2 * line,
+        flagRegister: EIFR,
+        flagMask: 1 << line,
+        enableRegister: EIMSK,
+        enableMask: 1 << line,
+      });
+  }
+
+  /** The two voltages the analog comparator sees; an open pin counts as nothing. */
+  private compared(): [plus: number, minus: number] {
+    const { io, pinOf, comparator, pins } = this;
+    const { channel } = comparator;
+    return [
+      comparator.reference ?? (io.volts(pinOf.ain0) || 0),
+      io.volts(channel === null ? pinOf.ain1 : pins.adc[channel]) || 0,
+    ];
+  }
+
+  crossings(pin: number): readonly number[] {
+    const { comparator, pinOf, pins } = this;
+    if (!this.io || !comparator.on) return [];
+    const [plus, minus] = this.compared();
+    const { channel } = comparator;
+    if (pin === (channel === null ? pinOf.ain1 : pins.adc[channel])) return [plus];
+    return pin === pinOf.ain0 && comparator.reference === null ? [minus] : [];
   }
 
   /** What the program has its pins doing. */
@@ -474,7 +600,7 @@ export class AvrFirmwareRun implements AvrRun {
       states: this.pins.ports.map(({ port, bit }) => this.ports[port].pinState(bit)),
       tx: usart.txEnable,
       rx: usart.rxEnable,
-      miso: spi,
+      miso: spi || (this.spiSlave.on && !out(4)),
       mosi: spi && out(3),
       sck: spi && out(5),
       idle: bitAt(control, 3),
@@ -484,7 +610,7 @@ export class AvrFirmwareRun implements AvrRun {
 
   /** Puts that, and what the ports' hardware is sending, on the circuit. */
   private show(): void {
-    const { io, line, pinOf, shown } = this;
+    const { io, line, pinOf, shown, i2cSlave, spiSlave } = this;
     if (!shown) return;
     this.pins.ports.forEach(({ pin }, i) => {
       const state = shown.states[i];
@@ -497,21 +623,33 @@ export class AvrFirmwareRun implements AvrRun {
     if (shown.mosi) io.set(pinOf.mosi, line.mosi);
     if (shown.sck) io.set(pinOf.sck, this.spiActive ? line.sck : shown.idle);
     if (shown.miso) io.set(pinOf.miso, null);
+    else if (spiSlave.on) io.set(pinOf.miso, spiSlave.miso);
     if (shown.i2c) {
       // Open drain: it only ever pulls low.
-      io.set(pinOf.sda, line.sda ? null : 0);
-      io.set(pinOf.scl, line.scl ? null : 0);
+      io.set(pinOf.sda, line.sda && i2cSlave.sda ? null : 0);
+      io.set(pinOf.scl, line.scl && i2cSlave.scl ? null : 0);
     }
   }
 
   /** What the ports' hardware is sending, as one number, to tell when it changes. */
   private get lines(): number {
     const { tx, sck, mosi, sda, scl } = this.line;
-    return tx | (sck << 1) | (mosi << 2) | (sda << 3) | (scl << 4) | (this.spiActive ? 32 : 0);
+    const { i2cSlave, spiSlave } = this;
+    return (
+      tx |
+      (sck << 1) |
+      (mosi << 2) |
+      (sda << 3) |
+      (scl << 4) |
+      (this.spiActive ? 32 : 0) |
+      (i2cSlave.sda << 6) |
+      (i2cSlave.scl << 7) |
+      ((spiSlave.miso ?? 2) << 8)
+    );
   }
 
-  private play(steps: Wave): void {
-    this.waves.push({ at: this.cpu.cycles, steps });
+  private play(steps: Wave, at = this.cpu.cycles): void {
+    this.waves.push({ at, steps });
     this.halt = true;
   }
 
@@ -652,6 +790,9 @@ export class AvrFirmwareRun implements AvrRun {
 
   private *startI2c(): Wave {
     const { line } = this;
+    // Another chip has the bus: it waits its turn.
+    while (!this.mastering && this.i2cSlave.busy) yield this.quarter;
+    this.mastering = true;
     line.sda = 1;
     yield this.quarter;
     yield* this.clockHigh();
@@ -668,6 +809,7 @@ export class AvrFirmwareRun implements AvrRun {
     yield* this.clockHigh();
     this.line.sda = 1;
     yield this.quarter;
+    this.mastering = false;
     this.twi.completeStop();
   }
 

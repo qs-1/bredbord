@@ -5,9 +5,10 @@
 // the back and it reads the right way up.
 
 import * as THREE from 'three';
-import { PITCH } from '../../engine/breadboard';
+import { BOARD_HEIGHT as H, PITCH } from '../../engine/breadboard';
 import { canvasFont } from '../../fonts';
-import type { SpillLight } from '../grounding';
+import { tube } from '../geometry';
+import { grounded, type SpillLight } from '../grounding';
 import { epoxyMaterial, tinMaterial } from '../materials';
 import { block, HOLE_DEPTH, mergeGeometries } from '../solids';
 import { canvas2d, speckle, toTexture } from '../textures';
@@ -50,7 +51,28 @@ export interface Live {
   update(now: Going): boolean;
   /** The light it throws on what's round it, in the module's own frame. */
   lights?(): SpillLight[];
+  /** Its LEDs with a lens, and how bright each is: drawn lit as all LEDs are (see glow.ts). */
+  leds?(): readonly LensLed[];
   dispose(): void;
+}
+
+/** An LED with a round lens on a module. */
+export interface LensLed {
+  /** The middle of its dome, in the module's frame. */
+  at: THREE.Vector3;
+  color: number;
+  /** Its size next to a 3 mm one standing in the breadboard. */
+  scale: number;
+  /** 0 to 1. */
+  level: number;
+}
+
+/** Where one that lies beside the board is from its pins. */
+export interface Lie {
+  /** From its pins to where the board ends, mm. */
+  out: number;
+  /** Its first pin is to the right, seen from the board. */
+  crossed: boolean;
 }
 
 export interface ModuleModel {
@@ -59,6 +81,13 @@ export interface ModuleModel {
   /** What can be pressed on it, by the name its chip knows it by (`ChipIO.pressed`): held down while the mouse is. */
   controls?: readonly { name: string; room: Room }[];
   live?: () => Live;
+  /**
+   * For one that lies on the desk beside the board (`ModuleDef.beside`): its lead, with the plug on its pins, in the
+   * usual frame. All the rest is then measured from the board's edge and the desk: z from that edge, y from the desk.
+   */
+  lead?: { shapes(lie: Lie): readonly Shape[]; rooms: readonly Room[] };
+  /** The same one lying behind the board, where its front still has to face you. Its frame is turned to face away. */
+  far?: ModuleModel;
 }
 
 /** How high a module's circuit board stands on its header's plastic, and how thick it is, mm. */
@@ -70,6 +99,7 @@ export const pinX = (i: number, pins: number): number => (i - (pins - 1) / 2) * 
 
 export const PCB_COLORS = {
   blue: '#1f4c86',
+  cobalt: '#155a9a',
   green: '#1d6b3c',
   black: '#1d1f22',
   red: '#a8302b',
@@ -79,11 +109,19 @@ export const PCB_COLORS = {
 
 const SILK = '#eef2f6';
 const plains = new Map<string, THREE.Material>();
-/** A plain material by its colour, one for all that use it. */
-export function plain(color: number | string, roughness = 0.5, metalness = 0): THREE.Material {
-  const key = `${color}|${roughness}|${metalness}`;
+/** A plain material by its colour, one for all that use it. `on`: what lies on the desk is shaded as things there are. */
+export function plain(
+  color: number | string,
+  roughness = 0.5,
+  metalness = 0,
+  on: 'part' | 'foot' = 'part',
+): THREE.Material {
+  const key = `${color}|${roughness}|${metalness}|${on}`;
   let m = plains.get(key);
-  if (!m) plains.set(key, (m = new THREE.MeshStandardMaterial({ color, roughness, metalness })));
+  if (!m) {
+    plains.set(key, (m = new THREE.MeshStandardMaterial({ color, roughness, metalness })));
+    if (on === 'foot') grounded(m, on);
+  }
   return m;
 }
 
@@ -113,15 +151,18 @@ export interface BoardSpec {
   holes?: readonly (readonly [number, number])[];
   hole?: number;
   corner?: number;
+  /** For one lying on the desk: how high its underside is there, on the ends of what's soldered through it. */
+  desk?: number;
   print?(p: Print): void;
 }
 
 /** Pixels per mm of what's printed. */
 const PX = 24;
 
-/** A circuit board on its header: board, print, header and pins. */
+/** A circuit board on its header: board, print, header and pins. One without `pins` is the bare board. */
 export function board(spec: BoardSpec): Shape[] {
-  const { x0, x1, z0, z1, pins, holes = [], hole = 2.6, corner = 0.8 } = spec;
+  const { x0, x1, z0, z1, pins, holes = [], hole = 2.6, corner = 0.8, desk } = spec;
+  const under = desk ?? SPACER;
   const [w, d] = [x1 - x0, z1 - z0];
   const [cx, cz] = [(x0 + x1) / 2, (z0 + z1) / 2];
   const outline = (): THREE.Shape => {
@@ -171,29 +212,30 @@ export function board(spec: BoardSpec): Shape[] {
     if (spec.names !== 'none')
       pins.forEach((name, i) => p.text(name, pinX(i, pins.length), spec.names === 'above' ? -2.1 : 2.1, 1));
     spec.print?.(p);
-    return new THREE.MeshStandardMaterial({ map: toTexture(canvas), roughness: 0.4 });
+    const made = new THREE.MeshStandardMaterial({ map: toTexture(canvas), roughness: 0.4 });
+    return desk === undefined ? made : grounded(made, 'foot');
   };
   return [
     {
       name: 'pcb',
-      material: plain(PCB_COLORS[spec.color], 0.4),
+      material: plain(PCB_COLORS[spec.color], 0.4, 0, desk === undefined ? 'part' : 'foot'),
       geometry: () =>
         new THREE.ExtrudeGeometry(outline(), { depth: PCB, bevelEnabled: false, curveSegments: 10 })
           .rotateX(-Math.PI / 2)
-          .translate(0, SPACER, 0),
+          .translate(0, under, 0),
     },
     {
       name: 'print',
       material: once(printed),
       geometry: () => {
-        const top = new THREE.ShapeGeometry(outline(), 10).rotateX(-Math.PI / 2).translate(0, PCB_TOP + 0.015, 0);
+        const top = new THREE.ShapeGeometry(outline(), 10).rotateX(-Math.PI / 2).translate(0, under + PCB + 0.015, 0);
         // The picture goes across the whole board, whatever its outline.
         const [at, uv] = [top.getAttribute('position'), top.getAttribute('uv')];
         for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.getX(i) - cx) / w + 0.5, 0.5 - (at.getZ(i) - cz) / d);
         return top;
       },
     },
-    ...header(pins.length),
+    ...(pins.length ? header(pins.length) : []),
   ];
 }
 
@@ -288,4 +330,133 @@ export function screen(spec: {
       material.dispose();
     },
   };
+}
+
+// ---- leads, for what lies on the desk beside the board ----
+
+export type At = readonly [number, number, number];
+
+/** How tall a plug or a jumper wire's end stands, mm. */
+export const PLUG = 14;
+
+/**
+ * The way a wire of a lead goes, in the lead's frame: up from `from`, where it leaves its pin or its plug, over in an
+ * arch that clears the board's edge, and on by the places in `by`, the last where it ends. Those are measured as the
+ * body is, from the board's edge and the desk. `over`: how much higher than usual it goes, to keep off its neighbours.
+ */
+export function leadPath({ out }: Lie, from: At, by: readonly At[], over = 0): THREE.Vector3[] {
+  const [x, y, z] = from;
+  const [toX, , toZ] = by[0];
+  const far = out + toZ;
+  const within = (v: number, least: number, most: number): number => Math.min(most, Math.max(least, v));
+  const top = within(0.3 * far, 4, 22);
+  const high = y + within(0.22 * far, 4, 13) + over;
+  // Across to where it's going a little at a time, straight at both ends.
+  const across = (at: number): number => x + (toX - x) * THREE.MathUtils.smoothstep(at / far, 0, 1);
+  const path = [new THREE.Vector3(x, y, z), new THREE.Vector3(x, y + 2.5, z)];
+  path.push(new THREE.Vector3(across(top), high, top));
+  // Over the edge it's on its way down to where it's going, and still clear of what's plugged in there.
+  const down = THREE.MathUtils.mapLinear(out, top, far, high, by[0][1] - H);
+  if (out > top + 4) path.push(new THREE.Vector3(across(out), Math.max(4, down), out));
+  return [...path, ...by.map(([bx, height, bz]) => new THREE.Vector3(bx, height - H, out + bz))];
+}
+
+export interface Wire {
+  color: number;
+  /** Places it goes through; it bends smoothly from one to the next. */
+  path: readonly THREE.Vector3[];
+  /** Half its thickness with its insulation, mm. */
+  radius?: number;
+}
+
+/** A bend is drawn in steps of no more than this, radians. */
+const BEND = 0.12;
+
+/** Wires drawn all together, each in its colour: a lead's, in its own frame, or (`foot`) a body's, lying on the desk. */
+export function wires(name: string, make: () => readonly Wire[], on: 'part' | 'foot' = 'part'): Shape {
+  return {
+    name,
+    material: insulation[on],
+    geometry: () =>
+      mergeGeometries(
+        make().map(({ color, path, radius = 0.65 }) => {
+          const smooth = new THREE.CatmullRomCurve3([...path], false, 'centripetal').getPoints(path.length * 14);
+          // Coming down steeply it would swing under the desk before it straightens out.
+          for (const p of smooth) p.y = Math.max(p.y, (on === 'foot' ? 0 : -H) + radius + 0.02);
+          // Straight runs need no points between their ends.
+          const kept = [smooth[0]];
+          let way = smooth[1].clone().sub(smooth[0]).normalize();
+          for (let i = 1; i + 1 < smooth.length; i++) {
+            const next = smooth[i + 1].clone().sub(smooth[i]).normalize();
+            if (next.angleTo(way) < BEND) continue;
+            kept.push(smooth[i]);
+            way = next;
+          }
+          kept.push(smooth[smooth.length - 1]);
+          const g = tube(kept, radius, 7);
+          const rgb = new THREE.Color(color).toArray();
+          const colors = Float32Array.from({ length: g.getAttribute('position').count * 3 }, (_, i) => rgb[i % 3]);
+          return g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        }),
+      )!,
+  };
+}
+const insulation = { part: wireMaterial('part'), foot: wireMaterial('foot') };
+function wireMaterial(on: 'part' | 'foot'): THREE.Material {
+  return grounded(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 }), on);
+}
+
+/**
+ * The black plugs of a lead standing in the breadboard, on its row of pins: `each` pins to a plug. The little windows
+ * in their sides show the metal of the pins inside.
+ */
+export function plugs(pins: number, each: number): Shape[] {
+  const at = Array.from({ length: pins }, (_, i) => pinX(i, pins));
+  const middles = Array.from({ length: pins / each }, (_, k) => pinX(k * each + (each - 1) / 2, pins));
+  return [
+    {
+      name: 'leads-plug',
+      material: epoxyMaterial,
+      geometry: () => mergeGeometries(middles.map((x) => block(each * PITCH - 0.06, PLUG, 2.5, x, PLUG / 2, 0, 0.3)))!,
+    },
+    {
+      name: 'leads-pins',
+      material: tinMaterial,
+      geometry: () =>
+        mergeGeometries(
+          at.flatMap((x) => [
+            block(0.64, HOLE_DEPTH + 0.2, 0.64, x, (0.2 - HOLE_DEPTH) / 2, 0),
+            new THREE.BoxGeometry(1.1, 2.4, 2.54).translate(x, 8.6, 0),
+          ]),
+        )!,
+    },
+  ];
+}
+
+export const plugRoom = (pins: number): Room => ({
+  x0: (-pins * PITCH) / 2,
+  x1: (pins * PITCH) / 2,
+  z0: -1.27,
+  z1: 1.27,
+  top: PLUG,
+});
+
+// ---- the same thing turned half round, `depth` from the board's edge to where its own z = 0 comes ----
+
+export const turnedAt = ([x, y, z]: At, depth: number): At => [-x, y, depth - z];
+
+export const turnedShapes = (shapes: readonly Shape[], depth: number): Shape[] =>
+  shapes.map((shape) => ({
+    ...shape,
+    geometry: () => shape.geometry().rotateY(Math.PI).translate(0, 0, depth),
+  }));
+
+export const turnedRooms = (rooms: readonly Room[], depth: number): Room[] =>
+  rooms.map((room) => ({ ...room, x0: -room.x1, x1: -room.x0, z0: depth - room.z1, z1: depth - room.z0 }));
+
+export function turnedLive(live: Live, depth: number): Live {
+  const object = new THREE.Group().add(live.object);
+  object.rotation.y = Math.PI;
+  object.position.z = depth;
+  return { ...live, object };
 }

@@ -7,7 +7,8 @@
 // GAIN open is 9 dB, to ground 12 dB, to VIN 6 dB. Driven by a microcontroller with nothing else on its
 // wires, it's handed samples whole (`word`) instead of following the clock.
 
-import type { ChipIO, ChipModel, ChipState } from './chips';
+import type { ChipIO, ChipModel } from './chips';
+import type { Sounding } from './sound';
 
 const LRC = 1;
 const BCLK = 2;
@@ -18,12 +19,8 @@ const SD = 5;
 /** Samples kept for the speaker to take. */
 const RING = 1 << 15;
 
-export interface AmpState {
-  /** What the speaker plays, -1–1, as a ring; `written` counts every sample put in. */
-  ring: Float32Array;
-  written: number;
-  /** Samples a second, as measured from when they come. */
-  hz: number;
+/** Its `hz` is measured from when the samples come. */
+export interface AmpState extends Sounding {
   /** The left sample of the pair coming in, and when the pairs being counted began. */
   left: number;
   since: number;
@@ -105,12 +102,3 @@ export const AMP_MODEL: ChipModel = {
     sample(io, (s.amp ??= fresh()), value, channel, at);
   },
 };
-
-/** The samples played since `from` (a count of `written`), and the rate they're at. */
-export function ampSound(a: ChipState['amp'], from: number): { samples: Float32Array; hz: number; to: number } | null {
-  if (!a || !a.hz) return null;
-  const n = Math.min(a.written - from, RING);
-  const samples = new Float32Array(Math.max(0, n));
-  for (let i = 0; i < n; i++) samples[i] = a.ring[(a.written - n + i) & (RING - 1)];
-  return { samples, hz: a.hz, to: a.written };
-}

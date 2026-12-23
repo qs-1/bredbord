@@ -5,31 +5,88 @@ import { BOARD_HEIGHT as H } from '../../engine/breadboard';
 import type { Id } from '../../engine/circuit';
 import type { ModuleDef } from '../../engine/parts';
 import type { Piece } from '../batcher';
+import { owned } from '../geometry';
 import { setSpillLights, type SpillLight } from '../grounding';
 import { boxObstacle, type Obstacle } from '../routing';
 import { cached, centroid, placement } from '../solids';
-import type { Going, Live, ModuleModel } from './kit';
+import { BME280 } from './bme280';
+import { ACTIVE_BUZZER, PASSIVE_BUZZER } from './buzzer';
+import { DS3231 } from './ds3231';
+import type { Going, LensLed, Lie, Live, ModuleModel, Room, Shape } from './kit';
+import { LCD_1602_I2C } from './lcd-1602-i2c';
+import { MPU6050 } from './mpu6050';
+import { DC_MOTOR } from './motor';
 import { OLED } from './oled';
+import { RELAY } from './relay';
+import { SERVO } from './servo';
+import { STEPPER } from './stepper';
+import { to220 } from './to220';
 
 export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'oled-ssd1306': OLED,
+  'lcd-1602-i2c': LCD_1602_I2C,
+  'sensor-mpu6050': MPU6050,
+  'sensor-bme280': BME280,
+  'sensor-ds3231': DS3231,
+  IRLZ44N: to220('IRLZ44N'),
+  L7805: to220('L7805'),
+  LD1117V33: to220('LD1117', 'V33'),
+  'servo-sg90': SERVO,
+  'motor-dc': DC_MOTOR,
+  'stepper-28byj48': STEPPER,
+  'relay-5v': RELAY,
+  'buzzer-active': ACTIVE_BUZZER,
+  'buzzer-passive': PASSIVE_BUZZER,
 };
+
+/** Off row a of a full breadboard, for one beside the board whose board isn't known. */
+const USUAL_FACING = 13.3;
+
+const lieOf = (pins: readonly THREE.Vector3[], facing = USUAL_FACING): Lie => ({
+  out: Math.round(Math.abs(facing) * 10) / 10,
+  crossed: (pins[pins.length - 1].x - pins[0].x) * facing < 0,
+});
+
+/** What it's drawn as: one that lies behind the board can have a look of its own there. */
+export const lookOf = (def: ModuleDef, facing = USUAL_FACING): ModuleModel => {
+  const look = MODULE_VIEWS[def.id];
+  return (facing < 0 && look.far) || look;
+};
+
+/** The frame its shapes are drawn in, which for one beside the board is on the desk at the board's edge. */
+function framed(def: ModuleDef, pins: readonly THREE.Vector3[], facing?: number): THREE.Matrix4 {
+  const matrix = standing(def, pins, facing);
+  return MODULE_VIEWS[def.id].lead
+    ? matrix.multiply(new THREE.Matrix4().makeTranslation(0, -H, lieOf(pins, facing).out))
+    : matrix;
+}
 
 /**
  * Where it stands: its first pin to its left along the row. One across the channel stands with its middle over it,
  * its first pins along the front.
  */
-function standing(def: ModuleDef, pins: readonly THREE.Vector3[]): THREE.Matrix4 {
+function standing(def: ModuleDef, pins: readonly THREE.Vector3[], facing = USUAL_FACING): THREE.Matrix4 {
   const { across } = def;
+  if (MODULE_VIEWS[def.id].lead) {
+    const { x, z } = centroid(pins);
+    return new THREE.Matrix4().makeRotationY(facing < 0 ? Math.PI : 0).setPosition(x, H, z);
+  }
   const front = across ? pins[across.legs.filter((leg) => leg <= across.pins / 2).length - 1] : pins[pins.length - 1];
-  return placement(pins[0], front, centroid(pins));
+  // Half way between its ends: a relay has more legs towards one of them than the other.
+  const middle = new THREE.Box3().setFromPoints([...pins]).getCenter(new THREE.Vector3());
+  return placement(pins[0], front, middle);
 }
 
 /** The control of a module that a ray meets first, by name, or null. */
-export function moduleControlAt(def: ModuleDef, pins: readonly THREE.Vector3[], ray: THREE.Ray): string | null {
-  const { controls } = MODULE_VIEWS[def.id];
+export function moduleControlAt(
+  def: ModuleDef,
+  pins: readonly THREE.Vector3[],
+  ray: THREE.Ray,
+  facing?: number,
+): string | null {
+  const { controls } = lookOf(def, facing);
   if (!controls) return null;
-  const local = ray.clone().applyMatrix4(standing(def, pins).invert());
+  const local = ray.clone().applyMatrix4(framed(def, pins, facing).invert());
   let [name, near]: [string | null, number] = [null, Infinity];
   const at = new THREE.Vector3();
   for (const { name: control, room } of controls) {
@@ -43,28 +100,50 @@ export function moduleControlAt(def: ModuleDef, pins: readonly THREE.Vector3[], 
   return name;
 }
 
-export function modulePieces(def: ModuleDef, pins: readonly THREE.Vector3[]): Piece[] {
-  const matrix = standing(def, pins);
-  return MODULE_VIEWS[def.id].shapes.map(({ name, geometry, material }) => {
-    const key = `${def.id}-${name}`;
-    return {
-      key,
-      geometry: cached(key, geometry),
-      material: typeof material === 'function' ? material() : material,
-      matrix,
-    };
-  });
+export function modulePieces(def: ModuleDef, pins: readonly THREE.Vector3[], facing?: number): Piece[] {
+  const look = lookOf(def, facing);
+  const { shapes, lead } = look;
+  const id = look === MODULE_VIEWS[def.id] ? def.id : `${def.id}-far`;
+  const pieces = (of: readonly Shape[], matrix: THREE.Matrix4, which = ''): Piece[] =>
+    of.map(({ name, geometry, material }) => {
+      const key = `${id}-${name}${which}`;
+      return {
+        key,
+        geometry: cached(key, geometry),
+        material: typeof material === 'function' ? material() : material,
+        matrix,
+      };
+    });
+  const own = pieces(shapes, framed(def, pins, facing));
+  if (!lead) return own;
+  const lie = lieOf(pins, facing);
+  return [...own, ...pieces(lead.shapes(lie), standing(def, pins, facing), `-${lie.out}${lie.crossed ? '-x' : ''}`)];
 }
 
-export function moduleObstacles(def: ModuleDef, pins: readonly THREE.Vector3[]): Obstacle[] {
-  const c = centroid(pins);
-  // Turned round, it reaches out the other way.
-  const way = Math.sign(new THREE.Vector3(1, 0, 0).transformDirection(standing(def, pins)).x) || 1;
-  return MODULE_VIEWS[def.id].rooms.map(({ x0, x1, z0, z1, top, bottom = 0 }) => {
-    const [ax, bx] = [c.x + way * x0, c.x + way * x1];
-    const [az, bz] = [c.z + way * z0, c.z + way * z1];
-    return boxObstacle(Math.min(ax, bx), Math.max(ax, bx), Math.min(az, bz), Math.max(az, bz), H + top, H + bottom);
-  });
+/** What turns on one that lies beside the board, at rest, for the preview of one that isn't on the desk yet. */
+export function moduleAtRest(def: ModuleDef, pins: readonly THREE.Vector3[], facing?: number): THREE.Object3D | null {
+  const { lead, live } = lookOf(def, facing);
+  if (!lead || !live) return null;
+  const still = live();
+  still.update({ state: null, around: {}, lights: [], pressed: new Set() });
+  const { object } = still;
+  object.traverse((o) => o instanceof THREE.Mesh && owned(o.geometry));
+  const frame = new THREE.Group().add(object);
+  frame.applyMatrix4(framed(def, pins, facing));
+  return frame;
+}
+
+export function moduleObstacles(def: ModuleDef, pins: readonly THREE.Vector3[], facing?: number): Obstacle[] {
+  const { rooms, lead } = lookOf(def, facing);
+  const box = new THREE.Box3();
+  const solid = (of: readonly Room[], matrix: THREE.Matrix4): Obstacle[] =>
+    of.map(({ x0, x1, z0, z1, top, bottom = 0 }) => {
+      box.min.set(x0, bottom, z0);
+      box.max.set(x1, top, z1);
+      const { min, max } = box.applyMatrix4(matrix);
+      return boxObstacle(min.x, max.x, min.z, max.z, max.y, min.y);
+    });
+  return [...solid(rooms, framed(def, pins, facing)), ...(lead ? solid(lead.rooms, standing(def, pins, facing)) : [])];
 }
 
 export interface ModuleItem extends Going {
@@ -77,44 +156,56 @@ export interface ModuleItem extends Going {
 /** What moves and lights up on the modules on the desk. */
 export class ModuleViews {
   readonly group = new THREE.Group();
-  private readonly views = new Map<Id, { def: string; live: Live; frame: THREE.Group }>();
+  private readonly views = new Map<Id, { look: ModuleModel; live: Live; frame: THREE.Group }>();
 
   /** Brings them all up to date; true if anything looks different. */
   update(items: readonly ModuleItem[]): boolean {
     let changed = false;
+    // Whether the light they throw is to be worked out again: not for a motor turning in the dark.
+    let relit = false;
     const seen = new Set<Id>();
     for (const item of items) {
-      const make = MODULE_VIEWS[item.def]?.live;
-      if (!make) continue;
+      const near = MODULE_VIEWS[item.def];
+      // One that lies behind the board stands in a frame turned half round.
+      const look = item.matrix.elements[0] < 0 && near?.far ? near.far : near;
+      if (!look?.live) continue;
       seen.add(item.id);
       let view = this.views.get(item.id);
-      if (view && view.def !== item.def) {
+      if (view && view.look !== look) {
         this.drop(item.id);
         view = undefined;
       }
       if (!view) {
         const frame = new THREE.Group();
         frame.matrixAutoUpdate = false;
-        view = { def: item.def, live: make(), frame };
+        view = { look, live: look.live(), frame };
         frame.add(view.live.object);
         this.group.add(frame);
         this.views.set(item.id, view);
-        changed = true;
+        changed = relit = true;
       }
       if (!view.frame.matrix.equals(item.matrix)) {
         view.frame.matrix.copy(item.matrix);
         view.frame.matrixWorldNeedsUpdate = true;
-        changed = true;
+        changed = relit = true;
       }
-      if (view.live.update(item)) changed = true;
+      if (view.live.update(item)) {
+        changed = true;
+        if (view.live.lights) relit = true;
+      }
     }
     for (const id of this.views.keys())
       if (!seen.has(id)) {
         this.drop(id);
-        changed = true;
+        changed = relit = true;
       }
-    if (changed) setSpillLights(this.lights(), 'modules');
+    if (relit) setSpillLights(this.lights(), 'modules');
     return changed;
+  }
+
+  /** The LEDs with a lens on module `id`, as they were when it was last brought up to date. */
+  leds(id: Id): readonly LensLed[] {
+    return this.views.get(id)?.live.leds?.() ?? [];
   }
 
   private lights(): SpillLight[] {

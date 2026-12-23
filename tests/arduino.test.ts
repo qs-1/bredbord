@@ -117,6 +117,16 @@ d();
     expect(labels('  Serial.')).not.toContain('');
     expect(labels('#include <S')).toContain('Servo.h');
   });
+  it('suggests what a library brings, and which of two libraries a name is from', () => {
+    const clock = '#include <RTClib.h>\nRTC_DS3231 rtc;\nDateTime now = rtc.now();';
+    expect(labels('RTC', clock)).toContain('RTC_DS3231');
+    expect(labels('RTC', 'int x;')).not.toContain('RTC_DS3231');
+    expect(labels('  rtc.', clock)).toContain('lostPower');
+    expect(labels('  now.', clock)).toContain('dayOfTheWeek');
+    expect(labels('  g.', 'sensors_event_t a, g, temp;')).toContain('gyro');
+    expect(labels('  mpu.', '#include <MPU6050_light.h>\nMPU6050 mpu(Wire);')).toContain('getAngleX');
+    expect(labels('  mpu.', '#include <MPU6050.h>\nMPU6050 mpu;')).toContain('getMotion6');
+  });
   it('suggests nothing in text and comments', () => {
     for (const before of ['// dig', 'print("dig', '/* dig', 'int x = 12']) expect(labels(before)).toEqual([]);
   });

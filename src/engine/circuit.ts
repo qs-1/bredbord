@@ -67,6 +67,8 @@ export interface PartDoc {
   source?: string;
   /** What's round a sensor for it to notice, by `Sense.key` (parts.ts), where someone has set it. */
   around?: Record<string, number>;
+  /** A microcontroller's USB cable is out: it goes on what's wired to its VIN or VSYS, or to its 5V or 3V3 pin. */
+  unplugged?: true;
 }
 
 /** What a part holds and how it's set, apart from where it is. */
@@ -86,6 +88,23 @@ export interface SupplyDoc {
   /** The most current it gives, amps (0.1–5): past this it lowers its voltage to hold the current there. */
   limit: number;
   /** Its output switched off: the terminals carry nothing until it's switched back on. */
+  off?: boolean;
+}
+
+/** A bench signal generator: a wave out of its OUT socket, above whatever its GND socket is wired to. */
+export interface GeneratorDoc {
+  id: Id;
+  /** Centre on the desk, mm. */
+  x: number;
+  z: number;
+  wave: 'sine' | 'square' | 'triangle';
+  /** Cycles a second. */
+  hz: number;
+  /** From the bottom of the wave to its top. */
+  volts: number;
+  /** How far the middle of the wave is above its GND, volts. */
+  offset: number;
+  /** Its output switched off. */
   off?: boolean;
 }
 

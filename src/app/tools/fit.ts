@@ -5,8 +5,12 @@ import * as THREE from 'three';
 import { PITCH, specOf, TERMINAL_GRID_ROW } from '../../engine/breadboard';
 import { holeKey, type HoleRef, type Id, type PartDoc } from '../../engine/circuit';
 import { PARTS, type PartDef } from '../../engine/parts';
+import { partObstacles } from '../../view/components';
+import { facingOf } from '../../view/facing';
+import type { Obstacle } from '../../view/routing';
 import type { SceneSync } from '../scene-sync';
 import type { Store } from '../store';
+import { footprint, type DeskKind } from './desk';
 
 /** Why a move or paste can't go where it was put. */
 export const MISSES_BOARD = 'Part of it would miss the board there';
@@ -50,19 +54,38 @@ export class Fit {
     return undefined;
   }
 
-  /** Why a part with its legs at `world` can't go there, if it would sit inside another part's body. */
+  /**
+   * Why a part with its legs at `world` (and in the holes `pins`, where they're in any) can't go there, if it would
+   * sit inside another part's body, or, lying beside the board, inside an instrument on the desk.
+   */
   bodyReason(
     def: PartDef,
     world: readonly THREE.Vector3[],
     ignore: Ignore,
     value?: number,
-    facing?: number,
+    pins: readonly HoleRef[] = [],
   ): string | undefined {
+    const facing = facingOf(def, pins, world, this.store.doc.boards);
     const skip = typeof ignore === 'string' ? new Set([ignore]) : (ignore ?? new Set<Id>());
     const other = this.sync.bodyClash(def, world, { value, facing }, skip);
-    if (!other) return undefined;
+    if (!other)
+      return def.kind === 'module' && def.beside ? this.instrumentIn(partObstacles(def, world, { facing })) : undefined;
     const title = nameOf(this.partDef(other));
     return title ? `It would sit inside the ${title}` : 'It would sit inside another part';
+  }
+
+  /** Why something lying on the desk can't go there, if an instrument stands in the way. */
+  private instrumentIn(solid: readonly Obstacle[]): string | undefined {
+    const { supplies = [], meters = [], scopes = [] } = this.store.doc;
+    const stands = (kind: DeskKind, all: readonly { x: number; z: number }[]): boolean => {
+      const { x: w, z: d } = footprint(kind);
+      return all.some(({ x, z }) =>
+        solid.some((o) => o.maxX > x - w / 2 && o.minX < x + w / 2 && o.maxZ > z - d / 2 && o.minZ < z + d / 2),
+      );
+    };
+    if (stands('supply', supplies)) return 'The bench supply is in the way there';
+    if (stands('meter', meters)) return 'The multimeter is in the way there';
+    return stands('scope', scopes) ? 'The oscilloscope is in the way there' : undefined;
   }
 
   /** The hole `dx`, `dz` mm from a point on the desk, and why it won't do if it won't. */

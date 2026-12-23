@@ -200,6 +200,27 @@ export function wireMaterial(color: WireColor | 'levels', ribbon: boolean): THRE
   return m;
 }
 
+/**
+ * Clear coloured plastic, without the cost of really bending light: thin where you look straight through
+ * it, thick and deep in colour round its edges, with some of the room's light caught inside.
+ */
+export function clearPlastic(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `{
+        float lensEdge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+        diffuseColor.a = mix(diffuseColor.a, 1.0, smoothstep(0.25, 1.0, lensEdge));
+        float lensUp = 0.5 + 0.5 * dot(normal, viewMatrix[1].xyz);
+        outgoingLight += diffuse * mix(0.55, 0.1, lensUp) * (1.0 - 0.6 * lensEdge);
+      }
+      #include <opaque_fragment>`,
+    );
+  };
+  m.customProgramCacheKey = () => 'clear-plastic';
+  return m;
+}
+
 export const tinMaterial = new THREE.MeshStandardMaterial({ color: 0xcfd2d7, metalness: 1, roughness: 0.27 });
 export const epoxyMaterial = new THREE.MeshStandardMaterial({ color: 0x2b2c2f, roughness: 0.44 });
 

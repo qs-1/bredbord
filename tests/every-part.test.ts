@@ -26,7 +26,7 @@ import { partRef } from '../src/ui/refs';
 import { MODULE_VIEWS, moduleObstacles } from '../src/view/modules';
 
 /** Parts that share the tile of another, which a choice on their card turns it into. */
-const SAME_TILE = /^(led-|7seg-|1N4007$|2N2222$|dip-switch-4$)/;
+const SAME_TILE = /^(led-|7seg-|1N4007$|1N4733A$|2N2222$|dip-switch-4$)/;
 
 /** Puts a part on a board as a person does, the first place it fits along it. */
 function put(def: PartDef): PartDoc | null {
@@ -106,8 +106,10 @@ describe.each(PART_LIST.map((def) => [def.id, def] as const))('%s', (id, def) =>
       g.computeBoundingBox();
       box.union(g.boundingBox!);
     }
-    // It stands on its pins, and not through the board.
-    expect(box.min.y).toBeGreaterThan(-4);
+    // It stands on its pins, and not through the board; one with a lead lies on the desk, which its shapes are measured
+    // from (see beside.test.ts).
+    expect(box.min.y).toBeGreaterThan(view.lead ? -0.01 : -4);
+    expect(!!view.lead).toBe(!!def.beside);
     const rooms = view.rooms;
     const reach = (pick: (r: (typeof rooms)[number]) => number, most: typeof Math.max): number =>
       most(...rooms.map(pick));
@@ -116,7 +118,7 @@ describe.each(PART_LIST.map((def) => [def.id, def] as const))('%s', (id, def) =>
     expect(reach((r) => r.z1, Math.max)).toBeGreaterThan(box.max.z - 1.5);
     expect(reach((r) => r.top, Math.max)).toBeGreaterThan(box.max.y - 1.5);
     const at = part.pins.map((_, i) => new THREE.Vector3(i * 2.54, BOARD_HEIGHT, 0));
-    expect(moduleObstacles(def, at)).toHaveLength(rooms.length);
+    expect(moduleObstacles(def, at)).toHaveLength(rooms.length + (view.lead?.rooms.length ?? 0));
     // What it notices can be set, on the phone too.
     expect(optionsOf(part)).toHaveLength(def.senses?.length ?? 0);
   });

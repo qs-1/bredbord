@@ -97,7 +97,7 @@ export function shiftedGroup(fit: Fit, from: GroupAsIs, dx: number, dz: number):
     parts.set(id, moved as HoleRef[]);
     const world = moved.map((m) => m && sync.holeWorld(m));
     if (def && !reason && world.every((w) => w))
-      reason = fit.bodyReason(def, world as THREE.Vector3[], ids, fit.part(id)?.value);
+      reason = fit.bodyReason(def, world as THREE.Vector3[], ids, fit.part(id)?.value, moved as HoleRef[]);
   }
   const wires = new Map<Id, { a: HoleRef; b: HoleRef }>();
   for (const [id, w] of from.wires) {

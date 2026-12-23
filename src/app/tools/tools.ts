@@ -62,6 +62,7 @@ import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../../engine/supply';
 import { writeFlag } from '../../ui/settings';
 import type { ScreenTag } from '../../ui/tags';
 import { buildPart, buttonCapAt, potKnobAt, powerJumperAt, pushKnobAt, slideLeverAt } from '../../view/components';
+import { facingOf } from '../../view/facing';
 import { moduleControlAt } from '../../view/modules';
 import { owned, tube } from '../../view/geometry';
 import { Markers, MAX_PROBES, ProbePins, type MarkerTone } from '../../view/markers';
@@ -70,7 +71,7 @@ import type { ScopeControl, ScopeKnob } from '../../view/scope';
 import type { SupplyKnob } from '../../view/supply';
 import type { View } from '../../view/view';
 import { bendPoints, WIRE_RADIUS, type PendingWire } from '../../view/wires';
-import { powerFacing, type HoleHit, type ItemRef, type SceneSync } from '../scene-sync';
+import type { HoleHit, ItemRef, SceneSync } from '../scene-sync';
 import type { Simulation } from '../simulation';
 import type { Store } from '../store';
 import { describeHoleHit, describeItem, pinTags, polarityTags, type Describing } from './describe';
@@ -455,7 +456,9 @@ export class Tools {
     const def = this.fit.partDef(id);
     const pins = this.fit.part(id)?.pins.map((r) => this.sync.holeWorld(r));
     if (def?.kind !== 'module' || !pins || !pins.every((p) => !!p)) return null;
-    const name = moduleControlAt(def, pins as THREE.Vector3[], this.view.rayFrom(this.ndc));
+    const at = pins as THREE.Vector3[];
+    const facing = facingOf(def, this.fit.part(id)!.pins, at, this.store.doc.boards);
+    const name = moduleControlAt(def, at, this.view.rayFrom(this.ndc), facing);
     return name && `${id}:${name}`;
   }
 
@@ -2752,7 +2755,7 @@ export class Tools {
     if (pins.some((v) => !v)) return null;
     return powerJumperAt(
       pins as THREE.Vector3[],
-      powerFacing(part.pins, this.store.doc.boards),
+      facingOf(PARTS[part.def], part.pins, pins as THREE.Vector3[], this.store.doc.boards)!,
       this.view.rayFrom(this.ndc),
     );
   }
@@ -2958,7 +2961,7 @@ export class Tools {
       const b = this.sync.partOutline(p.id);
       if (!b || !this.groupable({ kind: 'part', id: p.id })) continue;
       const corners = [b.min.x, b.max.x].flatMap((x) =>
-        [b.min.z, b.max.z].map((z) => new THREE.Vector3(x, Math.max(b.min.y, H), z)),
+        [b.min.z, b.max.z].map((z) => new THREE.Vector3(x, Math.max(b.min.y, this.sync.partFloor(p.id)), z)),
       );
       corners.push(...corners.map((c) => c.clone().setY(b.max.y)));
       if (inside(corners)) found.push({ kind: 'part', id: p.id });
@@ -3207,7 +3210,9 @@ export class Tools {
     const d = new THREE.Vector3(t.dx, 0, t.dz);
     for (const p of clip.parts) {
       const at = p.at.map((v) => v.clone().add(d));
-      group.add(buildPart(p.def, at, { value: p.doc.value, state: p.doc.state }));
+      const pins = at.flatMap((v) => this.sync.holeNear(v.x, v.z) ?? []);
+      const facing = facingOf(p.def, pins, at, this.store.doc.boards);
+      group.add(buildPart(p.def, at, { value: p.doc.value, state: p.doc.state, facing }, true));
     }
     const lift = H + 0.94;
     for (const w of clip.wires) {
@@ -3261,7 +3266,7 @@ export class Tools {
     const pins = fit.shifted(part.pins, delta, straddles(def));
     if (!pins) return this.offHoles(part.pins, null, point, delta);
     const world = worldOf(pins);
-    const reason = fit.holesReason(pins, id) ?? fit.bodyReason(def, world, id, part.value);
+    const reason = fit.holesReason(pins, id) ?? fit.bodyReason(def, world, id, part.value, pins);
     return { pins, world, valid: !reason, reason };
   }
 
@@ -3488,7 +3493,7 @@ export class Tools {
         legs: { def, world: t.world },
         key: `drag-part|${part.id}|${t.world.map((v) => `${v.x},${v.z}`).join(';')}|${t.valid}`,
         make: () => {
-          const facing = t.facing ?? powerFacing(t.pins, this.store.doc.boards);
+          const facing = t.facing ?? facingOf(def, t.pins, t.world, this.store.doc.boards);
           const obj = buildPart(def, t.world, { value: part.value, state: part.state, facing });
           if (!t.valid) ghostify(obj, false);
           return obj;
@@ -3546,11 +3551,8 @@ export class Tools {
         legs: { def, world: p.world },
         key: `part|${def.id}|${value}|${state}|${p.world.map((v) => `${v.x},${v.z}`).join(';')}|${p.valid}`,
         make: () => {
-          const obj = buildPart(def, p.world, {
-            value,
-            state,
-            facing: p.facing ?? powerFacing(p.pins, this.store.doc.boards),
-          });
+          const facing = p.facing ?? facingOf(def, p.pins, p.world, this.store.doc.boards);
+          const obj = buildPart(def, p.world, { value, state, facing }, true);
           ghostify(obj, p.valid);
           return obj;
         },
@@ -3694,7 +3696,10 @@ export class Tools {
         clearTimeout(this.pinTimer);
         this.pinTimer = window.setTimeout(() => this.refresh(), PIN_NAMES_DELAY_MS + 20);
       }
-      if (now - this.pinWait.since >= PIN_NAMES_DELAY_MS) tags.push(...pinTags(placed.def, placed.world));
+      if (now - this.pinWait.since >= PIN_NAMES_DELAY_MS) {
+        const facing = facingOf(placed.def, part.pins, placed.world, this.store.doc.boards);
+        tags.push(...pinTags(placed.def, placed.world, facing));
+      }
     } else this.pinWait = null;
     return tags;
   }

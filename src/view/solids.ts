@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries as merge } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries as merge, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
 
 type V = THREE.Vector3;
@@ -34,6 +34,8 @@ export function cached(key: string, make: () => THREE.BufferGeometry): THREE.Buf
  * With `groups`, each keeps its own place in the piece's list of materials.
  */
 export function mergeGeometries(list: THREE.BufferGeometry[], groups = false): THREE.BufferGeometry | null {
+  // Moulded shapes have nowhere for a picture to go, and what's one piece with them has no picture either.
+  if (list.some((g) => !g.hasAttribute('uv'))) for (const g of list) g.deleteAttribute('uv');
   const mixed = list.some((g) => g.index) && list.some((g) => !g.index);
   return merge(mixed ? list.map((g) => (g.index ? g.toNonIndexed() : g)) : list, groups);
 }
@@ -54,3 +56,63 @@ export const turned = (outline: [number, number][], segments = 32): THREE.Buffer
     outline.map(([radius, y]) => new THREE.Vector2(radius, y)),
     segments,
   );
+
+/**
+ * Something moulded or pressed: an outline seen from above, carried up through `layers` of [height, how far it's
+ * drawn in there], so that its edges are rounded and its seams show. `outline` always has the same number of points.
+ */
+export function moulded(
+  outline: (inset: number) => THREE.Vector2[],
+  layers: readonly (readonly [number, number])[],
+  crease = 0.6,
+): THREE.BufferGeometry {
+  const rings = layers.map(([, inset]) => outline(inset));
+  const n = rings[0].length;
+  const way = THREE.ShapeUtils.isClockWise(rings[0]) ? 1 : -1;
+  const at: number[] = [];
+  const put = (l: number, i: number): void => void at.push(rings[l][i % n].x, layers[l][0], rings[l][i % n].y);
+  for (let l = 0; l + 1 < layers.length; l++)
+    for (let i = 0; i < n; i++) {
+      const [a, b] = way > 0 ? [i, i + 1] : [i + 1, i];
+      for (const [layer, point] of [
+        [l, a],
+        [l, b],
+        [l + 1, b],
+        [l, a],
+        [l + 1, b],
+        [l + 1, a],
+      ])
+        put(layer, point);
+    }
+  for (const [l, up] of [
+    [0, -1],
+    [layers.length - 1, 1],
+  ])
+    for (const corners of THREE.ShapeUtils.triangulateShape(rings[l], [])) {
+      const [a, b, c] = corners.map((i) => rings[l][i]);
+      const turns = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0 ? -1 : 1;
+      for (const i of turns === up ? corners : [...corners].reverse()) put(l, i);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  return toCreasedNormals(g, crease);
+}
+
+/** An outline for `moulded`: a box `w` by `d` with round corners. */
+export const roundedBox =
+  (w: number, d: number, corner: number, steps = 3) =>
+  (inset: number): THREE.Vector2[] => {
+    const r = Math.max(corner - inset, 0.02);
+    const [x, y] = [w / 2 - inset - r, d / 2 - inset - r];
+    return [
+      [x, y],
+      [-x, y],
+      [-x, -y],
+      [x, -y],
+    ].flatMap(([cx, cy], k) =>
+      Array.from({ length: steps + 1 }, (_, i) => {
+        const a = (k + i / steps) * (Math.PI / 2);
+        return new THREE.Vector2(cx + r * Math.cos(a), cy + r * Math.sin(a));
+      }),
+    );
+  };

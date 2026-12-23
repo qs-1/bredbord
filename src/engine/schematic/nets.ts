@@ -5,9 +5,10 @@
 import { specOf } from '../breadboard';
 import type { CircuitDoc, HoleRef } from '../circuit';
 import { Connectivity } from '../netlist';
-import { buttonPairs, PARTS, PICO_POWER, powerSideVolts, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
+import { buttonPairs, PARTS, PICO_POWER, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
 import { CHIP_MODELS } from '../sim/chips';
 import { NANO_POWER } from '../sim/nano';
+import { levelsOf, sourcesOf } from '../sources';
 import { splitBars } from './text';
 
 export interface SchNet {
@@ -98,7 +99,7 @@ function insideJoins(def: PartDef, pins: readonly HoleRef[]): [number, number][]
 
 /** "+5V", "+3.3V", "GND". */
 export function supplyName(volts: number): string {
-  return volts === 0 ? 'GND' : `+${Number(volts.toFixed(2))}V`;
+  return volts === 0 ? 'GND' : `${volts < 0 ? '−' : '+'}${Number(Math.abs(volts).toFixed(2))}V`;
 }
 
 /** Words fit for a label: a note's first line, trimmed. */
@@ -148,37 +149,22 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
     const r = find(n);
     if (!volts.has(r)) volts.set(r, v);
   };
-  for (const p of doc.parts) {
-    const def = PARTS[p.def];
-    if (def?.kind === 'power') {
-      const plus = ([0, 1] as const).map((side) => powerSideVolts(p.state, side));
-      fix(pinNode.get(key(p.id, 0)), plus[0]);
-      fix(pinNode.get(key(p.id, 2)), plus[1]);
-      fix(pinNode.get(key(p.id, 1)), 0);
-      fix(pinNode.get(key(p.id, 3)), 0);
-    } else if (def?.kind === 'nano') {
-      fix(pinNode.get(key(p.id, NANO_POWER.v5 - 1)), 5);
-      fix(pinNode.get(key(p.id, NANO_POWER.v3 - 1)), 3.3);
-      for (const g of NANO_POWER.gnd) fix(pinNode.get(key(p.id, g - 1)), 0);
-    } else if (def?.kind === 'pico') {
-      fix(pinNode.get(key(p.id, PICO_POWER.vbus - 1)), 5);
-      fix(pinNode.get(key(p.id, PICO_POWER.v3 - 1)), 3.3);
-      for (const g of PICO_POWER.gnd) fix(pinNode.get(key(p.id, g - 1)), 0);
-    }
-  }
+  const levels = levelsOf(
+    sourcesOf(doc, conn, () => true),
+    doc,
+    conn,
+  );
+  for (const [root, v] of levels.volts) fix(node(root), v);
   // Bench supplies: their terminals are holes, so a net reaches them through wires.
   const supplyNodes: { id: string; plus?: number; minus?: number }[] = [];
   for (const s of doc.supplies ?? []) {
     const plus = conn.netOf({ board: s.id, hole: '+' });
     const minus = conn.netOf({ board: s.id, hole: '-' });
-    const entry = {
+    supplyNodes.push({
       id: s.id,
       plus: plus >= 0 ? node(plus) : undefined,
       minus: minus >= 0 ? node(minus) : undefined,
-    };
-    supplyNodes.push(entry);
-    fix(entry.plus, s.volts);
-    fix(entry.minus, 0);
+    });
   }
 
   // Number the nets that have pins, in the order their first pin comes.

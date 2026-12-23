@@ -281,6 +281,7 @@ export class Library {
 /** Parts whose card switches between them while placing, and the tile they share. */
 export const SAME_TILE: Record<string, string> = {
   '1N4007': '1N4148',
+  '1N4733A': '1N4148',
   '2N2222': '2N3904',
   'dip-switch-4': 'dip-switch-8',
   '7seg-ca': '7seg-cc',
