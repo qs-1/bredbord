@@ -25,6 +25,7 @@ import {
   usart0Config,
   watchdogConfig,
 } from 'avr8js';
+import { SERIAL_KEEP } from '../circuit';
 import { Adc, Comparator } from './avr-analog';
 import { AvrJit, tick } from './avr-jit';
 import { I2cSlave, SpiSlave } from './avr-slave';
@@ -38,8 +39,6 @@ export const CPU_HZ = 16_000_000;
 export const FLASH_BYTES = 32 * 1024;
 export const EEPROM_BYTES = 1024;
 const RAM_BYTES = 2048;
-/** Serial monitor text kept. */
-export const SERIAL_KEEP = 12_000;
 /** The furthest the processor runs ahead of the circuit: a millisecond. */
 const AHEAD_CYCLES = 16_000;
 /** Circuit time is in seconds, so a cycle's moment comes out a hair off. */

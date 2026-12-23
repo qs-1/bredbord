@@ -2,9 +2,9 @@
 // model. A sketch is a generator that drives and reads pins and yields how long (seconds) until its
 // next step, the way a real one spends a few microseconds on every digitalWrite.
 
-import type { PartDoc } from '../circuit';
+import { SERIAL_KEEP, type PartDoc } from '../circuit';
 import { benDisplayRom, benMicrocodeRom, decodeBytes, hexDigitRom } from '../roms';
-import { AvrFirmwareRun, EEPROM_BYTES, FLASH_BYTES, SERIAL_KEEP, type AvrPins } from './avr';
+import { AvrFirmwareRun, EEPROM_BYTES, FLASH_BYTES, type AvrPins } from './avr';
 import type { Bit, ChipIO, ChipModel, SketchRun } from './chips';
 import { OpenReads } from './reads';
 

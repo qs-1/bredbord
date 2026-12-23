@@ -43,6 +43,8 @@ export interface WireDoc {
 
 /** The longest code a part can have, in characters. */
 export const SOURCE_MAX = 250_000;
+/** The most of what a microcontroller has printed that's kept, characters: the start goes first. */
+export const SERIAL_KEEP = 12_000;
 
 /** A component plugged into holes. `pins[i]` is the hole for pin i + 1 (LEDs: anode, then cathode). */
 export interface PartDoc {

@@ -12,7 +12,7 @@
 // monitor. The flash holds a UF2 image: MicroPython, with the code from the editor saved as main.py in its
 // file system the way an editor on a computer saves it; another example program; or a file of the person's.
 
-import type { Id, PartDoc } from '../../circuit';
+import { SERIAL_KEEP, type Id, type PartDoc } from '../../circuit';
 import { PICO_PIN_NAMES, PICO_POWER } from '../../parts';
 import type { BusLink, ChipIO, ChipModel, I2cBus } from '../chips';
 import type { I2cTarget } from '../i2c';
@@ -51,8 +51,6 @@ const ADC_GPIO = 26;
 /** How often the voltage on an open one is worked out again, seconds. */
 const OPEN_EVERY = 1e-4;
 
-/** Serial monitor text kept. */
-export const PICO_SERIAL_KEEP = 12_000;
 /** The furthest it runs ahead of the circuit, µs: no further than the next thing due in the circuit. */
 const AHEAD = 2000;
 /** Two moments this close are the same one, µs (a cycle is 8 ns). */
@@ -770,7 +768,7 @@ export class PicoRun {
 
   private print(text: string): void {
     const s = this.serial + text;
-    this.serial = s.length > PICO_SERIAL_KEEP ? s.slice(s.length - PICO_SERIAL_KEEP) : s;
+    this.serial = s.length > SERIAL_KEEP ? s.slice(s.length - SERIAL_KEEP) : s;
     if (text.includes('soft reboot')) this.error = null;
     if (!text.includes('main.py') && !text.includes('Error')) return;
     // The last line of a traceback about main.py says what went wrong.
