@@ -421,11 +421,13 @@ export function readDoc(raw: unknown): ReadResult {
     labels.push(carryOver(note, n, KNOWN.note));
   }
 
-  // New ids carry on past every id in use, whatever the saved counter says.
-  let next = isNumber(doc.nextId) ? Math.floor(doc.nextId) : 1;
+  // New ids carry on past every id in use, whatever the saved counter says. A number too big to count on from
+  // would give everything new the same one.
+  const counts = (n: number): boolean => n < 2 ** 52;
+  let next = isNumber(doc.nextId) && counts(doc.nextId) ? Math.floor(doc.nextId) : 1;
   for (const id of ids) {
     const n = Number(/\d+$/.exec(id)?.[0]);
-    if (n >= next) next = n + 1;
+    if (n >= next && counts(n)) next = n + 1;
   }
 
   const out: CircuitDoc = { version: DOC_VERSION, boards, wires, parts, nextId: Math.max(1, next) };
