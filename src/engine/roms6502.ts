@@ -1,6 +1,13 @@
 // Ready-made ROM images for a 6502 board with a 32 KB EEPROM mapped at $8000-$FFFF.
 // Memory map used by the examples: RAM $0000-$3FFF, output latch (LEDs) $6000, ROM $8000-$FFFF.
-import { assembleToMemory } from './asm65c02';
+import { assembleToMemory, type Piece } from './asm65c02';
+import { BASIC } from './basic6502';
+import { decodeBytes } from './roms';
+
+/** What a program can bring in with `.include`: "basic" is Microsoft's BASIC, which starts at the label BASIC. */
+const PIECES: Readonly<Record<string, () => Piece>> = {
+  basic: () => ({ at: BASIC.at, bytes: decodeBytes(BASIC.data, BASIC.size), labels: { BASIC: BASIC.start } }),
+};
 
 /** A 32 KB image for a 28C256 at $8000: `code` at $8000, unused space NOP, all vectors pointing at $8000. */
 export function romImage32k(code: Uint8Array): Uint8Array {
@@ -21,7 +28,7 @@ export function romImage32k(code: Uint8Array): Uint8Array {
  */
 export function buildRom(lines: readonly string[], size = 0x8000): { rom: Uint8Array; start: number; end: number } {
   const base = 0x10000 - size;
-  const { memory, start, end } = assembleToMemory(lines, base);
+  const { memory, start, end } = assembleToMemory(lines, base, PIECES);
   if (end >= start && start < base)
     throw new Error(`The program must sit inside $${base.toString(16).toUpperCase()}-$FFFF`);
   const rom = memory.slice(base);

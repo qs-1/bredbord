@@ -34,4 +34,5 @@ export const EXAMPLES: readonly { title: string; make: () => CircuitDoc | Promis
   later(10, () => import('./examples/weather-station.breadboard.json')),
   later(11, () => import('./examples/low-pass-filter.breadboard.json')),
   later(12, () => import('./examples/fuzz-pedal.breadboard.json')),
+  later(13, () => import('./examples/6502-basic.breadboard.json')),
 ];

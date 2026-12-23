@@ -36,4 +36,18 @@ describe('the boards in the parts list', () => {
     expect(csv).toContain('BB1,1,Full breadboard,830 holes');
     expect(csv).toContain('BB2,1,"Full breadboard, no rails",630 holes');
   });
+
+  it('asks for a crystal or an oscillator by its frequency', () => {
+    const doc = createDoc();
+    const at = (hole: string) => ({ board: doc.boards[0].id, hole });
+    doc.parts.push(
+      { id: 'x', def: 'crystal', pins: [at('a1'), at('a3')], value: 1843200 },
+      { id: 'y', def: 'crystal', pins: [at('a5'), at('a7')], value: 16e6 },
+      { id: 'z', def: 'usb-serial', pins: ['a9', 'a10', 'a11', 'a12', 'a13', 'a14'].map(at), value: 9600 },
+    );
+    const csv = partsCsv(doc);
+    expect(csv).toContain('1.8432 MHz crystal');
+    expect(csv).toContain('16 MHz crystal');
+    expect(csv).toContain('USB serial adapter');
+  });
 });

@@ -123,6 +123,9 @@ export class Cpu65 {
   /** STP: stopped until a reset. */
   stopped = false;
 
+  /** The cycle in progress begins an instruction (or a clock of waiting for one), so it could be left here (see fast65.ts). */
+  between = false;
+
   /** The last opcode fetched, where from, and how many clocks have gone by (for showing it). */
   opcode = 0;
   opcodeAt = 0;
@@ -131,7 +134,7 @@ export class Cpu65 {
   /** The cycle in progress. Always the same object, updated in place. */
   readonly bus: BusCycle = { addr: 0, write: false, data: 0xff, sync: false, vectorPull: false, memoryLock: false };
 
-  private readonly run: Cycles<never>;
+  private run: Cycles<never>;
 
   /** Power-up leaves the registers holding whatever they like; only a reset gives them a plan. */
   constructor(random: () => number = Math.random) {
@@ -150,6 +153,21 @@ export class Cpu65 {
   advance(read: number): void {
     this.cycles++;
     this.run.next(read & 0xff);
+  }
+
+  /**
+   * Goes on from the registers as they are now, at the start of an instruction; `looked` when it's already known that
+   * no interrupt comes first.
+   */
+  carryOn(looked: boolean): void {
+    this.run = this.main(true, looked);
+    this.run.next();
+  }
+
+  /** Begins again as out of a reset, whatever it was doing. */
+  restart(): void {
+    this.run = this.main();
+    this.run.next();
   }
 
   /** What the status register holds, as the letters NV-BDIZC with lower case for clear flags. */
@@ -178,6 +196,7 @@ export class Cpu65 {
     b.vectorPull = vectorPull;
     b.memoryLock = memoryLock;
     const value: number = yield b;
+    this.between = false;
     if (this.resetLow) throw RESET;
     return value;
   }
@@ -209,11 +228,15 @@ export class Cpu65 {
 
   // ---- the program: reset, interrupts, instructions ----
 
-  private *main(): Cycles<never> {
+  private *main(on = false, looked = false): Cycles<never> {
     for (;;) {
       try {
-        yield* this.reset();
-        for (;;) yield* this.instruction();
+        if (!on) yield* this.reset();
+        on = false;
+        for (;;) {
+          yield* this.instruction(looked);
+          looked = false;
+        }
       } catch (e) {
         if (e !== RESET) throw e;
       }
@@ -252,28 +275,31 @@ export class Cpu65 {
     this.pc = lo | (hi << 8);
   }
 
-  private *instruction(): Cycles {
+  private *instruction(looked: boolean): Cycles {
     if (this.stopped) {
+      this.between = true;
       yield* this.read(this.pc);
       return;
     }
     if (this.waiting) {
       if (!this.nmiPending && !this.irqLow) {
+        this.between = true;
         yield* this.read(this.pc);
         return;
       }
       this.waiting = false;
     }
-    if (this.nmiPending) {
+    if (this.nmiPending && !looked) {
       this.nmiPending = false;
       yield* this.interrupt(0xfffa);
       return;
     }
-    if (this.irqLow && !(this.p & I)) {
+    if (this.irqLow && !(this.p & I) && !looked) {
       yield* this.interrupt(0xfffe);
       return;
     }
     this.opcodeAt = this.pc;
+    this.between = true;
     const opcode = yield* this.cycle(this.pc, false, 0xff, true);
     this.pc = (this.pc + 1) & 0xffff;
     this.opcode = opcode;

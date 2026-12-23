@@ -119,8 +119,8 @@ describe.each(PART_LIST.map((def) => [def.id, def] as const))('%s', (id, def) =>
     expect(reach((r) => r.top, Math.max)).toBeGreaterThan(box.max.y - 1.5);
     const at = part.pins.map((_, i) => new THREE.Vector3(i * 2.54, BOARD_HEIGHT, 0));
     expect(moduleObstacles(def, at)).toHaveLength(rooms.length + (view.lead?.rooms.length ?? 0));
-    // What it notices can be set, on the phone too.
-    expect(optionsOf(part)).toHaveLength(def.senses?.length ?? 0);
+    // What it notices and how fast it goes can be set, on the phone too.
+    expect(optionsOf(part)).toHaveLength((def.senses?.length ?? 0) + (def.speed ? 1 : 0));
   });
 });
 

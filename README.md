@@ -6,7 +6,7 @@ A free 3D breadboard simulator that runs in the browser.
 
 ![An 8-bit computer on fourteen breadboards, counting through the Fibonacci numbers](media/bredbord.gif)
 
-Ben Eater's breadboard computer [videos](https://www.youtube.com/playlist?list=PLowKtXNTBypGqImE405J2565dvjafglHU) were a huge inspiration for this. Most of the chips from his 8-bit and 6502 builds are here, and a whole [8-bit computer](https://bredbord.vercel.app/app/?example=6) is one of the thirteen examples. There are probably some issues so beware.
+Ben Eater's breadboard computer [videos](https://www.youtube.com/playlist?list=PLowKtXNTBypGqImE405J2565dvjafglHU) were a huge inspiration for this. Most of the chips from his 8-bit and 6502 builds are here, and a whole [8-bit computer](https://bredbord.vercel.app/app/?example=6) and a [6502 computer that runs BASIC](https://bredbord.vercel.app/app/?example=13) are two of the fourteen examples. There are probably some issues so beware.
 
 There's also an Android app, with the same simulator and Community: [bredbord-app](https://github.com/qs-1/bredbord-app).
 
@@ -26,7 +26,7 @@ On a phone, the site opens the app's own screens in the browser.
 - A servo, a DC motor, a stepper motor with its driver, L293D and ULN2003A motor drivers, a relay, buzzers, a small speaker, and one on a MAX98357A
 - 74LS00, 02, 04, 08, 10, 11, 14, 27, 32, 47, 74, 76, 86, 107, 125, 138, 139, 157, 161, 173, 189, 193, 245, 273, 283, 74HC153, 165, 595, NE555
 - LM358, MCP6002, TL072 and LM741 op-amps, LM393 comparator
-- 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU
+- 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU, W65C22 VIA, W65C51 ACIA, crystals, clock oscillators and a USB serial adapter with a terminal to type into
 - Arduino Nano (Arduino C++ compiled in the browser, or ATmega328P `.hex` files), with the libraries people use for these parts: Adafruit's, FastLED, NewPing, IRremote, Keypad, MD_Parola and more
 - A bench supply, a signal generator that can also play a guitar, drums, a sound file, or your own guitar or microphone live, a multimeter, a two-channel oscilloscope and logic probes
 - Raspberry Pi Pico (MicroPython, or any RP2040 `.uf2`; Doom comes with it)
@@ -34,6 +34,10 @@ On a phone, the site opens the app's own screens in the browser.
 Probes read I2C, SPI, serial and LED data off the wires, and can be listened to: play a guitar into the [fuzz pedal](https://bredbord.vercel.app/app/?example=12) and hear what each part of it does. Any circuit can be seen as a schematic, and common wiring mistakes are pointed out.
 
 ![The 6502 Hello world example: a W65C02S, an EEPROM holding its program and an LCD that types Hello, world!](media/6502.gif)
+
+The [6502 with BASIC](https://bredbord.vercel.app/app/?example=13) example is a whole computer: 32K of ROM, 16K of RAM, a serial port and eight lights, running Microsoft's own BASIC from 1978. Type a program into its terminal and it runs on the chips on the breadboards.
+
+![Typing a BASIC program into the 6502 computer's terminal: it prints square roots while a light runs along the bar graph](media/basic.gif)
 
 ## Accuracy
 

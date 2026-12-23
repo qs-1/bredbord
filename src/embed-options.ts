@@ -11,20 +11,22 @@ import {
   ELECTROLYTIC_VALUES,
   formatFarads,
   formatOhms,
+  formatSpeed,
   NETWORK_VALUES,
   PARTS,
   POT_VALUES,
   POWER_JUMPERS,
   powerJumper,
   RESISTOR_VALUES,
+  speedOf,
   type LedColor,
   type PartDef,
 } from './engine/parts';
 
 export interface DeskOption {
   /**
-   * What it sets: 'color' (an LED's or a display's colour), 'size' (an LED's), 'value' (resistance or
-   * capacitance), 'def' (which kind: diode, transistor, display), 'held' (a push button), 'switch' (a
+   * What it sets: 'color' (an LED's or a display's colour), 'size' (an LED's), 'value' (resistance,
+   * capacitance or how fast it goes), 'def' (which kind: diode, transistor, display), 'held' (a push button), 'switch' (a
    * slide or push switch, or one of a DIP switch's), 'jumper0' / 'jumper1' (a power module's sides),
    * 'image' (what an Arduino Nano's EEPROM programmer writes), 'around:…' (what's round a sensor to notice, by its
    * key); and a board's or an instrument's (see embed-bench.ts).
@@ -206,18 +208,33 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
       }
       return out;
     }
-    case 'module':
-      return (def.senses ?? []).map((sense): DeskOption => {
-        const { key, label, min, max, step, unit, usual, choices } = sense;
-        const value = part.around?.[key] ?? usual;
-        return {
-          id: `around:${key}`,
-          label,
-          ...(choices ? {} : { look: 'number' as const, number: { value, min, max, step, unit } }),
-          choices: (choices ?? []).map(([v, text]) => ({ value: String(v), label: text })),
-          current: String(value),
-        };
-      });
+    case 'module': {
+      const { speed, senses = [] } = def;
+      const now = speedOf(part);
+      return [
+        ...(speed
+          ? [
+              {
+                id: 'value',
+                label: speed.label,
+                choices: numbers(speed.choices, now, (v) => formatSpeed(v, speed.unit)),
+                current: String(now),
+              },
+            ]
+          : []),
+        ...senses.map((sense): DeskOption => {
+          const { key, label, min, max, step, unit, usual, choices } = sense;
+          const value = part.around?.[key] ?? usual;
+          return {
+            id: `around:${key}`,
+            label,
+            ...(choices ? {} : { look: 'number' as const, number: { value, min, max, step, unit } }),
+            choices: (choices ?? []).map(([v, text]) => ({ value: String(v), label: text })),
+            current: String(value),
+          };
+        }),
+      ];
+    }
     default:
       return [];
   }

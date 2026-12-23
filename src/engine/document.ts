@@ -80,6 +80,8 @@ const isImage = (x: unknown): x is string => typeof x === 'string' && x.length <
 /** Ohms and farads a part can have; outside these the solver would divide by nothing or overflow. */
 const OHMS: readonly [number, number] = [0.001, 1e12];
 const FARADS: readonly [number, number] = [1e-15, 100];
+/** Hertz and baud: any more and there would be nothing but its ticks to work out. */
+const SPEEDS: readonly [number, number] = [1, 1e8];
 const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 // The fields this version knows, by what they're on. Written as records so the compiler asks for a new
@@ -347,13 +349,15 @@ export function readDoc(raw: unknown): ReadResult {
     }
     const part: PartDoc = { id: p.id, def: def.id, pins };
     if (isNumber(p.value)) {
-      // A resistance or capacitance of nothing (or less) would break the solver: such a part gets its default.
+      // A resistance, capacitance or speed of nothing (or less) would break the solver: such a part gets its default.
       const range =
         def.kind === 'resistor' || def.kind === 'pot' || def.kind === 'network'
           ? OHMS
           : def.kind === 'capacitor'
             ? FARADS
-            : null;
+            : def.kind === 'module' && def.speed
+              ? SPEEDS
+              : null;
       if (!range) part.value = p.value;
       else if (p.value > 0) part.value = clamp(p.value, range[0], range[1]);
     }

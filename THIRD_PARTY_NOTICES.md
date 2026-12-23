@@ -35,6 +35,12 @@ that Bredbord runs; its files are in `public/arduino/` and `src/code/arduino/kit
 
 [Emscripten](https://emscripten.org) (MIT) made the JavaScript around them.
 
+## Microsoft BASIC
+
+The 6502 computer runs [Microsoft BASIC for the 6502](https://github.com/microsoft/BASIC-M6502), version 1.1 (MIT,
+© Microsoft Corporation). `firmware/basic/` has its source, its license and the steps that assemble it into
+`src/engine/basic6502.ts`.
+
 ## Raspberry Pi Pico
 
 The RP2040 emulator and its block compiler, the `rp2040-wasm` package (MIT), are Bredbord's own code,

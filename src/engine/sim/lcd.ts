@@ -211,6 +211,7 @@ export const LCD_MODEL: ChipModel = {
   minVcc: 2.7,
   inputs: [RS, RW, E, ...DATA],
   outputs: [...DATA],
+  still: { pin: E, level: 0 },
   bias: [{ pin: LCD_V0, volts: (vcc) => vcc, g: 1 / 10000 }],
   init: () => ({}),
   eval(io: ChipIO, s: ChipState) {

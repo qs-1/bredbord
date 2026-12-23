@@ -153,6 +153,24 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'An 8-bit processor with 16 address lines, so it can reach 64K. At reset it reads where to start from $FFFC and $FFFD. Its clock can be slowed right down, or stopped, to watch it step.',
     datasheet: 'https://www.westerndesigncenter.com/wdc/documentation/w65c02s.pdf',
   },
+  W65C22: {
+    text: 'Gives a 6502 sixteen pins, each an input or an output, in two ports of eight. It has two timers as well, which can interrupt the processor or make a square wave on PB7, and a shift register for sending bits one after another. The processor reads and writes it as if it were 16 bytes of memory: RS0 to RS3 pick which.',
+    datasheet: 'https://www.westerndesigncenter.com/wdc/documentation/w65c22.pdf',
+  },
+  W65C51: {
+    text: 'Turns the bytes a 6502 gives it into bits one after another on TXD, and what comes in on RXD back into bytes. With a 1.8432 MHz crystal on XTLI and XTLO it does 50 to 19,200 baud. In the ones made now, the bit that says it’s ready for the next byte is always on, so a program has to wait as long as a byte takes before it sends another.',
+    datasheet: 'https://www.westerndesigncenter.com/wdc/documentation/w65c51n.pdf',
+  },
+  oscillator: {
+    text: 'Power it and it gives a steady square wave at the frequency printed on it, exact to a few parts in 10,000. The clock for a processor that’s to run at full speed; at a megahertz there is nothing to follow by eye. The square corner is by pin 1.',
+  },
+  crystal: {
+    text: 'A slice of quartz that rings at one exact frequency. It does nothing by itself: put it across the two crystal pins of a chip, such as XTLI and XTLO on a W65C51, and the chip keeps it ringing and counts time by it. Either way round.',
+  },
+  'usb-serial': {
+    text: 'Joins a circuit to a terminal on your computer. Its RXD goes to the pin that sends and its TXD to the one that receives. Both ends have to be set to the same speed, or only rubbish comes through. CTS, if you connect it, stops what you type from being sent while it’s high. Its VCC gives 5 V from USB, enough to power a small circuit.',
+    datasheet: 'https://ftdichip.com/wp-content/uploads/2020/08/DS_FT232R.pdf',
+  },
   AT28C256: {
     text: 'Memory that keeps its contents with the power off, and can be rewritten in the circuit. Fifteen address lines pick one of 32,768 bytes. It usually holds a processor’s program.',
     datasheet: 'https://ww1.microchip.com/downloads/en/DeviceDoc/doc0006.pdf',

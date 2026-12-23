@@ -55,12 +55,14 @@ const CHIP_SUB: Record<string, string> = {
   L293D: 'Motor driver, 2 motors',
   ULN2003A: '7 power switches',
   W65C02S: '6502 processor',
+  W65C22: '16 pins and 2 timers',
+  W65C51: 'Serial port',
   AT28C256: '32K EEPROM',
   '62256': '32K RAM',
   '28C16': '2K EEPROM',
   '74LS189': '64-bit RAM',
 };
-const MEMORY_ORDER = ['W65C02S', 'AT28C256', '62256', '28C16', '74LS189'];
+const MEMORY_ORDER = ['W65C02S', 'AT28C256', '62256', 'W65C22', 'W65C51', '28C16', '74LS189'];
 
 /**
  * What picking a tile brings out: a part by its id ('led' is the LED in the last colour picked), a
@@ -357,6 +359,15 @@ function build(): CatalogueEntry[] {
         d.subtitle,
       );
   }
+  module(
+    'usb-serial',
+    'USB serial adapter',
+    'A terminal to type into',
+    'Memory and CPU',
+    'uart ttl ftdi ft232 ft232rl cp2102 ch340 rs232 max232 keyboard basic',
+  );
+  module('oscillator', 'Crystal oscillator', '1 to 16 MHz clock', 'Memory and CPU', 'clock can mhz square wave xo');
+  module('crystal', 'Crystal', 'Sets a chip’s speed', 'Memory and CPU', 'quartz xtal 1.8432 mhz hc-49 hc49');
   part('nano', 'Arduino Nano', 'Runs sketches', 'Memory and CPU', 'nano', 'atmega328 arduino');
   part('pico', 'Raspberry Pi Pico', 'RP2040', 'Memory and CPU', 'pico', 'rp2040 raspberry uf2 doom');
   return out;

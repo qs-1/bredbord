@@ -7,10 +7,13 @@ import { L293D_MODEL, ULN2003A_MODEL } from './drivers';
 import { OPAMP_MODELS, type Amplifiers } from './opamps';
 import type { I2cTarget } from './i2c';
 import type { LcdState } from './lcd';
+import { mayRunAhead, runsAhead } from './machine';
 import type { AmpState } from './amp';
 import type { PicoRun } from './pico/chip';
 import type { OpenReads } from './reads';
 import type { TftState } from './tft';
+import { W65C22_MODEL } from './w65c22';
+import { W65C51_MODEL } from './w65c51';
 
 export type Bit = 0 | 1;
 /** What an output pin is doing: driving low, driving high, or letting go (high impedance). */
@@ -198,6 +201,62 @@ export interface ChipIO {
   readonly handed?: boolean;
   /** Memory that keeps its contents without power (an EEPROM) was written. */
   wrote(): void;
+  /** The clock on `pin`, if it's straight from an oscillator, or from a crystal between there and `other`. */
+  clockOf?(pin: number, other?: number): Clock | undefined;
+  /** The computer this CPU is the middle of, if all of it can run as one (see machine.ts). */
+  readonly machine?: Machine;
+  /** Nothing but pins that only want to know its speed is on this oscillator (see `ChipModel.times`). */
+  readonly unheard?: boolean;
+}
+
+/**
+ * A clock whose speed is known: `hz` cycles a second, the first since the circuit began, each low and then high. Until
+ * `from`, circuit time, it isn't on the wire: whoever has it on a pin keeps count of it by the time.
+ */
+export interface Clock {
+  hz: number;
+  from: number;
+}
+
+/** What a CPU asks of the rest of its computer. */
+export interface Machine {
+  /** The oscillator it's clocked by, and how fast that goes. */
+  readonly by: string;
+  readonly hz: number;
+  /** Runs as far ahead as it can and gives true; false when this clock has to go by on the circuit. */
+  run(io: ChipIO, s: ChipState): boolean;
+}
+
+/** How a chip is read and written from a CPU's bus, a register at a time: a port chip, a serial chip. */
+export interface RegisterPort {
+  clock: number;
+  /** Low for a write. */
+  write: number;
+  /** Which pins pick it, and the level each has to be at. */
+  select: readonly (readonly [pin: number, level: Bit])[];
+  registers: readonly number[];
+  data: readonly number[];
+  /**
+   * One clock cycle on `register`, number `cycle` since the circuit began of a clock of `hz`: what it reads, and
+   * whether it has changed anything the circuit can see.
+   */
+  access(
+    s: ChipState,
+    register: number,
+    write: boolean,
+    value: number,
+    cycle: number,
+    hz: number,
+  ): { value: number; changed: boolean };
+}
+
+/** How a memory chip is wired inside: CE, OE and WE are all on when low. */
+export interface MemoryPins {
+  address: readonly number[];
+  data: readonly number[];
+  ce: number;
+  oe: number;
+  we: number;
 }
 
 export interface ChipState {
@@ -221,8 +280,9 @@ export interface ChipState {
   said?: string;
   /** A 6502 mid-program. */
   cpu?: Cpu65;
-  /** A CPU's bus log, one row per clock cycle (see `ChipModel.bus`). */
+  /** A CPU's bus log, one row per clock cycle (see `ChipModel.bus`), and when it was last asked for, circuit time. */
   bus?: BusRecord[];
+  asked?: number;
   /** Clock cycles logged since the power came on. */
   cycles?: number;
   /** A character LCD's controller. */
@@ -427,6 +487,19 @@ export interface ChipModel {
   bares?: readonly number[];
   /** Runs its program ahead of the circuit, as far as that can't matter. */
   ahead?: boolean;
+  /** Its outputs follow from its inputs and nothing else: gates, decoders, buffers. */
+  logic?: boolean;
+  /** Inputs that are often left with nothing on them, and no harm done. */
+  spare?: readonly number[];
+  /** Inputs that stay as they last were when nothing drives them: it has a weak holder on each. */
+  holds?: readonly number[];
+  /** While this pin is at this level, nothing on its other inputs matters to it. */
+  still?: { pin: number; level: Bit };
+  /** Inputs that only want to know how fast the clock on them goes (see `ChipIO.clockOf`). */
+  times?: readonly number[];
+  /** How a CPU reads and writes it, for a memory and for a chip with registers. */
+  memory?: MemoryPins;
+  port?: RegisterPort;
 }
 
 const bits = (io: ChipIO, pins: readonly number[]): number => pins.reduce((acc, p, i) => acc | (io.get(p) << i), 0);
@@ -481,6 +554,7 @@ function quad(op: (a: Bit, b: Bit) => Bit, gates: readonly (readonly [number, nu
     gnd: 7,
     inputs: gates.flatMap(([a, b]) => [a, b]),
     outputs: gates.map(([, , y]) => y),
+    logic: true,
     eval(io) {
       for (const [a, b, y] of gates) io.set(y, op(io.get(a), io.get(b)));
     },
@@ -498,6 +572,7 @@ function triple(
     gnd: 7,
     inputs: gates.flatMap(([a, b, c]) => [a, b, c]),
     outputs: gates.map(([, , , y]) => y),
+    logic: true,
     eval(io) {
       for (const [a, b, c, y] of gates) io.set(y, op(io.get(a), io.get(b), io.get(c)));
     },
@@ -605,6 +680,7 @@ const hexInverter: ChipModel = {
   gnd: 7,
   inputs: INVERTERS.map(([a]) => a),
   outputs: INVERTERS.map(([, y]) => y),
+  logic: true,
   eval(io) {
     for (const [a, y] of INVERTERS) io.set(y, not(io.get(a)));
   },
@@ -639,6 +715,7 @@ function memory32k(nonvolatile: boolean): ChipModel {
     gnd: 14,
     inputs: [...MEMORY_ADDRESS, ...MEMORY_DATA, MEMORY_CE, MEMORY_OE, MEMORY_WE],
     outputs: MEMORY_DATA,
+    memory: { address: MEMORY_ADDRESS, data: MEMORY_DATA, ce: MEMORY_CE, oe: MEMORY_OE, we: MEMORY_WE },
     ...(nonvolatile ? { nonvolatile: MEMORY_BYTES } : { init: () => ({ mem: randomMemory(MEMORY_BYTES, 0xff) }) }),
     eval(io, s) {
       const address = bits(io, MEMORY_ADDRESS);
@@ -682,6 +759,7 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     gnd: 7,
     inputs: BUFFERS.flatMap(([g, a]) => [g, a]),
     outputs: BUFFERS.map(([, , y]) => y),
+    logic: true,
     eval(io) {
       for (const [g, a, y] of BUFFERS) io.set(y, io.get(g) ? null : io.get(a));
     },
@@ -754,6 +832,7 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     gnd: 8,
     inputs: [1, 2, 3, 15, 14, 13],
     outputs: [4, 5, 6, 7, 12, 11, 10, 9],
+    logic: true,
     eval(io) {
       const halves = [
         [1, 2, 3, [4, 5, 6, 7]],
@@ -790,6 +869,7 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     gnd: 8,
     inputs: [1, 2, 3, 4, 5, 6],
     outputs: [15, 14, 13, 12, 11, 10, 9, 7],
+    logic: true,
     eval(io) {
       const enabled = io.get(6) && !io.get(4) && !io.get(5);
       const selected = bits(io, [1, 2, 3]);
@@ -804,6 +884,7 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     gnd: 8,
     inputs: [1, 2, 3, 5, 6, 10, 11, 13, 14, 15],
     outputs: [4, 7, 9, 12],
+    logic: true,
     eval(io) {
       const mux = [
         [2, 3, 4],
@@ -822,6 +903,7 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     gnd: 8,
     inputs: [1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15],
     outputs: [7, 9],
+    logic: true,
     eval(io) {
       const selected = io.get(14) | (io.get(2) << 1);
       const halves = [
@@ -911,6 +993,7 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     gnd: 10,
     inputs: [1, 19, 2, 3, 4, 5, 6, 7, 8, 9, 18, 17, 16, 15, 14, 13, 12, 11],
     outputs: [2, 3, 4, 5, 6, 7, 8, 9, 18, 17, 16, 15, 14, 13, 12, 11],
+    logic: true,
     eval(io) {
       const A = [2, 3, 4, 5, 6, 7, 8, 9];
       const B = [18, 17, 16, 15, 14, 13, 12, 11];
@@ -999,6 +1082,13 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     inputs: [8, 7, 6, 5, 4, 3, 2, 1, 23, 22, 19, 18, 20, 21, 9, 10, 11, 13, 14, 15, 16, 17],
     outputs: [9, 10, 11, 13, 14, 15, 16, 17],
     nonvolatile: 2048,
+    memory: {
+      address: [8, 7, 6, 5, 4, 3, 2, 1, 23, 22, 19],
+      data: [9, 10, 11, 13, 14, 15, 16, 17],
+      ce: 18,
+      oe: 20,
+      we: 21,
+    },
     eval(io, s) {
       const DATA = [9, 10, 11, 13, 14, 15, 16, 17];
       const address = bits(io, [8, 7, 6, 5, 4, 3, 2, 1, 23, 22, 19]);
@@ -1047,14 +1137,20 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     inputs: [2, 4, 6, 36, 37, 38, 40, ...CPU_DATA],
     outputs: [1, 3, 5, 7, 34, 39, ...CPU_ADDRESS, ...CPU_DATA],
     bus: { clock: 37, addr: CPU_ADDRESS, data: CPU_DATA, rw: 34, sync: 7 },
-    init: () => ({ cpu: new Cpu65() }),
+    clocked: true,
+    ahead: true,
+    init: () => ({ cpu: new Cpu65(), wake: Infinity }),
     eval(io, s) {
       const cpu = s.cpu!;
       cpu.resetLow = !io.get(40);
       cpu.irqLow = !io.get(4);
       if (io.fell(6)) cpu.nmiPending = true;
       if (io.fell(38)) cpu.p |= FLAG.V;
-      if (io.fell(37) && (cpu.bus.write || io.get(2))) cpu.advance(bits(io, CPU_DATA));
+      if (runsAhead(io, s)) return;
+      if (io.fell(37) && (cpu.bus.write || io.get(2))) {
+        cpu.advance(bits(io, CPU_DATA));
+        mayRunAhead(io, s);
+      }
       const bus = cpu.bus;
       const phi2 = io.get(37);
       const driving = io.get(36) === 1;
@@ -1068,6 +1164,9 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
       io.set(39, phi2);
     },
   },
+
+  W65C22: W65C22_MODEL,
+  W65C51: W65C51_MODEL,
 
   // 32K × 8 EEPROM. Keeps its contents with the power off.
   AT28C256: memory32k(true),

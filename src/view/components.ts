@@ -2137,7 +2137,7 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
     case 'amp':
       return ampPieces(pins);
     case 'module':
-      return modulePieces(def, pins, options.facing);
+      return modulePieces(def, pins, options.facing, options.value);
   }
 }
 

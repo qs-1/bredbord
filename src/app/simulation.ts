@@ -15,6 +15,7 @@ import {
 } from '../engine/circuit';
 import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import { MODULE_MODELS, type ModuleState } from '../engine/sim/modules';
+import { UsbSerial } from '../engine/sim/modules/usb-serial';
 import { setWallClock } from '../engine/sim/modules/ds3231';
 import { setDeskLamp } from '../engine/sim/modules/photoresistor';
 import { setRun } from '../engine/sim/open-pin';
@@ -1228,7 +1229,13 @@ export class Simulation {
     this.view.invalidate();
   }
 
-  /** Text typed into a Nano's or a Pico's serial monitor. */
+  /** A serial adapter with the power on, for what its terminal shows. */
+  serialAdapter(id: Id): UsbSerial | null {
+    const module = this.result.modules.get(id);
+    return module instanceof UsbSerial ? module : null;
+  }
+
+  /** Text typed into a Nano's or a Pico's serial monitor, or a serial adapter's terminal. */
   typeSerial(id: Id, text: string): void {
     this.sim.type(id, text);
   }
