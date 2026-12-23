@@ -265,7 +265,6 @@ const DRAWN = {
       const a = (i * Math.PI) / 8;
       return pixel(32 + 17.6 * Math.sin(a), 25 - 17.6 * Math.cos(a), 5, hue(i / 16), i * 22.5);
     }),
-  // The matrix from above with a heart on it, below the chip that drives it.
   // The pad with its sixteen keys, and the flat cable out of its foot.
   'keypad-4x4':
     rect(25, 36, 14, 12, '#dcdcd6') +
@@ -331,6 +330,7 @@ const DRAWN = {
       })
       .join('') +
     [21, 27].map((y) => `<circle cx="31.1" cy="${y}" r="1" fill="#ff3b2c"/>`).join(''),
+  // The matrix from above with a heart on it, below the chip that drives it.
   'matrix-max7219':
     rect(18, 1, 28, 46, '#1d6b3c', 1.2) +
     many(5, (i) => rect(25.2 + i * 3.1, 2, 1.4, 1.8, '#d9dbdf')) +

@@ -230,6 +230,45 @@ void loop() { static bool said; if (p.displayAnimate() && !said) { said = true; 
     expect(said(still)).toEqual([]);
   }, 60_000);
 
+  it('takes a column at a time from a sketch, as MD_MAX72XX’s own message example does', async () => {
+    const rig = await onNano(
+      `#include <MD_MAX72xx.h>
+MD_MAX72XX mx(MD_MAX72XX::FC16_HW, 11, 13, 10, 1);
+uint8_t next = 1, gone;
+uint8_t in(uint8_t, MD_MAX72XX::transformType_t) { return next++; }
+void out(uint8_t, MD_MAX72XX::transformType_t, uint8_t column) { gone = column; }
+void setup() {
+  Serial.begin(115200);
+  mx.begin(); mx.setShiftDataInCallback(in); mx.setShiftDataOutCallback(out);
+  for (int i = 0; i < 9; i++) mx.transform(MD_MAX72XX::TSL);
+  Serial.print(mx.getColumn(0)); Serial.print(' '); Serial.print(mx.getColumn(7)); Serial.print(' '); Serial.println(gone);
+  mx.clear(0); Serial.println(mx.getColumn(0));
+}
+void loop() {}`,
+      [NANO],
+    );
+    rig.run(0.05);
+    expect(rig.serial.trim().split(/\r?\n/)).toEqual(['9 2 1', '0']);
+  }, 60_000);
+
+  it('shows a letter of the sketch’s own through MD_Parola, by a list of texts', async () => {
+    const rig = await onNano(
+      `#include <MD_Parola.h>
+MD_Parola p(MD_MAX72XX::FC16_HW, 11, 13, 10, 1);
+const uint8_t box[] = {4, 0xFF, 0x81, 0x81, 0xFF};
+const char *const texts[] = {"$"};
+void setup() {
+  p.begin(); p.addChar('$', box);
+  for (uint8_t i = 0; i < ARRAY_SIZE(texts); i++) p.displayText(texts[i], PA_LEFT, 0, 0, PA_PRINT, PA_NO_EFFECT);
+}
+void loop() { p.displayAnimate(); }`,
+      [NANO],
+    );
+    rig.run(0.05);
+    const side = '#..#....';
+    expect(picture(matrix(rig))).toEqual(['####....', side, side, side, side, side, side, '####....']);
+  }, 60_000);
+
   it('hears the same from its SPI whether somebody’s watching the wire or not', async () => {
     const sketch = `#include <SPI.h>
 void put(byte a, byte v) { digitalWrite(10, LOW); SPI.transfer(a); SPI.transfer(v); digitalWrite(10, HIGH); }

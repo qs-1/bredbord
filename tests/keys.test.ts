@@ -38,7 +38,7 @@ describe('a 4 × 4 keypad', () => {
   it('tells a listener of a key going down, being held and coming up, and waits for one', async () => {
     const rig = await onNano(
       `${example('arduino/sketches/Keypad.ino').replace(/void setup[\s\S]*/, '')}
-void heard(char key) {
+void heard(KeypadEvent key) {
   if (keypad.getState() == IDLE) return;
   Serial.print(key);
   Serial.println(keypad.getState() == PRESSED ? " down" : keypad.getState() == HOLD ? " held" : " up");
@@ -152,6 +152,42 @@ void loop() { if (IrReceiver.decode()) { IrReceiver.printIRResultShort(&Serial);
       'Protocol=NEC Address=0x0 Command=0x47 Raw-Data=0xB847FF00 32 bits LSB first',
       'Protocol=NEC Address=0x0 Command=0x9 Raw-Data=0xF609FF00 32 bits LSB first',
     ]);
+  }, 60_000);
+
+  it('has everything the library’s own examples print of a key that’s held', async () => {
+    const rig = await onNano(
+      `#include <IRremote.hpp>
+volatile bool came;
+void heard() { came = true; }
+void setup() {
+  Serial.begin(115200);
+  IrReceiver.begin(2, ENABLE_LED_FEEDBACK, USE_DEFAULT_FEEDBACK_LED_PIN);
+  printActiveIRProtocols(&Serial);
+  Serial.println();
+  IrReceiver.registerReceiveCompleteCallback(heard);
+}
+void loop() {
+  if (!came) return;
+  came = false;
+  if (!IrReceiver.decode()) return;
+  IrReceiver.printIRResultShort(&Serial);
+  if (!(IrReceiver.decodedIRData.flags & IRDATA_FLAGS_IS_REPEAT)) {
+    Serial.println(getProtocolString(IrReceiver.decodedIRData.protocol));
+    Serial.println(IrReceiver.decodedIRData.rawlen);
+    IrReceiver.compensateAndPrintIRResultAsPronto(&Serial);
+  }
+  IrReceiver.resume();
+}`,
+      wired('D2', '5V'),
+    );
+    rig.run(0.05);
+    tap(rig, 'sensor-ir', '1', 0.3).run(0.12);
+    const said = lines(rig).join('\n');
+    expect(said).toMatch(/^.*NEC/);
+    expect(said).toContain('Protocol=NEC Address=0x0 Command=0x45 Raw-Data=0xBA45FF00 32 bits LSB first\nNEC\n68\n');
+    // 38 kHz, and the 34 pairs of a whole message.
+    expect(said).toMatch(/0000 006D 0022 0000 /);
+    expect(said).toMatch(/Protocol=NEC Address=0x0 Command=0x45 Repeat gap=\d{5}us/);
   }, 60_000);
 
   it('rests high, and is read by a Pico', async () => {

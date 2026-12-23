@@ -204,7 +204,7 @@ it('is read through the other libraries tutorials use, which say when it isn’t
     void setup() { Serial.begin(115200); delay(1100);
       Serial.print(DHT.read11(DHT11_PIN)); Serial.print(' '); Serial.print(DHT.temperature); Serial.print(' '); Serial.print(DHT.humidity);
       Serial.print(' '); Serial.print(DHT.read22(3)); Serial.print(' '); Serial.print(DHT.temperature, 1); Serial.print(' '); Serial.print(DHT.humidity, 1);
-      Serial.print(' '); Serial.println(DHT.read11(4) == DHTLIB_ERROR_TIMEOUT); }
+      Serial.print(' '); Serial.println(DHT.read11(4) == DHTLIB_ERROR_CONNECT); }
     void loop() {}`,
   ];
   const parts = (): OnBoard[] => [on('sensor-dht11', 'D2', 23, 45), on('sensor-dht22', 'D3', -4.5, 66)];

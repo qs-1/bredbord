@@ -293,7 +293,7 @@ const BY_ID: Readonly<Record<string, About>> = {
     datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/tmp35_36_37.pdf',
   },
   'sensor-thermistor': {
-    text: 'A resistor that changes with the warmth: 10 kΩ at 25 °C, about 32 kΩ at 0 °C and 1.6 kΩ at 75 °C. Put it in a row with a 10 kΩ resistor between the supply and ground, and an analog pin between the two reads a voltage that says how warm it is. Either way round will do.',
+    text: 'A resistor that changes with the warmth: 10 kΩ at 25 °C, about 34 kΩ at 0 °C and 1.5 kΩ at 75 °C. Put it in a row with a 10 kΩ resistor between the supply and ground, and an analog pin between the two reads a voltage that says how warm it is. Either way round will do.',
   },
   'sensor-light': {
     text: 'A resistor that changes with the light on it: about 1 MΩ in the dark, 10 kΩ in a dim room and under 1 kΩ by a lamp. Put it in a row with a 10 kΩ resistor between the supply and ground, and an analog pin between the two reads a voltage that says how bright it is. Either way round will do. Here it sees the desk lamp too: turn that off and it is nearly in the dark.',
@@ -318,7 +318,7 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'Two 10 kΩ potentiometers that the stick turns, and a switch that pushing it down closes. VRx goes from 0 V at the left to +5V at the right, VRy from 0 V at the top, and both rest near the middle. SW joins to GND, so give its pin a pull-up. Drag the stick to lean it, and click it to press it. Beside a Pico, +5V goes to 3V3.',
   },
   'sensor-ir': {
-    text: 'A receiver that sees the infrared flashes of a remote control, and the remote. Each key sends its own number, 38 000 flashes a second in short and long gaps, the way most remotes do: NEC. OUT goes low for as long as each burst lasts. Click a key to press it; held, it says it is still down nine times a second. VCC takes 2.7 to 5.5 V.',
+    text: 'A receiver that sees the infrared flashes of a remote control, and the remote. Each key sends its own number, 38 000 flashes a second in short and long gaps, the way most remotes do: NEC. OUT goes low for as long as each burst lasts. Click a key to press it; held, it says it is still down nine times a second. VCC takes 2.7 to 5.5 V; beside a Pico give it 3.3 V, since OUT rests at whatever it gets.',
     datasheet: 'https://www.elecrow.com/download/Infrared%20receiver%20vs1838b.pdf',
   },
   tm1637: {

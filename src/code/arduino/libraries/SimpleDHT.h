@@ -22,6 +22,10 @@ public:
   SimpleDHT() {}
   explicit SimpleDHT(int pin) : pin(pin) {}
   void setPin(int pin) { this->pin = pin; }
+  /** The pin holds its wire up while it listens whichever it's told, which does no harm beside a module's own resistor. */
+  int setPinInputMode(uint8_t mode) {
+    return mode == INPUT || mode == INPUT_PULLUP ? SimpleDHTErrSuccess : SimpleDHTErrPinMode;
+  }
 
   /** In whole numbers. `data`, if it's given, gets the 40 bits, one in each. */
   int read(byte *temperature, byte *humidity, byte data[40]) { return read(pin, temperature, humidity, data); }

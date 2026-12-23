@@ -8,6 +8,9 @@
 #define MAPSIZE 10
 const char NO_KEY = '\0';
 
+typedef char KeypadEvent;
+typedef unsigned int uint;
+typedef unsigned long ulong;
 typedef enum { IDLE, PRESSED, HOLD, RELEASED } KeyState;
 #define OPEN LOW
 #define CLOSED HIGH
@@ -78,6 +81,8 @@ public:
 
   Key key[LIST_MAX];
   unsigned long holdTimer = 0;
+  // Which keys were down at the last look, a row in each.
+  uint bitMap[MAPSIZE] = {};
 
 private:
   bool look() {
@@ -90,10 +95,13 @@ private:
     for (byte c = 0; c < size.columns; c++) {
       pinMode(cols[c], OUTPUT);
       digitalWrite(cols[c], LOW);
-      for (byte r = 0; r < size.rows; r++) step(r * size.columns + c, digitalRead(rows[r]) == LOW);
+      for (byte r = 0; r < size.rows; r++) bitWrite(bitMap[r], c, digitalRead(rows[r]) == LOW);
       digitalWrite(cols[c], HIGH);
       pinMode(cols[c], INPUT);
     }
+    // Of keys that go down together, the first is the one nearest the top left.
+    for (byte r = 0; r < size.rows; r++)
+      for (byte c = 0; c < size.columns; c++) step(r * size.columns + c, bitRead(bitMap[r], c));
     bool any = false;
     for (byte i = 0; i < LIST_MAX; i++) any |= key[i].stateChanged;
     return any;

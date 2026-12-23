@@ -25,12 +25,15 @@ public:
   enum controlRequest_t : uint8_t { SHUTDOWN, SCANLIMIT, INTENSITY, TEST, DECODE, UPDATE, WRAPAROUND };
   enum controlValue_t : uint8_t { OFF, ON };
   enum transformType_t : uint8_t { TSL, TSR, TSU, TSD, TFLR, TFUD, TRC, TINV };
-  typedef uint8_t fontType_t;
+  typedef const uint8_t fontType_t;
 
   MD_MAX72XX(moduleType_t mod, uint8_t dataPin, uint8_t clkPin, uint8_t csPin, uint8_t numDevices = 1)
       : kind(mod), din(dataPin), clk(clkPin), cs(csPin), count(numDevices), spi(false) {}
   MD_MAX72XX(moduleType_t mod, uint8_t csPin, uint8_t numDevices = 1)
       : kind(mod), din(MOSI), clk(SCK), cs(csPin), count(numDevices), spi(true) {}
+  // An Arduino Nano has one SPI, so it's that whichever is given.
+  MD_MAX72XX(moduleType_t mod, SPIClass &, uint8_t csPin, uint8_t numDevices = 1)
+      : MD_MAX72XX(mod, csPin, numDevices) {}
   ~MD_MAX72XX() { free(digits); }
 
   bool begin() {
@@ -78,9 +81,15 @@ public:
 
   void update() { send(); }
   void update(controlValue_t mode) { control(UPDATE, mode); }
+  void update(uint8_t) { send(); }
   bool wraparound(controlValue_t mode) { return control(0, count - 1, WRAPAROUND, mode); }
 
+  // Shifted left or right, the picture asks for the column to bring in, and tells of the one that drops off.
+  void setShiftDataInCallback(uint8_t (*callback)(uint8_t dev, transformType_t t)) { brings = callback; }
+  void setShiftDataOutCallback(void (*callback)(uint8_t dev, transformType_t t, uint8_t colData)) { drops = callback; }
+
   void clear() { clear(0, count - 1); }
+  bool clear(uint8_t dev) { return clear(dev, dev); }
   bool clear(uint8_t startDev, uint8_t endDev) {
     if (endDev < startDev || endDev >= count) return false;
     memset(digits + startDev * 8, 0, (endDev - startDev + 1) * 8);
@@ -118,6 +127,11 @@ public:
     updates = was;
     return flush();
   }
+  bool getBuffer(uint16_t col, uint8_t size, uint8_t *data) {
+    if (col >= getColumnCount()) return false;
+    for (uint8_t i = 0; i < size && col >= i; i++) data[i] = getColumn((uint16_t)(col - i));
+    return true;
+  }
 
   // A row of one module, column 0 in bit 0.
   uint8_t getRow(uint8_t dev, uint8_t r) {
@@ -135,6 +149,17 @@ public:
   }
 
   bool transform(transformType_t type) { return transform(0, count - 1, type); }
+  // One module's, with nobody asked.
+  bool transform(uint8_t dev, transformType_t type) {
+    uint8_t (*const in)(uint8_t, transformType_t) = brings;
+    void (*const out)(uint8_t, transformType_t, uint8_t) = drops;
+    brings = nullptr;
+    drops = nullptr;
+    const bool done = transform(dev, dev, type);
+    brings = in;
+    drops = out;
+    return done;
+  }
   bool transform(uint8_t startDev, uint8_t endDev, transformType_t type) {
     if (endDev < startDev || endDev >= count) return false;
     const bool was = updates;
@@ -142,12 +167,14 @@ public:
     const uint16_t first = startDev * 8, last = endDev * 8 + 7;
     if (type == TSL) {
       const uint8_t over = getColumn(last);
+      if (drops && !wraps) drops(endDev, type, over);
       for (uint16_t c = last; c > first; c--) setColumn(c, getColumn((uint16_t)(c - 1)));
-      setColumn(first, wraps ? over : 0);
+      setColumn(first, wraps ? over : brings ? brings(startDev, type) : 0);
     } else if (type == TSR) {
       const uint8_t over = getColumn(first);
+      if (drops && !wraps) drops(startDev, type, over);
       for (uint16_t c = first; c < last; c++) setColumn(c, getColumn((uint16_t)(c + 1)));
-      setColumn(last, wraps ? over : 0);
+      setColumn(last, wraps ? over : brings ? brings(endDev, type) : 0);
     } else if (type == TFLR) {
       for (uint8_t dev = startDev; dev <= endDev; dev++)
         for (uint8_t c = 0; c < 4; c++) {
@@ -187,10 +214,11 @@ public:
 
   // `f`: each character's width and then its columns, all in a row from character 0; or with a header before them that
   // says which there are. None, or 0: the usual letters.
-  bool setFont(const fontType_t *f) {
+  bool setFont(fontType_t *f) {
     font = f;
     return true;
   }
+  fontType_t *getFont() { return font; }
   uint8_t getMaxFontWidth() { return 8; }
   uint8_t getFontHeight() { return 8; }
 
@@ -251,10 +279,12 @@ private:
   const bool spi;
   // For each module, what its chip's eight digits hold.
   uint8_t *digits = nullptr;
-  const fontType_t *font = nullptr;
+  fontType_t *font = nullptr;
   // The digits not sent yet.
   uint8_t changed = 0;
   bool updates = true, wraps = false;
+  uint8_t (*brings)(uint8_t dev, transformType_t t) = nullptr;
+  void (*drops)(uint8_t dev, transformType_t t, uint8_t colData) = nullptr;
 
   // Which digit of its module's chip a point is in, and which bit of it.
   void find(uint8_t r, uint8_t c, uint8_t &digit, uint8_t &bit) const {
