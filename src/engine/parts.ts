@@ -182,7 +182,7 @@ export interface NetworkDef extends PartBase {
 }
 
 /**
- * An Arduino Nano straddling the channel like a 0.6" DIP, USB end at pin 1. It runs one of a few
+ * An Arduino Nano straddling the channel like a 0.6" DIP, USB end at pin 15. It runs one of a few
  * built-in sketches (`state`) or loaded ATmega328P firmware, powered over USB whenever the simulation runs.
  */
 export interface NanoDef extends PartBase {
@@ -380,7 +380,7 @@ export const LED_VF: Readonly<Record<LedColor, number>> = { red: 1.64, yellow: 2
 export const SEGMENT_PINS: readonly number[] = [7, 6, 4, 2, 1, 9, 10, 5];
 export const SEGMENT_NAMES: readonly string[] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
 
-/** Nano header pins 1–30, counted like a DIP from TX at the USB end. */
+/** Nano header pins 1–30, counted like a DIP from TX, at the end away from the USB socket. */
 export const NANO_PIN_NAMES: readonly string[] = [
   'D1/TX',
   'D0/RX',

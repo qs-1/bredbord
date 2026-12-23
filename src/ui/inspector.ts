@@ -36,16 +36,17 @@ import { programmable } from '../code/programs';
 import { describeSwitching } from '../app/tools/describe';
 import { Card, READING_MS, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
 import {
-  BLOCK_LAYOUTS,
   blockDrawing,
   barGraphLayout,
   BUTTON_LAYOUT,
+  digitDrawing,
   gatesDrawing,
   POT_LAYOUT,
   pushSwitchLayout,
   slideLayout,
   type BlockLayout,
 } from './gates';
+import { BLOCK_LAYOUTS, boardLayout, NETWORK_LAYOUT, NPN_LAYOUT, PNP_LAYOUT, rowOfPads } from './chip-drawings';
 import { openPicoScreen } from './pico-screen';
 import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText } from './dom';
 import { syncSelect } from './menus';
@@ -651,6 +652,10 @@ export class Inspector {
           'Resistance',
           valueSelect(NETWORK_VALUES, value ?? 1000, formatOhms, (v) => t.setValue(v), 'Resistance'),
         );
+        card.fold('Pins', (into) => {
+          const names = ['Common', ...Array.from({ length: 8 }, (_, i) => `R${i + 1}`)];
+          into.append(pinList(names, part, this.deps, card, true, NETWORK_LAYOUT));
+        });
         return '';
       case 'capacitor':
         card.row(
@@ -689,9 +694,10 @@ export class Inspector {
               'Type',
             ),
           );
-        const legs = el('div', 'legs');
-        for (const l of ['E', 'B', 'C']) legs.append(el('span', '', l));
-        card.row('Legs', legs);
+        const names = ['Emitter', 'Base', 'Collector'];
+        card.fold('Pins', (into) =>
+          into.append(pinList(names, part, this.deps, card, true, def.pnp ? PNP_LAYOUT : NPN_LAYOUT)),
+        );
         return '';
       }
       case 'pot':
@@ -834,7 +840,9 @@ export class Inspector {
         return '';
       case 'lcd':
         card.note('16 characters on 2 lines, with an HD44780 controller');
-        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, true)));
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, true, rowOfPads(def.pinNames.length))),
+        );
         return '';
       case 'power':
         card.note('The − rails are always ground');
@@ -851,11 +859,15 @@ export class Inspector {
         return '';
       case 'nano':
         if (part) this.nanoBody(part, card);
-        else card.fold('Pins', (into) => into.append(pinList(def.pinNames, null, this.deps, card)));
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, false, boardLayout(15, 'bottom'))),
+        );
         return '';
       case 'pico':
         if (part) this.picoBody(part, card);
-        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card)));
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, false, boardLayout(20, 'top'))),
+        );
         return '';
       case 'tft':
       case 'amp':
@@ -863,7 +875,9 @@ export class Inspector {
           card.warnings(() => sim.moduleFaults(part.id));
           if (def.kind === 'tft') this.playButton(part.id, card);
         }
-        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, true)));
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, true, rowOfPads(def.pinNames.length))),
+        );
         return '';
       case 'module':
         card.note(def.subtitle);
@@ -876,7 +890,11 @@ export class Inspector {
           });
           for (const sense of def.senses ?? []) this.sense(part.id, sense, card);
         }
-        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, true)));
+        card.fold('Pins', (into) => {
+          const drawing = BLOCK_LAYOUTS[def.id] ?? rowOfPads(def.pinNames.length);
+          // One as wide as a chip's has pins down both sides, as the part itself does.
+          into.append(pinList(def.pinNames, part, this.deps, card, drawing.width !== undefined, drawing));
+        });
         return '';
     }
   }
@@ -963,7 +981,8 @@ export class Inspector {
     }
     if (memory) {
       if (part) this.memoryBody(def, part, card);
-      card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card)));
+      const inside = BLOCK_LAYOUTS[def.id];
+      card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, false, inside)));
       return 'wide';
     }
     const gates = GATE_LAYOUTS[def.id] ?? BLOCK_LAYOUTS[def.id];
@@ -1265,11 +1284,17 @@ export class Inspector {
       );
       cells[pin] = cell;
     }
-    for (const pin of [10, 9, 8, 7, 6, 1, 2, 3, 4, 5]) grid.append(cells[pin]);
+    // The top row of pins, the digit, and the bottom row, as the part lies on the board.
+    const { svg, segments: drawn } = digitDrawing(SEGMENT_NAMES);
+    grid.append(...[10, 9, 8, 7, 6].map((pin) => cells[pin]), svg, ...[1, 2, 3, 4, 5].map((pin) => cells[pin]));
     if (id)
       this.live.push(() => {
         const segments = this.deps.sim.result.segments.get(id);
-        SEGMENT_PINS.forEach((pin, s) => cells[pin].classList.toggle('lit', (segments?.[s]?.brightness ?? 0) > 0.05));
+        SEGMENT_PINS.forEach((pin, s) => {
+          const lit = (segments?.[s]?.brightness ?? 0) > 0.05;
+          cells[pin].classList.toggle('lit', lit);
+          drawn[s].classList.toggle('lit', lit);
+        });
       });
     return grid;
   }
@@ -1337,7 +1362,8 @@ function pinList(
   const half = Math.ceil(n / 2);
   // Drawn like a datasheet's top view: the package in the middle, pin 1 by the notch at top left,
   // numbers inside, names outside. Parts with one row of pins (the screen) get a strip down the left.
-  const list = el('div', inLine ? 'pinl inline' : gates ? 'pinl dip gated' : 'pinl dip');
+  const wide = gates && !('width' in gates && gates.width);
+  const list = el('div', inLine ? 'pinl inline' : wide ? 'pinl dip gated' : 'pinl dip');
   const body = el('div', 'pkg');
   body.style.gridRow = `1 / span ${inLine ? n : half}`;
   // Logic chips show their gates (or blocks, for a mux or a register) inside the outline, wired to their pins.

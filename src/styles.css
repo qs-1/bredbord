@@ -1357,6 +1357,21 @@ select[data-dd] {
 .gates .dot {
   fill: var(--ink-2);
 }
+.segs .digit {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+.segs .digit .label {
+  font-size: 10px;
+}
+.segs .digit .lit {
+  fill: var(--ink);
+}
+.gates .pad {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.8;
+}
 .gates .label {
   font: 400 7px/1 var(--mono);
   fill: var(--ink-2);
@@ -1689,20 +1704,6 @@ select[data-dd] {
   bottom: auto;
   top: 2px;
   background: var(--ink);
-}
-.legs {
-  display: flex;
-  gap: 4px;
-}
-.legs span {
-  width: 30px;
-  height: 24px;
-  border: 1px solid var(--line-2);
-  border-radius: 4px;
-  display: grid;
-  place-items: center;
-  font: 400 12px var(--mono);
-  background: var(--bar);
 }
 .segs {
   display: grid;
