@@ -225,6 +225,8 @@
                       <dd>Fit</dd>
                       <dt><span class="keycap">O</span></dt>
                       <dd>Lights off, to see what glows</dd>
+                      <dt><span class="keycap">M</span></dt>
+                      <dd>Mute, or let it be heard</dd>
                       <dt><span class="keycap">C</span></dt>
                       <dd>Fold the card to its name, or open it</dd>
                     </dl>
@@ -439,6 +441,9 @@
                 <button id="lamp" data-tip="Lights off" data-key="O" aria-label="Lights off" aria-pressed="false">
                   <span class="ic" data-ic="lamp"></span>
                 </button>
+                <button id="mute" data-tip="Mute" data-key="M" aria-label="Mute" aria-pressed="false">
+                  <span class="ic" data-ic="mute"></span>
+                </button>
               </div>
             </div>
 
@@ -521,6 +526,7 @@
     <div class="ghost" id="ghost"></div>
     <input type="file" id="import-file" accept=".json,application/json" hidden />
     <input type="file" id="add-file" accept=".json,application/json" hidden />
+    <input type="file" id="sound-file" accept="audio/*" hidden />
     <input type="file" id="rom-file" accept=".bin,.rom,.hex,application/octet-stream" hidden />
 
     <!-- Loading: moved over the desk at start (see loading.ts); nothing shows if the desk is ready within a

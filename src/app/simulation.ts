@@ -19,6 +19,7 @@ import { setWallClock } from '../engine/sim/modules/ds3231';
 import { setDeskLamp } from '../engine/sim/modules/photoresistor';
 import { setRun } from '../engine/sim/open-pin';
 import type { Cpu65 } from '../engine/sim/cpu65';
+import { Ear, headphones } from '../engine/sim/ear';
 import { soundSince, type Sounding } from '../engine/sim/sound';
 import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pico/chip';
 import type { PicoProgram } from '../engine/sim/pico/program';
@@ -44,7 +45,9 @@ import { LcdScreens, type ScreenItem } from '../view/lcd-screen';
 import { facingOf } from '../view/facing';
 import { ModuleViews, type ModuleItem } from '../view/modules';
 import { TftScreens, type TftItem } from '../view/tft-screen';
-import { AmpSound, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
+import { liveIn } from '../engine/live-in';
+import type { LiveSound } from './live/live';
+import { AmpSound, isMuted, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
 import { LED_HEX } from '../view/materials';
 import type { View } from '../view/view';
 import type { WireLevel } from '../view/wires';
@@ -60,6 +63,9 @@ import { ohmmeterVolts } from '../engine/sim/simulator';
 
 /** Readouts around the 3D view update this often while the circuit runs. */
 const READOUT_MS = 120;
+/** How far behind live sound the desk is, and the most it may get before it moves on, seconds: a frame or two that's late is nothing. */
+const LIVE_BEHIND = 0.06;
+const LIVE_MOST = 0.25;
 /**
  * A net that goes high at least this often in this long, ms, counts as switching faster than the eye follows. It
  * does till it hasn't gone high for that long, so one that's about as fast as that isn't called first one thing
@@ -159,8 +165,12 @@ export class Simulation {
   private readonly screens = new LcdScreens();
   private readonly tftScreens = new TftScreens();
   private readonly moduleViews = new ModuleViews();
+  /** What a microphone or a guitar comes in through, in the app: an embedded circuit has none. */
+  live: LiveSound | null = null;
+  /** The probe somebody has headphones on, and the headphones. */
+  private listening: { probe: Id; ear: Ear } | null = null;
   /**
-   * What each amplifier and buzzer is playing, how much of its sound has gone to the speakers, and whether it's kept
+   * What each of them and each part that makes a sound is playing, how much of its sound has gone to the speakers, and whether it's kept
    * quiet because the circuit is too slow for it.
    */
   private readonly sounds = new Map<Id, { sound: AmpSound; heard: number; quiet: boolean }>();
@@ -531,19 +541,42 @@ export class Simulation {
     return picture;
   }
 
-  /** Sends the new sound of each amplifier and buzzer to the speakers; stops those that aren't playing. */
+  /** Puts headphones on probe `id`, or takes them off. They go with it to whatever it's moved to. */
+  listen(id: Id | null): void {
+    const watch = this.probeNets.find((p) => p.id === id);
+    if (!watch) {
+      this.listening = null;
+      this.sim.ears = [];
+      return;
+    }
+    if (this.listening?.probe !== id) this.listening = { probe: watch.id, ear: new Ear(headphones()) };
+    this.sim.ears = watch.net < 0 ? [] : [{ net: watch.net, ear: this.listening!.ear }];
+  }
+
+  get isListening(): boolean {
+    return !!this.listening;
+  }
+
+  /** Whether probe `id` is being listened to, and why it can't be heard if so. */
+  heard(id: Id): 'no' | 'yes' | 'slow' | 'muted' {
+    if (this.listening?.probe !== id) return 'no';
+    if (isMuted()) return 'muted';
+    const live = this.live?.playing;
+    if (live) return live.late ? 'slow' : 'yes';
+    return this.sounds.get(id)?.quiet ? 'slow' : 'yes';
+  }
+
+  /** Sends the new sound of each amplifier, buzzer and speaker, and of a probe with headphones on, to the speakers; stops those that aren't playing. */
   private playSound(): void {
     const made = new Map<Id, Sounding>();
     const { amps, modules } = this.result;
-    if (this.started && !this.paused && !this.stillHeld) {
+    if (this.playLive()) this.sounds.forEach((_, id) => this.stopSound(id));
+    else if (this.started && !this.paused && !this.stillHeld) {
       for (const [id, amp] of amps) made.set(id, amp);
       for (const [id, { sound }] of modules as Map<Id, ModuleState>) if (sound) made.set(id, sound);
+      if (this.listening) made.set(this.listening.probe, this.listening.ear);
     }
-    for (const [id, entry] of this.sounds)
-      if (!made.has(id)) {
-        entry.sound.close();
-        this.sounds.delete(id);
-      }
+    for (const id of this.sounds.keys()) if (!made.has(id)) this.stopSound(id);
     for (const [id, sounding] of made) {
       let entry = this.sounds.get(id);
       if (!entry) this.sounds.set(id, (entry = { sound: new AmpSound(), heard: sounding.written, quiet: false }));
@@ -553,13 +586,49 @@ export class Simulation {
       // Played as fast as the circuit runs: slower than real time, it's lower.
       let pace = Math.min(1, this.speed || 1);
       if (!amps.has(id)) {
-        // A buzzer far too slow is only a stutter, so it keeps quiet till the circuit has caught up.
+        // A little slow is only lower. One far too slow is a stutter, so it keeps quiet till the circuit has caught up.
         pace *= Math.min(1, this.timeScale);
-        entry.quiet = pace < (entry.quiet ? 0.85 : 0.7);
+        entry.quiet = pace < (entry.quiet ? 0.6 : 0.5);
         if (entry.quiet) continue;
       }
       entry.sound.play(got.samples, got.hz * pace);
     }
+  }
+
+  private stopSound(id: Id): void {
+    this.sounds.get(id)?.sound.close();
+    this.sounds.delete(id);
+  }
+
+  /**
+   * Has a circuit with live sound going in played on a thread of its own, straight away, if there's anything on it to
+   * hear. This one is too far behind for that, waiting for the screen as it does. Not with a microcontroller, which has
+   * a program and a serial line that there's only one of: then it's played from here, late.
+   */
+  private playLive(): boolean {
+    const { live, started, paused, listening } = this;
+    if (!live?.on) return false;
+    const { doc } = this.store;
+    const gives = doc.generators?.filter((g) => g.wave === 'live') ?? [];
+    // Nothing takes it in any more: another wave, or another circuit.
+    if (!gives.length) {
+      live.stop();
+      return false;
+    }
+    const plays = [
+      ...[started, !paused, !this.stillHeld, !isMuted(), this.timeScale === 1, this.result.live],
+      ...[!this.nanos.length, !this.picoParts.length, gives.some((g) => !g.off)],
+      ...[!!listening || doc.parts.some((p) => MODULE_MODELS[p.def]?.hears || p.def.startsWith('buzzer'))],
+    ].every(Boolean);
+    const at = this.probes.find((p) => p.id === listening?.probe)?.at ?? null;
+    const pressed = [...this.pressed].sort().join();
+    live.play(plays ? () => ({ doc, pressed: this.pressed, listen: at }) : null, [
+      this.built,
+      pressed,
+      at?.board,
+      at?.hole,
+    ]);
+    return plays;
   }
 
   /** Whether the simulation is started (it only does anything with a power module on the board). */
@@ -797,12 +866,14 @@ export class Simulation {
     }
     // What the last tick showed was drawn as this frame began, before the circuit's turn.
     const drew = this.view.stats.lastRender === now;
+    this.pace.playing = this.sounds.size > 0 && !isMuted();
     const { budget, show: due } = this.pace.frame(now, gap, drew);
     const readouts = now - this.lastReadout > READOUT_MS;
     // With the desk out of sight there are only the readouts to keep up.
     const show = this.covered ? readouts : due;
     // A Pico on its own thread goes far enough ahead that a frame or two that's late doesn't hold it up.
     setPicoLead((Math.max(60, Math.min(120, this.pace.interval * 2 + gap)) / 1000) * this.timeScale);
+    liveIn.follow(this.sim.time + asked, LIVE_BEHIND, LIVE_MOST);
     const began = performance.now();
     const done = this.sim.advance(asked, { deadline: began + budget, stop: () => this.hit !== null });
     const hit = this.hit;
@@ -845,6 +916,7 @@ export class Simulation {
       const level = before.find((w) => w.id === p.id && w.net === net)?.level ?? null;
       return { id: p.id, input: new Input(this.sim, trace, net), net, level, edge: p.break };
     });
+    this.listen(this.listening?.probe ?? null);
     // A breakpoint on a voltage that curves stops it where it gets there, not where something next switches.
     this.sim.stopOn(this.probeNets.filter((p) => p.edge).map((p) => p.net));
   }

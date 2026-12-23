@@ -124,6 +124,8 @@ export interface DiodeDef extends PartBase {
   /** Series resistance once it conducts, ohms. */
   readonly ohms: number;
   readonly glass: boolean;
+  /** What it does to a signal: its saturation current, the volts for e times the current, and what's in series. */
+  readonly curve?: { readonly amps: number; readonly slope: number; readonly ohms: number };
   /** A Zener's voltage: backwards it holds off anything less, and conducts past it. */
   readonly zener?: number;
 }
@@ -139,6 +141,10 @@ export interface TransistorDef extends PartBase {
   readonly pnp: boolean;
   /** Forward current gain. */
   readonly beta: number;
+  /** And with its collector and emitter the other way round: what sets how little it leaves across itself when it's full on. */
+  readonly betaR: number;
+  /** Saturation current, amps: what sets its base's voltage at a given current. */
+  readonly is: number;
   /** Collector current it is rated for, amps. */
   readonly maxAmps: number;
 }
@@ -983,8 +989,26 @@ export const PART_LIST: readonly PartDef[] = [
     style: 'electrolytic',
   },
   { kind: 'pot', id: 'pot', title: 'Potentiometer', subtitle: 'Turn the knob' },
-  { kind: 'diode', id: '1N4148', title: '1N4148', subtitle: 'Signal diode', vf: 0.62, ohms: 4, glass: true },
-  { kind: 'diode', id: '1N4007', title: '1N4007', subtitle: 'Rectifier diode', vf: 0.7, ohms: 0.3, glass: false },
+  {
+    kind: 'diode',
+    id: '1N4148',
+    title: '1N4148',
+    subtitle: 'Signal diode',
+    vf: 0.62,
+    ohms: 4,
+    glass: true,
+    curve: { amps: 2.52e-9, slope: 0.0453, ohms: 0.568 },
+  },
+  {
+    kind: 'diode',
+    id: '1N4007',
+    title: '1N4007',
+    subtitle: 'Rectifier diode',
+    vf: 0.7,
+    ohms: 0.3,
+    glass: false,
+    curve: { amps: 7.03e-9, slope: 0.0467, ohms: 0.034 },
+  },
   {
     kind: 'diode',
     id: '1N4733A',
@@ -995,9 +1019,39 @@ export const PART_LIST: readonly PartDef[] = [
     glass: true,
     zener: 5.1,
   },
-  { kind: 'transistor', id: '2N3904', title: '2N3904', subtitle: 'NPN, 200 mA', pnp: false, beta: 150, maxAmps: 0.2 },
-  { kind: 'transistor', id: '2N2222', title: '2N2222', subtitle: 'NPN, 600 mA', pnp: false, beta: 150, maxAmps: 0.6 },
-  { kind: 'transistor', id: '2N3906', title: '2N3906', subtitle: 'PNP, 200 mA', pnp: true, beta: 120, maxAmps: 0.2 },
+  {
+    kind: 'transistor',
+    id: '2N3904',
+    title: '2N3904',
+    subtitle: 'NPN, 200 mA',
+    pnp: false,
+    beta: 150,
+    betaR: 0.737,
+    is: 6.734e-15,
+    maxAmps: 0.2,
+  },
+  {
+    kind: 'transistor',
+    id: '2N2222',
+    title: '2N2222',
+    subtitle: 'NPN, 600 mA',
+    pnp: false,
+    beta: 150,
+    betaR: 6.09,
+    is: 1.434e-14,
+    maxAmps: 0.6,
+  },
+  {
+    kind: 'transistor',
+    id: '2N3906',
+    title: '2N3906',
+    subtitle: 'PNP, 200 mA',
+    pnp: true,
+    beta: 120,
+    betaR: 4.98,
+    is: 1.41e-15,
+    maxAmps: 0.2,
+  },
   { kind: 'power', id: 'power', title: 'Power module', subtitle: '5 V or 3.3 V per side' },
   { kind: 'button', id: 'button', title: 'Push button', subtitle: '6 mm tactile switch' },
   { kind: 'slide', id: 'slide-switch', title: 'Slide switch', subtitle: 'SPDT' },
@@ -1102,6 +1156,15 @@ export const PART_LIST: readonly PartDef[] = [
     pinNames: ['+', '−'],
     ref: 'BZ',
     apart: 3,
+  },
+  {
+    kind: 'module',
+    id: 'speaker-8ohm',
+    title: 'Speaker',
+    subtitle: '8 Ω, 0.25 W, 28 mm across',
+    pinNames: ['1', '2'],
+    ref: 'LS',
+    beside: true,
   },
   {
     kind: 'module',

@@ -11,6 +11,7 @@ import { boxObstacle, type Obstacle } from '../routing';
 import { cached, centroid, placement } from '../solids';
 import { BME280 } from './bme280';
 import { ACTIVE_BUZZER, PASSIVE_BUZZER } from './buzzer';
+import { SPEAKER } from './speaker';
 import { DHT11, DHT22 } from './dht';
 import { DS3231 } from './ds3231';
 import { HCSR04 } from './hcsr04';
@@ -58,6 +59,7 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'relay-5v': RELAY,
   'buzzer-active': ACTIVE_BUZZER,
   'buzzer-passive': PASSIVE_BUZZER,
+  'speaker-8ohm': SPEAKER,
   'pixels-ws2812-8': PIXEL_STICK,
   'pixels-ws2812-16': PIXEL_RING,
   'rgb-led': RGB_LED,

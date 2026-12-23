@@ -17,9 +17,15 @@
 // and the next moment a watched voltage is crossed — a chip input's threshold, a diode's forward
 // voltage — is predicted directly. Nothing is stepped in between, so a 555 ticking at a few hundred
 // hertz costs a few hundred small calculations a second.
+//
+// A diode here is off or on, a transistor with it, and an amplifier is there at once. That's what they are to anything
+// that switches, but not to a signal: a cluster where what they really do shows is gone through in small steps instead,
+// with their real curves (stepped/stepped.ts). One a chip switches faster than that can keep up with comes back here.
 
 import type { Curve } from '../recording';
 import { eigen } from './eigen';
+import { Stepped, THERMAL, type Junction } from './stepped/stepped';
+import { waveAt, type Wave } from './wave';
 
 /** Conductance of a diode that's off. */
 const G_OFF = 1e-9;
@@ -65,6 +71,35 @@ interface Cluster {
   dirty: boolean;
   /** Only clusters with capacitors use what follows. */
   readonly t: TimeState | null;
+  /** What goes through it in steps, once it has been set going, for one that needs that. */
+  readonly bends: boolean;
+  s: Bent | null;
+  /** How much it's disturbed, for one that nothing but chips drives. */
+  readonly pace: Pace;
+}
+
+/** How much a cluster gone through in steps is disturbed, and what each time costs. */
+interface Pace {
+  /** Since when, how often since then, and the looks at its junctions there had been by then. */
+  from: number;
+  times: number;
+  looks: number;
+  /** Looks each time takes, as last seen, and whether that's more than there's time for: then it's left to switch. */
+  each: number;
+  aside: boolean;
+}
+
+/** A cluster gone through in steps, and what of the network each thing in it is. */
+interface Bent {
+  readonly run: Stepped;
+  /** The rails it's wired to, in the order it has them; before them comes 0 V. */
+  readonly rails: number[];
+  /** Where each of the cluster's diodes is among its junctions, and how much of its charge has been counted. */
+  readonly junction: Int32Array;
+  readonly counted: Float64Array;
+  readonly since: number;
+  /** Up to when `passing` has been told what it did. */
+  told: number;
 }
 
 /**
@@ -117,11 +152,29 @@ export interface NetCurve extends Curve {
   readonly reach: number;
 }
 
+/** How long a cluster's disturbances are counted for before anything is made of them, seconds. */
+const COUNTED = 0.02;
+/** How long one that was left to switch is watched before it's gone through in steps again. */
+const WATCHED = 0.25;
+/** What a look at a cluster's junctions takes, seconds: for any, and more for each net; and the most a second may have. */
+const [LOOK, LOOK_NET, LOOKING] = [0.6e-6, 0.075e-6, 0.12];
+
 /** What's left of a mode once it can't be seen any more, volts. */
 const SEEN = 1e-3;
 
+/** What a small transistor's saturation current usually is, amps, for one that doesn't say. */
+const USUAL_IS = 6.734e-15;
+/** By how much of itself that can differ between two of the same kind. */
+const ALIKE = 0.01;
+/** How fast an amplifier is that doesn't say: where its gain comes down to 1, hertz, and volts a second. */
+const USUAL_SPEED = { bandwidth: 1e6, slew: 5e5 };
+/** A diode known only by its forward voltage has that across it, and its resistance's share more, at this many amps. */
+const USUAL_AMPS = 0.01;
+
 /** What a transistor is made of; see Network.addTransistor. */
 export interface TransistorSpec {
+  /** Saturation current, amps, for its real curve. */
+  is?: number;
   pnp: boolean;
   betaF: number;
   betaR: number;
@@ -149,18 +202,6 @@ export interface AmpLimits {
   sink: number;
 }
 
-/**
- * A voltage that moves by itself, `dc` plus `amp` times a sine of `omega` radians a second, or times an exponential
- * that dies away at `lambda` a second (so slow it's a straight line, for a ramp), both counted from time `from`.
- */
-export interface Wave {
-  dc: number;
-  amp: number;
-  omega: number;
-  lambda: number;
-  from: number;
-}
-
 export type ThresholdSource = (net: number, out: number[]) => void;
 
 export class Network {
@@ -186,6 +227,10 @@ export class Network {
   private readonly dG: number[] = [];
   /** Junctions of transistors: off, they still pass a trickle that is zero exactly at `vf`, so on and off agree there. */
   private readonly dKnee: boolean[] = [];
+  /** Each one's real curve, where a wave goes through it. */
+  private readonly dCurve: Junction[] = [];
+  /** Whether that was said, rather than made up from its forward voltage. */
+  private readonly dKnown: boolean[] = [];
   private dOn = new Uint8Array(0);
   private dI = new Float64Array(0);
   private dT = new Float64Array(0);
@@ -197,6 +242,8 @@ export class Network {
   private readonly tR: number[] = [];
   private readonly tBF: number[] = [];
   private readonly tBR: number[] = [];
+  private readonly tIs: number[] = [];
+  private readonly tPnp: boolean[] = [];
   /** Amplifiers: inputs, output, gain, the output's conductance, its limits (null with no power) and what it's doing. */
   private readonly aP: number[] = [];
   private readonly aM: number[] = [];
@@ -204,6 +251,7 @@ export class Network {
   private readonly aGain: number[] = [];
   private readonly aG: number[] = [];
   private readonly aLim: (AmpLimits | null)[] = [];
+  private readonly aSpeed: { bandwidth: number; slew: number }[] = [];
   private aRegion: Region[] = [];
   private aCluster = new Int32Array(0);
   private readonly kA: number[] = [];
@@ -237,6 +285,8 @@ export class Network {
   private spareList: Cluster[] = [];
   private queue = new Int32Array(16);
   private readonly thresholds: number[] = [];
+  /** Told where a net was on the way, step by step, in what's gone through in steps: between events it can turn round. */
+  passing: ((net: number, volts: number, t: number) => void) | null = null;
   /** Whether the last solve was a balance that holds: no part of it would run away from a nudge. */
   private stable = true;
 
@@ -276,13 +326,18 @@ export class Network {
     return this.bG[k] ? this.bG[k] * (this.at(this.bA[k]) - this.at(this.bB[k]) - this.bV[k]) : 0;
   }
 
-  /** A diode from anode a to cathode b: off below `vf`, then `vf` plus a series conductance `g`. */
-  addDiode(a: number, b: number, vf: number, g: number): number {
+  /**
+   * A diode from anode a to cathode b: off below `vf`, then `vf` plus a series conductance `g`. `curve` is what it
+   * really does, for where that shows.
+   */
+  addDiode(a: number, b: number, vf: number, g: number, curve?: Junction): number {
     this.dA.push(a);
     this.dB.push(b);
     this.dVf.push(vf);
     this.dG.push(g);
     this.dKnee.push(false);
+    this.dKnown.push(!!curve);
+    this.dCurve.push(curve ?? { amps: USUAL_AMPS, volts: vf, slope: 2 * THERMAL, ohms: g ? 1 / g : 0 });
     return this.dA.length - 1;
   }
 
@@ -322,14 +377,18 @@ export class Network {
     this.tR.push(r);
     this.tBF.push(spec.betaF);
     this.tBR.push(spec.betaR);
+    this.tIs.push(spec.is ?? USUAL_IS);
+    this.tPnp.push(spec.pnp);
     return this.tP.length - 1;
   }
 
   /**
    * An amplifier: its output heads for `gain` times what's between its inputs, through a conductance `g`, as far as
    * its limits let it. An op-amp, or with nothing to give but a pull down, a comparator. No power till `setAmp`.
+   * How fast it is only counts where it's gone through in steps: otherwise it's there at once.
    */
-  addAmp(plus: number, minus: number, out: number, gain: number, g: number): number {
+  addAmp(plus: number, minus: number, out: number, gain: number, g: number, speed = USUAL_SPEED): number {
+    this.aSpeed.push(speed);
     this.aP.push(plus);
     this.aM.push(minus);
     this.aO.push(out);
@@ -351,6 +410,8 @@ export class Network {
 
   /** What amplifier `k`'s output is doing, to be given back to it with `putAmp`: which way feedback last sent it. */
   ampDoes(k: number): number {
+    const cluster = this.clusters[this.aCluster[k]];
+    if (cluster?.s) this.aRegion[k] = this.regionIn(cluster, cluster.s, k);
     return this.aRegion[k];
   }
 
@@ -390,9 +451,7 @@ export class Network {
 
   /** Current drive `k` gives its net, amps. */
   driveCurrent(k: number, t: number, volts = this.volts): number {
-    const { dc, amp, omega, lambda, from } = this.vWave[k];
-    const wave = omega ? Math.sin(omega * (t - from)) : Math.exp(-lambda * (t - from));
-    return this.vG[k] * (dc + amp * wave - this.at(this.vNet[k], volts));
+    return this.vG[k] * (waveAt(this.vWave[k], t) - this.at(this.vNet[k], volts));
   }
 
   /** Works out the clusters and solves everything as of time `t`. */
@@ -590,6 +649,14 @@ export class Network {
     const m = nets.length;
     const N = caps.length;
     const M = N + 2 * drives.length;
+    // Where a curve shows: in what amplifies, in a diode that isn't there to give light, and in anything that changes
+    // little by little. An LED with a resistor on a chip's output is neither, and there can be hundreds of those. And a
+    // sound that's played isn't a curve anybody has worked out.
+    const bends =
+      transistors.length > 0 ||
+      diodes.some((d) => this.dKnown[d]) ||
+      (M > 0 && (diodes.length > 0 || amps.length > 0)) ||
+      drives.some((k) => this.vWave[k].play);
     const cols = 1 + N + drives.length;
     // Which elements touch each local net.
     const start = new Int32Array(m + 1);
@@ -625,43 +692,47 @@ export class Network {
       adjStart: start,
       adjKind,
       adjIndex,
+      bends,
+      s: null,
+      pace: { from: 0, times: 0, looks: 0, each: 0, aside: false },
       floating: new Uint8Array(m),
       A: new Float64Array(m * m),
       B: new Float64Array(m * cols),
       cols,
       dirty: false,
-      t: M
-        ? {
-            x0: new Float64Array(m),
-            G: new Float64Array(m * M),
-            h: new Float64Array(M),
-            lambda: new Float64Array(M),
-            omega: new Float64Array(M),
-            U: new Float64Array(N * M),
-            voc: new Float64Array(N),
-            gap: new Float64Array(N),
-            x: new Float64Array(m),
-            vc: new Float64Array(N),
-            R: new Float64Array(N * N),
-            Rinv: new Float64Array(N * N),
-            Rtmp: new Float64Array(N * N),
-            W: new Float64Array(m * N),
-            S: new Float64Array(N * N),
-            Q: new Float64Array(N * N),
-            e: new Float64Array(M),
-            beta: new Float64Array(M),
-            t0: 0,
-            configured: false,
-            curves: new Map(),
-            evaluatedAt: -Infinity,
-            next: Infinity,
-            nextDiode: -1,
-            nextAmp: -1,
-            nextRegion: Region.Linear,
-            settleAt: 0,
-            predict: true,
-          }
-        : null,
+      t:
+        M || bends
+          ? {
+              x0: new Float64Array(m),
+              G: new Float64Array(m * M),
+              h: new Float64Array(M),
+              lambda: new Float64Array(M),
+              omega: new Float64Array(M),
+              U: new Float64Array(N * M),
+              voc: new Float64Array(N),
+              gap: new Float64Array(N),
+              x: new Float64Array(m),
+              vc: new Float64Array(N),
+              R: new Float64Array(N * N),
+              Rinv: new Float64Array(N * N),
+              Rtmp: new Float64Array(N * N),
+              W: new Float64Array(m * N),
+              S: new Float64Array(N * N),
+              Q: new Float64Array(N * N),
+              e: new Float64Array(M),
+              beta: new Float64Array(M),
+              t0: 0,
+              configured: false,
+              curves: new Map(),
+              evaluatedAt: -Infinity,
+              next: Infinity,
+              nextDiode: -1,
+              nextAmp: -1,
+              nextRegion: Region.Linear,
+              settleAt: 0,
+              predict: true,
+            }
+          : null,
     };
   }
 
@@ -771,13 +842,77 @@ export class Network {
 
   /**
    * Net `n`'s voltage at time `t` (no earlier than its cluster last changed), bringing only that
-   * cluster up to then: for reading a charging capacitor's curve between events.
+   * cluster up to then: for reading a charging capacitor's curve between events. One that's gone through in steps
+   * isn't even brought up to then, as all of it is far more to work out than the one net.
    */
   voltsAt(n: number, t: number): number {
     const c = this.clusterOf[n];
     const cluster = c >= 0 ? this.clusters[c] : undefined;
+    const run = cluster?.t?.configured ? cluster.s?.run : undefined;
+    if (cluster && run && t <= run.front) {
+      const i = cluster.nets.indexOf(n);
+      return cluster.floating[i] ? this.volts[n] : run.voltsAt(i, t);
+    }
     if (cluster?.t) this.evaluate(cluster, t);
     return this.volts[n];
+  }
+
+  /**
+   * Adds net `n`'s volt-seconds from `from` to `to`, with nothing disturbing it on the way, to `out`: a number for each
+   * `width` of time, the first the one that `from` is in. Times `sign`, to take one net's from another's.
+   */
+  sum(n: number, from: number, to: number, width: number, out: Float64Array, sign = 1): void {
+    const c = this.clusterOf[n];
+    const cluster = c >= 0 ? this.clusters[c] : undefined;
+    const first = Math.floor(from / width);
+    const s = cluster?.t;
+    if (cluster && s?.configured) {
+      const i = cluster.nets.indexOf(n);
+      if (cluster.floating[i]) return;
+      if (cluster.s) return cluster.s.run.sum(i, from, to, width, out, sign);
+      if (this.rateAt(n, from)) {
+        let was = this.areaOf(s, i, from);
+        let at = from;
+        for (let k = 0; at < to; k++) {
+          const next = Math.min(to, (first + k + 1) * width);
+          const area = this.areaOf(s, i, next);
+          out[k] += sign * (area - was);
+          [at, was] = [next, area];
+        }
+        return;
+      }
+    }
+    const v = sign * this.voltsAt(n, from);
+    if (!v) return;
+    let at = from;
+    for (let k = 0; at < to; k++) {
+      const next = Math.min(to, (first + k + 1) * width);
+      out[k] += v * (next - at);
+      at = next;
+    }
+  }
+
+  /** The area under net `i`'s curve from when its cluster last changed to time `t`, volt-seconds. */
+  private areaOf(s: TimeState, i: number, t: number): number {
+    const { G, h, lambda, omega } = s;
+    const M = lambda.length;
+    const d = t - s.t0;
+    let area = s.x0[i] * d;
+    for (let l = 0; l < M; l++) {
+      const [a, w] = [lambda[l], omega[l]];
+      const left = Math.exp(-a * d);
+      if (!w) {
+        area -= G[i * M + l] * h[l] * (a ? -Math.expm1(-a * d) / a : d);
+        continue;
+      }
+      const size = a * a + w * w;
+      const [cos, sin] = [Math.cos(w * d) * left, Math.sin(w * d) * left];
+      const [c, z] = [(a * (1 - cos) + w * sin) / size, (w * (1 - cos) - a * sin) / size];
+      const g = i * M + l;
+      area -= G[g] * (h[l] * c + h[l + 1] * z) + G[g + 1] * (h[l + 1] * c - h[l] * z);
+      l++;
+    }
+    return area;
   }
 
   /**
@@ -789,6 +924,8 @@ export class Network {
     const cluster = c >= 0 ? this.clusters[c] : undefined;
     const s = cluster?.t;
     if (!cluster || !s?.configured) return 0;
+    // Enough readings that each step has one: a dozen go to each of these.
+    if (cluster.s) return 1 / (12 * cluster.s.run.pace);
     const i = cluster.nets.indexOf(n);
     if (i < 0 || cluster.floating[i]) return 0;
     let rate = 0;
@@ -819,7 +956,7 @@ export class Network {
     const c = this.clusterOf[n];
     const cluster = c >= 0 ? this.clusters[c] : undefined;
     const s = cluster?.t;
-    if (!cluster || !s?.configured) return null;
+    if (!cluster || !s?.configured || cluster.s) return null;
     let curve = s.curves.get(n);
     if (curve === undefined) s.curves.set(n, (curve = this.drawCurve(cluster, s, cluster.nets.indexOf(n))));
     return curve;
@@ -866,14 +1003,20 @@ export class Network {
     const c = this.gCluster[g];
     const sign = this.kSign[k];
     if (c < 0) return sign * (this.fixed[this.gA[g]] - this.fixed[this.gB[g]]);
-    const s = this.clusters[c].t!;
-    if (!s.configured) return sign * this.gV[g];
+    return sign * this.chargedTo(this.clusters[c], g);
+  }
+
+  /** Voltage across the capacitors that are one as far as the cluster goes, `g`, as last read. */
+  private chargedTo(c: Cluster, g: number): number {
+    const s = c.t!;
+    if (!s.configured) return this.gV[g];
     const j = this.gLocal[g];
+    if (c.s) return c.s.run.capacitorVolts(j, s.evaluatedAt);
     const M = s.h.length;
     let v = s.voc[j];
     this.modesAt(s, s.evaluatedAt);
     for (let l = 0; l < M; l++) v += s.U[j * M + l] * s.e[l];
-    return sign * v;
+    return v;
   }
 
   /**
@@ -905,6 +1048,8 @@ export class Network {
   ampCurrent(k: number, v = this.volts): number {
     const lim = this.aLim[k];
     if (!lim) return 0;
+    const cluster = this.clusters[this.aCluster[k]];
+    if (cluster?.s) return cluster.s.run.ampAmps(cluster.amps.indexOf(k), cluster.t!.evaluatedAt);
     const wants = this.aGain[k] * (this.at(this.aP[k], v) - this.at(this.aM[k], v)) + lim.mid;
     const i = this.aG[k] * (Math.max(lim.low, Math.min(lim.high, wants)) - this.at(this.aO[k], v));
     return Math.max(-lim.sink, Math.min(lim.source, i));
@@ -928,6 +1073,7 @@ export class Network {
 
   /** Current through a diode, amps: right now, or at the voltages `v` given. */
   diodeCurrent(d: number, v = this.volts): number {
+    if (this.clusters[this.dCluster[d]]?.s) return this.dI[d];
     return this.dOn[d] ? Math.max(0, this.dG[d] * (this.at(this.dA[d], v) - this.at(this.dB[d], v) - this.dVf[d])) : 0;
   }
 
@@ -1247,6 +1393,7 @@ export class Network {
    * had, everything else is linear around them.
    */
   private configure(c: Cluster, t: number, changed: ((net: number) => void) | null): void {
+    if (c.bends && !this.leaveAside(c, t)) return this.configureBent(c, t, changed);
     const s = c.t!;
     const m = c.nets.length;
     const N = c.caps.length;
@@ -1507,6 +1654,7 @@ export class Network {
   private evaluate(c: Cluster, t: number): void {
     const s = c.t!;
     if (!s.configured || s.evaluatedAt === t) return;
+    if (c.s) return this.evaluateBent(c, c.s, t);
     const m = c.nets.length;
     const M = s.h.length;
     const swings = c.diodes.length > 0 && s.omega.some((w) => w !== 0);
@@ -1565,6 +1713,204 @@ export class Network {
       this.dI[d] = this.diodeCurrent(d);
       this.dT[d] = t;
     }
+  }
+
+  // ---- clusters gone through in steps ----
+
+  private isBent(d: number): boolean {
+    const cluster = this.clusters[this.dCluster[d]];
+    return !!cluster?.bends && !cluster.pace.aside;
+  }
+
+  /**
+   * Whether a cluster that's to be gone through in steps had better not be, now that it's disturbed at time `t`: a
+   * transistor that dims a light at 30 kHz is a switch, and every edge of it takes as long to follow as a millisecond
+   * of music. Never one that a wave drives: that would sooner be slow than wrong.
+   */
+  private leaveAside(c: Cluster, t: number): boolean {
+    const p = c.pace;
+    if (c.drives.length || !c.t!.configured) return p.aside;
+    p.times++;
+    const span = t - p.from;
+    if (p.aside) {
+      if (span < WATCHED) return true;
+      const cost = (p.times / span) * p.each * (LOOK + LOOK_NET * c.nets.length);
+      [p.from, p.times] = [t, 0];
+      // Not back at the first lull: only when it would be well within what there's time for.
+      if (cost > LOOKING / 4) return true;
+      this.evaluate(c, t);
+      c.caps.forEach((g) => (this.gV[g] = this.chargedTo(c, g)));
+      c.t!.configured = false;
+      p.aside = false;
+      return false;
+    }
+    const looks = c.s!.run.work.passes;
+    if (span < COUNTED) return false;
+    const cost = ((looks - p.looks) / span) * (LOOK + LOOK_NET * c.nets.length);
+    p.each = (looks - p.looks) / p.times;
+    const many = p.times > 4;
+    [p.from, p.times, p.looks] = [t, 0, looks];
+    if (cost < LOOKING || !many) return false;
+    this.evaluate(c, t);
+    c.caps.forEach((g) => (this.gV[g] = this.chargedTo(c, g)));
+    for (const k of c.amps) this.aRegion[k] = this.regionIn(c, c.s!, k);
+    for (const d of c.diodes) this.dOn[d] = this.dI[d] > 1e-6 ? 1 : 0;
+    c.s = null;
+    c.t!.configured = false;
+    return (p.aside = true);
+  }
+
+  private regionIn(c: Cluster, { run }: Bent, k: number): Region {
+    const does = run.ampDoes(c.amps.indexOf(k), c.t!.evaluatedAt);
+    return does === 0
+      ? Region.Linear
+      : does === 1
+        ? Region.High
+        : does === -1
+          ? Region.Low
+          : does > 0
+            ? Region.Source
+            : Region.Sink;
+  }
+
+  /** Sets a cluster up to be gone through in steps, with everything in it in the order the cluster has it. */
+  private bend(c: Cluster, t: number): Bent {
+    const m = c.nets.length;
+    const index = this.clusterOf[c.nets[0]];
+    const rails: number[] = [];
+    const at = (n: number): number => {
+      if (this.clusterOf[n] === index) return this.localOf[n];
+      if (!rails.includes(n)) rails.push(n);
+      return m + 1 + rails.indexOf(n);
+    };
+    const pairs = (list: Int32Array, a: number[], b: number[]): [number, number][] =>
+      Array.from(list, (k) => [at(a[k]), at(b[k])]);
+    const branches = pairs(c.branches, this.bA, this.bB);
+    const caps = pairs(c.caps, this.gA, this.gB);
+    const junctions = new Set(Array.from(c.transistors).flatMap((k) => [this.tF[k], this.tR[k]]));
+    const alone = c.diodes.filter((d) => !junctions.has(d));
+    const diodes = pairs(alone, this.dA, this.dB);
+    const legs = Array.from(c.transistors, (k): [number, number, number] => {
+      const [f, r] = [this.tF[k], this.tR[k]];
+      return this.tPnp[k]
+        ? [at(this.dA[r]), at(this.dB[f]), at(this.dA[f])]
+        : [at(this.dB[r]), at(this.dA[f]), at(this.dB[f])];
+    });
+    const amps = Array.from(c.amps, (k): [number, number, number] => [at(this.aP[k]), at(this.aM[k]), at(this.aO[k])]);
+
+    const run = new Stepped(m, [0, ...rails.map((n) => this.fixed[n])]);
+    c.branches.forEach((k, i) => run.conductance(...branches[i], this.bG[k], this.bV[k]));
+    c.slots.forEach((k) => run.conductance(this.localOf[this.sNet[k]], m, this.sG[k], this.sV[k]));
+    c.caps.forEach((g, i) => run.capacitor(...caps[i], this.gC[g], this.gV[g]));
+    c.drives.forEach((k) => run.source(this.localOf[this.vNet[k]], this.vG[k], this.vWave[k]));
+    alone.forEach((d, i) => run.diode(...diodes[i], this.dCurve[d]));
+    c.transistors.forEach((k, i) =>
+      // No two are quite the same, which is what lets a flip-flop made of two pick a side.
+      run.transistor(...legs[i], {
+        ...{ pnp: this.tPnp[k], is: this.tIs[k] * (1 + ALIKE * ((k * 0.618) % 1)) },
+        ...{ betaF: this.tBF[k], betaR: this.tBR[k] },
+      }),
+    );
+    c.amps.forEach((k, i) => {
+      const does = this.aRegion[k];
+      const start =
+        does === Region.High || does === Region.Source ? 1 : does === Region.Low || does === Region.Sink ? -1 : 0;
+      run.amp(...amps[i], { gain: this.aGain[k], g: this.aG[k], ...this.aSpeed[k] }, start);
+    });
+    const junction = c.diodes.map((d) => {
+      const own = alone.indexOf(d);
+      if (own >= 0) return own;
+      const q = c.transistors.findIndex((k) => this.tF[k] === d || this.tR[k] === d);
+      return run.junctionsOf(q) + (this.tR[c.transistors[q]] === d ? 1 : 0);
+    });
+    return { run, rails, junction, counted: new Float64Array(c.diodes.length), since: t, told: t };
+  }
+
+  /** Has a cluster that's gone through in steps go on from time `t` as everything round it is now. */
+  private configureBent(c: Cluster, t: number, changed: ((net: number) => void) | null): void {
+    const s = c.t!;
+    if (s.configured) this.evaluate(c, t);
+    // At the very start the chips round it are only just coming to say what they do: it hasn't begun till they have.
+    const fresh = !c.s || (c.s.since === t && s.h.length > 0);
+    const bent = (c.s ??= this.bend(c, t));
+    const { run, rails } = bent;
+    const nB = c.branches.length;
+    c.branches.forEach((k, i) => run.setConductance(i, this.bG[k], this.bV[k]));
+    c.slots.forEach((k, i) => run.setConductance(nB + i, this.sG[k], this.sV[k]));
+    rails.forEach((n, i) => run.setHeld(1 + i, this.fixed[n]));
+    c.drives.forEach((k, i) => run.setSource(i, this.vWave[k]));
+    c.amps.forEach((k, i) => run.setAmp(i, this.aLim[k]));
+    let i = 0;
+    c.diodes.forEach((d) => !this.dKnee[d] && run.setDiode(i++, this.dG[d] > 0));
+    if (fresh) {
+      run.begin(t);
+      bent.counted.fill(0);
+    } else run.disturb(t);
+    s.t0 = t;
+    s.configured = s.predict = true;
+    s.settleAt = Infinity;
+    if (fresh) [c.pace.from, c.pace.times, c.pace.looks] = [t, 0, run.work.passes];
+    this.markFloating(c);
+    run.read(t);
+    this.publish(c, run.volts, run.volts, changed);
+    this.countBent(c, bent, t);
+    s.evaluatedAt = t;
+  }
+
+  /** Brings a cluster that's gone through in steps to time `t`, working out more of them if it has to. */
+  private evaluateBent(c: Cluster, bent: Bent, t: number): void {
+    const { run } = bent;
+    const tell = (): void => {
+      if (this.passing)
+        run.along(bent.told, t, (at, volts, from) => {
+          for (let i = 0; i < c.nets.length; i++) if (!c.floating[i]) this.passing!(c.nets[i], volts[from + i], at);
+        });
+      bent.told = Math.max(bent.told, Math.min(t, run.front));
+    };
+    tell();
+    while (t > run.front) {
+      run.ahead(run.front);
+      tell();
+    }
+    run.read(t);
+    c.nets.forEach((n, i) => {
+      if (!c.floating[i]) this.volts[n] = this.steady[n] = run.volts[i];
+    });
+    this.countBent(c, bent, t);
+    c.t!.evaluatedAt = t;
+  }
+
+  /** Notes the current through each of its diodes, and the charge since the last time. */
+  private countBent(c: Cluster, { run, junction, counted }: Bent, t: number): void {
+    c.diodes.forEach((d, i) => {
+      const j = junction[i];
+      this.dI[d] = run.current[j];
+      this.dQ[d] += run.charge[j] - counted[i];
+      counted[i] = run.charge[j];
+      this.dT[d] = t;
+    });
+  }
+
+  /** The next time anything watched is passed in a cluster gone through in steps, or it has to be gone on with. */
+  private predictBent(c: Cluster, { run }: Bent, t: number, thresholdsOf: ThresholdSource): void {
+    const s = c.t!;
+    const out = this.thresholds;
+    run.ahead(t);
+    let first = -1;
+    let level = 0;
+    // At rest there's nothing more to come, and nothing to see.
+    s.next = run.resting ? Infinity : run.front;
+    s.settleAt = run.resting ? run.calmFrom : Infinity;
+    c.nets.forEach((n, i) => {
+      if (c.floating[i]) return;
+      out.length = 0;
+      thresholdsOf(n, out);
+      for (const theta of out) {
+        const at = run.passes(i, theta, t);
+        if (at < s.next) [s.next, first, level] = [at, i, theta];
+      }
+    });
+    if (first >= 0) s.next = run.land(first, level, t, s.next);
   }
 
   private publish(c: Cluster, now: Float64Array, settled: Float64Array, changed: ((net: number) => void) | null): void {
@@ -1642,7 +1988,7 @@ export class Network {
   }
 
   private strong(kind: number, k: number): boolean {
-    return kind === BRANCH ? this.bG[k] >= G_ANCHOR : kind === DIODE ? this.dOn[k] === 1 : true;
+    return kind === BRANCH ? this.bG[k] >= G_ANCHOR : kind === DIODE ? this.dOn[k] === 1 || this.isBent(k) : true;
   }
 
   private predictCluster(c: Cluster, t: number, thresholdsOf: ThresholdSource): void {
@@ -1651,6 +1997,7 @@ export class Network {
     s.next = Infinity;
     s.nextDiode = s.nextAmp = -1;
     if (!s.configured) return;
+    if (c.s) return this.predictBent(c, c.s, t, thresholdsOf);
     const m = c.nets.length;
     const M = s.h.length;
     const { beta, G } = s;

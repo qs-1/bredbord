@@ -15,7 +15,7 @@ export interface InspectorDeps {
   readonly tools: Tools;
   readonly sim: Simulation;
   readonly sync: SceneSync;
-  toast(message: string): void;
+  toast(message: string, ms?: number): void;
   /** Opens the file picker for an EEPROM's image, or one for a Nano to program, to be loaded into part `id`. */
   pickFile(id: Id): void;
   /** Opens the Code panel on this part. */

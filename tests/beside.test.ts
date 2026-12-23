@@ -21,7 +21,7 @@ import { lookOf, moduleAtRest, MODULE_VIEWS, moduleObstacles } from '../src/view
 import type { Going, Live } from '../src/view/modules/kit';
 import { obstaclesMeet, type Obstacle } from '../src/view/routing';
 
-const TURNING = ['servo-sg90', 'motor-dc', 'stepper-28byj48'];
+const TURNING = ['servo-sg90', 'motor-dc', 'stepper-28byj48', 'speaker-8ohm'];
 const IDS = [...TURNING, 'pixels-ws2812-8', 'pixels-ws2812-16', 'matrix-max7219'];
 const def = (id: string): ModuleDef => PARTS[id] as ModuleDef;
 const SERVO = def('servo-sg90');

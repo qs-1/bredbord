@@ -8,7 +8,8 @@ import type { Store } from './app/store';
 import type { Tools } from './app/tools/tools';
 import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip } from './engine/breadboard';
 import type { Id } from './engine/circuit';
-import { GENERATOR_RANGE, WAVE_NAMES, WAVES } from './engine/generator';
+import { GENERATOR_RANGE, isRecorded, isSound, WAVE_NAMES, WAVES, wavesOf } from './engine/generator';
+import { generatorWave } from './app/tools/edits';
 import { isMeterMode, meterDisplay, METER_MODES, MODE_NAMES } from './engine/meter';
 import {
   DEFAULT_TRIGGER,
@@ -257,10 +258,11 @@ export function benchOf(kind: string, id: Id, deps: BenchDeps): BenchCard | null
     case 'generator': {
       const g = doc.generators?.find((x) => x.id === id);
       if (!g) return null;
-      const number = (key: 'hz' | 'volts' | 'offset', label: string, unit: string): DeskOption => {
+      const number = (key: 'hz' | 'volts' | 'offset' | 'speed', label: string, unit: string): DeskOption => {
         const [min, max] = GENERATOR_RANGE[key];
-        const look = { value: g[key], min, max, step: key === 'hz' ? 1 : 0.1, unit };
-        return { id: key, label, look: 'number', number: look, choices: [], current: String(g[key]) };
+        const value = g[key] ?? 1;
+        const look = { value, min, max, step: key === 'hz' ? 1 : key === 'speed' ? 0.05 : 0.1, unit };
+        return { id: key, label, look: 'number', number: look, choices: [], current: String(value) };
       };
       return {
         title: 'Signal generator',
@@ -271,8 +273,9 @@ export function benchOf(kind: string, id: Id, deps: BenchDeps): BenchCard | null
             : `${formatVolts(g.offset - g.volts / 2)} to ${formatVolts(g.offset + g.volts / 2)}`,
         rotate: false,
         options: [
-          { id: 'wave', label: 'Wave', choices: choices(WAVES, (w) => WAVE_NAMES[w]), current: g.wave },
-          number('hz', 'Frequency', 'Hz'),
+          { id: 'wave', label: 'Wave', choices: choices(wavesOf(g), (w) => WAVE_NAMES[w]), current: g.wave },
+          ...(isRecorded(g.wave) ? [number('speed', 'Speed', '×')] : []),
+          ...(isSound(g.wave) ? [] : [number('hz', 'Frequency', 'Hz')]),
           number('volts', 'Peak to peak', 'V'),
           number('offset', 'Offset', 'V'),
           {
@@ -316,10 +319,12 @@ export function applyBench(kind: string, id: Id, option: string, value: string, 
       return t.setSupply(id, { off: value !== '1' }, true);
     case 'generator:wave': {
       const wave = WAVES.find((w) => w === value);
-      if (wave) t.setGenerator(id, { wave }, true);
+      const g = deps.store.doc.generators?.find((x) => x.id === id);
+      if (wave && g) t.setGenerator(id, generatorWave(g, wave), true);
       return;
     }
     case 'generator:hz':
+    case 'generator:speed':
     case 'generator:volts':
     case 'generator:offset':
       if (num) t.setGenerator(id, { [option]: n }, true);

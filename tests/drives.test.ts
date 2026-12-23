@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Network, type Wave } from '../src/engine/sim/electrical';
+import { Network } from '../src/engine/sim/electrical';
+import type { Wave } from '../src/engine/sim/wave';
 
 const sine = (hz: number, amp: number, dc = 0): Wave => ({ dc, amp, omega: 2 * Math.PI * hz, lambda: 0, from: 0 });
 /** A straight line from `from` to `to` volts in `seconds`, as an exponential too slow to see bend. */
@@ -82,9 +83,20 @@ describe('something driving a circuit with a voltage that moves', () => {
     const [vf, g, amp, ohms] = [2, 1 / 12, 5, 220];
     const r = rig((net) => net.addDiode(2, 0, vf, g), sine(1000, amp), ohms);
     r.to(0.1);
+    // Its real curve: `vf` at 10 mA, and twice the thermal voltage for e times the current, besides its 12 ohms.
+    const through = (volts: number): number => {
+      let [low, high] = [-60, 0];
+      for (let k = 0; k < 60; k++) {
+        const mid = (low + high) / 2;
+        const i = Math.exp(mid);
+        if (vf + 2 * 0.02585 * Math.log(i / 0.01) + i * (ohms + 12) > volts) high = mid;
+        else low = mid;
+      }
+      return Math.exp(low);
+    };
     let sum = 0;
-    for (let i = 0; i < 100_000; i++) sum += Math.max(0, amp * Math.sin((2 * Math.PI * i) / 100_000) - vf);
-    const average = sum / 100_000 / (ohms + 12);
+    for (let i = 0; i < 10_000; i++) sum += through(amp * Math.sin((2 * Math.PI * i) / 10_000));
+    const average = sum / 10_000;
     expect(r.net.dQ[0] / 0.1 / average).toBeCloseTo(1, 3);
     // Twice a cycle, as it comes on and goes off.
     expect(r.events).toBeLessThan(210);

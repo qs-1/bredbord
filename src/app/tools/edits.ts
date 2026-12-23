@@ -23,7 +23,7 @@ import {
   type SupplyDoc,
 } from '../../engine/circuit';
 import { clippedTo, clipTarget, pieceAcross, rejoinRails } from '../../engine/rails';
-import { GENERATOR_USUAL, withinReach } from '../../engine/generator';
+import { GENERATOR_USUAL, isRecorded, isSound, SOUND_USUAL, withinReach, type WaveShape } from '../../engine/generator';
 import { DEFAULT_TRIGGER, type ScopeTrigger } from '../../engine/scope';
 import { SUPPLY_MAX_AMPS, SUPPLY_MAX_VOLTS, SUPPLY_MIN_AMPS } from '../../engine/supply';
 import type { ItemRef } from '../scene-sync';
@@ -263,17 +263,38 @@ export type GeneratorChange = Partial<Omit<GeneratorDoc, 'id' | 'x' | 'z'>>;
 
 /** Changes a signal generator's settings, kept to what it can do. */
 export function setGeneratorSettings(g: GeneratorDoc, change: GeneratorChange): void {
-  Object.assign(g, withinReach({ ...g, ...change }));
+  const now = withinReach({ ...g, ...change });
+  Object.assign(g, now);
   if (!g.off) delete g.off;
+  // At its own speed there's none to keep, and the one from before would stay.
+  if (!now.speed) delete g.speed;
 }
 
-type GeneratorKnob = 'hz' | 'volts' | 'offset';
+/**
+ * Has it put out another wave. What nobody has set goes with it: 5 V for a chip to take is far too much of a guitar,
+ * and what a guitar gives is no wave for a chip.
+ */
+export function generatorWave(g: Pick<GeneratorDoc, 'volts' | 'offset'>, wave: WaveShape): GeneratorChange {
+  const [usual, other] = isSound(wave) ? [SOUND_USUAL, GENERATOR_USUAL] : [GENERATOR_USUAL, SOUND_USUAL];
+  const untouched = g.volts === other.volts && g.offset === other.offset;
+  return { wave, ...(untouched ? { volts: usual.volts, offset: usual.offset } : {}) };
+}
 
-/** What a signal generator's knob comes to, turned from `was` by a drag of `pixels`: its frequency tenfold every 120. */
-export const generatorDragged = (knob: GeneratorKnob, was: number, pixels: number): number =>
-  knob === 'hz' ? Number((was * 10 ** (pixels / 120)).toPrecision(3)) : Math.round((was + pixels * 0.05) * 20) / 20;
+type GeneratorKnob = 'hz' | 'volts' | 'offset' | 'speed';
+/** What one of its knobs sets: the first how fast a wave goes round, or how fast a sound is played. */
+export const generatorSets = (
+  g: Pick<GeneratorDoc, 'wave'> | undefined,
+  knob: 'hz' | 'volts' | 'offset',
+): GeneratorKnob => (knob === 'hz' && g && isRecorded(g.wave) ? 'speed' : knob);
+
+/** What a signal generator's knob comes to, turned from `was` by a drag of `pixels`: its frequency tenfold every 120, and its speed twice. */
+export function generatorDragged(knob: GeneratorKnob, was: number, pixels: number): number {
+  if (knob === 'hz') return Number((was * 10 ** (pixels / 120)).toPrecision(3));
+  return Math.round((knob === 'speed' ? was * 2 ** (pixels / 120) : was + pixels * 0.05) * 20) / 20;
+}
 /** And by a notch of the wheel: 0.1 V, or one in the second digit of its frequency (coarse: in the first, or 1 V). */
 export function generatorNotched(knob: GeneratorKnob, was: number, by: number, coarse: boolean): number {
+  if (knob === 'speed') return was + by * (coarse ? 0.25 : 0.05);
   if (knob !== 'hz') return was + by * (coarse ? 1 : 0.1);
   // Down from 1000 goes to 990, as up from 990 goes to 1000.
   const digit = 10 ** Math.floor(Math.log10(by < 0 ? was * 0.9999 : was) + 1e-9);

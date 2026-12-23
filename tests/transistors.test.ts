@@ -66,7 +66,7 @@ describe('Transistors', () => {
     b.part('rl', 'resistor', ['b32', railNear('T-', 33)], { value: 1000 });
     const r = b.run();
     expect(b.v('c32')).toBeGreaterThan(4.85);
-    expect(r.transistors.get('q')!.collector * 1000).toBeCloseTo(4.9, 1);
+    expect(r.transistors.get('q')!.collector * 1000).toBeCloseTo(4.95, 1);
     // Base tied up to the emitter: off, and the load sits at ground.
     b.doc.parts.find((p) => p.id === 'rb')!.pins = [h('b31'), h(railNear('T+', 31))];
     b.run();

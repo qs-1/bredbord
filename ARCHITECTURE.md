@@ -72,7 +72,7 @@ this version doesn't know can be looked at and run, but is never saved over.
 - What's in the way of the hole you're aiming at fades round the pointer (`lens.ts`): the boards alone are drawn again
   round that spot and laid over what's nearer. The little model of the desk in the corner (`src/ui/gizmo.ts`) turns
   with the view and turns it.
-- The desk lamp (`src/ui/lamp.ts`, the O key) turns everything down but what glows. It's kept in the
+- The desk lamp (`src/ui/switches.ts`, the O key) turns everything down but what glows. It's kept in the
   browser, not in the circuit.
 - Shaders for things that aren't on the desk yet are compiled from a sample of everything
   (`sample.ts`) while the page is idle. A new kind of material should be in it.
@@ -135,6 +135,55 @@ something feeding it changes.
 
 - _Op-amps and comparators_ (`opamps.ts`) are worked out with the parts round them, as each output hangs on its
   inputs and the other way round, within what their datasheets say of their swing, speed and current.
+
+**Signals** (`stepped/`). A diode that's on or off, and a transistor made of two of them, are right for anything that
+switches and wrong for anything that amplifies. So a cluster is gone through in small steps instead, with the real
+curves, where those show: with a transistor in it, a diode that isn't an LED, or an LED or op-amp beside a capacitor or
+the signal generator (`bends` in `makeCluster`). The curves are Shockley's for a junction and Ebers and Moll's for a
+transistor, and an op-amp has a bandwidth and a slew rate.
+
+- Once nothing in it moves it rests, and costs nothing till something disturbs it. An oscillator stands still too,
+  balanced on a point, so `modes.ts` first asks whether any way it could move would grow; if one would, it's started.
+  Where nothing takes any time (no capacitor, no generator) it goes straight to where it ends up.
+- One that chips switch faster than there's time to follow (`leaveAside`) goes back to being on or off, and comes back
+  once it's switched less. One that the generator drives never does: that would sooner be slow than wrong. Above
+  about 20 kHz it is slow.
+
+- `stepped.ts` is the solver. Its steps are TR-BDF2, as long as the last one's error allows, 48 at least to a turn of
+  what drives it. It works a short stretch ahead and is read from that, so to `electrical.ts` it's like any other
+  cluster: a curve till something disturbs it. A step is made to end where a watched voltage is passed.
+- `elimination.ts` works out, once for a circuit, what has to be done to solve its equations. What only resistors and
+  capacitors touch is done once for a length of step, and only the rest at every look at the junctions.
+- `kernel.ts` writes all of a solve as WebAssembly for that one circuit (`wasm.ts` is the assembler), once there's been
+  enough to solve for that to pay. The same thing in plain TypeScript, in `stepped.ts`, does it till then, and where a
+  browser won't make code, and the tests hold one to the other.
+- It has coils and transformers too, which no part uses yet.
+
+**Sound.** The speaker, and a probe with headphones on (the button on its lane), each have an `Ear` (`ear.ts`). As the
+simulator goes from one event to the next, `Network.sum` gives it the area under a net's voltage for every 192,000th
+of a second, worked out from the curve the net is on rather than from readings of it: a square wave comes out clean,
+and what's too quick to hear comes out as nothing instead of as some other tone. The buzzers and the I2S amplifier make
+their own samples (`Voice`). All of it goes to the computer's speakers through `AmpSound` in `src/app/pico/host.ts`,
+as fast as the circuit runs, and not at all when it runs too slowly to be more than a stutter. Muted (the M key), the
+app doesn't ask for the speakers in the first place.
+
+The signal generator can play a sound into a circuit instead of a wave (`src/engine/sounds.ts`): a guitar and a drum
+kit, worked out there, or the first 8 seconds of a file (`src/app/sound-file.ts`), which are kept in the circuit, a
+byte a sample. To a cluster that's a `Wave` with a `play`, so it's always gone through in steps.
+
+**Live sound.** A generator can also play what comes in from a microphone or a guitar's lead (`src/app/live/`). It's
+opened only from the generator's card, never by a circuit, and what comes in isn't kept. The desk waits for the screen,
+which is over 100 ms too late to play an instrument to, so what's heard is worked out by itself:
+
+- `worklet.ts`, on the computer's audio thread, hands over what came in and plays what comes back, 128 samples at a
+  time. `line.ts` is its queue. As many samples go out as come in, so its length is the delay: more after a gap, and
+  given back when it's never needed. About 8 ms does for the fuzz pedal; the computer's own input and output add theirs.
+- `src/engine/sim/live/` is a second `Simulator` on a thread of its own, with the same circuit, buttons and knobs.
+  `LiveIn` (`src/engine/live-in.ts`) says how far the sound is known, and the stepped solver doesn't look past that.
+- The desk's own simulator gets the same sound 60 ms late, for the scope and the probes, and plays nothing meanwhile.
+
+With a Nano or a Pico on the desk there's no second circuit, as its program and serial line are only there once: it's
+played from the desk, late.
 
 **The digital side** (`chips.ts`, `simulator.ts`). Each chip model works pin by pin, with
 electrical traits per logic family: 74LS outputs high at about 3.4 V with inputs floating at about
@@ -254,9 +303,13 @@ phone the session is in the desk's page and the view is a page of its own, `embe
 
 Spot checks against ngspice put a 555's period within 2 %. A red LED with 220 Ω is fitted to
 ngspice's generic red LED model. In a 2N3904 switch the base current comes out within 2 % and the
-collector current within 6 %. The model's limits: a transistor's Vbe is a fixed junction drop rather than
-the exponential curve, which matters for amplifiers, not switches; and time constants are
-approximate around several capacitors and a transistor in its active region.
+collector current within 6 %. A transistor switched too fast to be gone through in steps has a fixed junction drop for
+its Vbe rather than the exponential curve.
+
+Signals are checked against a second solver that shares nothing with the first (`tests/helpers/reference.ts`): an
+amplifier's gain comes out within 0.3 %, a fuzz face driven far into clipping within 2 %, and a phase-shift oscillator's
+period within 0.3 %. A two-transistor flip-flop's is within 0.1 % of its equations gone through on their own. Left out
+are the Early effect, temperature and how gain falls off at high currents.
 
 ## The phone app
 

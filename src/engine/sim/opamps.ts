@@ -18,6 +18,9 @@ export interface Amplifiers {
   readonly gain: number;
   /** Its output's resistance. */
   readonly ohms: number;
+  /** Where its gain has come down to 1, hertz, and the fastest its output can move, volts a second. */
+  readonly bandwidth: number;
+  readonly slew: number;
   /** What its inputs give out, amps: enough to say where one is with nothing on it. */
   readonly bias: number;
   /** What its output can do on `vcc` volts, volts above its − supply pin. */
@@ -95,6 +98,8 @@ export const OPAMP_MODELS: Readonly<Record<string, ChipModel>> = {
     units: DOUBLE,
     gain: 1e5,
     ohms: 40,
+    bandwidth: 1e6,
+    slew: 3e5,
     bias: 20e-9,
     limits: (vcc) => ({ high: Math.max(0.1, vcc - 1.4), low: 0.005, mid: vcc / 2, source: 0.04, sink: 0.02 }),
     range: (vcc) => [0, vcc - 1.5],
@@ -104,6 +109,8 @@ export const OPAMP_MODELS: Readonly<Record<string, ChipModel>> = {
     units: DOUBLE,
     gain: 4e5,
     ohms: 60,
+    bandwidth: 1e6,
+    slew: 6e5,
     bias: 1e-12,
     limits: (vcc) => ({ high: vcc - 0.01, low: 0.01, mid: vcc / 2, source: 0.023, sink: 0.023 }),
     range: (vcc) => [-0.3, vcc + 0.3],
@@ -113,6 +120,8 @@ export const OPAMP_MODELS: Readonly<Record<string, ChipModel>> = {
     units: DOUBLE,
     gain: 2e5,
     ohms: 100,
+    bandwidth: 3e6,
+    slew: 1.3e7,
     bias: 65e-12,
     limits: (vcc) => ({ high: vcc - 1.5, low: 1.5, mid: vcc / 2, source: 0.026, sink: 0.026 }),
     range: (vcc) => [3, vcc],
@@ -121,15 +130,19 @@ export const OPAMP_MODELS: Readonly<Record<string, ChipModel>> = {
     units: [{ plus: 3, minus: 2, out: 6 }],
     gain: 2e5,
     ohms: 75,
+    bandwidth: 1e6,
+    slew: 5e5,
     bias: 80e-9,
     limits: (vcc) => ({ high: vcc - 1.2, low: 1.8, mid: vcc / 2, source: 0.025, sink: 0.025 }),
     range: (vcc) => [2, vcc - 2],
   }),
-  // Two comparators. Their outputs only pull down, so each needs a resistor up to whatever counts as high.
+  // Two comparators, across in a microsecond or so. Their outputs only pull down, so each needs a resistor up to whatever counts as high.
   LM393: amplifier(8, 4, 2, 36, {
     units: DOUBLE,
     gain: 2e5,
     ohms: 32,
+    bandwidth: 1e9,
+    slew: 1e9,
     bias: 25e-9,
     limits: () => ({ high: 100, low: 0, mid: 0, source: 0, sink: 0.016 }),
     range: (vcc) => [0, vcc - 1.5],

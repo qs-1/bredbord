@@ -59,7 +59,7 @@ import {
   SCOPE_VOLTS_PER_DIV,
   stepSetting,
 } from '../../engine/scope';
-import { GENERATOR_SIZE, WAVES } from '../../engine/generator';
+import { GENERATOR_SIZE, wavesOf } from '../../engine/generator';
 import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../../engine/supply';
 import { writeFlag } from '../../ui/settings';
 import type { ScreenTag } from '../../ui/tags';
@@ -72,7 +72,7 @@ import { Markers, MAX_PROBES, ProbePins, type MarkerTone } from '../../view/mark
 import { ghostify } from '../../view/materials';
 import type { ScopeControl, ScopeKnob } from '../../view/scope';
 import type { SupplyKnob } from '../../view/supply';
-import { isGeneratorKnob, type GeneratorControl, type GeneratorKnob } from '../../view/generator';
+import { isGeneratorKnob, type GeneratorControl } from '../../view/generator';
 import type { View } from '../../view/view';
 import { bendPoints, WIRE_RADIUS, type PendingWire } from '../../view/wires';
 import type { HoleHit, ItemRef, SceneSync } from '../scene-sync';
@@ -102,6 +102,8 @@ import {
   scopeKeyChange,
   generatorDragged,
   generatorNotched,
+  generatorSets,
+  generatorWave,
   setGeneratorSettings,
   setScopeSettings,
   setSupplySettings,
@@ -229,7 +231,7 @@ type Gesture =
   /** A potentiometer's knob being turned while the circuit runs. */
   | (Pressed & { kind: 'knob'; id: Id; was: number })
   /** A signal generator's knob being turned. */
-  | (Pressed & { kind: 'generator-knob'; id: Id; knob: GeneratorKnob; was: number })
+  | (Pressed & { kind: 'generator-knob'; id: Id; knob: ReturnType<typeof generatorSets>; was: number })
   /** A bench supply's knob being turned. */
   | (Pressed & { kind: 'supply-knob'; id: Id; knob: SupplyKnob; was: number })
   /**
@@ -1514,8 +1516,11 @@ export class Tools {
   /** A press of one of a generator's keys: on to the next wave (`back`: the one before), or its output on or off. */
   private pressGenerator(g: GeneratorDoc, key: GeneratorControl, back: boolean): void {
     if (key === 'output') this.setGenerator(g.id, { off: !g.off });
-    else if (key === 'wave')
-      this.setGenerator(g.id, { wave: WAVES[(WAVES.indexOf(g.wave) + (back ? 2 : 1)) % WAVES.length] });
+    else if (key === 'wave') {
+      const waves = wavesOf(g);
+      const next = (waves.indexOf(g.wave) + (back ? waves.length - 1 : 1)) % waves.length;
+      this.setGenerator(g.id, generatorWave(g, waves[next]));
+    }
   }
 
   /**
@@ -2026,8 +2031,10 @@ export class Tools {
     if (item.kind === 'generator') {
       const g = this.sync.generator(item.id);
       if (!g || !item.setting) return slide(g);
-      if (isGeneratorKnob(item.setting))
-        return capture({ kind: 'generator-knob', ...at, id: item.id, knob: item.setting, was: g[item.setting] });
+      if (isGeneratorKnob(item.setting)) {
+        const knob = generatorSets(g, item.setting);
+        return capture({ kind: 'generator-knob', ...at, id: item.id, knob, was: g[knob] ?? 1 });
+      }
       this.pressGenerator(g, item.setting, e.shiftKey);
       return capture({ kind: 'control' });
     }
@@ -2428,7 +2435,7 @@ export class Tools {
     if (supply) return supply.hole === '-' ? 'black' : 'red';
     if (ends.some((r) => s.meter(r.board))) return 'red';
     const scope = ends.find((r) => s.scope(r.board));
-    if (scope) return scope.hole === 'CH1' ? 'yellow' : 'blue';
+    if (scope) return scope.hole === 'CH1' ? 'yellow' : 'purple';
     return null;
   }
 
@@ -2460,8 +2467,9 @@ export class Tools {
       if (Math.abs(this.wheelSum) < 40 && Math.abs(e.deltaY) < 40) return;
       const by = -Math.sign(this.wheelSum);
       this.wheelSum = 0;
-      const was = this.sync.generator(item.id)?.[item.setting] ?? 0;
-      this.setGenerator(item.id, { [item.setting]: generatorNotched(item.setting, was, by, e.shiftKey) });
+      const g = this.sync.generator(item.id);
+      const knob = generatorSets(g ?? undefined, item.setting);
+      this.setGenerator(item.id, { [knob]: generatorNotched(knob, g?.[knob] ?? 1, by, e.shiftKey) });
       return;
     }
     if (item?.kind === 'scope' && item.control && SCOPE_KNOB_SET.has(item.control)) {

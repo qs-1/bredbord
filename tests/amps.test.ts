@@ -40,6 +40,11 @@ class Rig {
     this.net.solveDirty(this.t, () => {});
     return this;
   }
+  /** Runs on, looking every `every` seconds. */
+  look(seconds: number, every: number, each: (t: number) => void): this {
+    for (const end = this.t + seconds; this.t < end;) each(this.run(every).t);
+    return this;
+  }
   run(seconds: number, each: (t: number) => void = () => {}): this {
     const { net } = this;
     const end = this.t + seconds;
@@ -125,13 +130,16 @@ describe('op-amps', () => {
     const rig = new Rig(0).amp('a', 'b', 'c').r('a', 'c', 1000).r('a', '0', 1000).r('b', 'c', R).c('b', '0', C, 0.1);
     const turns: number[] = [];
     let was = 0;
-    rig.go().run(0.05, (t) => {
+    rig.go().look(0.05, 5e-6, (t) => {
       const now = Math.sign(rig.v('c'));
       if (now !== was && now) turns.push(t);
       was = now;
     });
     const period = (turns.at(-1)! - turns[4]) / ((turns.length - 5) / 2);
-    expect(period / (2 * R * C * Math.log(3))).toBeCloseTo(1, 2);
+    // Crossing 20 V at half a volt a microsecond takes a while, too, though the capacitor doesn't wait for all of it.
+    const [charging, crossing] = [2 * R * C * Math.log(3), 2 * (20 / 5e5)];
+    expect(period).toBeGreaterThan(charging + crossing / 2);
+    expect(period).toBeLessThan(charging + crossing);
   });
 
   it('make a triangle and a square between two of them', () => {
@@ -139,7 +147,7 @@ describe('op-amps', () => {
     const rig = new Rig(0).amp('0', 'a', 'b').r('d', 'a', 10_000).c('a', 'b', 1e-6);
     rig.amp('c', '0', 'd').r('b', 'c', 1000).r('c', 'd', 2000).go();
     let [low, high, turns, was] = [0, 0, 0, 0];
-    rig.run(0.2, () => {
+    rig.look(0.2, 1e-4, () => {
       low = Math.min(low, rig.v('b'));
       high = Math.max(high, rig.v('b'));
       if (Math.sign(rig.v('d')) !== was) turns++;

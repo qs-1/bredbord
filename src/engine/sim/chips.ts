@@ -406,6 +406,8 @@ export interface ChipModel {
    * winding, a resistance that follows the light. Without power they're open, or as `rest` leaves them.
    */
   joins?: readonly (readonly [number, number])[];
+  /** The two pins it makes a sound of the voltage across, for a module whose `sound` is an `Ear`. */
+  hears?: readonly [number, number];
   /**
    * Which of its `joins`, by number, only carry current from their first pin to their second, and only past the
    * volts they're set with: a driver's output transistors and the diodes round them.

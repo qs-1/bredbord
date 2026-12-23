@@ -67,6 +67,25 @@ describe('sharing frames between the circuit and the desk', () => {
     expect(pace.behind).toBe(true);
   });
 
+  it('has a circuit that’s being heard keep up, though frames keep coming late for some other reason', () => {
+    // Every other one is, as on a laptop with a slow graphics card, so the circuit's share is learnt to be little.
+    const share = (playing: boolean): number => {
+      const pace = new Pace();
+      pace.playing = playing;
+      let [now, ran, all] = [0, 0, 0];
+      for (let k = 0; k < 600; k++) {
+        const gap = k % 2 ? VSYNC : 2 * VSYNC;
+        now += gap;
+        const { budget } = pace.frame(now, gap, false);
+        pace.ran(gap / 1000, gap / 2000, budget);
+        if (k > 300) [ran, all] = [ran + budget, all + VSYNC];
+      }
+      return ran / all;
+    };
+    expect(share(false)).toBeLessThan(0.5);
+    expect(share(true)).toBeGreaterThan(0.8);
+  });
+
   it('draws every frame while the view moves, however far behind the circuit is', () => {
     const pace = new Pace();
     run(pace, 3, { desk: 8, work: 3000 });

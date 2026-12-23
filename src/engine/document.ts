@@ -29,6 +29,7 @@ import {
 } from './circuit';
 import { PARTS, pinCount } from './parts';
 import { GENERATOR_HOLES, GENERATOR_USUAL, WAVES, withinReach } from './generator';
+import { OWN_LENGTH } from './sounds';
 import { SUPPLY_HOLES, SUPPLY_MAX_AMPS, SUPPLY_MAX_VOLTS, SUPPLY_MIN_AMPS } from './supply';
 import { isMeterMode, METER_HOLES } from './meter';
 import {
@@ -65,6 +66,8 @@ const isId = (x: unknown): x is string => typeof x === 'string' && x.length > 0 
 const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
+/** The longest a sound of your own can be as it's saved. */
+const SOUND_MAX = 4 * Math.ceil(OWN_LENGTH / 3);
 /**
  * The most of each thing a circuit can hold, far past anything built by hand (Ben's whole 8-bit
  * computer is 14 boards, ~300 parts and ~730 wires), so a broken or hostile file can't swamp the app.
@@ -140,6 +143,9 @@ const KNOWN = {
     volts: true,
     offset: true,
     off: true,
+    speed: true,
+    sound: true,
+    soundName: true,
   } satisfies Fields<GeneratorDoc>,
   probe: { id: true, at: true, break: true } satisfies Fields<ProbeDoc>,
   note: { id: true, at: true, text: true, off: true } satisfies Fields<NoteDoc>,
@@ -296,6 +302,9 @@ export function readDoc(raw: unknown): ReadResult {
         hz: number('hz'),
         volts: number('volts'),
         offset: number('offset'),
+        ...(isNumber(g.speed) ? { speed: g.speed } : {}),
+        ...(typeof g.sound === 'string' && g.sound.length <= SOUND_MAX ? { sound: g.sound } : {}),
+        ...(typeof g.soundName === 'string' ? { soundName: g.soundName.slice(0, 200) } : {}),
       };
       generators.push(
         carryOver<GeneratorDoc>(withinReach({ ...read, ...(g.off === true ? { off: true } : {}) }), g, KNOWN.generator),

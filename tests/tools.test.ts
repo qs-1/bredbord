@@ -13,6 +13,8 @@ import {
   scopeKeyChange,
   generatorDragged,
   generatorNotched,
+  generatorSets,
+  generatorWave,
   setGeneratorSettings,
   setScopeSettings,
   setSupplySettings,
@@ -115,6 +117,27 @@ describe('document edits', () => {
     expect(s).toMatchObject({ volts: 30, limit: 0.1 });
     setSupplySettings(s, { volts: 3.14159 });
     expect(s.volts).toBe(3.14);
+  });
+
+  it('has a signal generator play a sound at what a guitar gives, unless somebody has set it', () => {
+    const doc = bench();
+    addDeskItem(doc, 'generator', { x: 0, z: 100 });
+    const g = doc.generators![0];
+    setGeneratorSettings(g, generatorWave(g, 'guitar'));
+    expect(g).toMatchObject({ wave: 'guitar', volts: 0.2, offset: 0, hz: 1000 });
+    // Its first knob is then how fast it's played, and turned there and back it's nothing to save.
+    expect([generatorSets(g, 'hz'), generatorSets(g, 'volts')]).toEqual(['speed', 'volts']);
+    setGeneratorSettings(g, { speed: generatorDragged('speed', 1, -120) });
+    expect(g.speed).toBe(0.5);
+    setGeneratorSettings(g, { speed: generatorNotched('speed', 0.95, 1, false) });
+    expect(g).not.toHaveProperty('speed');
+    // And back, to what a chip can take.
+    setGeneratorSettings(g, generatorWave(g, 'square'));
+    expect(g).toMatchObject({ wave: 'square', volts: 5, offset: 2.5 });
+    expect(generatorSets(g, 'hz')).toBe('hz');
+    setGeneratorSettings(g, { volts: 1 });
+    setGeneratorSettings(g, generatorWave(g, 'drums'));
+    expect(g).toMatchObject({ wave: 'drums', volts: 1, offset: 2.5 });
   });
 
   it('keeps a signal generator to what it can do, however its knobs are turned', () => {

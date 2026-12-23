@@ -6,15 +6,18 @@ import * as make from '../src/app/examples/make/projects';
 import { Checker } from '../src/engine/check';
 import type { CircuitDoc, PartDoc } from '../src/engine/circuit';
 import { Connectivity } from '../src/engine/netlist';
+import { Ear } from '../src/engine/sim/ear';
 import { lcdText } from '../src/engine/sim/lcd';
 import type { Lcd1602I2c } from '../src/engine/sim/modules/lcd1602-i2c';
 import type { Pixels } from '../src/engine/sim/modules/pixels';
 import type { Ssd1306 } from '../src/engine/sim/modules/ssd1306';
 import { Simulator } from '../src/engine/sim/simulator';
+import { soundSince } from '../src/engine/sim/sound';
 import { usePico } from './helpers/rig';
 import { firmware } from './helpers/sketch';
 
-const FILES = ['parking-sensor', 'keypad-lock', 'led-ring', 'weather-station', 'low-pass-filter'] as const;
+const PROGRAMS = ['parking-sensor', 'keypad-lock', 'led-ring', 'weather-station'] as const;
+const FILES = [...PROGRAMS, 'low-pass-filter', 'fuzz-pedal'] as const;
 const path = (file: string): string => `src/app/examples/${file}`;
 const text = (file: string): string => readFileSync(path(`make/${file}`), 'utf8').replaceAll('\r\n', '\n');
 const sketch = async (name: string): Promise<make.Program> => {
@@ -31,6 +34,7 @@ if (process.env.MAKE_EXAMPLES) {
     'led-ring': make.ledRing(await sketch('led-ring')),
     'weather-station': make.weatherStation({ source: program, data: btoa(program) }),
     'low-pass-filter': make.lowPassFilter(),
+    'fuzz-pedal': make.fuzzPedal(),
   };
   for (const name of FILES) writeFileSync(path(`${name}.breadboard.json`), `${JSON.stringify(made[name], null, 2)}\n`);
 }
@@ -101,6 +105,7 @@ describe('the examples with a program', () => {
     expect(pico.source).toBe(text('weather-station.py'));
     expect(atob(pico.data!)).toBe(pico.source);
     expect(saved('low-pass-filter')).toEqual(JSON.parse(JSON.stringify(make.lowPassFilter())));
+    expect(saved('fuzz-pedal')).toEqual(JSON.parse(JSON.stringify(make.fuzzPedal())));
   });
 
   it('beeps faster and changes its light as something gets nearer', () => {
@@ -206,4 +211,34 @@ describe('the examples with a program', () => {
     expect(swing(1000)).toBeCloseTo(0.705, 1);
     expect(swing(10_000)).toBeCloseTo(0.099, 1);
   });
+
+  it('makes a fuzz of a guitar: louder, cut flat at both ends, and as much as its pots say', () => {
+    /** What's at some holes with the pots so: how high and low each goes, and how much of the time it's near either. */
+    const at = (fuzz: number, volume: number, ...holes: string[]): { swing: number; flat: number }[] => {
+      const doc = saved('fuzz-pedal');
+      doc.parts.filter((p) => p.def === 'pot').forEach((p, i) => (p.state = [fuzz, volume][i]));
+      const r = new Running(doc);
+      const ears = holes.map((hole) => ({ net: r.sim.netOf({ board: 'b1', hole }), ear: new Ear((v) => v) }));
+      r.sim.ears = ears;
+      r.run(1.4);
+      expect(r.quiet).toBe(true);
+      return ears.map(({ ear }) => {
+        const heard = soundSince(ear, ear.written - 24_000)!.samples;
+        const [low, high] = [heard.reduce((m, v) => Math.min(m, v)), heard.reduce((m, v) => Math.max(m, v))];
+        const near = heard.filter((v) => v < low + (high - low) * 0.15 || v > high - (high - low) * 0.15).length;
+        return { swing: high - low, flat: near / heard.length };
+      });
+    };
+    const [guitar, full, loud] = at(0, 0, 'a9', 'd26', 'a37');
+    const [less] = at(1000, 0, 'd26');
+    const [down] = at(0, 900, 'a37');
+    expect(guitar.swing).toBeLessThan(0.2);
+    expect(guitar.flat).toBeLessThan(0.1);
+    // At the second transistor's collector it goes nearly as far as the 9 V lets it, and stays there.
+    expect(full.swing).toBeGreaterThan(7);
+    expect(full.flat).toBeGreaterThan(0.75);
+    expect(less.flat).toBeLessThan(0.6);
+    expect(loud.swing).toBeGreaterThan(guitar.swing * 1.5);
+    expect(down.swing).toBeLessThan(loud.swing / 5);
+  }, 60_000);
 });

@@ -3,8 +3,8 @@
 // while the circuit runs, live readings. Several things selected at once get no card.
 
 import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
-import { WIRE_COLORS, type HoleRef, type Id, type PartDoc } from '../engine/circuit';
-import { GENERATOR_RANGE, GENERATOR_USUAL, WAVE_NAMES, WAVES } from '../engine/generator';
+import { WIRE_COLORS, type GeneratorDoc, type HoleRef, type Id, type PartDoc } from '../engine/circuit';
+import { GENERATOR_RANGE, GENERATOR_USUAL, isRecorded, isSound, WAVE_NAMES, WAVES } from '../engine/generator';
 import { meterDisplay, METER_MODES, MODE_NAMES } from '../engine/meter';
 import { formatFrequency, formatVolts } from '../engine/scope';
 import {
@@ -34,6 +34,8 @@ import { bounces, encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
 import { programmable } from '../code/programs';
 import type { Switching } from '../app/simulation';
+import { readSound } from '../app/sound-file';
+import { generatorWave } from '../app/tools/edits';
 import { describeSwitching } from '../app/tools/describe';
 import {
   Card,
@@ -202,6 +204,8 @@ export class Inspector {
   /** Stops the card copying a scope's screen, once the card goes. */
   private stopScope: (() => void) | null = null;
   private filePick: Id | null = null;
+  /** The signal generator a sound file is being picked for. */
+  private soundFor: Id | null = null;
   /** Where each memory chip's hex view starts. */
   private readonly memFrom = new Map<Id, number>();
   private readonly deps: InspectorDeps;
@@ -221,6 +225,14 @@ export class Inspector {
       if (!file || !target) return;
       const { store, toast } = this.deps;
       loadRomFile(store, target, file).then(toast, () => toast('Couldn’t read that file'));
+    });
+    const sound = $<HTMLInputElement>('#sound-file');
+    sound.addEventListener('change', () => {
+      const file = sound.files?.[0];
+      const target = this.soundFor;
+      sound.value = '';
+      this.soundFor = null;
+      if (file && target) void this.loadSound(target, file);
     });
   }
 
@@ -285,7 +297,9 @@ export class Inspector {
       }
       case 'generator': {
         const g = doc.generators?.find((x) => x.id === sel.id);
-        return g ? `generator|${sel.id}|${g.wave}|${!!g.off}|${live}` : '';
+        return g
+          ? `generator|${sel.id}|${g.wave}|${g.soundName}|${!!g.off}|${live}|${g.wave === 'live' ? this.inputsKey() : ''}`
+          : '';
       }
       case 'wire': {
         const wire = doc.wires.find((w) => w.id === sel.id);
@@ -554,17 +568,43 @@ export class Inspector {
 
   private generatorCard(id: Id, card: Card): void {
     const { store, tools, sim, sync } = this.deps;
-    const now = () => store.doc.generators?.find((x) => x.id === id) ?? { ...GENERATOR_USUAL, off: false };
-    card.row(
-      'Wave',
-      choice(
-        WAVES.map((w) => [w, WAVE_NAMES[w]] as const),
-        now().wave,
-        (wave) => tools.setGenerator(id, { wave }, true),
+    const now = (): Omit<GeneratorDoc, 'id' | 'x' | 'z'> =>
+      store.doc.generators?.find((x) => x.id === id) ?? { ...GENERATOR_USUAL, off: false };
+    const { wave: gives, sound, soundName } = now();
+    const pick = (): void => {
+      this.soundFor = id;
+      $<HTMLInputElement>('#sound-file').click();
+    };
+    const waits = (w: (typeof WAVES)[number]): boolean => (w === 'file' && !sound) || (w === 'live' && !sim.live?.on);
+    const wave = select(
+      WAVES.filter((w) => w !== 'live' || sim.live).map(
+        (w) => [w, w !== gives && waits(w) ? `${WAVE_NAMES[w]}…` : WAVE_NAMES[w]] as const,
       ),
+      gives,
+      (w) => {
+        if (!waits(w)) return tools.setGenerator(id, generatorWave(now(), w), true);
+        // Nothing changes until there's a file, or something coming in.
+        wave.value = gives;
+        syncSelect(wave);
+        if (w === 'file') pick();
+        else void this.takeIn(id);
+      },
+      'Wave',
     );
+    card.row('Wave', wave);
+    if (gives === 'live') this.inputRows(id, card);
+    if (gives === 'file') {
+      const pair = el('div', 'pair');
+      const name = el('span', 'filename', soundName ?? 'No name');
+      name.title = soundName ?? '';
+      const other = el('button', 'btn', 'Change');
+      other.addEventListener('click', pick);
+      pair.append(name, other);
+      card.row('File', pair);
+    }
     for (const [key, label, unit] of [
-      ['hz', 'Frequency', 'Hz'],
+      ...(isRecorded(gives) ? [['speed', 'Speed', '×'] as const] : []),
+      ...(isSound(gives) ? [] : [['hz', 'Frequency', 'Hz'] as const]),
       ['volts', 'Peak to peak', 'V'],
       ['offset', 'Offset', 'V'],
     ] as const) {
@@ -573,8 +613,8 @@ export class Inspector {
         label,
         numberField(
           card.live,
-          () => now()[key],
-          { min, max, step: 0.1, unit, label },
+          () => now()[key] ?? 1,
+          { min, max, step: key === 'speed' ? 0.05 : 0.1, unit, label },
           (v) => tools.setGenerator(id, { [key]: v }, true),
         ),
       );
@@ -585,11 +625,75 @@ export class Inspector {
     );
     card.reading('Giving', () => {
       const g = now();
-      if (!sim.isOn || g.off) return 'Nothing';
+      if (!sim.isOn || g.off || (g.wave === 'live' && !sim.live?.on)) return 'Nothing';
       const wired = ['OUT', 'GND'].every((hole) => sync.connectivity.members({ board: id, hole }).length > 1);
       if (!wired) return 'Its leads aren’t wired';
       return `${formatVolts(g.offset - g.volts / 2)} to ${formatVolts(g.offset + g.volts / 2)}`;
     });
+  }
+
+  /** What the rows for live input depend on. */
+  private inputsKey(): string {
+    const { live } = this.deps.sim;
+    return live ? JSON.stringify([live.on, live.asking, live.input, live.inputs]) : '';
+  }
+
+  /** Which microphone or input a generator plays, and how that goes. A circuit never opens one by itself. */
+  private inputRows(id: Id, card: Card): void {
+    const { live } = this.deps.sim;
+    if (!live) return;
+    if (!live.on) {
+      const on = el('button', 'btn', live.asking ? 'Asking the browser' : 'Turn on');
+      on.disabled = live.asking;
+      on.addEventListener('click', () => void this.takeIn(id));
+      card.row('Input', on);
+      return;
+    }
+    const known = live.inputs.some((i) => i.id === live.input);
+    card.row(
+      'Input',
+      select(
+        [
+          ...(known ? [] : [[live.input, 'The usual one'] as const]),
+          ...live.inputs.map((i) => [i.id, i.name] as const),
+        ],
+        live.input,
+        (input) => void this.takeIn(id, input),
+        'Input',
+      ),
+    );
+    card.reading('Hearing', () => {
+      const loud = live.loudness;
+      if (loud > 0.98) return 'Too loud, it’s cut off';
+      return loud > 0.05 ? 'Loud enough' : loud > 0.004 ? 'Something quiet' : 'Nothing';
+    });
+    card.reading('Delay', () => {
+      const { playing } = live;
+      if (!playing) return this.deps.sim.isListening ? 'Over 100 ms' : 'Listen to a probe to hear it';
+      if (playing.late) return 'Too slow to hear';
+      return playing.delay ? `About ${Math.round(playing.delay * 1000)} ms` : 'Starting';
+    });
+  }
+
+  /** Opens an input for generator `id` to play, which the browser asks about first. */
+  private async takeIn(id: Id, input?: string): Promise<void> {
+    const { sim, store, tools, toast } = this.deps;
+    const wrong = await sim.live?.start(input);
+    if (wrong) return toast(wrong);
+    const g = store.doc.generators?.find((x) => x.id === id);
+    if (!g) return sim.live?.stop();
+    if (g.wave !== 'live') tools.setGenerator(id, generatorWave(g, 'live'), true);
+    if (input === undefined) toast('Wear headphones, or it may howl', 7000);
+  }
+
+  private async loadSound(id: Id, file: File): Promise<void> {
+    const read = await readSound(file);
+    if (typeof read === 'string') return this.deps.toast(read);
+    const { says, ...sound } = read;
+    const g = this.deps.store.doc.generators?.find((x) => x.id === id);
+    if (!g) return;
+    this.deps.tools.setGenerator(id, { ...generatorWave(g, 'file'), ...sound }, true);
+    this.deps.toast(says);
   }
 
   private meterCard(id: Id, card: Card): void {

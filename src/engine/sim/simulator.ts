@@ -4,7 +4,7 @@
 // react in passes, one gate delay each, until nothing changes, so flip-flops see clean edges.
 
 import type { CircuitDoc, GeneratorDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
-import { GENERATOR_OHMS, waveOf } from '../generator';
+import { GENERATOR_OHMS, isSound, waveOf } from '../generator';
 import type { Connectivity } from '../netlist';
 import { SHUNT_A, SHUNT_MA } from '../meter';
 import {
@@ -20,6 +20,7 @@ import {
   type TransistorDef,
 } from '../parts';
 import { decodeBytes, encodeBytes } from '../roms';
+import { soundKey } from '../sounds';
 import { BOARD_VOLTS, levelsOf, sourcesOf, type Source } from '../sources';
 import type { Cpu65 } from './cpu65';
 import {
@@ -41,6 +42,7 @@ import {
   type FamilyTraits,
   type I2cBus,
 } from './chips';
+import { Ear, EAR_WIDTH } from './ear';
 import { Network, type NetCurve } from './electrical';
 import { AMP_MODEL, type AmpState } from './amp';
 import { NANO_REGULATORS, PICO_REGULATORS } from './board-power';
@@ -77,9 +79,10 @@ const EDGE_SWING = 1;
 const NO_SUPPLY = 0.3;
 /**
  * What every small-signal transistor here is made of: junctions conducting from 0.65 V (base–emitter) and
- * 0.58 V (base–collector), which leaves about 0.07 V across a saturated one, and reverse gain of 3.
+ * 0.58 V (base–collector), which leaves about 0.07 V across a saturated one. That's for one that's only switched:
+ * where its real curve is gone by, its saturation current and gains say all of it.
  */
-const TRANSISTOR_JUNCTIONS = { betaR: 3, emitter: { vf: 0.65, ohms: 50 }, collector: { vf: 0.58, ohms: 5 } };
+const TRANSISTOR_JUNCTIONS = { emitter: { vf: 0.65, ohms: 50 }, collector: { vf: 0.58, ohms: 5 } };
 
 /** Whether a push button's contacts chatter as they meet and part, as a real one's do; otherwise it's a clean switch. */
 export const bounces = (part: PartDoc): boolean => PARTS[part.def]?.kind === 'button' && !!((part.state ?? 0) & 1);
@@ -99,7 +102,13 @@ function chatterTimes(id: Id, at: number, down: boolean): number[] {
 
 /** Adds a transistor (legs emitter, base, collector); returns its index in the network. */
 function addTransistor(net: Network, def: TransistorDef, nets: readonly number[]): number {
-  return net.addTransistor(nets[2], nets[1], nets[0], { ...TRANSISTOR_JUNCTIONS, pnp: def.pnp, betaF: def.beta });
+  return net.addTransistor(nets[2], nets[1], nets[0], {
+    ...TRANSISTOR_JUNCTIONS,
+    pnp: def.pnp,
+    betaF: def.beta,
+    betaR: def.betaR,
+    is: def.is,
+  });
 }
 
 /**
@@ -123,7 +132,7 @@ function addPassive(
       light(net.addDiode(nets[0], nets[1], LED_VF[def.color], G_LED), -1);
       return true;
     case 'diode':
-      net.addDiode(nets[0], nets[1], def.vf, 1 / def.ohms);
+      net.addDiode(nets[0], nets[1], def.vf, 1 / def.ohms, def.curve && { ...def.curve, volts: 0 });
       if (def.zener) net.addDiode(nets[1], nets[0], def.zener, 1 / ZENER_OHMS);
       return true;
     case 'pot': {
@@ -527,7 +536,7 @@ class ChipRun implements ChipIO {
     );
     const spec = model.amplifiers;
     this.amplifiers = (spec?.units ?? []).map(({ plus, minus, out }) => ({
-      index: network.addAmp(nets[plus], nets[minus], nets[out], spec!.gain, 1 / spec!.ohms),
+      index: network.addAmp(nets[plus], nets[minus], nets[out], spec!.gain, 1 / spec!.ohms, spec!),
       bias: [nets[plus], nets[minus]].map((n) => network.addSlot(n)),
     }));
     const size = nets.length;
@@ -710,7 +719,10 @@ export function electricalKey(doc: CircuitDoc): string {
     (doc.supplies ?? []).map((s) => [s.id, s.volts, s.limit, !!s.off]),
     (doc.meters ?? []).map((m) => m.id),
     (doc.scopes ?? []).map((s) => s.id),
-    (doc.generators ?? []).map((g) => [g.id, g.wave, g.hz, g.volts, g.offset, !!g.off]),
+    (doc.generators ?? []).map((g) => [
+      ...[g.id, g.wave, g.hz, g.volts, g.offset, !!g.off],
+      ...(isSound(g.wave) ? [g.speed, g.wave === 'file' && soundKey(g.sound)] : []),
+    ]),
   ]);
 }
 
@@ -884,6 +896,7 @@ export class Simulator {
     this.tooFast = false;
     this.chips = [];
     this.clocked = [];
+    this.speakers = [];
     this.lights = [];
     this.caps = [];
     this.transistors = [];
@@ -1040,6 +1053,7 @@ export class Simulator {
     this.linkBuses();
     this.joinGroups(doc, partNets);
     net.compile(this.time);
+    net.passing = (n, v, t) => this.noteLevel(n, v, t);
     for (const chip of this.chips) this.mark(chip);
     if (!this.settle()) this.oscillating = true;
     this.ccWake = Infinity;
@@ -1080,6 +1094,11 @@ export class Simulator {
    * `netVoltsAt`. The oscilloscope uses it to draw their real curves.
    */
   between: ((from: number, to: number) => void) | null = null;
+
+  /** Nets that somebody is listening to, and what with. */
+  ears: readonly { net: number; ear: Ear }[] = [];
+  /** Parts that make a sound of the voltage across them. */
+  private speakers: ChipRun[] = [];
 
   /** A net's voltage at a time between now and the next event, for `between`: NaN if floating or off. */
   netVoltsAt(n: number, t: number): number {
@@ -1145,7 +1164,7 @@ export class Simulator {
       if (events >= maxEvents) return this.time - start;
       if (budget.deadline !== undefined && (events & 15) === 15 && performance.now() > budget.deadline)
         return this.time - start;
-      if (this.between && next > this.time) this.between(this.time, next);
+      if (next > this.time) this.passes(this.time, next);
       this.time = Math.max(this.time, next);
       if (this.time - burstStart > 1e-6) {
         burstStart = this.time;
@@ -1163,10 +1182,29 @@ export class Simulator {
       events++;
       if (budget.stop?.()) return this.time - start;
     }
-    if (this.between && target > this.time) this.between(this.time, target);
+    if (target > this.time) this.passes(this.time, target);
     this.time = target;
     net.advanceTo(target);
     return seconds;
+  }
+
+  /** Time goes by from `from` to `to` with nothing switching: for whoever records it or listens. */
+  private passes(from: number, to: number): void {
+    this.between?.(from, to);
+    for (const { model, nets, state } of this.speakers) {
+      const ear = (state?.module as ModuleState | undefined)?.sound;
+      if (ear instanceof Ear) this.hear(ear, nets[model.hears![0]], nets[model.hears![1]], from, to);
+    }
+    for (const { ear, net } of this.ears) this.hear(ear, net, -1, from, to);
+  }
+
+  /** Lets `ear` hear the voltage from net `b` up to net `a`; from 0 V, without a `b`. */
+  private hear(ear: Ear, a: number, b: number, from: number, to: number): void {
+    const net = this.net!;
+    ear.follow(from, to, (out) => {
+      if (a >= 0) net.sum(a, from, to, EAR_WIDTH, out);
+      if (b >= 0) net.sum(b, from, to, EAR_WIDTH, out, -1);
+    });
   }
 
   /**
@@ -1721,6 +1759,7 @@ export class Simulator {
     }
     this.chips.push(chip);
     if (model.clocked) this.clocked.push(chip);
+    if (model.hears) this.speakers.push(chip);
     const [plus, minus] = [chip.nets[model.vcc], chip.nets[model.gnd]];
     if (!model.passive && plus !== minus && !this.fixed.has(plus))
       this.draws.push({ chip, branch: net.addBranch(plus, minus, 0), amps: 0 });
@@ -2047,8 +2086,7 @@ export class Simulator {
    * and so does a timing capacitor swinging between 1/3 and 2/3 of the supply, but a level that only
    * sags under a load doesn't. Floating changes nothing.
    */
-  private noteLevel(n: number): void {
-    const v = this.net!.volts[n];
+  private noteLevel(n: number, v = this.net!.volts[n], at = this.time): void {
     if (Number.isNaN(v)) return;
     const was = this.edgeLevel[n];
     if (was >= 0 && this.told[n]) return;
@@ -2056,16 +2094,16 @@ export class Simulator {
     if (was < 0) {
       this.edgeLevel[n] = high ? 1 : 0;
       this.edgePeak[n] = v;
-      this.highFrom[n] = this.time;
+      this.highFrom[n] = at;
     } else if (was === 1) {
       if (!high && v <= this.edgePeak[n] - EDGE_SWING) {
-        this.highTotal[n] += this.time - this.highFrom[n];
+        this.highTotal[n] += at - this.highFrom[n];
         this.edgeLevel[n] = 0;
         this.edgePeak[n] = v;
       } else if (v > this.edgePeak[n]) this.edgePeak[n] = v;
     } else if (high && v >= this.edgePeak[n] + EDGE_SWING) {
       this.rises[n]++;
-      this.lastRise[n] = this.highFrom[n] = this.time;
+      this.lastRise[n] = this.highFrom[n] = at;
       this.edgeLevel[n] = 1;
       this.edgePeak[n] = v;
     } else if (v < this.edgePeak[n]) this.edgePeak[n] = v;

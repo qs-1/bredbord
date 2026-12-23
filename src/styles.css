@@ -1642,6 +1642,14 @@ select[data-dd] {
   padding: 0 10px;
   font-size: 12.5px;
 }
+.pair .filename {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* a channel's name over its rows, in the scope's Position and coupling fold */
 .chhead {
   display: flex;
@@ -2385,7 +2393,7 @@ a.primary {
 }
 /* the label column: the probe, its hole on one line (cut short with … if it must), its reading below */
 .lcol {
-  width: 184px;
+  width: 212px;
   flex: none;
   border-right: 1px solid var(--line);
 }
@@ -2448,8 +2456,13 @@ a.primary {
   min-width: 24px;
   visibility: hidden;
 }
-.lname:hover .ib {
+.lname:hover .ib,
+.lname .listen {
   visibility: visible;
+}
+.lname .listen.on {
+  background: var(--ink);
+  color: #fff;
 }
 /* what to read it as, out of the way until it's wanted */
 .lname .sel.dd {

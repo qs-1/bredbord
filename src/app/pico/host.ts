@@ -127,6 +127,21 @@ let players = 0;
 // A browser lets a page play only once it's been clicked or typed in.
 const wake = (): void => void speakers?.resume();
 
+let muted = false;
+export const isMuted = (): boolean => muted;
+/** Whether nothing makes a sound. It lets go of the speakers, and doesn't ask for them again till it's off. */
+export function setMuted(on: boolean): void {
+  muted = on;
+  if (on) hush();
+  for (const fn of muting) fn();
+}
+const muting = new Set<() => void>();
+export const onMuted = (fn: () => void): void => void muting.add(fn);
+function hush(): void {
+  void speakers?.close();
+  speakers = null;
+}
+
 /** What an amplifier or a buzzer plays: chunks laid end to end a little ahead of time, so one that's late leaves no gap. */
 export class AmpSound {
   /** Where the next chunk goes, counted in the speakers' own samples. */
@@ -135,18 +150,21 @@ export class AmpSound {
   private at = 0;
   private last = 0;
   private open = true;
+  /** The speakers it last played on: others start counting afresh. */
+  private on: AudioContext | null = null;
 
   constructor() {
     if (!players++) for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, wake, true);
   }
 
   play(samples: Float32Array, hz: number): void {
-    if (hz < 8000 || hz > 96000 || !samples.length) return;
+    if (muted || hz < 8000 || hz > 96000 || !samples.length) return;
     const ctx = (speakers ??= new AudioContext());
     if (ctx.state !== 'running') {
       void ctx.resume();
       return;
     }
+    if (this.on !== ctx) [this.on, this.next] = [ctx, 0];
     const { sampleRate } = ctx;
     const now = Math.ceil(ctx.currentTime * sampleRate);
     if (this.next < now) {
@@ -188,7 +206,6 @@ export class AmpSound {
     this.open = false;
     if (--players) return;
     for (const type of ['pointerdown', 'keydown']) window.removeEventListener(type, wake, true);
-    void speakers?.close();
-    speakers = null;
+    hush();
   }
 }

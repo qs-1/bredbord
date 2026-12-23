@@ -164,7 +164,7 @@ export class UI {
         tools,
         sim,
         sync,
-        toast: (m) => this.toast(m),
+        toast: (m, ms) => this.toast(m, ms),
         openCode: (id) => this.code.open(id),
         showBus: () => this.dock.show('bus'),
       },
@@ -225,6 +225,7 @@ export class UI {
     tools.onChange(() => this.refresh());
     store.subscribe(() => this.refresh());
     sim.onChange(() => this.refresh());
+    sim.live?.onChange(() => this.inspector.refresh());
     sim.onFrame(() => this.refreshClock());
     view.onCameraChange(() => this.syncViewButtons());
     this.refresh();

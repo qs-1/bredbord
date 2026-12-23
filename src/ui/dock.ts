@@ -143,7 +143,7 @@ export class Dock {
   private readonly lsvg = el('div', 'lsvg');
   private readonly canvas = el('canvas');
   private readonly g = this.canvas.getContext('2d')!;
-  private readonly labels: { value: HTMLElement; says: HTMLElement }[] = [];
+  private readonly labels: { value: HTMLElement; says: HTMLElement; listen: HTMLElement }[] = [];
   private rowsKey = '';
   private rows: Lane[] = [];
   /** What people picked for a probe to be read as. */
@@ -558,6 +558,12 @@ export class Dock {
         const v = at !== null ? valueAt(trace, at) : trace.v[trace.v.length - 1];
         text = Number.isFinite(v) ? `${v.toFixed(2)} V, ${levelOf(v).words}` : 'Floating';
       }
+      const heard = this.sim.heard(p.id);
+      if (heard === 'slow') text = 'Too slow to hear';
+      if (heard === 'muted') text = 'Muted';
+      label.listen.classList.toggle('on', heard !== 'no');
+      label.listen.setAttribute('aria-pressed', String(heard !== 'no'));
+      label.listen.dataset.tip = heard === 'no' ? 'Listen to this probe' : 'Stop listening';
       setText(label.value, text);
       const { role, decoder } = this.rows[i];
       if (role && decoder) setText(label.says, `${SPEAKS[role]}${decoder.baud ? `, ${decoder.baud} baud` : ''}`);
@@ -629,18 +635,26 @@ export class Dock {
         this.readAs.set(p.id, pick.value as Role);
         this.draw();
       });
+      const listen = el('button', 'ib listen');
+      listen.setAttribute('aria-label', 'Listen to this probe');
+      listen.append(icon('listen', true));
+      listen.addEventListener('click', () => {
+        this.sim.listen(this.sim.heard(p.id) === 'no' ? p.id : null);
+        this.draw();
+      });
       const remove = el('button', 'ib');
       remove.dataset.tip = 'Remove this probe';
       remove.setAttribute('aria-label', 'Remove this probe');
       remove.append(icon('close', true));
       remove.addEventListener('click', () => this.tool.removeProbe(p.id));
-      row.append(dot, text, pick, remove);
+      // Where it is it stays: what comes up as the mouse goes over the row comes up either side of it.
+      row.append(dot, text, pick, listen, remove);
       this.lcol.append(row);
       if (decoder || missing) {
         if (role) says.textContent = SPEAKS[role]!;
         this.lcol.append(says);
       }
-      this.labels.push({ value, says });
+      this.labels.push({ value, says, listen });
     });
     paintIcons(this.lcol);
   }

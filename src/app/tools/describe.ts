@@ -17,7 +17,7 @@ import {
   type ModuleDef,
   type PartDef,
 } from '../../engine/parts';
-import { WAVE_NAMES } from '../../engine/generator';
+import { isRecorded, speedSays, waveSays, WAVE_NAMES } from '../../engine/generator';
 import { formatFrequency, formatTime, formatVolts } from '../../engine/scope';
 import { sketchOf } from '../../engine/sim/nano';
 import type { ScreenTag } from '../../ui/tags';
@@ -184,13 +184,14 @@ export function describeItem(d: Describing, item: ItemRef): string[] {
         case 'output':
           return ['Output', g.off ? 'Off' : 'On'];
         case 'hz':
-          return ['Frequency', formatFrequency(g.hz)];
+          if (g.wave === 'live') return ['Frequency', 'Nothing to live input'];
+          return isRecorded(g.wave) ? ['Speed', speedSays(g.speed)] : ['Frequency', formatFrequency(g.hz)];
         case 'volts':
           return ['Amplitude', height];
         case 'offset':
           return ['Offset', `${g.offset.toFixed(2).replace('-', '−')} V`];
       }
-      return ['Signal generator', `${WAVE_NAMES[g.wave]}, ${formatFrequency(g.hz)}`, g.off ? 'Off' : height];
+      return ['Signal generator', waveSays(g), g.off ? 'Off' : height];
     }
     case 'part': {
       const p = doc.parts.find((x) => x.id === item.id);

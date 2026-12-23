@@ -400,6 +400,11 @@ const DRAWN = {
     rect(8.5, 21, 3.4, 6, '#1d1e20') +
     `<text x="14" y="20.2" font-size="5.4" fill="#cfd1d5">5VDC</text>` +
     `<path d="M36 16v4.4M36 32v-4.4M33.6 20.4h4.8v7.2h-4.8zM42 16v5.6h7.6l-1.4-2.8M42 32v-5.6h7.6l-1.4 2.8M46.4 16v2.6M46.4 32v-2.6M52 16v2.6M52 32v-2.6" fill="none" stroke="#cfd1d5" stroke-width=".9"/>`,
+  'speaker-8ohm':
+    `<path d="M27.5 34q-1 8-15.5 9.5M36.5 34q1 8 15.5 9.5" fill="none" stroke="#c9c6bf" stroke-width="2.6"/><path d="M27.5 34q-1 8-15.5 9.5M36.5 34q1 8 15.5 9.5" fill="none" stroke="#f4f3ef" stroke-width="1.6"/><path d="M12 43.5H7.5M52 43.5h4.5" stroke="#b9bcc1" stroke-width="1"/>` +
+    `<circle cx="32" cy="20" r="17" fill="#b4b8bd"/><circle cx="32" cy="20" r="15.9" fill="#2a2b2e"/><circle cx="32" cy="20" r="13.4" fill="#101113"/>` +
+    `<circle cx="32" cy="20" r="7.4" fill="none" stroke="#3a3c40" stroke-width="1.1"/><circle cx="32" cy="20" r="4.5" fill="none" stroke="#3a3c40" stroke-width="1.1"/>` +
+    `<path d="M22.5 13.5q4.5-6 12-5.5" fill="none" stroke="#5d6066" stroke-width="1.3" stroke-linecap="round"/>`,
   'buzzer-active': buzzer(''),
   'buzzer-passive': buzzer(
     '<path d="M50 17.5q3.6 6.5 0 13M54.6 14.6q5.2 9.4 0 18.8" fill="none" stroke="#8c9096" stroke-width="1.5" stroke-linecap="round"/>',

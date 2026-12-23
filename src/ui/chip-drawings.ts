@@ -520,6 +520,11 @@ export const BLOCK_LAYOUTS: Readonly<Record<string, BlockLayout>> = {
       [57, 56.5],
     ],
   },
+  'speaker-8ohm': {
+    leads: 'M37 12.5H26V19.5H19M37 34.5H26V27.5H19',
+    bodies: [rect(12, 15.5, 19, 31.5), 'M12 15.5L3 6.5V40.5L12 31.5Z'],
+    width: 37,
+  },
   'motor-dc': {
     leads: 'M37 12.5H16V15M37 34.5H16V32',
     bodies: ['M16 15A8.5 8.5 0 0 1 16 32A8.5 8.5 0 0 1 16 15Z'],

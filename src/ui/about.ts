@@ -216,6 +216,10 @@ const BY_ID: Readonly<Record<string, About>> = {
   'buzzer-passive': {
     text: 'Has no sound of its own: it plays the tone it’s driven with, from tone() on an Arduino or PWM on a Pico, so it can play tunes. A steady voltage only makes it click.',
   },
+  'speaker-8ohm': {
+    text: 'Plays whatever voltage is across it, either way round. It’s only 8 Ω, so it takes far more current than a pin or an op-amp gives: put a transistor in front of it, and a capacitor of 100 µF or more in line to keep a steady voltage off it. Being so small it hardly plays anything under 600 Hz. More than half a watt ruins it.',
+    datasheet: 'https://www.adafruit.com/product/1890',
+  },
   'stepper-28byj48': {
     text: 'Turns in steps, 2048 to a turn, so a program always knows where it is. IN1 to IN4 switch its four coils through the ULN2003 on its board, with an LED for each, and + and − bring it 5 V. With Stepper.h, give its pins in the order IN1, IN3, IN2, IN4. Past about 15 turns a minute it misses steps.',
     datasheet: 'https://components101.com/sites/default/files/component_datasheet/28byj48-step-motor-datasheet.pdf',

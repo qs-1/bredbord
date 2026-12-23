@@ -15,4 +15,5 @@ export const EXAMPLE_LIST: readonly { title: string }[] = [
   { title: 'LED ring' },
   { title: 'Weather station' },
   { title: 'Low-pass filter' },
+  { title: 'Fuzz pedal' },
 ];

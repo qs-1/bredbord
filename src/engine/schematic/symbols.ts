@@ -3,6 +3,7 @@
 // boxes with their inputs on the left and outputs on the right, and logic chips show their gates.
 
 import type { GeneratorDoc, PartDoc } from '../circuit';
+import { isSound, WAVE_NAMES } from '../generator';
 import { buttonPairs, formatFarads, PARTS, type PartDef } from '../parts';
 import { formatFrequency, formatVolts } from '../scope';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../sim/chips';
@@ -107,6 +108,12 @@ function capacitor(value: string, polar: boolean): Sym {
   const body: Prim[] = [{ k: 'path', ink: 'sym', d: pen.d }];
   if (polar) body.push({ k: 'path', ink: 'sym', d: new Pen().line(10, -7, 14, -7).line(12, -9, 12, -5).d });
   return twoLegged(body, value);
+}
+
+function loudspeaker(value: string): Sym {
+  const pen = new Pen().line(10, 0, 15, 0).line(25, 0, 30, 0).M(15, -5).L(25, -5).L(25, 5).L(15, 5).Z();
+  pen.M(15, -5).L(10, -13).L(30, -13).L(25, -5);
+  return twoLegged([{ k: 'path', ink: 'sym', d: pen.d }], value);
 }
 
 /** An LED's light in the schematic: its own colour, darkened where it would be faint on paper. */
@@ -819,7 +826,7 @@ export function partSymbol(part: PartDoc): Sym | null {
     case 'amp':
       return amp(def);
     case 'module':
-      return moduleBox(def);
+      return def.id === 'speaker-8ohm' ? loudspeaker('8 ohm') : moduleBox(def);
     case 'power':
       return powerModule();
   }
@@ -831,8 +838,14 @@ export function supplySymbol(volts: number): Sym {
 }
 
 /** A signal generator: a source with its wave inside, OUT at the top. */
-export function generatorSymbol({ wave, hz, volts }: Pick<GeneratorDoc, 'wave' | 'hz' | 'volts'>): Sym {
+export function generatorSymbol(g: Pick<GeneratorDoc, 'wave' | 'hz' | 'volts' | 'speed'>): Sym {
+  const { wave, hz, volts } = g;
   const inside = new Pen();
+  if (isSound(wave)) {
+    // A few plucks of a string.
+    for (const [i, high] of [2, 6, 4, 7, 3, 5, 2].entries()) inside.line(3 * i - 9, 20 - high, 3 * i - 9, 20 + high);
+    return source(`${WAVE_NAMES[wave].toLowerCase()}, ${formatVolts(volts)} p-p`, inside);
+  }
   if (wave === 'sine') inside.M(-7, 20).C(-4.5, 11, -2.5, 11, 0, 20).C(2.5, 29, 4.5, 29, 7, 20);
   else if (wave === 'triangle') inside.M(-7, 20).L(-3.5, 15).L(3.5, 25).L(7, 20);
   else inside.M(-7, 20).L(-7, 15).L(0, 15).L(0, 25).L(7, 25).L(7, 20);

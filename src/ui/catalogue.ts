@@ -168,8 +168,8 @@ function build(): CatalogueEntry[] {
   );
   part(
     'i2s-amp',
-    'Speaker',
-    'I2S amplifier, MAX98357A',
+    'I2S amplifier',
+    'MAX98357A, with a speaker',
     'Switches and displays',
     'amp',
     'sound audio max98357 i2s loudspeaker buzzer music',
@@ -340,6 +340,7 @@ function build(): CatalogueEntry[] {
     'Sensors and motors',
     'tune melody tone beeper music',
   );
+  module('speaker-8ohm', 'Speaker', '8 Ω, on two wires', 'Sensors and motors', 'loudspeaker audio music sound 0.25w');
 
   const chips = PART_LIST.filter((d): d is Extract<PartDef, { kind: 'dip' }> => d.kind === 'dip');
   for (const d of chips.filter((c) => !MEMORY_ORDER.includes(c.id)))

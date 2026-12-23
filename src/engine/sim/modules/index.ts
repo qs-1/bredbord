@@ -23,6 +23,7 @@ import { ACTIVE_BUZZER_MODEL, PASSIVE_BUZZER_MODEL } from './buzzer';
 import { MOTOR_MODEL } from './motor';
 import { RELAY_MODEL } from './relay';
 import { SERVO_MODEL } from './servo';
+import { SPEAKER_MODEL } from './speaker';
 import { STEPPER_MODEL } from './stepper';
 import { THERMISTOR_MODEL } from './thermistor';
 import { TM1637_MODEL } from './tm1637';
@@ -46,6 +47,7 @@ export const MODULE_MODELS: Readonly<Record<string, ChipModel>> = {
   'relay-5v': RELAY_MODEL,
   'buzzer-active': ACTIVE_BUZZER_MODEL,
   'buzzer-passive': PASSIVE_BUZZER_MODEL,
+  'speaker-8ohm': SPEAKER_MODEL,
   'lcd-1602-i2c': LCD1602_I2C_MODEL,
   'sensor-mpu6050': MPU6050_MODEL,
   'sensor-bme280': BME280_MODEL,

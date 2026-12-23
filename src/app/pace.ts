@@ -22,6 +22,8 @@ const SMOOTH = 0.4;
 const LEAST = 3;
 /** The share of a frame that can be filled before the next one is late: learnt, between these. */
 const FILL = { start: 0.7, least: 0.45, most: 0.92, up: 0.004, down: 0.06 } as const;
+/** And no less than this while something plays: a frame that's late is hardly seen, and sound that's late is a gap. */
+const FILL_PLAYING = 0.85;
 /** A gap longer than this, ms, is a stop (a hidden tab, a dialog), and says nothing about how long a frame takes. */
 const STOP = 250;
 
@@ -30,6 +32,8 @@ export class Pace {
   speed = 1;
   /** It has been too busy to keep up for long enough to say so. */
   behind = false;
+  /** Something in the circuit is being heard, so keeping up comes before drawing every frame. */
+  playing = false;
   /** The screen's frame interval, ms: the shortest seen lately. */
   interval = 1000 / 60;
   /** How far the desk has eased off, 0 to 1. */
@@ -76,7 +80,7 @@ export class Pace {
       }
     }
     const cost = drew ? this.cost : 0;
-    const fill = this.fill[drew ? 'desk' : 'bare'];
+    const fill = Math.max(this.fill[drew ? 'desk' : 'bare'], this.playing ? FILL_PLAYING : 0);
     // Drawing that takes longer than a frame spreads over two or more, and the circuit has the rest of them.
     const length = this.interval * Math.max(1, Math.ceil((cost + LEAST) / (this.interval * fill)));
     this.last = { drew, length, ran: 0 };

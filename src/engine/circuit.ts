@@ -93,15 +93,20 @@ export interface SupplyDoc {
   off?: boolean;
 }
 
-/** A bench signal generator: a wave out of its OUT socket, above whatever its GND socket is wired to. */
+/** A bench signal generator: a wave or a sound out of its OUT socket, above whatever its GND socket is wired to. */
 export interface GeneratorDoc {
   id: Id;
   /** Centre on the desk, mm. */
   x: number;
   z: number;
-  wave: 'sine' | 'square' | 'triangle';
-  /** Cycles a second. */
+  wave: 'sine' | 'square' | 'triangle' | 'guitar' | 'drums' | 'file' | 'live';
+  /** Cycles a second; it's nothing to a sound. */
   hz: number;
+  /** How many times as fast as it was a sound is played, if not just as fast. */
+  speed?: number;
+  /** For 'file': the start of a sound of your own (`packSound`), and the name of the file it came from. */
+  sound?: string;
+  soundName?: string;
   /** From the bottom of the wave to its top. */
   volts: number;
   /** How far the middle of the wave is above its GND, volts. */

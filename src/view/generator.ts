@@ -8,6 +8,10 @@ import {
   GENERATOR_SIZE as S,
   GENERATOR_TERMINALS,
   GENERATOR_USUAL,
+  isRecorded,
+  isSound,
+  speedSays,
+  WAVE_NAMES,
   type WaveShape,
 } from '../engine/generator';
 import { canvasFont } from '../fonts';
@@ -59,11 +63,15 @@ export function generatorObstacles({ x, z }: { x: number; z: number }): Obstacle
   ];
 }
 
-/** Where a knob points for what it's set to, 0 to 1 round its travel: hertz go up tenfold at a time. */
+/**
+ * Where a knob points for what it's set to, 0 to 1 round its travel: hertz go up tenfold at a time. For a sound the
+ * first sets how fast it's played.
+ */
 function turnOf(doc: GeneratorDoc, knob: GeneratorKnob): number {
-  const [least, most] = GENERATOR_RANGE[knob];
+  const sets = knob === 'hz' && isRecorded(doc.wave) ? 'speed' : knob;
+  const [least, most] = GENERATOR_RANGE[sets];
   const at = (v: number): number => (knob === 'hz' ? Math.log(v) : v);
-  return (at(doc[knob]) - at(least)) / (at(most) - at(least));
+  return (at(doc[sets] ?? 1) - at(least)) / (at(most) - at(least));
 }
 
 /** Its frequency as its display has it: four digits, and their unit. */
@@ -81,6 +89,17 @@ export function hertzShown(hz: number): { digits: string; unit: string } {
 function drawWave(g: CanvasRenderingContext2D, wave: WaveShape, x: number, y: number, w: number, h: number): void {
   const mid = y + h / 2;
   g.beginPath();
+  if (isSound(wave)) {
+    // As a recording is drawn: how loud it is from one moment to the next.
+    const loud =
+      wave === 'drums' ? [1, 0.35, 0.12, 0.7, 0.25, 0.1, 0.9, 0.3, 0.1] : [1, 0.8, 0.55, 0.4, 0.95, 0.7, 0.5, 0.3, 0.2];
+    loud.forEach((v, i) => {
+      const at = x + (w * i) / (loud.length - 1);
+      g.moveTo(at, mid - (h / 2) * v);
+      g.lineTo(at, mid + (h / 2) * v);
+    });
+    return g.stroke();
+  }
   if (wave === 'sine')
     for (let i = 0; i <= 48; i++) g.lineTo(x + (w * i) / 48, mid - (h / 2) * Math.sin((i / 48) * 3 * Math.PI));
   else if (wave === 'triangle')
@@ -169,7 +188,7 @@ class GeneratorModel {
     for (const name of Object.keys(this.knobs) as GeneratorKnob[])
       this.knobs[name].rotation.z = KNOB_SWEEP * (1 - 2 * turnOf(doc, name));
     this.output.material = doc.off ? KEYS.off : KEYS.green;
-    const key = [doc.wave, doc.hz, doc.volts, doc.offset, !!doc.off].join('|');
+    const key = [doc.wave, doc.hz, doc.volts, doc.offset, doc.speed, doc.soundName, !!doc.off].join('|');
     if (key === this.shown) return;
     this.shown = key;
     this.draw(doc);
@@ -187,8 +206,39 @@ class GeneratorModel {
     g.strokeStyle = '#ffc53d';
     g.globalAlpha = dim;
     drawWave(g, doc.wave, 1.5 * PX, 3.4 * PX, 11 * PX, 6.2 * PX);
-    // Its frequency in big digits, the rest small beside it.
-    const { digits, unit } = hertzShown(doc.hz);
+    if (isSound(doc.wave)) this.drawName(g, doc, dim);
+    else this.drawHertz(g, doc.hz, dim);
+    g.globalAlpha = dim;
+    g.textBaseline = 'alphabetic';
+    g.fillStyle = '#7fc8ff';
+    g.textAlign = 'right';
+    g.font = canvasFont('label', 600, 3.7 * PX);
+    g.fillText(`${doc.volts.toFixed(2)} Vpp`, w - 1.4 * PX, 5.6 * PX);
+    g.fillText(`${doc.offset < 0 ? '−' : '+'}${Math.abs(doc.offset).toFixed(2)} V`, w - 1.4 * PX, 10.5 * PX);
+    this.screen.needsUpdate = true;
+  }
+
+  /** What a sound is, and how fast it's played if that's not as it was. */
+  private drawName(g: CanvasRenderingContext2D, { wave, speed: set, soundName }: GeneratorDoc, dim: number): void {
+    const speed = isRecorded(wave) ? set : undefined;
+    const [x, room] = [15.5 * PX, 31 * PX];
+    g.globalAlpha = dim;
+    g.fillStyle = '#8dff4a';
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+    const name = (wave === 'file' && soundName?.replace(/\.\w+$/, '')) || WAVE_NAMES[wave];
+    let shown = name;
+    g.font = canvasFont('label', 700, 5.4 * PX);
+    while (g.measureText(shown).width > room) shown = `${shown.replace(/…$/, '').slice(0, -1)}…`;
+    g.fillText(shown, x, (speed ? 7 : 8.4) * PX);
+    if (!speed) return;
+    g.font = canvasFont('label', 600, 3.4 * PX);
+    g.fillText(`${speedSays(speed)} speed`, x, 11.4 * PX);
+  }
+
+  /** Its frequency in big digits, with their unit small beside them. */
+  private drawHertz(g: CanvasRenderingContext2D, hz: number, dim: number): void {
+    const { digits, unit } = hertzShown(hz);
     const [digitW, digitH, pitch, top] = [4.3 * PX, 8 * PX, 5.7 * PX, 2.5 * PX];
     const from = 15.5 * PX;
     const point = digits.indexOf('.') - 1;
@@ -213,12 +263,6 @@ class GeneratorModel {
     g.fillStyle = '#8dff4a';
     g.font = canvasFont('label', 700, 3.6 * PX);
     g.fillText(unit, from + 4 * pitch + 0.2 * PX, top + digitH);
-    g.fillStyle = '#7fc8ff';
-    g.textAlign = 'right';
-    g.font = canvasFont('label', 600, 3.7 * PX);
-    g.fillText(`${doc.volts.toFixed(2)} Vpp`, w - 1.4 * PX, 5.6 * PX);
-    g.fillText(`${doc.offset < 0 ? '−' : '+'}${Math.abs(doc.offset).toFixed(2)} V`, w - 1.4 * PX, 10.5 * PX);
-    this.screen.needsUpdate = true;
   }
 
   dispose(): void {
