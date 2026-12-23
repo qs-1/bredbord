@@ -11,6 +11,11 @@ import {
   moveBoard,
   railHolesResize,
   scopeKeyChange,
+  generatorDragged,
+  generatorNotched,
+  generatorSets,
+  generatorWave,
+  setGeneratorSettings,
   setScopeSettings,
   setSupplySettings,
   type ScopeKey,
@@ -112,6 +117,52 @@ describe('document edits', () => {
     expect(s).toMatchObject({ volts: 30, limit: 0.1 });
     setSupplySettings(s, { volts: 3.14159 });
     expect(s.volts).toBe(3.14);
+  });
+
+  it('has a signal generator play a sound at what a guitar gives, unless somebody has set it', () => {
+    const doc = bench();
+    addDeskItem(doc, 'generator', { x: 0, z: 100 });
+    const g = doc.generators![0];
+    setGeneratorSettings(g, generatorWave(g, 'guitar'));
+    expect(g).toMatchObject({ wave: 'guitar', volts: 0.2, offset: 0, hz: 1000 });
+    // Its first knob is then how fast it's played, and turned there and back it's nothing to save.
+    expect([generatorSets(g, 'hz'), generatorSets(g, 'volts')]).toEqual(['speed', 'volts']);
+    setGeneratorSettings(g, { speed: generatorDragged('speed', 1, -120) });
+    expect(g.speed).toBe(0.5);
+    setGeneratorSettings(g, { speed: generatorNotched('speed', 0.95, 1, false) });
+    expect(g).not.toHaveProperty('speed');
+    // And back, to what a chip can take.
+    setGeneratorSettings(g, generatorWave(g, 'square'));
+    expect(g).toMatchObject({ wave: 'square', volts: 5, offset: 2.5 });
+    expect(generatorSets(g, 'hz')).toBe('hz');
+    setGeneratorSettings(g, { volts: 1 });
+    setGeneratorSettings(g, generatorWave(g, 'drums'));
+    expect(g).toMatchObject({ wave: 'drums', volts: 1, offset: 2.5 });
+  });
+
+  it('keeps a signal generator to what it can do, however its knobs are turned', () => {
+    const doc = bench();
+    const put = addDeskItem(doc, 'generator', { x: 0, z: 100 })!;
+    const g = doc.generators![0];
+    expect(g).toEqual({ id: put.id, x: 0, z: 100, wave: 'square', hz: 1000, volts: 5, offset: 2.5 });
+    setGeneratorSettings(g, { hz: 5e7, volts: 18, off: true });
+    expect(g).toMatchObject({ hz: 1e6, volts: 18, offset: 1, off: true });
+    setGeneratorSettings(g, { off: false });
+    expect(g).not.toHaveProperty('off');
+    expect(generatorDragged('hz', 1000, 120)).toBe(10_000);
+    expect(generatorDragged('offset', 1, -20)).toBe(0);
+    // Up and down again comes back to where it was, across a new digit too.
+    for (const was of [1000, 990, 47, 0.5]) {
+      const up = generatorNotched('hz', was, 1, false);
+      expect(up).toBeGreaterThan(was);
+      expect(generatorNotched('hz', up, -1, false)).toBeCloseTo(was, 9);
+    }
+    expect(generatorNotched('hz', 1000, 1, true)).toBe(2000);
+    expect(generatorNotched('volts', 5, -1, false)).toBeCloseTo(4.9, 9);
+    doc.wires.push({ id: 'gw', a: { board: g.id, hole: 'OUT' }, b: h('a20'), color: 'red' });
+    deleteItem(doc, put);
+    expect(doc.generators).toEqual([]);
+    expect(doc.wires.some((w) => w.id === 'gw')).toBe(false);
   });
 
   it('doesn’t save a scope’s defaults', () => {
@@ -312,6 +363,7 @@ function createToolsFixture(doc: CircuitDoc = createDoc()) {
     setLeftButtonPans: () => {},
     toggleTopView: () => {},
     frameFace: () => {},
+    peek: () => {},
   };
   const sim: any = {
     onChange: () => {},
@@ -324,6 +376,34 @@ function createToolsFixture(doc: CircuitDoc = createDoc()) {
   const tools = new Tools(view, store, sync, sim, canvas);
   return { tools, store, sync, view, setSurface };
 }
+
+describe('seeing a hole that something stands in front of', () => {
+  it('is only while something is aimed at it, and only when it’s really hidden', () => {
+    const { tools, sync } = createToolsFixture(createDoc());
+    const t = tools as any;
+    // Looking straight down from 100 mm at a hole on the board.
+    const ray = new THREE.Ray(new THREE.Vector3(0, 100, 0), new THREE.Vector3(0, -1, 0));
+    const hole = new THREE.Vector3(0, 8.5, 0);
+    const over = (y: number, kind = 'part') => (sync.pickItem = () => ({ kind, id: 'x', point: hole.clone().setY(y) }));
+    sync.covered = new Map();
+    t.hover = { ref: { board: 'b1', hole: 'a5' }, world: hole };
+    t.mode = 'wire';
+    over(20);
+    expect(t.aimedBehind(ray)).toBe(hole);
+    // Plugged in right beside it, or nothing there but the board.
+    over(10);
+    expect(t.aimedBehind(ray)).toBeNull();
+    over(20, 'board');
+    expect(t.aimedBehind(ray)).toBeNull();
+    over(20);
+    t.mode = 'select';
+    expect(t.aimedBehind(ray)).toBeNull();
+    // Under a part's body there's no hole to plug into.
+    t.mode = 'wire';
+    sync.covered = new Map([['b1:a5', 'x']]);
+    expect(t.aimedBehind(ray)).toBeNull();
+  });
+});
 
 describe('board group selection and movement', () => {
   it('shift-click-selects multiple boards into a group and toggles them', () => {

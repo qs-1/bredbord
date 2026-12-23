@@ -41,21 +41,28 @@ export function setMaxAnisotropy(n: number): void {
   maxAnisotropy = n;
 }
 
-function canvas2d(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+export function canvas2d(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width);
   canvas.height = Math.round(height);
   return [canvas, canvas.getContext('2d')!];
 }
 
-function toTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+export function toTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAnisotropy;
   return tex;
 }
 
-function speckle(g: CanvasRenderingContext2D, w: number, h: number, count: number, dark: string, light: string): void {
+export function speckle(
+  g: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  count: number,
+  dark: string,
+  light: string,
+): void {
   for (let i = 0; i < count; i++) {
     g.fillStyle = i % 2 ? dark : light;
     g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
@@ -538,7 +545,7 @@ export function resistorTexture(ohms: number): THREE.CanvasTexture {
 let nanoTexture: THREE.CanvasTexture | null = null;
 
 /**
- * The top of an Arduino Nano's board, `lengthMm` long with the USB end at the left: blue solder
+ * The top of an Arduino Nano's board, `lengthMm` long with the USB end at the right: blue solder
  * mask, gold pads for the header pins and their names printed beside them.
  */
 export function nanoTopTexture(
@@ -577,12 +584,15 @@ export function nanoTopTexture(
   g.fillText('NANO', X(-1), Z(-3.6));
   g.font = canvasFont('label', 600, 0.85 * PX);
   for (const [label, z] of [
-    ['TX', -3.6],
-    ['RX', -1.2],
-    ['PWR', 1.2],
-    ['L', 3.6],
-  ] as const)
-    g.fillText(label, X(-11.9), Z(z));
+    ['TX', 3.6],
+    ['RX', 1.2],
+    ['PWR', -1.2],
+    ['L', -3.6],
+  ] as const) {
+    // Up against its LED.
+    g.textAlign = 'right';
+    g.fillText(label, X(-11.1), Z(z));
+  }
   nanoTexture = toTexture(canvas);
   return nanoTexture;
 }

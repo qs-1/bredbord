@@ -234,8 +234,8 @@ describe('meter in a circuit', () => {
     const forward = volts(doc, 'diode');
     expect(forward).toBeGreaterThan(0.5);
     expect(forward).toBeLessThan(0.9);
-    // On resistance, the test voltage is too low to turn it on.
-    expect(meterDisplay('ohm', { volts: volts(doc, 'ohm'), amps: 0, hertz: 0 })?.text).toBe('OL');
+    // On resistance, the test voltage is too low to turn it on: the trickle through it reads as about a megohm.
+    expect(ohmsFromVolts(volts(doc, 'ohm'))).toBeGreaterThan(5e5);
     doc.parts[0].pins.reverse();
     expect(meterDisplay('diode', { volts: volts(doc, 'diode'), amps: 0, hertz: 0 })?.text).toBe('OL');
   });

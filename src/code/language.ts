@@ -15,6 +15,12 @@ export interface Example {
   source: string;
 }
 
+/** Examples kept as files of their own, each called what its file is. */
+export const byName = (files: Readonly<Record<string, string>>): Example[] =>
+  Object.entries(files)
+    .map(([path, source]) => ({ title: /([^/]+)\.\w+$/.exec(path)![1], source: source.replace(/\r\n/g, '\n') }))
+    .sort((a, b) => a.title.localeCompare(b.title));
+
 export interface Language {
   id: string;
   /** As people call it: "6502 assembly". */

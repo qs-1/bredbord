@@ -1,13 +1,30 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { BOARD_HEIGHT as H } from '../src/engine/breadboard';
+import { Leads, type Area } from '../src/view/leads';
 import { boxObstacle, Router, WIRE_RADIUS } from '../src/view/routing';
-import { routePath, wireShape } from '../src/view/wires';
+import { wireShape } from '../src/view/wires';
 
 const board = (x: number, z: number) => new THREE.Vector3(x, H, z);
 const post = (x: number, z: number, y = 24) => new THREE.Vector3(x, y, z);
-const routed = (a: THREE.Vector3, b: THREE.Vector3, obstacles = [] as ReturnType<typeof boxObstacle>[]) =>
-  new Router().route([{ path: routePath(a, [], b) }], obstacles)[0];
+const onBench = (
+  ends: readonly (readonly THREE.Vector3[])[],
+  obstacles: ReturnType<typeof boxObstacle>[] = [],
+  boards: Area[] = [],
+) =>
+  new Leads().route(
+    ends.map((path) => ({ path })),
+    { obstacles, boards, jumpers: [] },
+  );
+const routed = (a: THREE.Vector3, b: THREE.Vector3, obstacles: ReturnType<typeof boxObstacle>[] = []) =>
+  onBench([[a, b]], obstacles)[0];
+
+/** Points close together all along a wire. */
+const along = (line: readonly THREE.Vector3[]): THREE.Vector3[] =>
+  line.slice(1).flatMap((q, i) => {
+    const n = Math.max(1, Math.ceil(line[i].distanceTo(q)));
+    return Array.from({ length: n + 1 }, (_, k) => line[i].clone().lerp(q, k / n));
+  });
 
 const expectPoint = (actual: THREE.Vector3, expected: THREE.Vector3): void => {
   expect(actual.x).toBeCloseTo(expected.x, 6);
@@ -41,7 +58,7 @@ describe('bench leads', () => {
     expectPoint(shape.bareB.at(-1)!, new THREE.Vector3(b.x, H - 3.2, b.z));
   });
 
-  it('draws a post-to-post cable fully insulated and above the desk', () => {
+  it('draws a post-to-post cable fully insulated, lying on the desk between them', () => {
     const a = post(0, 0, 20);
     const b = post(120, 0, 27);
     const shape = wireShape(a, b, [], routed(a, b));
@@ -49,14 +66,78 @@ describe('bench leads', () => {
     expect(shape.bareB).toHaveLength(0);
     expectPoint(shape.insulation[0], a);
     expectPoint(shape.insulation.at(-1)!, b);
-    expect(Math.min(...shape.insulation.map((p) => p.y))).toBeGreaterThan(H + 2);
+    expect(Math.min(...shape.insulation.map((p) => p.y))).toBeGreaterThanOrEqual(WIRE_RADIUS);
+    expect(shape.insulation.some((p) => p.y < 1)).toBe(true);
   });
 
-  it('takes a lead above a desk obstacle instead of diving through it', () => {
+  const instrument = { minX: 45, maxX: 75, minZ: -40, maxZ: 60 };
+  const box = boxObstacle(instrument.minX, instrument.maxX, instrument.minZ, instrument.maxZ, 58, 0);
+
+  it('goes round an instrument in its way, not over it', () => {
     const a = post(0, 0, 20);
     const b = post(120, 0, 20);
-    const shape = wireShape(a, b, [], routed(a, b, [boxObstacle(45, 75, -15, 15, 52, 0)]));
-    expect(Math.max(...shape.insulation.map((p) => p.y))).toBeGreaterThan(52.8);
+    const { insulation } = wireShape(a, b, [], routed(a, b, [box]));
+    expect(Math.max(...insulation.map((p) => p.y))).toBeLessThan(21);
+    for (const p of along(insulation)) expect(box.distance(p.x, p.z)).toBeGreaterThan(WIRE_RADIUS);
+  });
+
+  it('goes over an instrument its hole is behind the edge of, as there is no way round', () => {
+    const a = post(0, 0, 20);
+    const b = board(60, 0);
+    const { insulation } = wireShape(a, b, [], routed(a, b, [box]));
+    expect(Math.max(...insulation.map((p) => p.y))).toBeGreaterThan(58 + WIRE_RADIUS);
+  });
+
+  it('climbs onto a board and comes down into its hole from above', () => {
+    const a = post(0, -130, 18);
+    const b = board(40, 0);
+    const area = { minX: -80, maxX: 80, minZ: -27, maxZ: 27 };
+    const points = along(wireShape(a, b, [], onBench([[a, b]], [], [area])[0]).insulation);
+    const over = points.filter((p) => p.z > area.minZ && Math.hypot(p.x - b.x, p.z - b.z) > 4);
+    expect(over.length).toBeGreaterThan(0);
+    for (const p of over) expect(p.y).toBeGreaterThan(H + 4);
+    expect(points.some((p) => p.z < area.minZ - 15 && p.y < 2)).toBe(true);
+  });
+
+  it('puts leads round the same corner side by side', () => {
+    const ends = [
+      [post(0, 0, 20), post(130, 0, 20)],
+      [post(-12, 0, 20), post(142, 0, 20)],
+    ];
+    const [p, q] = onBench(ends, [box]);
+    // Along the instrument, where both have straightened out.
+    const at = (r: typeof p): number => {
+      let best = 0;
+      r.plan.x.forEach((x, i) => {
+        if (Math.abs(x - 60) < Math.abs(r.plan.x[best] - 60)) best = i;
+      });
+      return r.plan.z[best];
+    };
+    expect(Math.abs(at(p) - at(q))).toBeGreaterThan(2 * WIRE_RADIUS);
+  });
+
+  it('keeps the leads laid before one being drawn as they were', () => {
+    const leads = new Leads();
+    const desk = { obstacles: [box], boards: [], jumpers: [] };
+    const settled = { path: [post(0, 0, 20), post(120, 0, 20)] };
+    const [before] = leads.route([settled], desk);
+    const [after, drawn] = leads.route([settled, { path: [post(-20, 0), board(30, 90)], open: true }], desk);
+    expect(after).toBe(before);
+    expect(leads.route([settled, { path: [post(-20, 0), board(31, 90)], open: true }], desk)[1]).not.toBe(drawn);
+    expect(leads.route([settled], { ...desk, obstacles: [] })[0]).not.toBe(before);
+  });
+
+  it('goes over the jumpers on the board', () => {
+    const [jumper] = new Router().route([{ path: [board(20, -10), board(20, 10)] }], []);
+    const a = post(-80, 0, 18);
+    const area = { minX: -10, maxX: 80, minZ: -27, maxZ: 27 };
+    const [lead] = new Leads().route([{ path: [a, board(50, 0)] }], {
+      obstacles: [],
+      boards: [area],
+      jumpers: [jumper],
+    });
+    const over = [...lead.plan.x.keys()].filter((i) => Math.abs(lead.plan.x[i] - 20) < WIRE_RADIUS);
+    for (const i of over) expect(lead.heights[i]).toBeGreaterThan(Math.max(...jumper.heights) + 2 * WIRE_RADIUS);
   });
 
   it('leaves a post forwards without doubling back into a hook', () => {
@@ -80,10 +161,7 @@ describe('bench leads', () => {
       [post(0, -40), board(60, 0)],
       [post(10, -40), board(50, 0)],
     ] as const;
-    const routes = new Router().route(
-      ends.map(([a, b]) => ({ path: routePath(a, [], b) })),
-      [],
-    );
+    const routes = onBench(ends);
     const [p, q] = ends.map(([a, b], k) => wireShape(a, b, [], routes[k]).insulation);
     // The closest the two cables' centrelines come, sampled every 0.2 mm along one of them.
     const on = new THREE.Vector3();

@@ -6,6 +6,7 @@ import { holeKey, type CircuitDoc } from '../src/engine/circuit';
 import { PARTS } from '../src/engine/parts';
 import { partObstacles } from '../src/view/components';
 import { coveredHoles } from '../src/view/covered';
+import { facingOf } from '../src/view/facing';
 import { obstaclesMeet, type Obstacle } from '../src/view/routing';
 
 const at = (col: number, row: number): THREE.Vector3 => new THREE.Vector3(col * PITCH, H, row * PITCH);
@@ -19,14 +20,11 @@ function clashes(doc: CircuitDoc): string[] {
     const hole = boardSpec(b.type).hole(r.hole)!;
     return new THREE.Vector3(b.x + hole.x, H, b.z + hole.z);
   };
-  const solids = doc.parts.map((p) => ({
-    id: p.id,
-    solid: partObstacles(PARTS[p.def], p.pins.map(world), {
-      value: p.value,
-      state: p.state,
-      facing: p.pins[0]?.hole === 'T+1' ? -1 : 1,
-    }),
-  }));
+  const solids = doc.parts.map((p) => {
+    const [def, pins] = [PARTS[p.def], p.pins.map(world)];
+    const facing = facingOf(def, p.pins, pins, doc.boards);
+    return { id: p.id, solid: partObstacles(def, pins, { value: p.value, state: p.state, facing }) };
+  });
   const out: string[] = [];
   for (let i = 0; i < solids.length; i++) {
     for (let j = i + 1; j < solids.length; j++)
@@ -52,6 +50,15 @@ describe('parts sitting inside each other', () => {
     };
     expect(meet(chip(0), chip(7))).toBe(false);
     expect(meet(chip(0), chip(5))).toBe(true);
+  });
+
+  it('catches a part beside the board under one that hangs over the same edge, but not off the other', async () => {
+    const lock = await EXAMPLES.find((e) => e.title === 'Keypad lock')!.make();
+    const servo = lock.parts.find((p) => p.def === 'servo-sg90')!;
+    const lcd = lock.parts.find((p) => p.def === 'lcd-1602-i2c')!;
+    expect(clashes(lock)).toEqual([]);
+    servo.pins = ['j50', 'j51', 'j52'].map((hole) => ({ ...servo.pins[0], hole }));
+    expect(clashes(lock)).toEqual([`${lcd.id}/${servo.id}`]);
   });
 
   for (const ex of EXAMPLES) {

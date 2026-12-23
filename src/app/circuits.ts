@@ -110,8 +110,11 @@ const RULES: [RegExp, string][] = [
   [/^(W65C|65C|6502|6522)/, 'CPU'],
   [/^(AT28|28C|62256)/, 'Memory'],
   [/^nano$/, 'Arduino'],
-  [/^(lcd|7seg)/, 'Displays'],
-  [/^(buzzer|speaker)/, 'Sound'],
+  [/^pico$/, 'Raspberry Pi'],
+  [/^(lcd|7seg|tft|oled|matrix|tm1637)/, 'Displays'],
+  [/^(buzzer|speaker|i2s-amp)/, 'Sound'],
+  [/^sensor/, 'Sensors'],
+  [/^(servo|motor|stepper)/, 'Motors'],
 ];
 
 /** Tags worked out from the parts, as the phone does. */
@@ -127,7 +130,8 @@ export const isEmpty = (doc: CircuitDoc): boolean =>
   !doc.wires.length &&
   !doc.supplies?.length &&
   !doc.meters?.length &&
-  !doc.scopes?.length;
+  !doc.scopes?.length &&
+  !doc.generators?.length;
 
 /**
  * A short fingerprint of a circuit's document, the same however its keys are ordered (the database

@@ -3,13 +3,15 @@
 
 import type { BoardType } from '../engine/breadboard';
 import { PART_LIST, PARTS, type PartDef } from '../engine/parts';
-import type { PictureName } from './pictures';
+import type { ModulePictureName } from './module-pictures';
+import type { PictureName, TilePicture } from './pictures';
 
 export const SECTIONS = [
   'Boards and power',
   'Instruments',
   'Basics',
   'Switches and displays',
+  'Sensors and motors',
   'Logic chips',
   'Memory and CPU',
 ] as const;
@@ -45,6 +47,13 @@ const CHIP_SUB: Record<string, string> = {
   '74HC595': 'Shift register',
   '74HC165': 'Parallel to serial',
   NE555: 'Timer',
+  LM358: '2 op-amps',
+  MCP6002: '2 op-amps, 1.8 to 6 V',
+  TL072: '2 op-amps, for sound',
+  LM741: 'Op-amp',
+  LM393: '2 comparators',
+  L293D: 'Motor driver, 2 motors',
+  ULN2003A: '7 power switches',
   W65C02S: '6502 processor',
   AT28C256: '32K EEPROM',
   '62256': '32K RAM',
@@ -61,7 +70,7 @@ export type CataloguePick =
   | { kind: 'part'; part: string }
   | { kind: 'led' }
   | { kind: 'board'; type: BoardType }
-  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' }
+  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' | 'generator' }
   | { kind: 'probe' };
 
 export interface CatalogueEntry {
@@ -69,7 +78,7 @@ export interface CatalogueEntry {
   name: string;
   sub: string;
   section: Section;
-  pic: PictureName | { chip: string; pins: number };
+  pic: TilePicture;
   keywords: string;
   pick: CataloguePick;
 }
@@ -82,7 +91,7 @@ function build(): CatalogueEntry[] {
   const board = (id: string, type: BoardType, name: string, sub: string, pic: PictureName, keywords: string) =>
     out.push({ id, name, sub, section: 'Boards and power', pic, keywords, pick: { kind: 'board', type } });
   const desk = (
-    what: 'supply' | 'meter' | 'scope',
+    what: 'supply' | 'meter' | 'scope' | 'generator',
     name: string,
     sub: string,
     section: Section,
@@ -108,6 +117,14 @@ function build(): CatalogueEntry[] {
   });
   desk('meter', 'Multimeter', 'Volts, ohms, amps', 'Instruments', 'meter', 'voltmeter ammeter dmm continuity');
   desk('scope', 'Oscilloscope', '2 channels', 'Instruments', 'scope', 'scope');
+  desk(
+    'generator',
+    'Signal generator',
+    'Up to 1 MHz',
+    'Instruments',
+    'generator',
+    'function waveform sine square triangle awg oscillator frequency clock',
+  );
 
   part('resistor', 'Resistor', 'Any value', 'Basics', 'res', 'ohm');
   out.push({
@@ -121,7 +138,7 @@ function build(): CatalogueEntry[] {
   });
   part('cap-ceramic', 'Capacitor', 'Ceramic', 'Basics', 'cer', 'disc');
   part('cap-electrolytic', 'Capacitor', 'Electrolytic', 'Basics', 'elec', 'polarised polarized');
-  part('1N4148', 'Diode', '1N4148, 1N4007', 'Basics', 'diode', 'signal rectifier 1n4007');
+  part('1N4148', 'Diode', 'Signal, rectifier or Zener', 'Basics', 'diode', '1n4148 1n4007 1n4733a');
   part('2N3904', 'Transistor', 'NPN', 'Basics', 'npn', 'bjt 2n3904 2n2222');
   part('2N3906', 'Transistor', 'PNP', 'Basics', 'pnp', 'bjt 2n3906');
   part('pot', 'Potentiometer', 'Knob', 'Basics', 'pot', 'variable resistor trimmer');
@@ -151,12 +168,179 @@ function build(): CatalogueEntry[] {
   );
   part(
     'i2s-amp',
-    'Speaker',
-    'I2S amplifier, MAX98357A',
+    'I2S amplifier',
+    'MAX98357A, with a speaker',
     'Switches and displays',
     'amp',
     'sound audio max98357 i2s loudspeaker buzzer music',
   );
+
+  const module = (id: ModulePictureName, name: string, sub: string, section: Section, keywords: string) =>
+    part(id, name, sub, section, { module: id }, keywords);
+  module('IRLZ44N', 'MOSFET', 'IRLZ44N, switches motors', 'Basics', 'n-channel transistor irlz44n irf520 power switch');
+  module('L7805', '5 V regulator', 'L7805, from 7 V or more', 'Basics', 'l7805 7805 voltage supply linear');
+  module('LD1117V33', '3.3 V regulator', 'LD1117, from 5 V', 'Basics', 'ld1117 ams1117 voltage supply linear');
+  module(
+    'lcd-1602-i2c',
+    'I2C LCD',
+    '16 × 2, on 4 wires',
+    'Switches and displays',
+    'character display 1602 pcf8574 hd44780 backpack liquidcrystal',
+  );
+  module('oled-ssd1306', 'OLED screen', '128 × 64 dots, I2C', 'Switches and displays', 'ssd1306 i2c 0.96 display');
+  module(
+    'pixels-ws2812-8',
+    'LED stick',
+    '8 LEDs of any colour',
+    'Switches and displays',
+    'ws2812b sk6812 neopixel pixels addressable rgb strip colour color fastled',
+  );
+  module(
+    'pixels-ws2812-16',
+    'LED ring',
+    '16 LEDs of any colour',
+    'Switches and displays',
+    'ws2812b sk6812 neopixel pixels addressable rgb circle colour color fastled',
+  );
+  module(
+    'matrix-max7219',
+    'LED matrix',
+    '8 × 8 dots, MAX7219',
+    'Switches and displays',
+    'max7219 dot matrix display 8x8 1088as 7219 spi scrolling text ledcontrol',
+  );
+  module(
+    'tm1637',
+    'Clock display',
+    '4 digits, TM1637',
+    'Switches and displays',
+    'tm1637 7-segment seven segment 7 numbers time counter 3642',
+  );
+  module(
+    'keypad-4x4',
+    'Keypad',
+    '16 keys, 4 × 4',
+    'Switches and displays',
+    '4x4 keyboard matrix membrane number pad buttons pin code',
+  );
+  module(
+    'joystick-ky023',
+    'Joystick',
+    'Two axes and a switch',
+    'Switches and displays',
+    'ky-023 ps2 thumb stick analog game controller',
+  );
+  module('rgb-led', 'RGB LED', 'Common cathode, −', 'Switches and displays', 'colour color tricolour multicolour');
+  module('rgb-led-ca', 'RGB LED', 'Common anode, +', 'Switches and displays', 'colour color tricolour multicolour');
+  module(
+    'sensor-mpu6050',
+    'Tilt sensor',
+    'MPU-6050, gyro too',
+    'Sensors and motors',
+    'mpu6050 gy-521 accelerometer gyroscope imu motion angle i2c',
+  );
+  module(
+    'sensor-bme280',
+    'Weather sensor',
+    'BME280, reads the air',
+    'Sensors and motors',
+    'bme280 bmp280 temperature humidity pressure barometer altitude thermometer i2c',
+  );
+  module(
+    'sensor-ds3231',
+    'Real-time clock',
+    'DS3231, keeps the time',
+    'Sensors and motors',
+    'ds3231 rtc date alarm zs-042 ds1307 i2c',
+  );
+  module(
+    'sensor-hcsr04',
+    'Distance sensor',
+    'HC-SR04, ultrasonic',
+    'Sensors and motors',
+    'hcsr04 hc-sr04 ultrasound sonar range proximity ping echo',
+  );
+  module(
+    'sensor-dht22',
+    'Humidity sensor',
+    'DHT22, temperature too',
+    'Sensors and motors',
+    'dht22 am2302 dht21 am2301 thermometer weather damp',
+  );
+  module(
+    'sensor-dht11',
+    'DHT11 sensor',
+    'Humidity and temperature',
+    'Sensors and motors',
+    'dht11 ky-015 thermometer weather damp',
+  );
+  module(
+    'sensor-ds18b20',
+    'Thermometer',
+    'DS18B20, on one wire',
+    'Sensors and motors',
+    'ds18b20 18b20 dallas onewire 1-wire temperature sensor probe',
+  );
+  module(
+    'sensor-tmp36',
+    'Temperature sensor',
+    'TMP36, gives volts',
+    'Sensors and motors',
+    'tmp36 tmp35 lm35 analog analogue thermometer',
+  );
+  module(
+    'sensor-thermistor',
+    'Thermistor',
+    '10 kΩ, for temperature',
+    'Sensors and motors',
+    'ntc mf52 thermometer heat analog',
+  );
+  module(
+    'sensor-light',
+    'Light sensor',
+    'Photoresistor, GL5528',
+    'Sensors and motors',
+    'ldr photocell gl5528 light-dependent brightness dark analog',
+  );
+  module(
+    'sensor-ir',
+    'Remote control',
+    'Infrared, and its receiver',
+    'Sensors and motors',
+    'ir infrared receiver vs1838b hx1838 tsop38238 tsop4838 nec irremote ky-022 tv',
+  );
+  module(
+    'sensor-pir',
+    'Motion sensor',
+    'HC-SR501, sees people',
+    'Sensors and motors',
+    'pir hcsr501 hc-sr501 infrared movement presence alarm person detector',
+  );
+  module('servo-sg90', 'Servo', 'SG90, turns to an angle', 'Sensors and motors', 'micro servo sg90 motor arm 9g');
+  module('motor-dc', 'DC motor', '4.5 to 9 V, with a fan', 'Sensors and motors', 'hobby toy 130 brushed spin');
+  module(
+    'stepper-28byj48',
+    'Stepper motor',
+    '28BYJ-48 and its driver',
+    'Sensors and motors',
+    '28byj-48 uln2003 step geared turn',
+  );
+  module(
+    'relay-5v',
+    'Relay',
+    '5 V coil, 2 contacts',
+    'Sensors and motors',
+    'g5v-2 dpdt coil contact switch click mains',
+  );
+  module('buzzer-active', 'Active buzzer', 'Beeps by itself', 'Sensors and motors', 'alarm beeper tone');
+  module(
+    'buzzer-passive',
+    'Passive buzzer',
+    'Plays tones from a pin',
+    'Sensors and motors',
+    'tune melody tone beeper music',
+  );
+  module('speaker-8ohm', 'Speaker', '8 Ω, on two wires', 'Sensors and motors', 'loudspeaker audio music sound 0.25w');
 
   const chips = PART_LIST.filter((d): d is Extract<PartDef, { kind: 'dip' }> => d.kind === 'dip');
   for (const d of chips.filter((c) => !MEMORY_ORDER.includes(c.id)))

@@ -28,6 +28,9 @@ describe('searching the parts panel', () => {
     expect(find('mux')).toContain('74LS157');
     expect(find('arduino')).toContain('nano');
     expect(find('leds')).toContain('led');
+    expect(find('proximity')).toEqual(['sensor-hcsr04']);
+    for (const q of ['pixels', 'sk6812']) expect(find(q)).toEqual(['pixels-ws2812-8', 'pixels-ws2812-16']);
+    for (const q of ['8x8', 'led display']) expect(find(q)).toContain('matrix-max7219');
   });
 
   it('shows what fits best when not every word does', () => {

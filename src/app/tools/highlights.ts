@@ -94,7 +94,7 @@ export class Highlights {
         const box = part ?? board;
         if (box) {
           box.expandByScalar(part ? PART_PAD : 0.7);
-          box.min.y = part ? Math.max(box.min.y, H + 0.05) : Math.max(box.min.y, 0.05);
+          box.min.y = Math.max(box.min.y, (part ? this.sync.partFloor(id) : 0) + 0.05);
           boxes.push(box);
         }
       }
@@ -217,12 +217,13 @@ export class Highlights {
         this.sync.supplyBounds(id) ??
         this.sync.meterBounds(id) ??
         this.sync.scopeBounds(id) ??
+        this.sync.generatorBounds(id) ??
         this.sync.boardBounds(id);
       if (!box) return null;
       // A part's box hugs its body; anything else gets a little more room. Nothing dips below the
       // board's surface (or the desk).
       box.expandByScalar(part ? PART_PAD : 0.7);
-      box.min.y = part ? Math.max(box.min.y, H + 0.05) : Math.max(box.min.y, 0.05);
+      box.min.y = Math.max(box.min.y, (part ? this.sync.partFloor(id) : 0) + 0.05);
       return boxShell([box], look);
     });
   }

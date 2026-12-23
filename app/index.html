@@ -76,14 +76,6 @@
         </div>
         <span class="saved" id="saved" hidden></span>
         <div class="grow"></div>
-        <button
-          class="w rest"
-          id="rest"
-          hidden
-          data-tip="The circuit can't keep up. Stop drawing the 3D desk so it runs faster: the desk stays as it is till you resume"
-        >
-          <span class="ic" data-ic="warn"></span><span id="rest-l">Pause 3D view</span>
-        </button>
         <div class="grp run" role="group" aria-label="Running">
           <div class="mw">
             <button class="clock" id="clock" data-menu="speed" aria-expanded="false" data-tip="Circuit time and speed">
@@ -225,12 +217,16 @@
                       <dd>Zoom</dd>
                       <dt><span class="keycap">T</span></dt>
                       <dd>Top view</dd>
+                      <dt>Number pad <span class="keycap">1</span> <span class="keycap">3</span></dt>
+                      <dd>From the front, from the right</dd>
                       <dt><span class="keycap">F</span></dt>
                       <dd>Zoom to selection</dd>
                       <dt><span class="keycap">Home</span></dt>
                       <dd>Fit</dd>
                       <dt><span class="keycap">O</span></dt>
                       <dd>Lights off, to see what glows</dd>
+                      <dt><span class="keycap">M</span></dt>
+                      <dd>Mute, or let it be heard</dd>
                       <dt><span class="keycap">C</span></dt>
                       <dd>Fold the card to its name, or open it</dd>
                     </dl>
@@ -445,6 +441,9 @@
                 <button id="lamp" data-tip="Lights off" data-key="O" aria-label="Lights off" aria-pressed="false">
                   <span class="ic" data-ic="lamp"></span>
                 </button>
+                <button id="mute" data-tip="Mute" data-key="M" aria-label="Mute" aria-pressed="false">
+                  <span class="ic" data-ic="mute"></span>
+                </button>
               </div>
             </div>
 
@@ -527,6 +526,7 @@
     <div class="ghost" id="ghost"></div>
     <input type="file" id="import-file" accept=".json,application/json" hidden />
     <input type="file" id="add-file" accept=".json,application/json" hidden />
+    <input type="file" id="sound-file" accept="audio/*" hidden />
     <input type="file" id="rom-file" accept=".bin,.rom,.hex,application/octet-stream" hidden />
 
     <!-- Loading: moved over the desk at start (see loading.ts); nothing shows if the desk is ready within a

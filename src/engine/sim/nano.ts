@@ -2,16 +2,16 @@
 // model. A sketch is a generator that drives and reads pins and yields how long (seconds) until its
 // next step, the way a real one spends a few microseconds on every digitalWrite.
 
-import type { PartDoc } from '../circuit';
+import { SERIAL_KEEP, type PartDoc } from '../circuit';
 import { benDisplayRom, benMicrocodeRom, decodeBytes, hexDigitRom } from '../roms';
-import { AvrFirmwareRun, EEPROM_BYTES, FLASH_BYTES, SERIAL_KEEP, type AvrPins } from './avr';
+import { AvrFirmwareRun, EEPROM_BYTES, FLASH_BYTES, type AvrPins } from './avr';
 import type { Bit, ChipIO, ChipModel, SketchRun } from './chips';
 import { OpenReads } from './reads';
 
 /** Header pin (1–30) of Arduino pins D0–D13, then A0–A7. */
 const HEADER = [2, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26];
-/** Header pins of the 5V output, the two grounds and the 3.3 V output. */
-export const NANO_POWER = { v5: 27, gnd: [4, 29], v3: 17 } as const;
+/** Header pins of the 5V output, the two grounds, the 3.3 V output, and VIN, which is where to power it without USB. */
+export const NANO_POWER = { v5: 27, gnd: [4, 29], v3: 17, vin: 30 } as const;
 /** Arduino pin that lights the on-board L LED. */
 const LED_PIN = 13;
 
@@ -287,7 +287,11 @@ export const NANO_MODEL: ChipModel = {
   inputs: [...HEADER, ...RESET],
   outputs: HEADER,
   clocked: true,
+  taps: true,
+  bares: HEADER.slice(0, 14),
+  ahead: true,
   eeprom: EEPROM_BYTES,
+  crossings: (pin, s) => s.avr?.crossings(pin) ?? [],
   eval(io, s) {
     for (const pin of RESET) io.pull?.(pin, true);
     if (RESET.some((pin) => !io.get(pin))) {

@@ -3,8 +3,10 @@
 // while the circuit runs, live readings. Several things selected at once get no card.
 
 import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
-import { WIRE_COLORS, type Id, type PartDoc } from '../engine/circuit';
+import { WIRE_COLORS, type GeneratorDoc, type HoleRef, type Id, type PartDoc } from '../engine/circuit';
+import { GENERATOR_RANGE, GENERATOR_USUAL, isRecorded, isSound, WAVE_NAMES, WAVES } from '../engine/generator';
 import { meterDisplay, METER_MODES, MODE_NAMES } from '../engine/meter';
+import { formatFrequency, formatVolts } from '../engine/scope';
 import {
   CERAMIC_VALUES,
   ELECTROLYTIC_VALUES,
@@ -23,26 +25,41 @@ import {
   type CapacitorDef,
   type LedColor,
   type PartDef,
+  type Sense,
 } from '../engine/parts';
 import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
 import { CUSTOM_IMAGE, IMAGES, sketchOf } from '../engine/sim/nano';
-import { encodeBytes } from '../engine/sim/simulator';
+import { bounces, encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
 import { programmable } from '../code/programs';
+import type { Switching } from '../app/simulation';
+import { readSound } from '../app/sound-file';
+import { generatorWave } from '../app/tools/edits';
 import { describeSwitching } from '../app/tools/describe';
-import { Card, READING_MS, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
 import {
-  BLOCK_LAYOUTS,
+  Card,
+  READING_MS,
+  checkbox,
+  choice,
+  formatAmount,
+  numberField,
+  select,
+  valueSelect,
+  type InspectorDeps,
+} from './card';
+import {
   blockDrawing,
   barGraphLayout,
   BUTTON_LAYOUT,
+  digitDrawing,
   gatesDrawing,
   POT_LAYOUT,
   pushSwitchLayout,
   slideLayout,
   type BlockLayout,
 } from './gates';
+import { BLOCK_LAYOUTS, boardLayout, NETWORK_LAYOUT, NPN_LAYOUT, PNP_LAYOUT, rowOfPads } from './chip-drawings';
 import { openPicoScreen } from './pico-screen';
 import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText } from './dom';
 import { syncSelect } from './menus';
@@ -50,12 +67,13 @@ import { still } from './motion';
 import { icon, paintIcons, WIRE_CSS } from './px';
 import { levelOf } from './hover';
 import { readFlag, writeFlag } from './settings';
-import { meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
+import { generatorRef, meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
 import { aboutPart } from './about';
 
 export { WIRE_CSS };
 
+const NOTHING = { mean: 0, rms: 0 };
 const LED_COLORS: readonly LedColor[] = ['red', 'green', 'yellow', 'blue', 'white'];
 
 /** Parts that get a card while being placed: the ones with something to choose, or pins to read. */
@@ -72,6 +90,10 @@ const CARD_WHILE_PLACING: ReadonlySet<PartDef['kind']> = new Set([
   'nano',
   'network',
   'lcd',
+  'pico',
+  'tft',
+  'amp',
+  'module',
 ]);
 
 const BAND_CSS: Record<string, string> = {
@@ -119,6 +141,11 @@ const CHIP_NOTES: Record<string, string> = {
   '74HC595': 'An 8-bit shift register with a latch',
   '74HC165': 'An 8-bit shift register that loads eight inputs at once and shifts them out one by one',
   NE555: 'A timer, for clocks and delays',
+  LM358: 'Two op-amps that work from one supply. Their outputs reach 0 V, but only to 1.5 V under the supply',
+  MCP6002: 'Two op-amps for 1.8 to 6 V, with inputs and outputs that reach both ends of the supply',
+  TL072: 'Two op-amps for sound, which want a + and a − supply',
+  LM741: 'One op-amp, the classic, which wants 10 V or more across its supply pins',
+  LM393: 'Two comparators. Their outputs only pull down, so give each a resistor up to +',
   W65C02S: 'A 6502 processor',
   AT28C256: '32K EEPROM',
   '28C16': '2K EEPROM',
@@ -177,6 +204,8 @@ export class Inspector {
   /** Stops the card copying a scope's screen, once the card goes. */
   private stopScope: (() => void) | null = null;
   private filePick: Id | null = null;
+  /** The signal generator a sound file is being picked for. */
+  private soundFor: Id | null = null;
   /** Where each memory chip's hex view starts. */
   private readonly memFrom = new Map<Id, number>();
   private readonly deps: InspectorDeps;
@@ -196,6 +225,14 @@ export class Inspector {
       if (!file || !target) return;
       const { store, toast } = this.deps;
       loadRomFile(store, target, file).then(toast, () => toast('Couldn’t read that file'));
+    });
+    const sound = $<HTMLInputElement>('#sound-file');
+    sound.addEventListener('change', () => {
+      const file = sound.files?.[0];
+      const target = this.soundFor;
+      sound.value = '';
+      this.soundFor = null;
+      if (file && target) void this.loadSound(target, file);
     });
   }
 
@@ -248,7 +285,7 @@ export class Inspector {
       case 'supply': {
         const supply = doc.supplies?.find((x) => x.id === sel.id);
         if (!supply) return '';
-        return `supply|${sel.id}|${!!supply.off}|${JSON.stringify(result.problems.filter((p) => p.partId === sel.id))}`;
+        return `supply|${sel.id}|${!!supply.off}`;
       }
       case 'meter': {
         const meter = doc.meters?.find((x) => x.id === sel.id);
@@ -257,6 +294,12 @@ export class Inspector {
       case 'scope': {
         const scope = doc.scopes?.find((x) => x.id === sel.id);
         return scope ? `scope|${JSON.stringify(scope)}` : '';
+      }
+      case 'generator': {
+        const g = doc.generators?.find((x) => x.id === sel.id);
+        return g
+          ? `generator|${sel.id}|${g.wave}|${g.soundName}|${!!g.off}|${live}|${g.wave === 'live' ? this.inputsKey() : ''}`
+          : '';
       }
       case 'wire': {
         const wire = doc.wires.find((w) => w.id === sel.id);
@@ -272,13 +315,10 @@ export class Inspector {
           source: undefined,
           ...(PARTS[part.def]?.kind === 'pot' ? { state: undefined } : {}),
         };
-        const status = result.live
-          ? JSON.stringify(result.problems.filter((p) => p.partId === sel.id).map((p) => p.message))
-          : 'off';
         // What a Pico runs isn't in the document, and Doom's details come once it's loaded.
         const runs =
           PARTS[part.def]?.kind === 'pico' ? `${sim.picoFirmwareName(part.id)}|${sim.picoProgram(part.id)?.name}` : '';
-        return `part|${JSON.stringify(shape)}|${status}|${sim.isOn}|${runs}`;
+        return `part|${JSON.stringify(shape)}|${live}|${sim.isOn}|${runs}`;
       }
     }
   }
@@ -319,6 +359,10 @@ export class Inspector {
           this.header('Bench supply', supplyRef(doc, sel.id), { rotate: false, del: true });
           this.supplyCard(sel.id, card);
           break;
+        case 'generator':
+          this.header('Signal generator', generatorRef(doc, sel.id), { rotate: false, del: true });
+          this.generatorCard(sel.id, card);
+          break;
         case 'meter':
           this.header('Multimeter', meterRef(doc, sel.id), { rotate: false, del: true });
           this.meterCard(sel.id, card);
@@ -348,8 +392,7 @@ export class Inspector {
           this.header(partTitle(def), partRef(doc, part.id), { rotate: turns(def), del: true });
           this.codeButton(part, card);
           size = this.partBody(def, part, card);
-          for (const p of this.deps.sim.result.live ? this.deps.sim.result.problems : [])
-            if (p.partId === part.id) card.warn(p.message);
+          this.troubles(part.id, card);
           aboutFold(def, card);
           break;
         }
@@ -512,7 +555,145 @@ export class Inspector {
       const amps = r.amps < 1 ? `${(r.amps * 1000).toFixed(0)} mA` : `${r.amps.toFixed(2)} A`;
       return `${r.volts.toFixed(2)} V, ${amps}`;
     });
-    for (const p of sim.result.problems) if (p.partId === id) card.warn(p.message);
+    this.troubles(id, card);
+  }
+
+  /** What the simulator finds wrong with a part or a bench supply. */
+  private troubles(id: Id, card: Card): void {
+    const { sim } = this.deps;
+    card.warnings(() =>
+      sim.result.live ? sim.result.problems.filter((p) => p.partId === id).map((p) => p.message) : [],
+    );
+  }
+
+  private generatorCard(id: Id, card: Card): void {
+    const { store, tools, sim, sync } = this.deps;
+    const now = (): Omit<GeneratorDoc, 'id' | 'x' | 'z'> =>
+      store.doc.generators?.find((x) => x.id === id) ?? { ...GENERATOR_USUAL, off: false };
+    const { wave: gives, sound, soundName } = now();
+    const pick = (): void => {
+      this.soundFor = id;
+      $<HTMLInputElement>('#sound-file').click();
+    };
+    const waits = (w: (typeof WAVES)[number]): boolean => (w === 'file' && !sound) || (w === 'live' && !sim.live?.on);
+    const wave = select(
+      WAVES.filter((w) => w !== 'live' || sim.live).map(
+        (w) => [w, w !== gives && waits(w) ? `${WAVE_NAMES[w]}…` : WAVE_NAMES[w]] as const,
+      ),
+      gives,
+      (w) => {
+        if (!waits(w)) return tools.setGenerator(id, generatorWave(now(), w), true);
+        // Nothing changes until there's a file, or something coming in.
+        wave.value = gives;
+        syncSelect(wave);
+        if (w === 'file') pick();
+        else void this.takeIn(id);
+      },
+      'Wave',
+    );
+    card.row('Wave', wave);
+    if (gives === 'live') this.inputRows(id, card);
+    if (gives === 'file') {
+      const pair = el('div', 'pair');
+      const name = el('span', 'filename', soundName ?? 'No name');
+      name.title = soundName ?? '';
+      const other = el('button', 'btn', 'Change');
+      other.addEventListener('click', pick);
+      pair.append(name, other);
+      card.row('File', pair);
+    }
+    for (const [key, label, unit] of [
+      ...(isRecorded(gives) ? [['speed', 'Speed', '×'] as const] : []),
+      ...(isSound(gives) ? [] : [['hz', 'Frequency', 'Hz'] as const]),
+      ['volts', 'Peak to peak', 'V'],
+      ['offset', 'Offset', 'V'],
+    ] as const) {
+      const [min, max] = GENERATOR_RANGE[key];
+      card.row(
+        label,
+        numberField(
+          card.live,
+          () => now()[key] ?? 1,
+          { min, max, step: key === 'speed' ? 0.05 : 0.1, unit, label },
+          (v) => tools.setGenerator(id, { [key]: v }, true),
+        ),
+      );
+    }
+    card.row(
+      '',
+      checkbox(!now().off, 'Output on', (on) => tools.setGenerator(id, { off: !on }, true)),
+    );
+    card.reading('Giving', () => {
+      const g = now();
+      if (!sim.isOn || g.off || (g.wave === 'live' && !sim.live?.on)) return 'Nothing';
+      const wired = ['OUT', 'GND'].every((hole) => sync.connectivity.members({ board: id, hole }).length > 1);
+      if (!wired) return 'Its leads aren’t wired';
+      return `${formatVolts(g.offset - g.volts / 2)} to ${formatVolts(g.offset + g.volts / 2)}`;
+    });
+  }
+
+  /** What the rows for live input depend on. */
+  private inputsKey(): string {
+    const { live } = this.deps.sim;
+    return live ? JSON.stringify([live.on, live.asking, live.input, live.inputs]) : '';
+  }
+
+  /** Which microphone or input a generator plays, and how that goes. A circuit never opens one by itself. */
+  private inputRows(id: Id, card: Card): void {
+    const { live } = this.deps.sim;
+    if (!live) return;
+    if (!live.on) {
+      const on = el('button', 'btn', live.asking ? 'Asking the browser' : 'Turn on');
+      on.disabled = live.asking;
+      on.addEventListener('click', () => void this.takeIn(id));
+      card.row('Input', on);
+      return;
+    }
+    const known = live.inputs.some((i) => i.id === live.input);
+    card.row(
+      'Input',
+      select(
+        [
+          ...(known ? [] : [[live.input, 'The usual one'] as const]),
+          ...live.inputs.map((i) => [i.id, i.name] as const),
+        ],
+        live.input,
+        (input) => void this.takeIn(id, input),
+        'Input',
+      ),
+    );
+    card.reading('Hearing', () => {
+      const loud = live.loudness;
+      if (loud > 0.98) return 'Too loud, it’s cut off';
+      return loud > 0.05 ? 'Loud enough' : loud > 0.004 ? 'Something quiet' : 'Nothing';
+    });
+    card.reading('Delay', () => {
+      const { playing } = live;
+      if (!playing) return this.deps.sim.isListening ? 'Over 100 ms' : 'Listen to a probe to hear it';
+      if (playing.late) return 'Too slow to hear';
+      return playing.delay ? `About ${Math.round(playing.delay * 1000)} ms` : 'Starting';
+    });
+  }
+
+  /** Opens an input for generator `id` to play, which the browser asks about first. */
+  private async takeIn(id: Id, input?: string): Promise<void> {
+    const { sim, store, tools, toast } = this.deps;
+    const wrong = await sim.live?.start(input);
+    if (wrong) return toast(wrong);
+    const g = store.doc.generators?.find((x) => x.id === id);
+    if (!g) return sim.live?.stop();
+    if (g.wave !== 'live') tools.setGenerator(id, generatorWave(g, 'live'), true);
+    if (input === undefined) toast('Wear headphones, or it may howl', 7000);
+  }
+
+  private async loadSound(id: Id, file: File): Promise<void> {
+    const read = await readSound(file);
+    if (typeof read === 'string') return this.deps.toast(read);
+    const { says, ...sound } = read;
+    const g = this.deps.store.doc.generators?.find((x) => x.id === id);
+    if (!g) return;
+    this.deps.tools.setGenerator(id, { ...generatorWave(g, 'file'), ...sound }, true);
+    this.deps.toast(says);
   }
 
   private meterCard(id: Id, card: Card): void {
@@ -578,12 +759,19 @@ export class Inspector {
         if (live && part)
           card.reading('Current', () => {
             const current = sim.result.leds.get(part.id)?.current ?? 0;
-            return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
+            return current > 1e-5 ? formatAmount(current, 'A') : 'Off';
           });
         return '';
       }
       case 'resistor':
         this.resistance(value ?? 470, card);
+        if (live && part) {
+          const ohms = value ?? 470;
+          const seen = (): { mean: number; rms: number } => sim.across(part.pins[0], part.pins[1]) ?? NOTHING;
+          card.reading('Voltage', () => formatAmount(Math.abs(seen().mean), 'V'));
+          card.reading('Current', () => formatAmount(Math.abs(seen().mean) / ohms, 'A'));
+          card.reading('Heat', () => formatAmount(seen().rms ** 2 / ohms, 'W'));
+        }
         return '';
       case 'network':
         card.note('Eight resistors with pin 1 common to all of them');
@@ -591,6 +779,10 @@ export class Inspector {
           'Resistance',
           valueSelect(NETWORK_VALUES, value ?? 1000, formatOhms, (v) => t.setValue(v), 'Resistance'),
         );
+        card.fold('Pins', (into) => {
+          const names = ['Common', ...Array.from({ length: 8 }, (_, i) => `R${i + 1}`)];
+          into.append(pinList(names, part, this.deps, card, true, NETWORK_LAYOUT));
+        });
         return '';
       case 'capacitor':
         card.row(
@@ -602,16 +794,19 @@ export class Inspector {
       case 'diode':
         card.row(
           'Type',
-          choice(
+          select(
             [
-              ['1N4148', '1N4148'],
-              ['1N4007', '1N4007'],
+              ['1N4148', '1N4148, signal'],
+              ['1N4007', '1N4007, rectifier'],
+              ['1N4733A', '1N4733A, Zener'],
             ],
             def.id,
             (id) => t.setDef(id),
+            'Type',
           ),
         );
-        card.note(def.id === '1N4148' ? 'Small signal diode' : 'Rectifier diode');
+        if (live && part)
+          card.reading('Voltage', () => formatAmount(sim.across(part.pins[0], part.pins[1])?.mean ?? 0, 'V'));
         return '';
       case 'transistor': {
         if (def.pnp) card.row('Type', '2N3906, 200 mA');
@@ -628,9 +823,27 @@ export class Inspector {
               'Type',
             ),
           );
-        const legs = el('div', 'legs');
-        for (const l of ['E', 'B', 'C']) legs.append(el('span', '', l));
-        card.row('Legs', legs);
+        if (live && part) {
+          const [emitter, , collector] = part.pins;
+          const reading = () => sim.result.transistors.get(part.id) ?? { base: 0, collector: 0 };
+          const busy = () => part.pins.map((pin) => sim.switching(pin)).find(Boolean);
+          card.reading('Doing', () => {
+            const sw = busy();
+            if (sw) return `Switching, ${formatFrequency(sw.hz)}`;
+            if (reading().collector < 1e-6) return 'Off';
+            // Fully on, there's next to nothing left across it.
+            return Math.abs(sim.across(collector, emitter)?.mean ?? 0) < 0.4 ? 'Fully on' : 'Partly on';
+          });
+          for (const [label, key] of [
+            ['Into the base', 'base'],
+            ['Through it', 'collector'],
+          ] as const)
+            card.reading(label, () => (busy() ? 'On and off' : formatAmount(reading()[key], 'A')));
+        }
+        const names = ['Emitter', 'Base', 'Collector'];
+        card.fold('Pins', (into) =>
+          into.append(pinList(names, part, this.deps, card, true, def.pnp ? PNP_LAYOUT : NPN_LAYOUT)),
+        );
         return '';
       }
       case 'pot':
@@ -652,7 +865,12 @@ export class Inspector {
           );
           // Kept in step with the button, which a click on the board also lets go of.
           card.live(() => held.setAttribute('aria-checked', String(sim.isHeld(part.id))));
-          card.body.append(held);
+          const bounce = checkbox(bounces(part), 'Contacts bounce', (on) =>
+            this.setPart(part.id, (p) => (p.state = on ? 1 : undefined)),
+          );
+          bounce.title =
+            'A real button’s contacts open and shut a few times in the first milliseconds, so one press can count as several';
+          card.body.append(held, bounce);
         }
         // Each pair of legs is joined inside (the two facing each other over the channel); pressing joins
         // the pairs. Drawn as on the board, whichever order its legs are listed in: the left pair down the
@@ -684,7 +902,7 @@ export class Inspector {
           ),
         );
         card.fold('Pins', (into) =>
-          into.append(pinList(['A', 'Common', 'B'], part, this.deps, card, true, slideLayout(position))),
+          into.append(pinList(['Left', 'Common', 'Right'], part, this.deps, card, true, slideLayout(position))),
         );
         return '';
       }
@@ -704,7 +922,14 @@ export class Inspector {
         );
         card.fold('Pins', (into) =>
           into.append(
-            pinList(['1', 'Common', '3', '4', 'Common', '6'], part, this.deps, card, false, pushSwitchLayout(position)),
+            pinList(
+              ['Out', 'Common', 'In', 'In', 'Common', 'Out'],
+              part,
+              this.deps,
+              card,
+              false,
+              pushSwitchLayout(position),
+            ),
           ),
         );
         return '';
@@ -768,7 +993,9 @@ export class Inspector {
         return '';
       case 'lcd':
         card.note('16 characters on 2 lines, with an HD44780 controller');
-        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, true)));
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, true, rowOfPads(def.pinNames.length))),
+        );
         return '';
       case 'power':
         card.note('The − rails are always ground');
@@ -785,11 +1012,15 @@ export class Inspector {
         return '';
       case 'nano':
         if (part) this.nanoBody(part, card);
-        else card.fold('Pins', (into) => into.append(pinList(def.pinNames, null, this.deps, card)));
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, false, boardLayout(15, 'bottom'))),
+        );
         return '';
       case 'pico':
         if (part) this.picoBody(part, card);
-        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card)));
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, false, boardLayout(20, 'top'))),
+        );
         return '';
       case 'tft':
       case 'amp':
@@ -797,9 +1028,61 @@ export class Inspector {
           card.warnings(() => sim.moduleFaults(part.id));
           if (def.kind === 'tft') this.playButton(part.id, card);
         }
-        card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, true)));
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, true, rowOfPads(def.pinNames.length))),
+        );
+        return '';
+      case 'module':
+        card.note(def.subtitle);
+        if (part) {
+          const says = card.note('');
+          card.live(() => {
+            const text = sim.moduleSays(part.id);
+            says.hidden = !text;
+            setText(says, text);
+          });
+          for (const sense of def.senses ?? []) this.sense(part.id, sense, card);
+        }
+        card.fold('Pins', (into) => {
+          const drawing = BLOCK_LAYOUTS[def.id] ?? rowOfPads(def.pinNames.length);
+          // One as wide as a chip's has pins down both sides, as the part itself does.
+          into.append(pinList(def.pinNames, part, this.deps, card, drawing.width !== undefined, drawing));
+        });
         return '';
     }
+  }
+
+  /** What's round a sensor for it to notice, a row for each thing: set by hand, as nothing here is really there. */
+  private sense(id: Id, sense: Sense, card: Card): void {
+    const { store, sim } = this.deps;
+    const now = (): number => store.doc.parts.find((p) => p.id === id)?.around?.[sense.key] ?? sense.usual;
+    if (sense.choices) {
+      card.row(
+        sense.label,
+        choice(sense.choices, now(), (v) => sim.setAround(id, { [sense.key]: v })),
+      );
+      return;
+    }
+    const pair = el('div', 'pair');
+    const slider = el('input', 'rng');
+    slider.type = 'range';
+    // One that goes by ratios slides along the powers of ten, and stops at two figures.
+    const { byRatio } = sense;
+    const place = (v: number): number => (byRatio ? Math.log10(v) : v);
+    const value = (at: number): number => (byRatio ? Number((10 ** at).toPrecision(2)) : at);
+    slider.min = String(place(sense.min));
+    slider.max = String(place(sense.max));
+    slider.step = byRatio ? 'any' : String(sense.step);
+    slider.setAttribute('aria-label', sense.label);
+    slider.addEventListener('input', () => sim.setAround(id, { [sense.key]: value(Number(slider.value)) }));
+    const reads = el('span', 'unit w');
+    pair.append(slider, reads);
+    card.row(sense.label, pair);
+    card.live(() => {
+      if (document.activeElement !== slider) slider.value = String(place(now()));
+      setText(reads, `${Number(now().toFixed(2)).toLocaleString('en')} ${sense.unit}`);
+      if (byRatio) slider.setAttribute('aria-valuetext', reads.textContent);
+    });
   }
 
   /** Resistance as a number and a unit, with the colour bands it gets. */
@@ -856,7 +1139,8 @@ export class Inspector {
     }
     if (memory) {
       if (part) this.memoryBody(def, part, card);
-      card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card)));
+      const inside = BLOCK_LAYOUTS[def.id];
+      card.fold('Pins', (into) => into.append(pinList(def.pinNames, part, this.deps, card, false, inside)));
       return 'wide';
     }
     const gates = GATE_LAYOUTS[def.id] ?? BLOCK_LAYOUTS[def.id];
@@ -1042,6 +1326,7 @@ export class Inspector {
   private picoBody(part: PartDoc, card: Card): void {
     const { sim } = this.deps;
     const program = sim.picoProgram(part.id);
+    this.cable(part, card, '1.8 to 5.5 V on VSYS');
     card.reading('Doing', () => (sim.isOn ? sim.picoStatus(part.id) || 'Starting' : 'Nothing, the power is off'));
     this.playButton(part.id, card);
     if (program?.pins.length)
@@ -1071,13 +1356,29 @@ export class Inspector {
   }
 
   /** What a Nano's built-in EEPROM programmer writes, and what it's doing. */
+  private setPart(id: Id, change: (p: PartDoc) => void): void {
+    this.deps.store.update((doc) => {
+      const p = doc.parts.find((x) => x.id === id);
+      if (p) change(p);
+    });
+  }
+
+  /** A microcontroller's USB cable: with it out, it needs power of its own. */
+  private cable(part: PartDoc, card: Card, power: string): void {
+    const usb = checkbox(!part.unplugged, 'USB plugged in', (on) =>
+      this.setPart(part.id, (p) => {
+        if (on) delete p.unplugged;
+        else p.unplugged = true;
+      }),
+    );
+    usb.title = `With it out, power it from ${power}`;
+    card.body.append(usb);
+  }
+
   private nanoBody(part: PartDoc, card: Card): void {
-    const { store, sim } = this.deps;
-    const set = (change: (p: PartDoc) => void): void =>
-      store.update((doc) => {
-        const p = doc.parts.find((x) => x.id === part.id);
-        if (p) change(p);
-      });
+    const { sim } = this.deps;
+    const set = (change: (p: PartDoc) => void): void => this.setPart(part.id, change);
+    this.cable(part, card, '7 to 12 V on VIN, or 5 V on the 5V pin');
     const sketch = sketchOf(part);
     if (!part.firmware && sketch.usesImage) {
       const value = part.value ?? 0;
@@ -1141,11 +1442,17 @@ export class Inspector {
       );
       cells[pin] = cell;
     }
-    for (const pin of [10, 9, 8, 7, 6, 1, 2, 3, 4, 5]) grid.append(cells[pin]);
+    // The top row of pins, the digit, and the bottom row, as the part lies on the board.
+    const { svg, segments: drawn } = digitDrawing(SEGMENT_NAMES);
+    grid.append(...[10, 9, 8, 7, 6].map((pin) => cells[pin]), svg, ...[1, 2, 3, 4, 5].map((pin) => cells[pin]));
     if (id)
       this.live.push(() => {
         const segments = this.deps.sim.result.segments.get(id);
-        SEGMENT_PINS.forEach((pin, s) => cells[pin].classList.toggle('lit', (segments?.[s]?.brightness ?? 0) > 0.05));
+        SEGMENT_PINS.forEach((pin, s) => {
+          const lit = (segments?.[s]?.brightness ?? 0) > 0.05;
+          cells[pin].classList.toggle('lit', lit);
+          drawn[s].classList.toggle('lit', lit);
+        });
       });
     return grid;
   }
@@ -1213,7 +1520,8 @@ function pinList(
   const half = Math.ceil(n / 2);
   // Drawn like a datasheet's top view: the package in the middle, pin 1 by the notch at top left,
   // numbers inside, names outside. Parts with one row of pins (the screen) get a strip down the left.
-  const list = el('div', inLine ? 'pinl inline' : gates ? 'pinl dip gated' : 'pinl dip');
+  const wide = gates && !('width' in gates && gates.width);
+  const list = el('div', inLine ? 'pinl inline' : wide ? 'pinl dip gated' : 'pinl dip');
   const body = el('div', 'pkg');
   body.style.gridRow = `1 / span ${inLine ? n : half}`;
   // Logic chips show their gates (or blocks, for a mux or a register) inside the outline, wired to their pins.
@@ -1255,22 +1563,37 @@ function pinList(
     }
   if (part) {
     const { sim } = deps;
+    const changed = names.map(() => -Infinity);
+    const swingOf = (ref: HoleRef): Switching | null => (sim.result.live ? sim.switching(ref) : null);
+    card.slow(() => {
+      // Said when it's pointed at, so it needn't keep up with every change.
+      part.pins.forEach((ref, i) => {
+        const m = marks[i];
+        const v = sim.result.live ? sim.result.volts(ref) : null;
+        if (!m || v === null) return;
+        const sw = swingOf(ref);
+        const says = sw ? describeSwitching(sw) : !Number.isFinite(v) ? 'Floating' : `${v.toFixed(2)} V`;
+        if (m.title !== says) m.title = says;
+      });
+    });
     card.live(() => {
       // The pin the pointer is on, on the desk, is lit here too.
       const at = deps.tools.pointedPin;
       rows.forEach((row, i) => row.classList.toggle('hot', at?.id === part.id && at.pin === i));
       const live = sim.result.live;
+      const now = performance.now();
       part.pins.forEach((ref, i) => {
         const m = marks[i];
         if (!m) return;
         const v = live ? sim.result.volts(ref) : null;
         m.hidden = v === null;
         if (v === null) return;
-        const sw = live ? sim.switching(ref) : null;
-        const lvl = sw ? 'sw' : levelOf(v).cls;
+        const lvl = swingOf(ref) ? 'sw' : levelOf(v).cls;
         const cls = `lv${lvl ? ` ${lvl}` : ''}`;
-        if (m.className !== cls) m.className = cls;
-        m.title = sw ? describeSwitching(sw) : !Number.isFinite(v) ? 'Floating' : `${v.toFixed(2)} V`;
+        // One right at the edge of a level is over it and back all the time: each mark holds long enough to be seen.
+        if (m.className === cls || (sim.isOn && !sim.isPaused && now - changed[i] < READING_MS)) return;
+        changed[i] = now;
+        m.className = cls;
       });
     });
   }

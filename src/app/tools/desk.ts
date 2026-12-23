@@ -1,14 +1,17 @@
 // Where a desk object (a board, a bench supply, a meter, a scope) lands when it's dragged about:
 // lined up with what's near it and pushed clear of what it would overlap, the way drawing apps do it.
 
+import * as THREE from 'three';
 import { boardSpec, specOf, type BoardType } from '../../engine/breadboard';
 import type { CircuitDoc, Id } from '../../engine/circuit';
 import { METER_SIZE } from '../../engine/meter';
 import { PARTS } from '../../engine/parts';
 import { clippedTo } from '../../engine/rails';
+import { GENERATOR_SIZE } from '../../engine/generator';
 import { SCOPE_SIZE } from '../../engine/scope';
 import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../../engine/supply';
-import { POWER_OUTLINE } from '../../view/components';
+import { partObstacles, POWER_OUTLINE } from '../../view/components';
+import { facingOf } from '../../view/facing';
 
 /** How close (mm) an edge or middle has to come to another's to snap level with it. */
 const DESK_SNAP = 8;
@@ -98,7 +101,7 @@ export function deskSpot(
 }
 
 /** Things that sit on the desk by themselves, rather than in a board's holes. */
-export type DeskKind = 'board' | 'supply' | 'meter' | 'scope';
+export type DeskKind = 'board' | 'supply' | 'meter' | 'scope' | 'generator';
 
 /** Clear gap between desk objects, so cases never visually intersect. */
 export const DESK_GAP = 5;
@@ -113,6 +116,7 @@ export function footprint(kind: DeskKind, type: BoardType = 'bb830'): { x: numbe
   // one another while being placed or dragged.
   if (kind === 'supply') return { x: SUPPLY_SIZE.x, z: SUPPLY_SIZE.z + 16 };
   if (kind === 'meter') return { x: METER_SIZE.x, z: METER_SIZE.z };
+  if (kind === 'generator') return { x: GENERATOR_SIZE.x, z: GENERATOR_SIZE.z + 16 };
   return { x: SCOPE_SIZE.x, z: SCOPE_SIZE.z + 16 };
 }
 
@@ -144,6 +148,7 @@ export function clearDeskSpot(doc: CircuitDoc, kind: DeskKind, x: number, z: num
     ...(doc.supplies ?? []).map((s) => ({ kind: 'supply' as const, id: s.id, x: s.x, z: s.z })),
     ...(doc.meters ?? []).map((m) => ({ kind: 'meter' as const, id: m.id, x: m.x, z: m.z })),
     ...(doc.scopes ?? []).map((s) => ({ kind: 'scope' as const, id: s.id, x: s.x, z: s.z })),
+    ...(doc.generators ?? []).map((g) => ({ kind: 'generator' as const, id: g.id, x: g.x, z: g.z })),
   ]
     .filter((o) => !('id' in o) || o.id !== opts.self)
     .map((o) => ({
@@ -152,8 +157,9 @@ export function clearDeskSpot(doc: CircuitDoc, kind: DeskKind, x: number, z: num
       size: footprint(o.kind, 'type' in o ? o.type : undefined),
       gap: kind === 'board' && o.kind === 'board' ? 0 : DESK_GAP,
     }));
-  // A power module hangs off its board's end: that's in the way too, unless it's moving with the board.
-  for (const m of powerBoxes(doc)) {
+  // A power module hangs off its board's end: that's in the way too, unless it's moving with the board. What lies
+  // beside a board isn't in another board's way: it moves out past it.
+  for (const m of [...powerBoxes(doc), ...(kind === 'board' ? [] : besideBoxes(doc))]) {
     if (m.board === opts.self || opts.ignore?.has(m.board)) continue;
     others.push({
       x: (m.x0 + m.x1) / 2,
@@ -166,8 +172,8 @@ export function clearDeskSpot(doc: CircuitDoc, kind: DeskKind, x: number, z: num
   return { x: round1(at.x), z: round1(at.z), valid: at.valid };
 }
 
-/** The desk area a power module covers, and the board it's plugged into. */
-interface PowerBox {
+/** The desk area a part covers, and the board it's plugged into. */
+interface PartBox {
   board: Id;
   x0: number;
   x1: number;
@@ -176,8 +182,8 @@ interface PowerBox {
 }
 
 /** Where every power module sits on the desk: over its board's end, and out past it. */
-function powerBoxes(doc: CircuitDoc): PowerBox[] {
-  const out: PowerBox[] = [];
+function powerBoxes(doc: CircuitDoc): PartBox[] {
+  const out: PartBox[] = [];
   for (const part of doc.parts) {
     if (PARTS[part.def]?.kind !== 'power') continue;
     const [first, , , last] = part.pins;
@@ -194,6 +200,32 @@ function powerBoxes(doc: CircuitDoc): PowerBox[] {
     out.push({ board: board.id, x0, x1, z0: mid - POWER_OUTLINE.half, z1: mid + POWER_OUTLINE.half });
   }
   return out;
+}
+
+/** Where every part that lies beside its board is (`ModuleDef.beside`), its lead left out. */
+function besideBoxes(doc: CircuitDoc): PartBox[] {
+  return doc.parts.flatMap((part) => {
+    const def = PARTS[part.def];
+    const board = doc.boards.find((b) => b.id === part.pins[0]?.board);
+    if (def?.kind !== 'module' || !def.beside || !board) return [];
+    const at = part.pins.flatMap(({ hole }) => {
+      const h = specOf(board).hole(hole);
+      return h ? [new THREE.Vector3(board.x + h.x, 0, board.z + h.z)] : [];
+    });
+    if (at.length !== part.pins.length) return [];
+    const facing = facingOf(def, part.pins, at, doc.boards);
+    const on = partObstacles(def, at, { facing }).filter((o) => o.bottom <= 0.01);
+    const reach = (pick: (o: (typeof on)[number]) => number, most: typeof Math.max): number => most(...on.map(pick));
+    return [
+      {
+        board: board.id,
+        x0: reach((o) => o.minX, Math.min),
+        x1: reach((o) => o.maxX, Math.max),
+        z0: reach((o) => o.minZ, Math.min),
+        z1: reach((o) => o.maxZ, Math.max),
+      },
+    ];
+  });
 }
 
 /** The box round a board and the rails clipped to it, its middle measured from the board's. */
@@ -297,6 +329,7 @@ export function deskBounds(doc: CircuitDoc): { minX: number; maxX: number; minZ:
     ...(doc.supplies ?? []).map((s) => ({ x: s.x, z: s.z, size: footprint('supply') })),
     ...(doc.meters ?? []).map((m) => ({ x: m.x, z: m.z, size: footprint('meter') })),
     ...(doc.scopes ?? []).map((s) => ({ x: s.x, z: s.z, size: footprint('scope') })),
+    ...(doc.generators ?? []).map((g) => ({ x: g.x, z: g.z, size: footprint('generator') })),
   ];
   if (!things.length) return null;
   return {

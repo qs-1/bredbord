@@ -2,11 +2,12 @@
 // it in a web view, embed/code.html). It shows what a CodeSession tells it and sends back what's done.
 
 import './code.css';
-import { SOURCE_MAX } from '../engine/circuit';
+import { SERIAL_KEEP, SOURCE_MAX } from '../engine/circuit';
 import { select } from '../ui/card';
 import { el, setText } from '../ui/dom';
 import { icon, type PixelIcon } from '../ui/px';
 import { Editor } from './editor';
+import { SerialGraph } from './graph';
 import { LANGUAGES } from './languages';
 import type { Language } from './language';
 import type { Choice, CodeRequest, CodeState } from './protocol';
@@ -48,6 +49,10 @@ export class CodeView {
   private readonly program = el('div', 'code-program');
   private readonly serialBox = el('div', 'code-serial');
   private readonly printed = el('pre');
+  private readonly graph = new SerialGraph();
+  /** The serial monitor as text or as a graph. */
+  private readonly as = { text: el('button', '', 'Text'), graph: el('button', '', 'Graph') };
+  private graphed = false;
   private readonly typing = el('input');
   private readonly status = el('div', 'code-status');
   private readonly keys = el('div', 'code-keys');
@@ -121,7 +126,14 @@ export class CodeView {
       options.send({ do: 'serial', text: `${this.typing.value}\n` });
       this.typing.value = '';
     });
-    this.serialBox.append(el('h2', '', 'Serial monitor'), this.printed, this.typing);
+    const head = el('div', 'code-serial-head');
+    const views = el('div', 'code-as');
+    views.append(this.as.text, this.as.graph);
+    head.append(el('h2', '', 'Serial monitor'), views);
+    this.as.text.addEventListener('click', () => this.showAs(false));
+    this.as.graph.addEventListener('click', () => this.showAs(true));
+    this.serialBox.append(head, this.printed, this.graph.root, this.typing);
+    this.showAs(false);
     root.append(this.tools, this.code, this.program, this.serialBox, this.status, this.keys, this.picker);
     this.editor = new Editor(
       this.code,
@@ -430,12 +442,23 @@ export class CodeView {
     return row;
   }
 
+  private showAs(graph: boolean): void {
+    this.graphed = graph;
+    this.as.text.setAttribute('aria-pressed', String(!graph));
+    this.as.graph.setAttribute('aria-pressed', String(graph));
+    if (this.state) this.showSerial(this.state.serial);
+  }
+
   private showSerial(serial: string | null | undefined): void {
     this.serialBox.hidden = serial === undefined;
     if (serial === undefined) return;
     const off = serial === null;
     this.typing.disabled = off;
     const box = this.printed;
+    const graph = this.graphed && !off;
+    box.hidden = graph;
+    this.graph.root.hidden = !graph;
+    if (graph) return this.graph.show(serial, serial.length >= SERIAL_KEEP);
     const text = off ? 'Turn the power on to see what it prints' : serial;
     if (box.textContent === text) return;
     const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;

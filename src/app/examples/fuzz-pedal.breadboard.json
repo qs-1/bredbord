@@ -1,0 +1,461 @@
+{
+  "version": 1,
+  "name": "Example: Fuzz pedal",
+  "boards": [
+    {
+      "id": "b1",
+      "type": "bb830",
+      "x": 0,
+      "z": 0
+    }
+  ],
+  "wires": [
+    {
+      "id": "w13",
+      "a": {
+        "board": "b1",
+        "hole": "T-46"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-46"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w14",
+      "a": {
+        "board": "b1",
+        "hole": "b18"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b25"
+      },
+      "color": "green"
+    },
+    {
+      "id": "w15",
+      "a": {
+        "board": "b1",
+        "hole": "f33"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "e37"
+      },
+      "color": "orange",
+      "points": [
+        {
+          "x": 12.7,
+          "z": 3.81
+        }
+      ]
+    },
+    {
+      "id": "w16",
+      "a": {
+        "board": "b1",
+        "hole": "j26"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-21"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": -15.24,
+          "z": 24.13
+        }
+      ]
+    },
+    {
+      "id": "w17",
+      "a": {
+        "board": "b1",
+        "hole": "d24"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "f24"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -22.86,
+          "z": -6.35
+        },
+        {
+          "x": -22.86,
+          "z": 3.81
+        }
+      ]
+    },
+    {
+      "id": "w18",
+      "a": {
+        "board": "b1",
+        "hole": "d32"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "f32"
+      },
+      "color": "white"
+    },
+    {
+      "id": "w19",
+      "a": {
+        "board": "b1",
+        "hole": "j34"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-27"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w20",
+      "a": {
+        "board": "b1",
+        "hole": "a16"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-12"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w24",
+      "a": {
+        "board": "s21",
+        "hole": "+"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+3"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w25",
+      "a": {
+        "board": "s21",
+        "hole": "-"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-3"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w26",
+      "a": {
+        "board": "g22",
+        "hole": "OUT"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "a9"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w27",
+      "a": {
+        "board": "g22",
+        "hole": "GND"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-9"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w28",
+      "a": {
+        "board": "s23",
+        "hole": "CH1"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "c9"
+      },
+      "color": "yellow"
+    },
+    {
+      "id": "w29",
+      "a": {
+        "board": "s23",
+        "hole": "CH2"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "a37"
+      },
+      "color": "purple"
+    },
+    {
+      "id": "w30",
+      "a": {
+        "board": "s23",
+        "hole": "GND"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-34"
+      },
+      "color": "black"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "d9"
+        },
+        {
+          "board": "b1",
+          "hole": "d15"
+        }
+      ],
+      "value": 10000
+    },
+    {
+      "id": "p2",
+      "def": "cap-electrolytic",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "b17"
+        },
+        {
+          "board": "b1",
+          "hole": "b15"
+        }
+      ],
+      "value": 0.0000022
+    },
+    {
+      "id": "p3",
+      "def": "2N3904",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "e16"
+        },
+        {
+          "board": "b1",
+          "hole": "e17"
+        },
+        {
+          "board": "b1",
+          "hole": "e18"
+        }
+      ]
+    },
+    {
+      "id": "p4",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "a18"
+        },
+        {
+          "board": "b1",
+          "hole": "T+14"
+        }
+      ],
+      "value": 33000
+    },
+    {
+      "id": "p5",
+      "def": "2N3904",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "e24"
+        },
+        {
+          "board": "b1",
+          "hole": "e25"
+        },
+        {
+          "board": "b1",
+          "hole": "e26"
+        }
+      ]
+    },
+    {
+      "id": "p6",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "c17"
+        },
+        {
+          "board": "b1",
+          "hole": "c24"
+        }
+      ],
+      "value": 100000
+    },
+    {
+      "id": "p7",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "c26"
+        },
+        {
+          "board": "b1",
+          "hole": "c30"
+        }
+      ],
+      "value": 8200
+    },
+    {
+      "id": "p8",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "b30"
+        },
+        {
+          "board": "b1",
+          "hole": "T+24"
+        }
+      ],
+      "value": 330
+    },
+    {
+      "id": "p9",
+      "def": "pot",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "h24"
+        },
+        {
+          "board": "b1",
+          "hole": "h25"
+        },
+        {
+          "board": "b1",
+          "hole": "h26"
+        }
+      ],
+      "value": 1000,
+      "state": 0
+    },
+    {
+      "id": "p10",
+      "def": "cap-electrolytic",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j25"
+        },
+        {
+          "board": "b1",
+          "hole": "B-20"
+        }
+      ],
+      "value": 0.000022
+    },
+    {
+      "id": "p11",
+      "def": "cap-ceramic",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "e30"
+        },
+        {
+          "board": "b1",
+          "hole": "e32"
+        }
+      ],
+      "value": 1e-8
+    },
+    {
+      "id": "p12",
+      "def": "pot",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "h32"
+        },
+        {
+          "board": "b1",
+          "hole": "h33"
+        },
+        {
+          "board": "b1",
+          "hole": "h34"
+        }
+      ],
+      "value": 500000,
+      "state": 0
+    }
+  ],
+  "nextId": 33,
+  "supplies": [
+    {
+      "id": "s21",
+      "x": -174,
+      "z": -98,
+      "volts": 9,
+      "limit": 0.1
+    }
+  ],
+  "generators": [
+    {
+      "id": "g22",
+      "x": -72,
+      "z": -92,
+      "wave": "guitar",
+      "hz": 1000,
+      "volts": 0.2,
+      "offset": 0
+    }
+  ],
+  "scopes": [
+    {
+      "id": "s23",
+      "x": 78,
+      "z": -98,
+      "timebase": 0.02,
+      "voltsPerDiv": 0.05,
+      "voltsPerDiv2": 0.1
+    }
+  ],
+  "probes": [
+    {
+      "id": "p31",
+      "at": {
+        "board": "b1",
+        "hole": "e9"
+      }
+    },
+    {
+      "id": "p32",
+      "at": {
+        "board": "b1",
+        "hole": "c37"
+      }
+    }
+  ]
+}

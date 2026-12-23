@@ -46,7 +46,11 @@ this version doesn't know can be looked at and run, but is never saved over.
   desk the size of Ben Eater's computer (50 chips, 500 wires) takes a handful of draw calls.
   Textures (board print, chip markings, resistor bands) are painted on canvases at startup.
 - Wires (`src/view/wires.ts`, `routing.ts`) are laid in straight lanes, side by side in bundles
-  (`harness.ts`, with `separate.ts` to space them), and hop over whatever they cross.
+  (`harness.ts`, with `separate.ts` to space them), and hop over whatever they cross, or go under what stands
+  high enough. Leads to the bench instruments are loose, and have their own way of lying (`leads.ts`).
+- Sensors, screens, motors and the like are _modules_ (`src/view/modules/`): each a file with its shapes, the room it
+  takes, what moves or lights up on it, and what can be pressed. One that lies on the desk beside the board has a lead,
+  and a version of itself for behind the board.
 - The renderer (`src/view/view.ts`) only draws when something has changed, so an idle workbench
   uses no GPU time. Low graphics (a setting) draws one pixel per screen pixel with simpler wires,
   coarser shadows and flat holes; pictures of a circuit are still taken at full detail. On a computer
@@ -56,7 +60,8 @@ this version doesn't know can be looked at and run, but is never saved over.
   adds up a shadow map drawn from many directions, a few each frame at the pace the graphics card
   keeps, and only when something has moved. A second small picture holds the coloured light thrown by
   LEDs and screens. Every material on the desk reads both (`grounded`), so a frame costs the same
-  however much is lit.
+  however much is lit. The desk past what's on it is drawn smaller the further out it is, so a scope's
+  long shadow fits and the ones on the boards stay sharp.
 - What metal and plastic reflect is a small painted room (`studio.ts`). The board's holes are flat,
   with their depth worked out per pixel (`holes.ts`).
 - An LED's light is another small picture (`paintSpill` in `grounding.ts`), painted when what's lit
@@ -65,7 +70,10 @@ this version doesn't know can be looked at and run, but is never saved over.
   don't stop it.
 - The scope and the bench supply (`scope.ts`, `supply.ts`) are built from the same pieces
   (`instrument.ts`) and follow real ones. A control on their front panels has to do something.
-- The desk lamp (`src/ui/lamp.ts`, the O key) turns everything down but what glows. It's kept in the
+- What's in the way of the hole you're aiming at fades round the pointer (`lens.ts`): the boards alone are drawn again
+  round that spot and laid over what's nearer. The little model of the desk in the corner (`src/ui/gizmo.ts`) turns
+  with the view and turns it.
+- The desk lamp (`src/ui/switches.ts`, the O key) turns everything down but what glows. It's kept in the
   browser, not in the circuit.
 - Shaders for things that aren't on the desk yet are compiled from a sample of everything
   (`sample.ts`) while the page is idle. A new kind of material should be in it.
@@ -126,6 +134,60 @@ something feeding it changes.
   exact for one capacitor. For several capacitors around a transistor held half on, the time
   constants come from the symmetric part of the matrix and are approximate.
 
+- _Op-amps and comparators_ (`opamps.ts`) are worked out with the parts round them, as each output hangs on its
+  inputs and the other way round, within what their datasheets say of their swing, speed and current.
+
+**Signals** (`stepped/`). A diode that's on or off, and a transistor made of two of them, are right for anything that
+switches and wrong for anything that amplifies. So a cluster is gone through in small steps instead, with the real
+curves, where those show: with a transistor in it, a diode that isn't an LED, or an LED or op-amp beside a capacitor or
+the signal generator (`bends` in `makeCluster`). The curves are Shockley's for a junction and Ebers and Moll's for a
+transistor, and an op-amp has a bandwidth and a slew rate. A chip's output that only gives or only takes (`oneWay` in
+its model: a regulator, a motor driver, a TMP36) is a valve in both: nothing one way, and the other way a resistance
+past a voltage, which the chip changes as it goes. It's no reason by itself to go through a cluster in steps.
+
+- Once nothing in it moves it rests, and costs nothing till something disturbs it. An oscillator stands still too,
+  balanced on a point, so `modes.ts` first asks whether any way it could move would grow; if one would, it's started.
+  Where nothing takes any time (no capacitor, no generator) it goes straight to where it ends up.
+- One that chips switch faster than there's time to follow (`leaveAside`) goes back to being on or off, and comes back
+  once it's switched less. One that the generator drives never does: that would sooner be slow than wrong. Above
+  about 20 kHz it is slow.
+
+- `stepped.ts` is the solver. Its steps are TR-BDF2, as long as the last one's error allows, 48 at least to a turn of
+  what drives it. It works a short stretch ahead and is read from that, so to `electrical.ts` it's like any other
+  cluster: a curve till something disturbs it. A step is made to end where a watched voltage is passed.
+- `elimination.ts` works out, once for a circuit, what has to be done to solve its equations. What only resistors and
+  capacitors touch is done once for a length of step, and only the rest at every look at the junctions.
+- `kernel.ts` writes all of a solve as WebAssembly for that one circuit (`wasm.ts` is the assembler), once there's been
+  enough to solve for that to pay. The same thing in plain TypeScript, in `stepped.ts`, does it till then, and where a
+  browser won't make code, and the tests hold one to the other.
+- It has coils and transformers too, which no part uses yet.
+
+**Sound.** The speaker, and a probe with headphones on (the button on its lane), each have an `Ear` (`ear.ts`). As the
+simulator goes from one event to the next, `Network.sum` gives it the area under a net's voltage for every 192,000th
+of a second, worked out from the curve the net is on rather than from readings of it: a square wave comes out clean,
+and what's too quick to hear comes out as nothing instead of as some other tone. The buzzers and the I2S amplifier make
+their own samples (`Voice`). All of it goes to the computer's speakers through `AmpSound` in `src/app/pico/host.ts`,
+as fast as the circuit runs, and not at all when it runs too slowly to be more than a stutter. Muted (the M key), the
+app doesn't ask for the speakers in the first place.
+
+The signal generator can play a sound into a circuit instead of a wave (`src/engine/sounds.ts`): a guitar and a drum
+kit, worked out there, or the first 8 seconds of a file (`src/app/sound-file.ts`), which are kept in the circuit, a
+byte a sample. To a cluster that's a `Wave` with a `play`, so it's always gone through in steps.
+
+**Live sound.** A generator can also play what comes in from a microphone or a guitar's lead (`src/app/live/`). It's
+opened only from the generator's card, never by a circuit, and what comes in isn't kept. The desk waits for the screen,
+which is over 100 ms too late to play an instrument to, so what's heard is worked out by itself:
+
+- `worklet.ts`, on the computer's audio thread, hands over what came in and plays what comes back, 128 samples at a
+  time. `line.ts` is its queue. As many samples go out as come in, so its length is the delay: more after a gap, and
+  given back when it's never needed. About 8 ms does for the fuzz pedal; the computer's own input and output add theirs.
+- `src/engine/sim/live/` is a second `Simulator` on a thread of its own, with the same circuit, buttons and knobs.
+  `LiveIn` (`src/engine/live-in.ts`) says how far the sound is known, and the stepped solver doesn't look past that.
+- The desk's own simulator gets the same sound 60 ms late, for the scope and the probes, and plays nothing meanwhile.
+
+With a Nano or a Pico on the desk there's no second circuit, as its program and serial line are only there once: it's
+played from the desk, late.
+
 **The digital side** (`chips.ts`, `simulator.ts`). Each chip model works pin by pin, with
 electrical traits per logic family: 74LS outputs high at about 3.4 V with inputs floating at about
 1.6 V; 74HC rail to rail with high-impedance inputs. At each predicted moment, chips whose inputs
@@ -138,9 +200,15 @@ data), so dummy reads, stack traffic and page-crossing penalties appear on the p
 the same as on a real W65C02S. It passes Klaus Dormann's 6502 functional test and 65C02 extended
 opcode test (`tests/dormann.test.ts`, run in CI).
 
-**The Arduino Nano** (`nano.ts`) runs either a built-in sketch, written as a generator that yields
+**Modules** (`src/engine/sim/modules/`) are the same kind of model, one file each, written from the datasheet: a sensor
+answers on its wire with the real timing, at whatever temperature or distance its card is set to (`around.ts`). Parts
+on I2C are written once as a device (`i2c.ts`), whether their bytes come edge by edge or whole.
+
+**The Arduino Nano** (`nano.ts`, `avr.ts`) runs either a built-in sketch, written as a generator that yields
 how long until its next step, or ATmega328P Intel HEX firmware through
-[avr8js](https://github.com/wokwi/avr8js), with its GPIO wired to the simulated board.
+[avr8js](https://github.com/wokwi/avr8js)'s peripherals, with its GPIO wired to the simulated board. The program itself
+is compiled to JavaScript a block at a time (`avr-jit.ts`). It runs up to a millisecond ahead of the circuit, and stops
+where it looks at a pin or changes one that matters.
 
 **The Raspberry Pi Pico** (`src/engine/sim/pico/chip.ts`) is a whole RP2040, emulated in C and built to
 WebAssembly in its own package, `rp2040-wasm`, with its build, tests
@@ -157,7 +225,13 @@ its own), it stops at the change until the circuit has answered, so what it read
 did. A bus to a part that reads it whole, a TFT (`src/engine/sim/tft.ts`) or an I2S amplifier
 (`src/engine/sim/amp.ts`), is handed over a word at a time when nothing else is on those wires, and
 followed edge by edge when something is. `src/app/pico/host.ts` fetches the core and firmware and plays
-what the amplifiers are handed.
+what the amplifiers are handed. The Nano's screens and LED strips are handed over the same way, and so is a wire read by
+the length of its pulses, on either board: `BusLink` in `chips.ts`. A probe or a scope on such a wire puts every edge
+back on the circuit, and both ways have to come to the same.
+
+Two chips that run ahead and are wired together have to wait for each other. Neither can know what the other will do
+next, so the one that last broke a silence goes a little ahead (`slack` in `chips.ts`), a small part of the time between
+two changes on the wires they share.
 
 It's powered over USB from a computer, the Code panel, whose serial monitor is its USB serial port. It runs
 MicroPython (`public/pico/micropython.uf2`, the official build): saving the editor's code writes main.py
@@ -186,7 +260,14 @@ a wire is being moved. A hint has to be right to be worth showing, so when in do
 when something the simulator reads changes (`electricalKey`), so a new name or a bent wire is nothing
 to a running program, and a rebuilt circuit carries on from where it was. It advances circuit time each
 frame (or slower, at a chosen speed), and averages LED brightness over each frame. Fast blinking
-therefore looks dimmer, and multiplexed displays look steady.
+therefore looks dimmer, and multiplexed displays look steady. A circuit that can't keep up gets more of each second and
+the drawing less, easing in and out (`pace.ts`).
+
+**Reading wires.** `src/engine/decode.ts` reads I2C, SPI, serial and LED colours off probed wires, the way a logic
+analyser does, and the panel under the desk (`src/ui/dock.ts`) puts them in words under the traces.
+
+**The schematic** (`src/engine/schematic/`, `src/ui/schematic-view.ts`) is laid out from the circuit alone, sheet by
+sheet, as SVG on the page and as PDF to keep.
 
 ## The Code panel
 
@@ -213,6 +294,9 @@ going, and writes the chip when it's done if Write was pressed meanwhile.
 Arduino C++ (`src/code/arduino/`) is compiled in the browser by the real GCC, so nothing is sent anywhere.
 `sketch.ts` makes the sketch a C++ file as the Arduino IDE does, `worker.ts` gets the compiler (about 5 MB,
 once, from `public/arduino/`) and `toolchain.ts` runs its three programs. `native/avr/` builds it all.
+The libraries sketches include for the parts here are in `libraries/`, written for Bredbord with the names and
+functions of the well-known ones; a new header there is found by itself. The Pico's drivers are in `src/code/pico/`,
+and are saved on it when a program imports them.
 
 On the desktop `src/ui/codepanel.ts` joins the two, fetching the view in a quiet moment or when it's opened. On the
 phone the session is in the desk's page and the view is a page of its own, `embed/code.html`, which
@@ -222,9 +306,13 @@ phone the session is in the desk's page and the view is a page of its own, `embe
 
 Spot checks against ngspice put a 555's period within 2 %. A red LED with 220 Ω is fitted to
 ngspice's generic red LED model. In a 2N3904 switch the base current comes out within 2 % and the
-collector current within 6 %. The model's limits: a transistor's Vbe is a fixed junction drop rather than
-the exponential curve, which matters for amplifiers, not switches; and time constants are
-approximate around several capacitors and a transistor in its active region.
+collector current within 6 %. A transistor switched too fast to be gone through in steps has a fixed junction drop for
+its Vbe rather than the exponential curve.
+
+Signals are checked against a second solver that shares nothing with the first (`tests/helpers/reference.ts`): an
+amplifier's gain comes out within 0.3 %, a fuzz face driven far into clipping within 2 %, and a phase-shift oscillator's
+period within 0.3 %. A two-transistor flip-flop's is within 0.1 % of its equations gone through on their own. Left out
+are the Early effect, temperature and how gain falls off at high currents.
 
 ## The phone app
 

@@ -115,6 +115,8 @@ export interface Samples {
   v: number[];
   /** The latest reading left out because it hadn't moved from the one before it. */
   held?: { t: number; v: number } | null;
+  /** From here on every turn of a wave has been read. Before that it may be too thin to measure. */
+  closeFrom?: number;
 }
 
 /** Voltages closer than this count as the same reading, so steady stretches cost two points. */
@@ -124,10 +126,10 @@ const SAME_VOLTS = 0.005;
  * Adds a reading. Readings that haven't moved are held back and only written when the voltage
  * moves again, so a flat stretch is just its two ends, and a step comes out square.
  */
-export function addSample(trace: Samples, t: number, v: number): void {
+export function addSample(trace: Samples, t: number, v: number, same = SAME_VOLTS): void {
   const n = trace.v.length;
   const last = n ? trace.v[n - 1] : undefined;
-  if (last !== undefined && (Number.isNaN(v) ? Number.isNaN(last) : Math.abs(v - last) < SAME_VOLTS)) {
+  if (last !== undefined && (Number.isNaN(v) ? Number.isNaN(last) : Math.abs(v - last) < same)) {
     trace.held = { t, v: last };
     return;
   }
@@ -250,6 +252,8 @@ export interface Measurements {
   frequency: number;
   /** Fraction of each cycle above the middle level. */
   duty: number;
+  /** How long it was measured over, seconds: less than asked for where a fast wave was read too thinly. */
+  lasted: number;
 }
 
 /** What's measured of a signal once its steady part is taken off, as AC coupling does. */
@@ -268,6 +272,8 @@ export const acCoupled = (m: Measurements): Measurements => ({
  */
 export function measure(trace: Samples | undefined, start: number, end: number): Measurements | null {
   if (!trace?.t.length || !(end > start)) return null;
+  const close = trace.closeFrom ?? start;
+  if (close > start && close < end) start = close;
   // The recording on screen as straight segments, starting and ending at the screen's edges.
   const ts: number[] = [start];
   const vs: number[] = [valueAt(trace, start)];
@@ -335,7 +341,18 @@ export function measure(trace: Samples | undefined, start: number, end: number):
       if (cycles) duty = high / cycles / period;
     }
   }
-  return { min, max, pp, mean, rms, period, frequency: 1 / period, duty };
+  return { min, max, pp, mean, rms, period, frequency: 1 / period, duty, lasted: span };
+}
+
+/**
+ * What a meter makes of the last `window` seconds (or of as much as there is), over whole turns if it goes up and
+ * down: a bit of one more would have its average and its RMS wander.
+ */
+export function measureTurns(trace: Samples | undefined, window: number, now: number): Measurements | null {
+  if (!trace?.t.length) return null;
+  const all = measure(trace, Math.max(now - window, trace.t[0]), now);
+  const turns = all ? Math.floor(all.lasted / all.period + 1e-9) : 0;
+  return turns >= 1 ? measure(trace, now - turns * all!.period, now) : all;
 }
 
 /**
@@ -378,7 +395,8 @@ export function formatVolts(volts: number, space = ' '): string {
 
 export function formatFrequency(hz: number, space = ' '): string {
   if (!Number.isFinite(hz) || hz <= 0) return '—';
-  const [scale, unit] = hz >= 1e6 ? [1e-6, 'MHz'] : hz >= 1e3 ? [1e-3, 'kHz'] : [1, 'Hz'];
+  // By what it rounds to: a hair under 1 kHz isn't 1000 Hz.
+  const [scale, unit] = hz >= 999950 ? [1e-6, 'MHz'] : hz >= 999.95 ? [1e-3, 'kHz'] : [1, 'Hz'];
   return `${+(hz * scale).toPrecision(4)}${space}${unit}`;
 }
 

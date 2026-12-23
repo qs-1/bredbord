@@ -1,6 +1,8 @@
 // The small pictures on the parts panel's tiles, 64 × 48, drawn flat in the bench's colours. Chips
 // share one drawing, sized to their pin count and labelled with their number.
 
+import { MODULE_PICTURES, type ModulePictureName } from './module-pictures';
+
 const MONO = 'Atkinson Hyperlegible Mono,monospace';
 
 const sq = (x: number, y: number, s = 1.1, c = '#5a5650'): string =>
@@ -28,20 +30,78 @@ function board(x0: number, x1: number, rails: boolean): string {
   return s;
 }
 
-/** A DIP chip: its body, notch and legs, with its number on top. */
+type Symbol = 'nand' | 'nor' | 'and' | 'or' | 'xor' | 'not' | 'buffer' | 'amp';
+/** Chips that are several of one thing, which their picture shows: easier to find than one number among forty. */
+export const CHIP_SYMBOLS: Readonly<Record<string, Symbol>> = {
+  '74LS00': 'nand',
+  '74LS02': 'nor',
+  '74LS04': 'not',
+  '74LS14': 'not',
+  '74LS08': 'and',
+  '74LS10': 'nand',
+  '74LS11': 'and',
+  '74LS27': 'nor',
+  '74LS32': 'or',
+  '74LS86': 'xor',
+  '74LS125': 'buffer',
+  LM358: 'amp',
+  MCP6002: 'amp',
+  TL072: 'amp',
+  LM741: 'amp',
+  LM393: 'amp',
+};
+
+/** A gate's symbol, white on the chip, with its middle at x, 24 and its wires. */
+function symbolPicture(kind: Symbol, x: number, inputs: number): string {
+  const l = x - 7;
+  const or = (at: number): string => `M${at} 18.5q6.5 0 11 5.5q-4.5 5.5 -11 5.5q3 -5.5 0 -11z`;
+  const [body, tip] = {
+    and: [`M${l} 18.5h5.5a5.5 5.5 0 0 1 0 11h-5.5z`, l + 11],
+    nand: [`M${l} 18.5h5.5a5.5 5.5 0 0 1 0 11h-5.5z`, l + 11],
+    or: [or(l), l + 11],
+    nor: [or(l), l + 11],
+    xor: [`${or(l + 1)}M${l - 1.4} 18.5q3 5.5 0 11`, l + 12],
+    not: [`M${l} 18.5l10 5.5l-10 5.5z`, l + 10],
+    buffer: [`M${l} 18.5l10 5.5l-10 5.5z`, l + 10],
+    amp: [`M${l} 17l12 7l-12 7z`, l + 12],
+  }[kind] as [string, number];
+  const back = kind === 'or' || kind === 'nor' ? l + 1.2 : l;
+  const rows = inputs === 3 ? [20.6, 24, 27.4] : inputs === 2 ? [21.3, 26.7] : [24];
+  const bubble = kind === 'nand' || kind === 'nor' || kind === 'not';
+  const from = bubble ? tip + 2.8 : tip;
+  const wires = rows.map((y) => `M${l - 3.6} ${y}H${back}`).join('') + `M${from} 24h${(x + 11 - from).toFixed(1)}`;
+  return (
+    `<path d="${wires}${body}" fill="none" stroke="#e9e6df" stroke-width="1.2" stroke-linejoin="round"/>` +
+    (bubble ? `<circle cx="${tip + 1.4}" cy="24" r="1.4" fill="none" stroke="#e9e6df" stroke-width="1.1"/>` : '')
+  );
+}
+
+/** A DIP chip: its body, notch and legs, with what it is on top: a gate's symbol, or its number. */
 export function chipPicture(label: string, pins: number): string {
   const n = pins / 2;
-  const p = Math.min(3.2, 50 / n);
-  const w = n * p + 3;
+  const p = Math.min(5.2, 56 / n);
+  const w = Math.max(n * p + 2, 28);
   const x = 32 - w / 2;
+  const first = 32 - (p * (n - 1)) / 2;
+  const legs = Math.min(1.9, p * 0.55);
   let s = '';
   for (let i = 0; i < n; i++) {
-    const px = (x + 1.5 + p * i + p / 2 - 0.8).toFixed(2);
-    s += `<rect x="${px}" y="15.5" width="1.6" height="3" fill="#b5b3ae"/><rect x="${px}" y="29.5" width="1.6" height="3" fill="#b5b3ae"/>`;
+    const px = (first + p * i - legs / 2).toFixed(2);
+    s += `<rect x="${px}" y="11.5" width="${legs}" height="4" fill="#b5b3ae"/><rect x="${px}" y="32.5" width="${legs}" height="4" fill="#b5b3ae"/>`;
   }
-  const size = label.length > 7 ? 3.6 : w < 30 ? 4 : 4.6;
-  s += `<rect x="${x}" y="17.5" width="${w}" height="13" rx="1.2" fill="#262422"/><path d="M${x} 21.5a2.5 2.5 0 0 1 0 5z" fill="#47443f"/><text x="33" y="25.7" text-anchor="middle" font-family="${MONO}" font-size="${size}" fill="#d6d3cd">${label}</text>`;
-  return s;
+  s += `<rect x="${x}" y="14.5" width="${w}" height="19" rx="1.4" fill="#262422"/><path d="M${x} 21a3 3 0 0 1 0 6z" fill="#47443f"/>`;
+  const symbol = CHIP_SYMBOLS[label];
+  const middle = 32 + 1.5;
+  if (symbol) {
+    const three = label === '74LS10' || label === '74LS11' || label === '74LS27';
+    return s + symbolPicture(symbol, middle, symbol === 'not' || symbol === 'buffer' ? 1 : three ? 3 : 2);
+  }
+  // As big as its number fits, a letter of this font being 0.6 of its size across.
+  const size = Math.min(7.5, (w - 7) / (label.length * 0.6));
+  return (
+    s +
+    `<text x="${middle}" y="${(24 + size * 0.34).toFixed(2)}" text-anchor="middle" font-family="${MONO}" font-size="${size.toFixed(2)}" fill="#e9e6df">${label}</text>`
+  );
 }
 
 const leg = (x: number, y1: number, y2: number): string =>
@@ -64,7 +124,8 @@ export const PICTURES = {
   bench: `<rect x="7" y="7" width="50" height="8" rx="2.5" fill="#4a4e55"/><rect x="4" y="10" width="56" height="31" rx="3.5" fill="#dcdbd8" stroke="#b9b6b0" stroke-width=".8"/><rect x="8" y="14" width="48" height="10.5" rx="1.2" fill="#0b0c0d"/><text x="20.5" y="22" text-anchor="middle" font-family="${MONO}" font-size="7.5" fill="#8dff4a">5.00</text><text x="43.5" y="22" text-anchor="middle" font-family="${MONO}" font-size="7.5" fill="#ff4a3d">0.12</text><circle cx="13" cy="33" r="3.2" fill="#d22a35"/><circle cx="13" cy="33" r="1.5" fill="#f1f0ed"/><circle cx="22" cy="33" r="3.2" fill="#1b1c1f"/><circle cx="22" cy="33" r="1.5" fill="#f1f0ed"/><circle cx="38" cy="33" r="4.2" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="38" y1="33" x2="38" y2="29.4" stroke="#4a4f59" stroke-width=".9"/><circle cx="50" cy="33" r="4.2" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="50" y1="33" x2="50" y2="29.4" stroke="#4a4f59" stroke-width=".9"/>`,
   probe: `<path d="M14 33c-6 2-9 7-6 11" stroke="#262422" stroke-width="1.6" fill="none" stroke-linecap="round"/><g transform="rotate(-32 32 24)"><rect x="12" y="20" width="30" height="8" rx="3" fill="#2a2826"/><rect x="34" y="20" width="4" height="8" fill="#e2362a"/><rect x="42" y="21.5" width="6" height="5" rx="1" fill="#47443f"/><line x1="48" y1="24" x2="58" y2="24" stroke="#bab7b1" stroke-width="1.6" stroke-linecap="round"/><rect x="16" y="22.5" width="12" height="3" rx="1.5" fill="#47443f"/></g>`,
   meter: `<rect x="18" y="3" width="28" height="42" rx="4" fill="#f0c419" stroke="#c99a12" stroke-width=".8"/><rect x="21.5" y="7" width="21" height="10" rx="1" fill="#cbd3c0" stroke="#3b3935" stroke-width=".7"/><text x="32" y="14.6" text-anchor="middle" font-family="${MONO}" font-size="6.5" fill="#1d1c1a">4.98</text><circle cx="32" cy="28.5" r="7.5" fill="#2a2826"/><line x1="32" y1="28.5" x2="36" y2="23.5" stroke="#ece9e3" stroke-width="1.4" stroke-linecap="round"/><circle cx="25" cy="40.5" r="1.8" fill="#d8352b"/><circle cx="32" cy="40.5" r="1.8" fill="#1d1c1a"/><circle cx="39" cy="40.5" r="1.8" fill="#d8352b"/>`,
-  scope: `<rect x="6" y="4" width="52" height="8" rx="2.5" fill="#4a4e55"/><rect x="3" y="7" width="58" height="36" rx="3.5" fill="#dcdbd8" stroke="#b9b6b0" stroke-width=".8"/><rect x="6" y="10" width="35" height="24" rx="1.4" fill="#0b0c0d"/><path d="M8.5 20h4.5v-6h6v6h6v-6h6v6h6v-6h1.5" stroke="#ffd92e" stroke-width="1.1" fill="none"/><path d="M8.5 29l5-3 7 3 7-3 7 3 4-1.7" stroke="#4dc3ff" stroke-width="1.1" fill="none"/><rect x="8.0" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="14.4" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="20.8" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="27.2" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="33.6" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="43.5" y="10" width="6.5" height="3.4" rx="1.4" fill="#7dea5a"/><rect x="52" y="10" width="6.5" height="3.4" rx="1.4" fill="#1f6fce"/><path d="M47 20v9" stroke="#f0c400" stroke-width="1.6"/><path d="M55.5 20v9" stroke="#2b9be0" stroke-width="1.6"/><circle cx="47" cy="20" r="3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="47" y1="20" x2="47" y2="17.6" stroke="#4a4f59" stroke-width=".9"/><circle cx="55.5" cy="20" r="3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="55.5" y1="20" x2="55.5" y2="17.6" stroke="#4a4f59" stroke-width=".9"/><circle cx="47" cy="29" r="2.3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="47" y1="29" x2="47" y2="27.3" stroke="#4a4f59" stroke-width=".9"/><circle cx="55.5" cy="29" r="2.3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="55.5" y1="29" x2="55.5" y2="27.3" stroke="#4a4f59" stroke-width=".9"/><circle cx="47" cy="37.5" r="2" fill="#9b9ea3"/><circle cx="47" cy="37.5" r=".8" fill="#2b2e35"/><circle cx="55.5" cy="37.5" r="2" fill="#9b9ea3"/><circle cx="55.5" cy="37.5" r=".8" fill="#2b2e35"/>`,
+  scope: `<rect x="6" y="4" width="52" height="8" rx="2.5" fill="#4a4e55"/><rect x="3" y="7" width="58" height="36" rx="3.5" fill="#dcdbd8" stroke="#b9b6b0" stroke-width=".8"/><rect x="6" y="10" width="35" height="24" rx="1.4" fill="#0b0c0d"/><path d="M8.5 20h4.5v-6h6v6h6v-6h6v6h6v-6h1.5" stroke="#f4ef3a" stroke-width="1.1" fill="none"/><path d="M8.5 29l5-3 7 3 7-3 7 3 4-1.7" stroke="#f468e4" stroke-width="1.1" fill="none"/><rect x="8.0" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="14.4" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="20.8" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="27.2" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="33.6" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="43.5" y="10" width="6.5" height="3.4" rx="1.4" fill="#7dea5a"/><rect x="52" y="10" width="6.5" height="3.4" rx="1.4" fill="#1f6fce"/><path d="M47 20v9" stroke="#e7dd21" stroke-width="1.6"/><path d="M55.5 20v9" stroke="#f397c5" stroke-width="1.6"/><circle cx="47" cy="20" r="3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="47" y1="20" x2="47" y2="17.6" stroke="#4a4f59" stroke-width=".9"/><circle cx="55.5" cy="20" r="3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="55.5" y1="20" x2="55.5" y2="17.6" stroke="#4a4f59" stroke-width=".9"/><circle cx="47" cy="29" r="2.3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="47" y1="29" x2="47" y2="27.3" stroke="#4a4f59" stroke-width=".9"/><circle cx="55.5" cy="29" r="2.3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="55.5" y1="29" x2="55.5" y2="27.3" stroke="#4a4f59" stroke-width=".9"/><circle cx="47" cy="37.5" r="2" fill="#9b9ea3"/><circle cx="47" cy="37.5" r=".8" fill="#2b2e35"/><circle cx="55.5" cy="37.5" r="2" fill="#9b9ea3"/><circle cx="55.5" cy="37.5" r=".8" fill="#2b2e35"/>`,
+  generator: `<rect x="7" y="7" width="50" height="8" rx="2.5" fill="#4a4e55"/><rect x="4" y="10" width="56" height="31" rx="3.5" fill="#dcdbd8" stroke="#b9b6b0" stroke-width=".8"/><rect x="8" y="14" width="36" height="10.5" rx="1.2" fill="#0b0c0d"/><path d="M10.5 19.2c1.6-5 3.2-5 4.8 0s3.2 5 4.8 0" stroke="#ffc53d" stroke-width="1.2" fill="none" stroke-linecap="round"/><text x="33" y="22" text-anchor="middle" font-family="${MONO}" font-size="7" fill="#8dff4a">1.00</text><rect x="47" y="16" width="4" height="3" rx="1" fill="#f1f0ed"/><rect x="53" y="16" width="4" height="3" rx="1" fill="#7dea5a"/><circle cx="13" cy="33" r="3.6" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".6"/><circle cx="23" cy="33" r="3.6" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".6"/><circle cx="33" cy="33" r="3.6" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".6"/><circle cx="45" cy="33" r="3" fill="#1b1c1f"/><circle cx="54" cy="33" r="3" fill="#d22a35"/>`,
   res: `<line x1="4" y1="24" x2="60" y2="24" stroke="#a5a29c" stroke-width="1.4" stroke-linecap="round"/><rect x="19" y="18.5" width="26" height="11" rx="5.5" fill="#dcc39a"/><rect x="24" y="18.5" width="2.6" height="11" fill="#e07b2a"/><rect x="29" y="18.5" width="2.6" height="11" fill="#e07b2a"/><rect x="34" y="18.5" width="2.6" height="11" fill="#7a4a1e"/><rect x="39.5" y="18.5" width="2.6" height="11" fill="#c9a227"/>`,
   led:
     leg(28.5, 30, 45) +
@@ -170,7 +231,8 @@ export const PICTURES = {
     return s + text(0, 'Hello,') + text(1, 'world');
   })(),
   nano:
-    `<rect x="4" y="15" width="56" height="18" rx="1.5" fill="#1f5fa8"/><rect x="1" y="20" width="9" height="8" rx="1" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="27" y="19" width="10" height="10" rx=".8" fill="#1d1c1a" transform="rotate(45 32 24)"/><rect x="45" y="21.5" width="4" height="5" rx=".6" fill="#efede8"/>` +
+    `<rect x="4" y="15" width="56" height="18" rx="1.5" fill="#1f5fa8"/><rect x="1" y="20" width="9" height="8" rx="1" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="27" y="19" width="10" height="10" rx=".8" fill="#1d1c1a" transform="rotate(45 32 24)"/><rect x="42" y="21.5" width="5.5" height="5" rx=".6" fill="#262422"/><circle cx="44.75" cy="24" r="1.3" fill="#efede8"/><rect x="53.5" y="19.8" width="5" height="8.4" rx=".4" fill="#262422"/>` +
+    many(3, (i) => sq(54.9, 21.4 + i * 2.6, 1, '#c6c3bd') + sq(57.2, 21.4 + i * 2.6, 1, '#c6c3bd')) +
     many(15, (i) => sq(13 + i * 3.1, 17, 1.3, '#e5c86b') + sq(13 + i * 3.1, 31, 1.3, '#e5c86b')),
   // A Raspberry Pi Pico: the green board, its USB socket at the left and two rows of 20 pads.
   pico:
@@ -191,8 +253,16 @@ export const PICTURES = {
 
 export type PictureName = keyof typeof PICTURES;
 
-/** A tile's picture as SVG markup: one of the drawings, or a chip by its label and pin count. */
-export function pictureSVG(pic: PictureName | { chip: string; pins: number }): string {
-  const body = typeof pic === 'string' ? PICTURES[pic] : chipPicture(pic.chip, pic.pins);
+/** What a tile shows: one of the drawings, a chip by its label and pin count, or a module by its id. */
+export type TilePicture = PictureName | { chip: string; pins: number } | { module: ModulePictureName };
+
+/** A tile's picture as SVG markup. */
+export function pictureSVG(pic: TilePicture): string {
+  const body =
+    typeof pic === 'string'
+      ? PICTURES[pic]
+      : 'module' in pic
+        ? MODULE_PICTURES[pic.module]
+        : chipPicture(pic.chip, pic.pins);
   return `<svg viewBox="0 0 64 48" aria-hidden="true">${body}</svg>`;
 }

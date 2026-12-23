@@ -2,8 +2,10 @@
 // on grid points. Two-legged parts are drawn lying left to right and turned by the layout; chips are
 // boxes with their inputs on the left and outputs on the right, and logic chips show their gates.
 
-import type { PartDoc } from '../circuit';
+import type { GeneratorDoc, PartDoc } from '../circuit';
+import { isSound, WAVE_NAMES } from '../generator';
 import { buttonPairs, formatFarads, PARTS, type PartDef } from '../parts';
+import { formatFrequency, formatVolts } from '../scope';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../sim/chips';
 import { KAPPA, Pen, primBox, type Box, type Prim } from './draw';
 import { pinNames } from './nets';
@@ -106,6 +108,12 @@ function capacitor(value: string, polar: boolean): Sym {
   const body: Prim[] = [{ k: 'path', ink: 'sym', d: pen.d }];
   if (polar) body.push({ k: 'path', ink: 'sym', d: new Pen().line(10, -7, 14, -7).line(12, -9, 12, -5).d });
   return twoLegged(body, value);
+}
+
+function loudspeaker(value: string): Sym {
+  const pen = new Pen().line(10, 0, 15, 0).line(25, 0, 30, 0).M(15, -5).L(25, -5).L(25, 5).L(15, 5).Z();
+  pen.M(15, -5).L(10, -13).L(30, -13).L(25, -5);
+  return twoLegged([{ k: 'path', ink: 'sym', d: pen.d }], value);
 }
 
 /** An LED's light in the schematic: its own colour, darkened where it would be faint on paper. */
@@ -275,8 +283,12 @@ function network(value: string, pinsN: number): Sym {
   return { prims, pins, labels: 'side', turns: false, value };
 }
 
-function source(value: string): Sym {
-  const pen = new Pen().line(0, 0, 0, 8).line(0, 32, 0, 40).line(-3, 14, 3, 14).line(0, 11, 0, 17).line(-3, 26, 3, 26);
+/** The + and − inside a DC source. */
+const plusMinus = new Pen().line(-3, 14, 3, 14).line(0, 11, 0, 17).line(-3, 26, 3, 26);
+
+function source(value: string, inside = plusMinus): Sym {
+  const pen = new Pen().line(0, 0, 0, 8).line(0, 32, 0, 40);
+  pen.d.push(...inside.d);
   return {
     prims: [
       { k: 'path', ink: 'sym', d: pen.d },
@@ -473,6 +485,14 @@ function gateChip(def: PartDef & { kind: 'dip' }, layout: GateLayout, names: str
     glyphs.push({ inputs, enable: g.enable !== undefined ? first : undefined, out: outRow });
     row++;
   }
+  // Pins that aren't a gate's, such as an LM741's two for trimming it.
+  const drawn = new Set([vcc, gnd, ...layout.gates.flatMap((g) => [...g.inputs, g.output, g.enable ?? 0])]);
+  const others = names.flatMap((name, i) => (drawn.has(i + 1) || name === 'NC' ? [] : [i]));
+  for (const i of others) {
+    left.push({ pins: [i], name: names[i] });
+    leftRows.push(row++);
+  }
+  if (others.length) row++;
   const W = 100;
   return box(
     {
@@ -519,7 +539,18 @@ function gateGlyph(
   const prims: Prim[] = [];
   let tip: number;
   const triangle = kind === 'not' || kind === 'buffer';
-  if (triangle) {
+  if (kind === 'amp') {
+    // Its − input at the top and its + input below, each marked where it comes in.
+    const th = span / 2 + 9;
+    tip = bx + 34;
+    pen
+      .M(bx, cy - th)
+      .L(bx, cy + th)
+      .L(tip, cy)
+      .Z();
+    for (const y of ins) pen.line(0, y, bx, y).line(bx + 3, y, bx + 8, y);
+    pen.line(bx + 5.5, ins[1] - 2.5, bx + 5.5, ins[1] + 2.5);
+  } else if (triangle) {
     const th = 9;
     tip = bx + 22;
     pen
@@ -718,6 +749,23 @@ function amp(def: PartDef & { kind: 'amp' }): Sym {
   );
 }
 
+/** Any module: what powers it above and below, and the rest of its pins down the left in the order they're on it. */
+function moduleBox(def: PartDef & { kind: 'module' }): Sym {
+  const names = pinNames(def);
+  const all = names.map((name, i): BoxPin => ({ pins: [i], name }));
+  const plus = (n: string): boolean => /^(VCC|VIN|VDD|V\+|\+|5V|3V3|3Vo)$/i.test(n);
+  const minus = (n: string): boolean => /^(GND|VSS|-|−)$/i.test(n);
+  return box(
+    {
+      left: all.filter((p) => !plus(p.name) && !minus(p.name)),
+      right: [],
+      top: all.filter((p) => plus(p.name)),
+      bottom: all.filter((p) => minus(p.name)),
+    },
+    def.title.toUpperCase(),
+  );
+}
+
 function powerModule(): Sym {
   return box(
     {
@@ -777,6 +825,8 @@ export function partSymbol(part: PartDoc): Sym | null {
       return tft(def);
     case 'amp':
       return amp(def);
+    case 'module':
+      return def.id === 'speaker-8ohm' ? loudspeaker('8 ohm') : moduleBox(def);
     case 'power':
       return powerModule();
   }
@@ -785,6 +835,21 @@ export function partSymbol(part: PartDoc): Sym | null {
 /** A bench supply: a DC source, + at the top. */
 export function supplySymbol(volts: number): Sym {
   return source(`${Number(volts.toFixed(2))}V`);
+}
+
+/** A signal generator: a source with its wave inside, OUT at the top. */
+export function generatorSymbol(g: Pick<GeneratorDoc, 'wave' | 'hz' | 'volts' | 'speed'>): Sym {
+  const { wave, hz, volts } = g;
+  const inside = new Pen();
+  if (isSound(wave)) {
+    // A few plucks of a string.
+    for (const [i, high] of [2, 6, 4, 7, 3, 5, 2].entries()) inside.line(3 * i - 9, 20 - high, 3 * i - 9, 20 + high);
+    return source(`${WAVE_NAMES[wave].toLowerCase()}, ${formatVolts(volts)} p-p`, inside);
+  }
+  if (wave === 'sine') inside.M(-7, 20).C(-4.5, 11, -2.5, 11, 0, 20).C(2.5, 29, 4.5, 29, 7, 20);
+  else if (wave === 'triangle') inside.M(-7, 20).L(-3.5, 15).L(3.5, 25).L(7, 20);
+  else inside.M(-7, 20).L(-7, 15).L(0, 15).L(0, 25).L(7, 25).L(7, 20);
+  return source(`${formatFrequency(hz)}, ${formatVolts(volts)} p-p`, inside);
 }
 
 export { primBox };

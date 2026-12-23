@@ -21,6 +21,7 @@ import {
   wireMaterial,
   WIRE_HEX,
 } from './materials';
+import { isLead, leadRun, Leads, onPost, type Area } from './leads';
 import { BASE_HEIGHT, heightAt, markAlong, Router, WIRE_RADIUS, type Obstacle, type Route } from './routing';
 
 export { WIRE_RADIUS, type Obstacle } from './routing';
@@ -46,11 +47,6 @@ export function startWireStyle(s: WireStyle): void {
 type V = THREE.Vector3;
 
 const BARE_RADIUS = 0.3;
-/**
- * How far above a jumper a bench lead runs, clear of the board. A lead keeps its route's hops on
- * top of that, so two leads crossing go one over the other instead of through each other.
- */
-const LEAD_LIFT = H + 7 - BASE_HEIGHT;
 /** Insulation is stripped just above the board surface. */
 const STRIP_AT = H + 0.3;
 const HOLE_DEPTH = 3.2;
@@ -104,48 +100,22 @@ function cutAbove(points: V[], y: number): [V[], V[]] {
   return [points, []];
 }
 
-/** An end on a bench instrument's binding post rather than in a board: posts stand well above the board. */
-const onPost = (p: V): boolean => p.y > H + 2;
-/** Whether a wire runs to a bench instrument, so it's drawn as a flexible lead. */
-export const isLead = (a: V, b: V): boolean => onPost(a) || onPost(b);
-/** Where a lead leaves its post: straight out of the front of the socket. */
-const exitOf = (post: V): V => post.clone().add(new THREE.Vector3(0, 0, 8));
 /**
- * The path a wire is routed along. A lead is routed from where it leaves its post, not from the
- * post itself: a route starting at the socket heads sideways at once, so the cable came straight
- * out and then doubled back to meet it, kinking into a hook right at the post.
- */
-export const routePath = (a: V, bends: readonly V[], b: V): V[] => [
-  onPost(a) ? exitOf(a) : a,
-  ...bends,
-  onPost(b) ? exitOf(b) : b,
-];
-
-/** A lead's run along its route, lifted clear of the board: from over its first end (or out of its post) to over its last. */
-function leadRun(route: Route | null, path: readonly V[]): V[] {
-  if (!route) return path.map((p) => new THREE.Vector3(p.x, BASE_HEIGHT + LEAD_LIFT, p.z));
-  const { plan, heights } = route;
-  const run: V[] = [];
-  for (let i = 0; i < heights.length; i++) run.push(new THREE.Vector3(plan.x[i], heights[i] + LEAD_LIFT, plan.z[i]));
-  return simplify(run, quality.tolerance);
-}
-
-/**
- * A flexible lead to a bench instrument: out of the front of its post (or up out of its hole with
- * a bare tip), along its route, and into the post or hole at the other end. One still being drawn
- * stops in the air at its last point. Only the ends are rounded off: rounding the hops would sink
- * them into the wires they clear.
+ * A flexible lead to a bench instrument: out of its post (or up out of its hole with a bare tip), along its
+ * route, and into the post or hole at the other end. One still being drawn stops in the air at its last point.
+ * Only the turns at its holes are rounded off: rounding the hops would sink them into the wires they clear.
  */
 function leadShape(a: V, b: V, bends: readonly V[], route: Route | null, open: boolean): WireShape {
   const tip = (p: V): V => new THREE.Vector3(p.x, STRIP_AT + 0.6, p.z);
   const pin = (p: V): V[] => [tip(p), new THREE.Vector3(p.x, H - HOLE_DEPTH, p.z)];
-  const run = leadRun(route, routePath(a, bends, b));
-  const points = [onPost(a) ? a : tip(a), ...run, ...(open ? [] : [onPost(b) ? b : tip(b)])];
-  const last = open ? -1 : points.length - 2;
+  const [holeA, holeB] = [!onPost(a), !open && !onPost(b)];
+  const run = route ? simplify(leadRun(route), quality.tolerance) : [a, ...bends, b].map((p) => p.clone());
+  const points = [...(holeA ? [tip(a)] : []), ...run, ...(holeB ? [tip(b)] : [])];
+  const last = holeB ? points.length - 2 : -1;
   return {
-    insulation: roundCorners(points, (i) => (i === 1 || i === last ? 3.2 : 0), 5),
-    bareA: onPost(a) ? [] : pin(a),
-    bareB: open || onPost(b) ? [] : pin(b),
+    insulation: roundCorners(points, (i) => ((holeA && i === 1) || i === last ? 3.2 : 0), 5),
+    bareA: holeA ? pin(a) : [],
+    bareB: holeB ? pin(b) : [],
   };
 }
 
@@ -300,7 +270,7 @@ interface Placed {
 }
 
 interface Entry extends Placed {
-  /** Where it runs, for a jumper; a lead hangs in the air and has none. */
+  /** Where it runs. */
   route: Route | null;
   /**
    * The colour its insulation was merged under. Kept apart from doc.color: a recolour changes the
@@ -383,7 +353,9 @@ export class WireLayer {
   private entries = new Map<Id, Entry>();
   private router: Router | ClassicRouter = style === STYLE.classic ? new ClassicRouter() : new Router();
   private placed: Placed[] = [];
+  private readonly leads = new Leads();
   private obstacles: readonly Obstacle[] = [];
+  private boards: readonly Area[] = [];
   private pending: PendingWire | null = null;
   private pendingKey = '';
   private ghost: THREE.Group | null = null;
@@ -477,7 +449,13 @@ export class WireLayer {
     return true;
   }
 
-  update(wires: readonly WireDoc[], resolve: (r: HoleRef) => V | null, obstacles: readonly Obstacle[]): void {
+  /** `boards`: where the breadboards are, for the leads to climb onto. */
+  update(
+    wires: readonly WireDoc[],
+    resolve: (r: HoleRef) => V | null,
+    obstacles: readonly Obstacle[],
+    boards: readonly Area[] = [],
+  ): void {
     this.placed = [];
     for (const doc of wires) {
       const a = resolve(doc.a);
@@ -485,6 +463,7 @@ export class WireLayer {
       if (a && b) this.placed.push({ doc, a, b, bends: bendPoints(doc) });
     }
     this.obstacles = obstacles;
+    this.boards = boards;
     // Most edits leave the wiring alone (a part's value, a switch flipped): then nothing needs routing again.
     const at = (p: V): string => `${p.x},${p.y},${p.z}`;
     const signature =
@@ -492,7 +471,9 @@ export class WireLayer {
         .map((w) => `${w.doc.id}:${w.doc.color}:${at(w.a)}:${at(w.b)}:${w.bends.map(at).join(';')}`)
         .join('|') +
       '#' +
-      obstacles.map((o) => o.key).join('|');
+      obstacles.map((o) => o.key).join('|') +
+      '#' +
+      boards.map((b) => `${b.minX},${b.maxX},${b.minZ},${b.maxZ}`).join('|');
     if (signature === this.signature) {
       for (const w of this.placed) {
         const e = this.entries.get(w.doc.id);
@@ -536,16 +517,24 @@ export class WireLayer {
     if (pending) list.splice(Math.max(0, Math.min(list.length, pending.index ?? list.length)), 0, pending);
     const ends = (w: Placed | PendingWire): [V, V, V[]] =>
       'doc' in w ? [w.a, w.b, w.bends] : [w.path[0], w.path[w.path.length - 1], w.path.slice(1, -1)];
-    const routed = this.router.route(
-      list.map((w) => {
-        const [a, b, bends] = ends(w);
-        const drawn = pending !== null && w === pending;
-        const loose = drawn || ('doc' in w && w.doc.id === this.held);
-        return { path: routePath(a, bends, b), open: drawn && !!pending.open, loose };
-      }),
-      this.obstacles,
-    );
-    const routes = new Map<Placed | PendingWire, Route>(list.map((w, k) => [w, routed[k]]));
+    const inputs = list.map((w) => {
+      const [a, b, bends] = ends(w);
+      const drawn = pending !== null && w === pending;
+      const loose = drawn || ('doc' in w && w.doc.id === this.held);
+      return { w, path: [a, ...bends, b], open: drawn && !!pending.open, loose, lead: isLead(a, b) };
+    });
+    // The jumpers first, then the leads over them.
+    const jumpers = inputs.filter((i) => !i.lead);
+    const leads = inputs.filter((i) => i.lead);
+    const jumperRoutes = this.router.route(jumpers, this.obstacles);
+    const leadRoutes = this.leads.route(leads, {
+      obstacles: this.obstacles,
+      boards: this.boards,
+      jumpers: jumperRoutes,
+    });
+    const routes = new Map<Placed | PendingWire, Route>();
+    jumpers.forEach(({ w }, k) => routes.set(w, jumperRoutes[k]));
+    leads.forEach(({ w }, k) => routes.set(w, leadRoutes[k]));
 
     const next = new Map<Id, Entry>();
     const dirty = new Set<WireColor | 'bare'>();
@@ -617,11 +606,10 @@ export class WireLayer {
     const e = this.entries.get(id);
     if (!e) return [];
     const route = e.route;
-    const lift = isLead(e.a, e.b) ? LEAD_LIFT : 0;
     return e.bends.map((p, k) => {
       // A wire in a bundle is drawn a little aside from where its bends were put.
       const shown = route?.marks?.[k + 1];
-      const y = (route ? heightAt(route, markAlong(route, k + 1)) : BASE_HEIGHT) + lift;
+      const y = route ? heightAt(route, markAlong(route, k + 1)) : BASE_HEIGHT;
       return new THREE.Vector3(shown?.x ?? p.x, y, shown?.z ?? p.z);
     });
   }
@@ -635,7 +623,6 @@ export class WireLayer {
     const e = this.entries.get(id);
     if (!e) return [];
     const route = e.route;
-    const lift = isLead(e.a, e.b) ? LEAD_LIFT : 0;
     const path = [e.a, ...e.bends, e.b];
     const out: { at: V; run: number; from: V; to: V }[] = [];
     for (let k = 0; k < path.length - 1; k++) {
@@ -643,7 +630,7 @@ export class WireLayer {
       const q = path[k + 1];
       if (Math.hypot(q.x - p.x, q.z - p.z) < MID_HANDLE_MIN_RUN) continue;
       const s = route ? (markAlong(route, k) + markAlong(route, k + 1)) / 2 : 0;
-      const y = (route ? heightAt(route, s) : BASE_HEIGHT) + lift;
+      const y = route ? heightAt(route, s) : BASE_HEIGHT;
       // On the wire itself: one in a bundle lies a little aside from the line between its bends.
       const plan = route?.marks ? route.plan : null;
       const i = plan && plan.step > 0 ? Math.min(plan.x.length - 1, Math.round(s / plan.step)) : -1;

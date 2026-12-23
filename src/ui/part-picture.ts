@@ -2,6 +2,7 @@
 // parts panel's tiles. Used by the shared-circuit page, and by build-embed for the phone app's copy.
 
 import { PARTS, type PartDef } from '../engine/parts';
+import { MODULE_PICTURES } from './module-pictures';
 import { chipPicture, PICTURES } from './pictures';
 
 const LED_COLOURS: Record<string, [string, string]> = {
@@ -46,6 +47,8 @@ export function partPictureBody(id: string): string {
       return d.id === 'cap-electrolytic' ? PICTURES.elec : PICTURES.cer;
     case 'transistor':
       return d.id === '2N3906' ? PICTURES.pnp : PICTURES.npn;
+    case 'module':
+      return MODULE_PICTURES[d.id] ?? '';
     default:
       return BY_KIND[d.kind] ?? '';
   }

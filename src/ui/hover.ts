@@ -10,6 +10,7 @@ import type { Tools } from '../app/tools/tools';
 import { describePin, describeSwitching } from '../app/tools/describe';
 import { boardSpec } from '../engine/breadboard';
 import { holeKey, sameHole } from '../engine/circuit';
+import { READING_MS } from './card';
 import { $, barred, el } from './dom';
 import { partRef, probeRef, wireRef } from './refs';
 
@@ -38,6 +39,7 @@ export class HoverCard {
   private x = 0;
   private y = 0;
   private html = '';
+  private filled = 0;
 
   constructor(
     private readonly store: Store,
@@ -64,7 +66,10 @@ export class HoverCard {
       if (h) this.timer = window.setTimeout(() => this.show(), DELAY_MS);
       return;
     }
-    if (this.shown && h && !this.fill(h)) this.hide();
+    // The voltage in it changes no faster than it can be read.
+    const now = performance.now();
+    if (!this.shown || !h || (this.sim.isOn && !this.sim.isPaused && now - this.filled < READING_MS)) return;
+    if (!this.fill(h)) this.hide();
   }
 
   private hide(): void {
@@ -95,6 +100,7 @@ export class HoverCard {
 
   /** Fills in the card for a hole; false when there's nothing to say about it (an empty hole, power off). */
   private fill(h: HoleHit): boolean {
+    this.filled = performance.now();
     const name = this.holeName(h);
     const connected = h.terminal ? [] : this.connected(h);
     if (!h.terminal && !connected.length && !this.sim.result.live) return false;
@@ -134,7 +140,8 @@ export class HoverCard {
     if (h.terminal) {
       const meter = this.sync.meter(h.ref.board);
       const scope = this.sync.scope(h.ref.board);
-      const what = meter ? 'Multimeter' : scope ? 'Oscilloscope' : 'Bench supply';
+      const generator = this.sync.generator(h.ref.board);
+      const what = meter ? 'Multimeter' : scope ? 'Oscilloscope' : generator ? 'Signal generator' : 'Bench supply';
       return `${what}, ${h.ref.hole} terminal`;
     }
     const doc = this.store.doc;

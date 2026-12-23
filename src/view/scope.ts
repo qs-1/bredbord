@@ -132,8 +132,12 @@ const GRID = (() => {
   return { x: EDGE, y: TOP_BAR + 4, w, h };
 })();
 
-/** Each trace is the colour of its input. */
-const TRACE: Record<ScopeChannel, string> = { CH1: '#ffd92e', CH2: '#4dc3ff' };
+/**
+ * Each trace is the colour of its input. They're Siglent's, off the maker's photos of the scope this one follows: a lemon
+ * yellow and a magenta on the screen, and the same yellow and a paler pink printed on the panel. Blue is its third channel.
+ */
+const TRACE: Record<ScopeChannel, string> = { CH1: '#f4ef3a', CH2: '#f468e4' };
+export const CHANNEL_PRINT: Record<ScopeChannel, string> = { CH1: '#e7dd21', CH2: '#f397c5' };
 const INK = '#eef0f1';
 const DIM = '#8d949a';
 const BAR = '#3b3e42';
@@ -517,12 +521,10 @@ const jackMaterial = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness
 const portMaterial = new THREE.MeshStandardMaterial({ color: 0x101113, roughness: 0.7 });
 /** A channel's key is lit in its colour while it's shown. */
 const channelKey: Record<ScopeChannel, THREE.MeshStandardMaterial> = {
-  CH1: new THREE.MeshStandardMaterial({ color: 0xffd42a, roughness: 0.45, emissive: 0xffd42a, emissiveIntensity: 0.4 }),
-  CH2: new THREE.MeshStandardMaterial({ color: 0x46b6f2, roughness: 0.45, emissive: 0x46b6f2, emissiveIntensity: 0.4 }),
+  CH1: new THREE.MeshStandardMaterial({ color: 0xf6e833, roughness: 0.45, emissive: 0xf6e833, emissiveIntensity: 0.4 }),
+  CH2: new THREE.MeshStandardMaterial({ color: 0xf58cc4, roughness: 0.45, emissive: 0xf58cc4, emissiveIntensity: 0.4 }),
 };
 for (const m of [...Object.values(KEYS), ...Object.values(channelKey)]) grounded(m, 'foot');
-/** The colour each channel is printed in on the panel. */
-const PRINT: Record<ScopeChannel, string> = { CH1: '#f0c400', CH2: '#2b9be0' };
 
 let shared: {
   body: THREE.Group;
@@ -578,7 +580,7 @@ function print(g: CanvasRenderingContext2D, X: (x: number) => number, Y: (y: num
     ['CH1', LEFT],
     ['CH2', RIGHT],
   ] as const) {
-    g.fillStyle = g.strokeStyle = PRINT[name];
+    g.fillStyle = g.strokeStyle = CHANNEL_PRINT[name];
     g.lineWidth = 1.3 * px;
     g.beginPath();
     g.moveTo(X(x), Y(ROW.volts));

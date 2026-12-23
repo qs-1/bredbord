@@ -43,6 +43,8 @@ export interface WireDoc {
 
 /** The longest code a part can have, in characters. */
 export const SOURCE_MAX = 250_000;
+/** The most of what a microcontroller has printed that's kept, characters: the start goes first. */
+export const SERIAL_KEEP = 12_000;
 
 /** A component plugged into holes. `pins[i]` is the hole for pin i + 1 (LEDs: anode, then cathode). */
 export interface PartDoc {
@@ -65,6 +67,10 @@ export interface PartDoc {
   firmwareName?: string;
   /** The code written for it in the Code editor, as last typed: what the part holds may be older. */
   source?: string;
+  /** What's round a sensor for it to notice, by `Sense.key` (parts.ts), where someone has set it. */
+  around?: Record<string, number>;
+  /** A microcontroller's USB cable is out: it goes on what's wired to its VIN or VSYS, or to its 5V or 3V3 pin. */
+  unplugged?: true;
 }
 
 /** What a part holds and how it's set, apart from where it is. */
@@ -84,6 +90,28 @@ export interface SupplyDoc {
   /** The most current it gives, amps (0.1–5): past this it lowers its voltage to hold the current there. */
   limit: number;
   /** Its output switched off: the terminals carry nothing until it's switched back on. */
+  off?: boolean;
+}
+
+/** A bench signal generator: a wave or a sound out of its OUT socket, above whatever its GND socket is wired to. */
+export interface GeneratorDoc {
+  id: Id;
+  /** Centre on the desk, mm. */
+  x: number;
+  z: number;
+  wave: 'sine' | 'square' | 'triangle' | 'guitar' | 'drums' | 'file' | 'live';
+  /** Cycles a second; it's nothing to a sound. */
+  hz: number;
+  /** How many times as fast as it was a sound is played, if not just as fast. */
+  speed?: number;
+  /** For 'file': the start of a sound of your own (`packSound`), and the name of the file it came from. */
+  sound?: string;
+  soundName?: string;
+  /** From the bottom of the wave to its top. */
+  volts: number;
+  /** How far the middle of the wave is above its GND, volts. */
+  offset: number;
+  /** Its output switched off. */
   off?: boolean;
 }
 
@@ -163,6 +191,7 @@ export interface CircuitDoc {
   supplies?: SupplyDoc[];
   meters?: MeterDoc[];
   scopes?: ScopeDoc[];
+  generators?: GeneratorDoc[];
   nextId: number;
 }
 

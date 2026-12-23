@@ -193,6 +193,19 @@ describe('mistakes everyone makes once', () => {
     ]);
   });
 
+  it('an RGB LED of the wrong kind', () => {
+    // Its shared leg on ground and its green one on + through a resistor: right for a common cathode one only.
+    const wire = (def: string): Bench =>
+      new Bench()
+        .part('d', def, ['a20', 'a21', 'a22', 'a23'])
+        .toRail('b21', 'T-', 20)
+        .part('r', 'resistor', ['b22', railNear('T+', 26)], { value: 330 });
+    expect(said(wire('rgb-led'))).toEqual([]);
+    expect(said(wire('rgb-led-ca'))).toEqual([
+      'This RGB LED is common anode: its + leg goes to +. Rewire it, or use a common cathode one.',
+    ]);
+  });
+
   it('doesn’t say it when the power has been cut by a short, or a part already has a problem', () => {
     const short = lamp({ led: ['a11', 'a10'] }).wire(rail('T+', 20), rail('T-', 20));
     expect(said(short)).toEqual([]);
@@ -411,6 +424,50 @@ describe('what a working circuit does', () => {
     expect(said(b)).toEqual([]);
     b.doc.parts.find((p) => p.id === 's')!.state = 0;
     expect(b.sim.run(b.doc, new Connectivity(b.doc), new Set(), true).leds.get('led')!.current).toBeGreaterThan(0.005);
+    expect(said(b)).toEqual([]);
+  });
+});
+
+describe('power from more than one place', () => {
+  const supply = (b: Bench, plus: string, minus: string, volts = 9): Bench => {
+    b.doc.supplies = [{ id: 's1', x: -150, z: 0, volts, limit: 1 }];
+    b.doc.wires.push({ id: 'ws1', a: { board: 's1', hole: '+' }, b: h(plus), color: 'red' });
+    b.doc.wires.push({ id: 'ws2', a: { board: 's1', hole: '-' }, b: h(minus), color: 'black' });
+    return b;
+  };
+
+  it('knows a leg fed straight from a bench supply is connected', () => {
+    const b = supply(new Bench(false), 'b10', 'b16');
+    b.doc.parts = [];
+    b.part('led', 'led-red', ['a10', 'a11']).part('r', 'resistor', ['c11', 'c16'], { value: 470 });
+    expect(said(b)).toEqual([]);
+  });
+
+  it('says when a Nano drives something on another supply and they share no ground', () => {
+    // A transistor on a supply of its own, its base on a pin of the Nano's.
+    const b = supply(new Bench(false), 'b10', 'b16');
+    b.doc.parts = [{ id: 'n', def: 'nano', pins: nanoHoles }];
+    b.part('q', '2N2222', ['a16', 'a17', 'a18']).part('r', 'resistor', ['c10', 'c18'], { value: 470 });
+    b.part('rb', 'resistor', ['c17', 'c30'], { value: 1000 });
+    // Nothing between them yet: two circuits, each with its own ground, and no fault in that.
+    expect(said(b).filter((m) => m.includes('ground'))).toEqual([]);
+    b.wire('a30', 'j39');
+    const hint =
+      'The Nano and the bench supply have no ground in common. Join the bench supply’s − to the Nano’s GND with a wire.';
+    expect(said(b)).toContain(hint);
+    // Through a meter measuring the current between them, or a small resistor, they're joined all the same.
+    b.doc.meters = [{ id: 'm', x: 150, z: 0, mode: 'ma' }];
+    b.doc.wires.push({ id: 'wm1', a: { board: 'm', hole: 'mA' }, b: h('e16'), color: 'red' });
+    b.doc.wires.push({ id: 'wm2', a: { board: 'm', hole: 'COM' }, b: h('j38'), color: 'black' });
+    expect(said(b)).toEqual([]);
+    b.doc.meters = [];
+    b.doc.wires.splice(-2);
+    expect(said(b)).toContain(hint);
+    b.part('shunt', 'resistor', ['d16', 'd22'], { value: 1 }).wire('e22', 'j38');
+    expect(said(b)).toEqual([]);
+    b.doc.parts.pop();
+    b.doc.wires.pop();
+    b.wire('e16', 'j38');
     expect(said(b)).toEqual([]);
   });
 });

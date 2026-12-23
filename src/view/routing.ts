@@ -22,6 +22,8 @@ export const BEND_RADIUS = 3.2;
 const STEP = 0.35;
 /** Steepest a wire climbs: rise per mm along it. */
 const SLOPE = 0.7;
+/** And comes down, where it has to be down in time to get under something. */
+const DIVE = 2.5;
 /** How far a hop's shoulders are rounded off, mm. Its top is widened by as much first, so the rounding never dips into what it clears. */
 const SOFTEN = 1.1;
 /**
@@ -50,6 +52,8 @@ const SAME = 1e-3;
 const RING = 5;
 /** Most times over the wires' heights are worked out. They settle in a few, or about a dozen in the thick of a big circuit. */
 const PASSES = 24;
+/** Most times over one wire is raised over what it still runs into: often, where tall parts stand close together. */
+const CLIMBS = 24;
 /** Points per chunk of a plan, for finding the stretches of two wires that come near each other. */
 const CHUNK = 16;
 
@@ -617,6 +621,32 @@ function settle(need: Float64Array, step: number): Float64Array {
   return blur(blur(h, half), half);
 }
 
+/** Points `from` to `to` of a wire, where it goes no higher than `lid`: under a part that leaves room for it. */
+interface Lid {
+  from: number;
+  to: number;
+  lid: number;
+}
+
+/** The highest a wire may be at point `i` to get down under `lid` in time. */
+const headroom = ({ from, to, lid }: Lid, i: number, step: number): number =>
+  lid + Math.max(0, from - i, i - to) * step * DIVE;
+
+/** Brings a wire that's up over something down again before what it goes under, and rounds off where it starts to. */
+function dive(h: Float64Array, need: Float64Array, lids: readonly Lid[], step: number): Float64Array {
+  if (!lids.length) return h;
+  const half = step > 0 ? Math.max(1, Math.round(SOFTEN / step / 2)) : 1;
+  // A little sooner than it has to, so rounded off it's still low enough.
+  const low = h.map((v, i) =>
+    lids.reduce(
+      (at, l) => Math.min(at, Math.max(need[i], headroom({ ...l, from: l.from - half, to: l.to + half }, i, step))),
+      v,
+    ),
+  );
+  const soft = blur(low, half);
+  return h.map((v, i) => (low[i] === v && soft[i] >= v - 1e-9 ? v : Math.max(need[i], Math.min(v, soft[i]))));
+}
+
 /** One wire to route: its ends with its bends between, on the board surface. */
 export interface RouteInput {
   path: readonly V[];
@@ -1097,11 +1127,22 @@ function heights(plan: Plan, hops: readonly Under[], unders: readonly (Route | u
   };
   // Climbing over one thing can bring it up against another, so keep raising it until it's clear
   // of everything.
+  let lids: Lid[] = [];
   let h = settle(need, plan.step);
-  for (let pass = 0; pass < 8; pass++) {
+  for (let pass = 0; pass < CLIMBS; pass++) {
     let raised = false;
     for (const { o, points } of near) {
+      const lid = o.bottom - GAP - WIRE_RADIUS;
+      if (lid >= BASE_HEIGHT && !lids.some((l) => l.lid === lid && l.from <= points[0] && l.to >= points.at(-1)!)) {
+        // Up in the air where there's room under: down it comes, unless something else holds it up there.
+        const under: Lid = { from: points[0], to: points.at(-1)!, lid };
+        if (points.some((i) => h[i] > lid) && need.every((v, i) => v <= headroom(under, i, plan.step))) {
+          lids.push(under);
+          raised = true;
+        }
+      }
       for (const i of points) {
+        if (lids.some((l) => l.lid <= lid && i >= l.from && i <= l.to)) continue;
         const d = o.distance(plan.x[i], plan.z[i]);
         if (d >= CLEAR) continue;
         const clear = o.top + Math.sqrt(CLEAR * CLEAR - d * d);
@@ -1113,7 +1154,9 @@ function heights(plan: Plan, hops: readonly Under[], unders: readonly (Route | u
     }
     if (!fits(h)) raised = true;
     if (!raised) break;
-    h = settle(need, plan.step);
+    // Raised over something else since, it may not get down in time any more.
+    lids = lids.filter((l) => need.every((v, i) => v <= headroom(l, i, plan.step)));
+    h = dive(settle(need, plan.step), need, lids, plan.step);
   }
   return { plan, heights: h };
 }

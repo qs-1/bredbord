@@ -3,10 +3,24 @@
 // charging), and lights up LEDs and displays to match.
 
 import * as THREE from 'three';
-import type { Edge, HoleRef, Id, MeterDoc, PartDoc, ProbeDoc, WireDoc } from '../engine/circuit';
-import { PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
+import {
+  holeKey,
+  type Edge,
+  type HoleRef,
+  type Id,
+  type MeterDoc,
+  type PartDoc,
+  type ProbeDoc,
+  type WireDoc,
+} from '../engine/circuit';
+import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
+import { MODULE_MODELS, type ModuleState } from '../engine/sim/modules';
+import { setWallClock } from '../engine/sim/modules/ds3231';
+import { setDeskLamp } from '../engine/sim/modules/photoresistor';
+import { setRun } from '../engine/sim/open-pin';
 import type { Cpu65 } from '../engine/sim/cpu65';
-import { ampSound } from '../engine/sim/amp';
+import { Ear, headphones } from '../engine/sim/ear';
+import { soundSince, type Sounding } from '../engine/sim/sound';
 import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pico/chip';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
@@ -28,40 +42,52 @@ import {
 } from '../view/components';
 import { Glow, type GlowItem } from '../view/glow';
 import { LcdScreens, type ScreenItem } from '../view/lcd-screen';
+import { facingOf } from '../view/facing';
+import { ModuleViews, type ModuleItem } from '../view/modules';
 import { TftScreens, type TftItem } from '../view/tft-screen';
-import { AmpSound, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
+import { liveIn } from '../engine/live-in';
+import type { LiveSound } from './live/live';
+import { AmpSound, isMuted, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
 import { LED_HEX } from '../view/materials';
 import type { View } from '../view/view';
 import type { WireLevel } from '../view/wires';
 import type { SceneSync } from './scene-sync';
+import { Input } from './input';
+import { Pace } from './pace';
 import type { Store } from './store';
 import type { BusRecord } from '../engine/sim/chips';
-import { addSample, measure, readingsBetween, type Samples } from '../engine/scope';
+import { Recording } from '../engine/recording';
+import { measureTurns, type ScopeTerminalName } from '../engine/scope';
 import { AC_WINDOW, isOhmsMode, MODE_JACK, SHUNT_A, SHUNT_MA, testSource, type MeterInputs } from '../engine/meter';
 import { ohmmeterVolts } from '../engine/sim/simulator';
 
-/**
- * The share of a frame the circuit may take, ms: it starts at what a slow laptop can spare and goes up while
- * frames keep coming on time, down when one is late, so the circuit gets what drawing leaves.
- */
-const BUDGET = { start: 9, least: 3, step: 0.25, back: 0.8, share: 0.8, resting: 0.95 };
 /** Readouts around the 3D view update this often while the circuit runs. */
 const READOUT_MS = 120;
-/** A net that goes high at least this often in one readout counts as switching faster than the screen shows. */
+/** How far behind live sound the desk is, and the most it may get before it moves on, seconds: a frame or two that's late is nothing. */
+const LIVE_BEHIND = 0.06;
+const LIVE_MOST = 0.25;
+/**
+ * A net that goes high at least this often in this long, ms, counts as switching faster than the eye follows. It
+ * does till it hasn't gone high for that long, so one that's about as fast as that isn't called first one thing
+ * and then the other.
+ */
 const SWITCHING_RISES = 2;
-/** Circuit time probe traces are kept for, seconds; a little more than the widest view. */
-const TRACE_SECONDS = 12;
-/** Most points a trace keeps; older ones go first. */
-const TRACE_POINTS = 200_000;
-
+const SWITCHING_MS = 480;
+/** A problem that comes and goes stays listed this long after it was last there, ms: long enough to read. */
+const PROBLEM_MS = 1200;
+/** What a card shows is recorded this long after the card last asked for it, ms. */
+const WATCH_MS = 2000;
 /** Circuit time a step covers when nothing is due to switch by itself, seconds. */
 const STEP_FALLBACK = 0.001;
 
+/** How much of a probe's trace may be looked at, seconds: all that's kept. */
+const PROBE_LOOK = 12;
+const LEVELS = [LOGIC_LOW, LOGIC_HIGH] as const;
+/** A meter on DC shows the average over this long, if what it's on goes up and down that fast, seconds. */
+const DC_WINDOW = 0.25;
+
 /** What one probe has seen: times and voltages of each change, oldest first. */
-export interface Trace extends Samples {
-  t: number[];
-  v: number[];
-}
+export type Trace = Recording;
 
 /** The differential traces shown by one physical two-channel scope. */
 export interface ScopeTrace {
@@ -79,36 +105,37 @@ export interface BreakHit {
 /** A probe's net, its trace, and the last logic level it read (null until it reads a clear one). */
 interface Watch {
   id: Id;
-  trace: Trace;
+  input: Input;
   net: number;
   level: 'H' | 'L' | null;
   /** Its breakpoint, if it has one. */
   edge?: Edge;
 }
 
-/** A meter on AC volts or frequency: what it records of V minus COM. */
+/** A meter on volts or amps: what it records of its jack against COM. */
 interface MeterWatch {
   id: Id;
-  trace: Trace;
-  v: number;
-  com: number;
+  input: Input;
 }
 
 interface ScopeWatch {
   id: Id;
-  trace: ScopeTrace;
-  ground: number;
-  ch1: number;
-  ch2: number;
+  /** Its two channels, against its ground. */
+  inputs: readonly Input[];
+  wired: Readonly<Record<ScopeTerminalName, boolean>>;
+  /** How far back from now its screen may reach, seconds. */
+  look: number;
 }
 
 /** A net switching faster than the screen can show: how often it goes high, and the share of the time it's high. */
 export interface Switching {
   hz: number;
   duty: number;
+  /** Not switching but going up and down in a wave, between these voltages. */
+  swing?: { low: number; high: number };
 }
 
-/** Each net's edge count where the current readout began, to tell how it switched over the readout. */
+/** Each net's edge count at one readout, to tell how it has switched since. */
 interface EdgeBase {
   generation: number;
   /** performance.now() and circuit time when it was taken. */
@@ -121,21 +148,32 @@ interface EdgeBase {
 
 export class Simulation {
   result: SimResult;
-  /** How much of real time the circuit keeps up with (1 = all of it). */
-  speed = 1;
   /** Slow motion: 1 is real time. */
   timeScale = 1;
   /** Wires show the level they carry (instead of their own colours) while the circuit runs. */
   wireLevels = false;
   private readonly sim = new Simulator();
-  /** Per net, how it switched over the last readout: null if it went high fewer than SWITCHING_RISES times. */
+  /** Per net, how it has switched lately: null if it hardly did (see SWITCHING_RISES). */
   private switchingNets: (Switching | null)[] = [];
-  private edgeBase: EdgeBase | null = null;
+  /** The last readouts' counts, oldest first. */
+  private edgeBases: EdgeBase[] = [];
+  /** Problems that come and go: when each was last there, by what it's about and what it says. */
+  private readonly passing = new Map<string, { problem: Problem; seen: number }>();
+  private passingIn = -1;
+  private passingTimer = 0;
   private readonly glow = new Glow();
   private readonly screens = new LcdScreens();
   private readonly tftScreens = new TftScreens();
-  /** What each amplifier is playing, and how much of its sound has gone to the speakers. */
-  private readonly sounds = new Map<Id, { sound: AmpSound; heard: number }>();
+  private readonly moduleViews = new ModuleViews();
+  /** What a microphone or a guitar comes in through, in the app: an embedded circuit has none. */
+  live: LiveSound | null = null;
+  /** The probe somebody has headphones on, and the headphones. */
+  private listening: { probe: Id; ear: Ear } | null = null;
+  /**
+   * What each of them and each part that makes a sound is playing, how much of its sound has gone to the speakers, and whether it's kept
+   * quiet because the circuit is too slow for it.
+   */
+  private readonly sounds = new Map<Id, { sound: AmpSound; heard: number; quiet: boolean }>();
   /** Each screen's last picture, and the state of its controller it was drawn at. */
   private readonly pictures = new Map<Id, { rgba: Uint8Array; seq: number; at: number }>();
   /** Keys held down for each Pico, so a key held repeating is only sent once. */
@@ -152,19 +190,19 @@ export class Simulation {
   private probeNets: Watch[] = [];
   private scopeNets: ScopeWatch[] = [];
   /** Meters on AC volts or frequency record V minus COM, like a scope channel. */
-  private readonly meterTraces = new Map<Id, Trace>();
+  private readonly meterTraces = new Map<Id, { mode: MeterDoc['mode']; all: Recording }>();
   private meterNets: MeterWatch[] = [];
   /** Volts across the leads of each meter on resistance, diode test or continuity, from its own test current. */
   private readonly testVolts = new Map<Id, number>();
+  /** Pairs of places a card is showing the voltage between, and when each was last asked for. */
+  private readonly between = new Map<string, { a: HoleRef; b: HoleRef; trace: Recording; asked: number }>();
   private hit: BreakHit | null = null;
   private readonly breakListeners = new Set<(hit: BreakHit) => void>();
   private paused = false;
   private readonly listeners = new Set<() => void>();
   private frame = 0;
   private last = 0;
-  private budget = BUDGET.start;
-  /** The screen's frame interval, ms: the shortest seen lately. */
-  private interval = 1000 / 60;
+  private readonly pace = new Pace();
   /** Held for a moment by the app (a card moving over the desk): time stands still till it's let go. */
   private stillHeld = false;
   private lastReadout = 0;
@@ -193,6 +231,12 @@ export class Simulation {
     view.world.add(this.glow.group);
     view.world.add(this.screens.group);
     view.world.add(this.tftScreens.group);
+    view.world.add(this.moduleViews.group);
+    setWallClock(() => new Date());
+    view.onLamp((on) => {
+      setDeskLamp(on);
+      if (this.store.doc.parts.some((p) => p.def === 'sensor-light')) this.rebuild();
+    });
     this.sim.watcher = () => this.sample();
     this.sim.update(store.doc, sync.connectivity, undefined, false);
     this.result = this.sim.snapshot();
@@ -226,30 +270,21 @@ export class Simulation {
     this.breakListeners.add(fn);
   }
 
-  /**
-   * The 3D desk isn't being drawn, as the user asked when the circuit couldn't keep up, so the circuit has more
-   * of each frame. Lasts until they resume it or the power goes off.
-   */
-  get deskResting(): boolean {
-    return this.resting && this.started;
+  /** How much of the time it's asked for the circuit gets through (1 = all of it). */
+  get speed(): number {
+    return this.pace.speed;
   }
 
-  setDeskResting(on: boolean): void {
-    if (this.resting === on) return;
-    this.resting = on;
-    this.refresh(true);
+  /** The circuit has been too busy to keep up for a while. */
+  get behind(): boolean {
+    return this.started && !this.paused && this.pace.behind;
   }
-
-  private resting = false;
 
   /** Something covers the whole screen, so the desk behind it isn't drawn: there's nothing of it to see. */
-  get deskCovered(): boolean {
-    return this.covered;
-  }
-
   setDeskCovered(on: boolean): void {
     if (this.covered === on) return;
     this.covered = on;
+    this.view.rest(on);
     this.refresh(true);
   }
 
@@ -263,7 +298,7 @@ export class Simulation {
   setPaused(paused: boolean): void {
     if (!this.started || paused === this.paused) return;
     this.paused = paused;
-    this.speed = 1;
+    this.pace.restart();
     this.refresh(true);
     if (!paused && !this.frame && this.clockRuns) {
       this.last = performance.now();
@@ -326,12 +361,16 @@ export class Simulation {
     return this.sim.time - this.poweredAt;
   }
   private poweredAt = 0;
+  /** Circuit time the power last came on, when the traces start afresh. */
+  get since(): number {
+    return this.poweredAt;
+  }
 
   get probes(): ProbeDoc[] {
     return this.store.doc.probes ?? [];
   }
 
-  get modules(): PartDoc[] {
+  get powerModules(): PartDoc[] {
     return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'power');
   }
 
@@ -453,6 +492,23 @@ export class Simulation {
     return faults;
   }
 
+  /** What a module is doing, in a few words for its card; '' with the power off or nothing to say. */
+  moduleSays(id: Id): string {
+    if (!this.started || !this.result.live) return '';
+    const says = (this.result.modules.get(id) as ModuleState | undefined)?.says?.();
+    if (says !== undefined) return says;
+    // One that's only LEDs says what goes through each, by the name of its leg.
+    const def = PARTS[this.partOf(id)?.def ?? ''];
+    const model = def?.kind === 'module' ? MODULE_MODELS[def.id] : undefined;
+    if (!model?.passive || !model.leds || def.kind !== 'module') return '';
+    const own = model.leds[0].anode === model.leds[1]?.anode ? 'cathode' : 'anode';
+    const readings = this.result.segments.get(id) ?? [];
+    return model.leds
+      .map((led, i) => `${def.pinNames[led[own] - 1]} ${((readings[i]?.current ?? 0) * 1000).toFixed(1)}`)
+      .join(', ')
+      .concat(' mA');
+  }
+
   /** The screens Pico `id` drives. */
   private screensOf(id: Id): PartDoc[] {
     return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'tft' && this.picoWiring(p.id).pico === id);
@@ -485,23 +541,94 @@ export class Simulation {
     return picture;
   }
 
-  /** Sends each amplifier's new sound to the speakers; stops those that aren't playing. */
+  /** Puts headphones on probe `id`, or takes them off. They go with it to whatever it's moved to. */
+  listen(id: Id | null): void {
+    const watch = this.probeNets.find((p) => p.id === id);
+    if (!watch) {
+      this.listening = null;
+      this.sim.ears = [];
+      return;
+    }
+    if (this.listening?.probe !== id) this.listening = { probe: watch.id, ear: new Ear(headphones()) };
+    this.sim.ears = watch.net < 0 ? [] : [{ net: watch.net, ear: this.listening!.ear }];
+  }
+
+  get isListening(): boolean {
+    return !!this.listening;
+  }
+
+  /** Whether probe `id` is being listened to, and why it can't be heard if so. */
+  heard(id: Id): 'no' | 'yes' | 'slow' | 'muted' {
+    if (this.listening?.probe !== id) return 'no';
+    if (isMuted()) return 'muted';
+    const live = this.live?.playing;
+    if (live) return live.late ? 'slow' : 'yes';
+    return this.sounds.get(id)?.quiet ? 'slow' : 'yes';
+  }
+
+  /** Sends the new sound of each amplifier, buzzer and speaker, and of a probe with headphones on, to the speakers; stops those that aren't playing. */
   private playSound(): void {
-    const amps = this.started && !this.paused && !this.stillHeld ? this.result.amps : new Map();
-    for (const [id, entry] of this.sounds)
-      if (!amps.has(id)) {
-        entry.sound.close();
-        this.sounds.delete(id);
-      }
-    for (const [id, amp] of amps) {
+    const made = new Map<Id, Sounding>();
+    const { amps, modules } = this.result;
+    if (this.playLive()) this.sounds.forEach((_, id) => this.stopSound(id));
+    else if (this.started && !this.paused && !this.stillHeld) {
+      for (const [id, amp] of amps) made.set(id, amp);
+      for (const [id, { sound }] of modules as Map<Id, ModuleState>) if (sound) made.set(id, sound);
+      if (this.listening) made.set(this.listening.probe, this.listening.ear);
+    }
+    for (const id of this.sounds.keys()) if (!made.has(id)) this.stopSound(id);
+    for (const [id, sounding] of made) {
       let entry = this.sounds.get(id);
-      if (!entry) this.sounds.set(id, (entry = { sound: new AmpSound(), heard: amp.written }));
-      const got = ampSound(amp, entry.heard);
+      if (!entry) this.sounds.set(id, (entry = { sound: new AmpSound(), heard: sounding.written, quiet: false }));
+      const got = soundSince(sounding, entry.heard);
       if (!got) continue;
       entry.heard = got.to;
       // Played as fast as the circuit runs: slower than real time, it's lower.
-      entry.sound.play(got.samples, got.hz * Math.min(1, this.speed || 1));
+      let pace = Math.min(1, this.speed || 1);
+      if (!amps.has(id)) {
+        // A little slow is only lower. One far too slow is a stutter, so it keeps quiet till the circuit has caught up.
+        pace *= Math.min(1, this.timeScale);
+        entry.quiet = pace < (entry.quiet ? 0.6 : 0.5);
+        if (entry.quiet) continue;
+      }
+      entry.sound.play(got.samples, got.hz * pace);
     }
+  }
+
+  private stopSound(id: Id): void {
+    this.sounds.get(id)?.sound.close();
+    this.sounds.delete(id);
+  }
+
+  /**
+   * Has a circuit with live sound going in played on a thread of its own, straight away, if there's anything on it to
+   * hear. This one is too far behind for that, waiting for the screen as it does. Not with a microcontroller, which has
+   * a program and a serial line that there's only one of: then it's played from here, late.
+   */
+  private playLive(): boolean {
+    const { live, started, paused, listening } = this;
+    if (!live?.on) return false;
+    const { doc } = this.store;
+    const gives = doc.generators?.filter((g) => g.wave === 'live') ?? [];
+    // Nothing takes it in any more: another wave, or another circuit.
+    if (!gives.length) {
+      live.stop();
+      return false;
+    }
+    const plays = [
+      ...[started, !paused, !this.stillHeld, !isMuted(), this.timeScale === 1, this.result.live],
+      ...[!this.nanos.length, !this.picoParts.length, gives.some((g) => !g.off)],
+      ...[!!listening || doc.parts.some((p) => MODULE_MODELS[p.def]?.hears || p.def.startsWith('buzzer'))],
+    ].every(Boolean);
+    const at = this.probes.find((p) => p.id === listening?.probe)?.at ?? null;
+    const pressed = [...this.pressed].sort().join();
+    live.play(plays ? () => ({ doc, pressed: this.pressed, listen: at }) : null, [
+      this.built,
+      pressed,
+      at?.board,
+      at?.hole,
+    ]);
+    return plays;
   }
 
   /** Whether the simulation is started (it only does anything with a power module on the board). */
@@ -516,18 +643,28 @@ export class Simulation {
 
   /** Starts or stops the simulation. Returns false if there's nothing to power it from. */
   setRunning(on: boolean): boolean {
-    if (on && !this.modules.length && !this.nanos.length && !this.picoParts.length && !this.store.doc.supplies?.length)
+    if (
+      on &&
+      !this.powerModules.length &&
+      !this.nanos.length &&
+      !this.picoParts.length &&
+      !this.store.doc.supplies?.length &&
+      !this.store.doc.generators?.length
+    )
       return false;
     this.started = on;
     this.paused = false;
     this.hit = null;
-    this.resting = false;
+    this.pace.restart();
     if (!on) {
       this.pressed.clear();
       this.held.clear();
+      // Now, while this is still the circuit that wrote it.
+      this.keepWrites();
     }
-    // Each run's traces start afresh.
+    // Each run's traces start afresh, and what an open analog pin reads is another thing each time.
     if (on) {
+      setRun(Math.floor(Math.random() * 1e6));
       this.poweredAt = this.sim.time;
       this.traces.clear();
       this.scopeTraces.clear();
@@ -597,13 +734,34 @@ export class Simulation {
     this.turn((p) => (p.id === id ? value : undefined));
   }
 
+  /** Sets what's round a sensor for it to notice (see `Sense`), one thing or a few. Like a knob, it's no edit. */
+  setAround(id: Id, values: Readonly<Record<string, number>>): void {
+    const def = PARTS[this.partOf(id)?.def ?? ''];
+    const set = (def?.kind === 'module' ? (def.senses ?? []) : []).flatMap(({ key, min, max }) =>
+      Number.isFinite(values[key]) ? [[key, Math.max(min, Math.min(max, values[key]))] as const] : [],
+    );
+    if (!set.length) return;
+    this.turning = true;
+    this.store.update(
+      (doc) => {
+        const part = doc.parts.find((p) => p.id === id);
+        if (part) part.around = { ...part.around, ...Object.fromEntries(set) };
+      },
+      { history: false },
+    );
+    this.turning = false;
+  }
+
   /**
    * Tells the glow renderer where a dragged part's ghost currently is, so the LED glow follows
-   * the ghost in real time instead of staying at the last committed document position.
+   * the ghost in real time instead of staying at the last committed document position. What moves on
+   * a module goes with it too.
    * Pass `null` to clear when the drag ends.
    */
   setDragGlow(id: Id | null, world: THREE.Vector3[] | null): void {
+    const was = this.dragGlow;
     this.dragGlow = id && world ? { id, world } : null;
+    if (was || this.dragGlow) this.updateScreens();
   }
 
   /** What a memory chip holds right now. */
@@ -640,13 +798,17 @@ export class Simulation {
     );
   }
 
-  /** Whether anything needs the clock to keep running: the circuit itself, or probes watching it. */
+  /** Whether anything needs the clock to keep running: the circuit itself, probes watching it, or something wrong to time. */
   private get ticking(): boolean {
     if (this.paused) return false;
     return (
-      this.sim.active || (this.result.live && (this.probes.length > 0 || (this.store.doc.scopes?.length ?? 0) > 0))
+      this.sim.active ||
+      this.result.waits ||
+      (this.result.live && (this.probes.length > 0 || (this.store.doc.scopes?.length ?? 0) > 0))
     );
   }
+
+  private opened = 0;
 
   /** Whether circuit time goes by: on and not paused, even with nothing in the circuit ticking. */
   private get clockRuns(): boolean {
@@ -655,6 +817,11 @@ export class Simulation {
 
   /** The document has changed: the circuit is only put together again for a change that's something to it. */
   private changed(): void {
+    if (this.opened !== this.store.opened) {
+      // Another circuit is here, whose parts can go by the same ids: what the last one wrote isn't for them.
+      this.opened = this.store.opened;
+      this.sim.takeWrites();
+    }
     const key = electricalKey(this.store.doc);
     if (key === this.built) return this.follow();
     this.sim.forgetReads();
@@ -674,6 +841,11 @@ export class Simulation {
   /** Finds what the probes, scopes and meters are on, and shows how everything stands. */
   private follow(): void {
     if (!this.turning) this.checker = null;
+    // What's being watched shows every edge, even on a bus a microcontroller could work by itself.
+    this.sim.lookAt([
+      ...this.probes.map((p) => p.at),
+      ...(this.store.doc.scopes ?? []).flatMap((s) => ['CH1', 'CH2'].map((hole) => ({ board: s.id, hole }))),
+    ]);
     this.watchProbes();
     this.watchScopes();
     this.watchMeters();
@@ -698,47 +870,45 @@ export class Simulation {
     if (!this.ticking) {
       // Nothing in the circuit changes by itself, so only the clock moves on.
       this.sim.advance(asked);
-      this.speed = 1;
+      this.pace.restart();
       for (const fn of this.frameListeners) fn();
       this.frame = requestAnimationFrame((t) => this.tick(t));
       return;
     }
-    if (gap > 0) {
-      this.interval = Math.min(gap, this.interval * 1.01);
-      this.budget =
-        gap > this.interval * 1.5
-          ? Math.max(BUDGET.least, this.budget * BUDGET.back)
-          : Math.min(
-              this.interval * (this.deskResting || this.covered ? BUDGET.resting : BUDGET.share),
-              this.budget + BUDGET.step,
-            );
-    }
+    // What the last tick showed was drawn as this frame began, before the circuit's turn.
+    const drew = this.view.stats.lastRender === now;
+    this.pace.playing = this.sounds.size > 0 && !isMuted();
+    const { budget, show: due } = this.pace.frame(now, gap, drew);
+    const readouts = now - this.lastReadout > READOUT_MS;
+    // With the desk out of sight there are only the readouts to keep up.
+    const show = this.covered ? readouts : due;
     // A Pico on its own thread goes far enough ahead that a frame or two that's late doesn't hold it up.
-    setPicoLead((Math.max(60, Math.min(120, this.interval * 2 + gap)) / 1000) * this.timeScale);
-    const covered = this.sim.advance(asked, {
-      deadline: performance.now() + this.budget,
-      stop: () => this.hit !== null,
-    });
-    this.sim.frame();
+    setPicoLead((Math.max(60, Math.min(120, this.pace.interval * 2 + gap)) / 1000) * this.timeScale);
+    liveIn.follow(this.sim.time + asked, LIVE_BEHIND, LIVE_MOST);
+    const began = performance.now();
+    const done = this.sim.advance(asked, { deadline: began + budget, stop: () => this.hit !== null });
     const hit = this.hit;
     this.hit = null;
     if (hit) this.paused = true;
-    else if (asked > 0) {
-      this.speed = this.speed * 0.85 + (covered / asked) * 0.15;
-    }
+    else this.pace.ran(asked, done, performance.now() - began, this.timeScale);
     this.saveWrites();
     this.sample();
-    const readouts = now - this.lastReadout > READOUT_MS;
-    this.refresh(readouts);
-    for (const fn of this.frameListeners) fn();
+    if (show || hit) {
+      const from = performance.now();
+      // Lights are shown as bright as they've been on average since they were last shown.
+      this.sim.frame();
+      this.refresh(readouts);
+      for (const fn of this.frameListeners) fn();
+      this.pace.took(performance.now() - from + this.view.stats.took);
+    } else this.playSound();
     if (hit) {
-      this.speed = 1;
+      this.pace.restart();
       this.refresh(true);
       for (const fn of this.breakListeners) fn(hit);
       return;
     }
     if (!this.ticking) {
-      this.speed = 1;
+      this.pace.restart();
       this.refresh(true);
     }
     if (this.clockRuns) this.frame = requestAnimationFrame((t) => this.tick(t));
@@ -751,12 +921,15 @@ export class Simulation {
     const before = this.probeNets;
     this.probeNets = this.probes.map((p) => {
       let trace = this.traces.get(p.id);
-      if (!trace) this.traces.set(p.id, (trace = { t: [], v: [] }));
+      if (!trace) this.traces.set(p.id, (trace = new Recording({ perTurn: 12, same: 0.02, levels: LEVELS })));
       const net = this.sim.netOf(p.at);
       // Still on the net it was on, with nothing rebuilt: its breakpoint goes on from the level it last saw.
       const level = before.find((w) => w.id === p.id && w.net === net)?.level ?? null;
-      return { id: p.id, trace, net, level, edge: p.break };
+      return { id: p.id, input: new Input(this.sim, trace, net), net, level, edge: p.break };
     });
+    this.listen(this.listening?.probe ?? null);
+    // A breakpoint on a voltage that curves stops it where it gets there, not where something next switches.
+    this.sim.stopOn(this.probeNets.filter((p) => p.edge).map((p) => p.net));
   }
 
   /** Rebind scope inputs after a circuit edit; each channel is measured against its GND terminal. */
@@ -766,54 +939,83 @@ export class Simulation {
     for (const id of this.scopeTraces.keys()) if (!ids.has(id)) this.scopeTraces.delete(id);
     this.scopeNets = scopes.map((scope) => {
       let trace = this.scopeTraces.get(scope.id);
-      if (!trace) this.scopeTraces.set(scope.id, (trace = { ch1: { t: [], v: [] }, ch2: { t: [], v: [] } }));
+      if (!trace) this.scopeTraces.set(scope.id, (trace = { ch1: new Recording(), ch2: new Recording() }));
+      const [ground, ch1, ch2] = ['GND', 'CH1', 'CH2'].map((hole) => this.sim.netOf({ board: scope.id, hole }));
       return {
         id: scope.id,
-        trace,
-        ground: this.sim.netOf({ board: scope.id, hole: 'GND' }),
-        ch1: this.sim.netOf({ board: scope.id, hole: 'CH1' }),
-        ch2: this.sim.netOf({ board: scope.id, hole: 'CH2' }),
+        inputs: [new Input(this.sim, trace.ch1, ch1, ground), new Input(this.sim, trace.ch2, ch2, ground)],
+        wired: { GND: ground >= 0, CH1: ch1 >= 0, CH2: ch2 >= 0 },
+        // A screen is a whole span, and may end half of one ago to have the trigger in the middle of it.
+        look: scope.timebase * 2,
       };
     });
   }
 
   /**
    * Meters on resistance, diode test or continuity are measured afresh (they work with the power off,
-   * from their own battery); ones on AC volts or frequency start recording again.
+   * from their own battery); the others go on recording what they're on now.
    */
   private watchMeters(): void {
     const meters = this.store.doc.meters ?? [];
     this.meterNets = [];
     this.testVolts.clear();
     for (const id of this.meterTraces.keys())
-      if (!meters.some((m) => m.id === id && (m.mode === 'acv' || m.mode === 'hz'))) this.meterTraces.delete(id);
+      if (!meters.some((m) => m.id === id && m.mode === this.meterTraces.get(id)!.mode)) this.meterTraces.delete(id);
     for (const m of meters) {
       if (isOhmsMode(m.mode))
         this.testVolts.set(
           m.id,
           ohmmeterVolts(this.store.doc, this.sync.connectivity, m.id, testSource(m.mode), this.pressed),
         );
-      if (m.mode !== 'acv' && m.mode !== 'hz') continue;
+      if (isOhmsMode(m.mode) || m.mode === 'off') continue;
+      const jack = m.mode === 'ma' || m.mode === 'a' ? MODE_JACK[m.mode] : 'V';
+      const [net, com] = [jack, 'COM'].map((hole) => this.sim.netOf({ board: m.id, hole }));
+      if (net < 0 || com < 0) continue;
       let trace = this.meterTraces.get(m.id);
-      if (!trace) this.meterTraces.set(m.id, (trace = { t: [], v: [] }));
-      this.meterNets.push({
-        id: m.id,
-        trace,
-        v: this.sim.netOf({ board: m.id, hole: 'V' }),
-        com: this.sim.netOf({ board: m.id, hole: 'COM' }),
-      });
+      // Across a shunt a millivolt is a lot.
+      if (!trace)
+        this.meterTraces.set(m.id, (trace = { mode: m.mode, all: new Recording({ perTurn: 64, same: 1e-5 }) }));
+      this.meterNets.push({ id: m.id, input: new Input(this.sim, trace.all, net, com) });
     }
-    this.sim.between =
-      this.scopeNets.length || this.meterNets.length ? (from, to) => this.sampleBetween(from, to) : null;
+    for (const [key, { a, b, trace }] of this.between) {
+      const [net, com] = [a, b].map((ref) => this.sim.netOf(ref));
+      if (net >= 0 && com >= 0) this.meterNets.push({ id: key, input: new Input(this.sim, trace, net, com) });
+    }
+    const any = this.probeNets.length || this.scopeNets.length || this.meterNets.length;
+    this.sim.between = any ? (from, to) => this.record(from, to) : null;
+  }
+
+  /**
+   * The voltage from `b` up to `a` as a multimeter would show it, for a card: the average, and the RMS, where it
+   * goes up and down faster than that can be read. Recorded from when it's first asked for till it no longer is.
+   */
+  across(a: HoleRef, b: HoleRef): { mean: number; rms: number } | null {
+    if (!this.started || !this.result.live) return null;
+    const key = `${holeKey(a)}|${holeKey(b)}`;
+    let watch = this.between.get(key);
+    if (!watch) {
+      this.between.set(key, (watch = { a, b, trace: new Recording({ perTurn: 64, same: 1e-5 }), asked: 0 }));
+      this.watchMeters();
+    }
+    watch.asked = performance.now();
+    const now = (this.result.volts(a) ?? NaN) - (this.result.volts(b) ?? NaN);
+    if (!Number.isFinite(now)) return null;
+    const seen = measureTurns(watch.trace, DC_WINDOW, this.sim.time);
+    return seen && seen.lasted > 2.5 * seen.period ? seen : { mean: now, rms: Math.abs(now) };
   }
 
   /** What a meter has to show right now, for its display and its card. */
   meterInputs(m: MeterDoc): MeterInputs {
     const r = this.result;
+    const time = this.sim.time;
+    const recorded = this.started ? this.meterTraces.get(m.id)?.all : undefined;
     const across = (a: string, b: string): number => {
-      const v = this.started
+      const now = this.started
         ? (r.volts({ board: m.id, hole: a }) ?? NaN) - (r.volts({ board: m.id, hole: b }) ?? NaN)
         : 0;
+      // Going up and down faster than its display could, it shows the average.
+      const seen = measureTurns(recorded, DC_WINDOW, time);
+      const v = seen && seen.lasted > 2.5 * seen.period ? seen.mean : now;
       // Leads touching nothing read 0, as on a real meter.
       return Number.isFinite(v) ? v : 0;
     };
@@ -823,8 +1025,7 @@ export class Simulation {
     else if (m.mode === 'ma' || m.mode === 'a')
       out.amps = across(MODE_JACK[m.mode], 'COM') / (m.mode === 'ma' ? SHUNT_MA : SHUNT_A);
     else if (m.mode === 'acv' || m.mode === 'hz') {
-      const time = this.sim.time;
-      const stats = this.started ? measure(this.meterTraces.get(m.id), Math.max(0, time - AC_WINDOW), time) : null;
+      const stats = measureTurns(recorded, AC_WINDOW, time);
       if (stats) {
         out.volts = Math.sqrt(Math.max(0, stats.rms * stats.rms - stats.mean * stats.mean));
         out.hertz = Number.isFinite(stats.frequency) ? stats.frequency : 0;
@@ -834,81 +1035,51 @@ export class Simulation {
   }
 
   /**
-   * Reads the scopes' inputs along the way from one event to the next: where a capacitor is charging
-   * the voltage curves, and the engine has it exactly, so it's read often enough to draw true. The
-   * last reading, just before the next event, makes a step there come out square.
+   * Follows everything that's recorded from one event to the next. Where a capacitor is charging the voltage
+   * curves, and the engine has it exactly, so it's read often enough to draw true. The last reading, just before
+   * the next event, makes a step there come out square.
    */
-  private sampleBetween(from: number, to: number): void {
+  private record(from: number, to: number): void {
     if (!this.started) return;
-    for (const watch of this.scopeNets) {
-      for (const [net, trace] of [
-        [watch.ch1, watch.trace.ch1],
-        [watch.ch2, watch.trace.ch2],
-      ] as const) {
-        if (net < 0) continue;
-        const rate = Math.max(this.sim.netRate(net), this.sim.netRate(watch.ground));
-        for (const t of [...readingsBetween(from, to, rate), to])
-          this.sampleTrace(trace, this.sim.netVoltsAt(net, t) - this.sim.netVoltsAt(watch.ground, t), t);
-      }
-    }
-    for (const watch of this.meterNets) {
-      if (watch.v < 0 || watch.com < 0) continue;
-      const rate = Math.max(this.sim.netRate(watch.v), this.sim.netRate(watch.com));
-      for (const t of [...readingsBetween(from, to, rate), to])
-        this.sampleTrace(watch.trace, this.sim.netVoltsAt(watch.v, t) - this.sim.netVoltsAt(watch.com, t), t);
-    }
+    for (const input of this.inputs()) input.follow(from, to);
   }
 
-  /** Notes down each probe's voltage if it changed since last time. */
+  /** Every net being recorded: under the probes, on the scopes and across the meters. */
+  private *inputs(): Generator<Input> {
+    for (const { input } of this.probeNets) yield input;
+    for (const { inputs } of this.scopeNets) yield* inputs;
+    for (const { input } of this.meterNets) yield input;
+  }
+
+  /** Notes down how everything that's recorded reads now, and whether a breakpoint was reached. */
   private sample(): void {
     if (!this.started) return;
     const time = this.sim.time;
     for (const watch of this.probeNets) {
-      const { trace, net } = watch;
-      const v = this.sim.netVolts(net);
+      const v = this.sim.netVolts(watch.net);
       // Levels in between (or floating) don't count as an edge either way.
       const level = v >= LOGIC_HIGH ? 'H' : v <= LOGIC_LOW ? 'L' : null;
-      if (level && level !== watch.level) {
-        const was = watch.level;
-        watch.level = level;
-        const edge = watch.edge;
-        const went = level === 'H' ? 'rise' : 'fall';
-        if (was && edge && (edge === 'any' || edge === went) && !this.hit)
-          this.hit = { probe: watch.id, edge: went, time };
-      }
-      const n = trace.v.length;
-      const last = n ? trace.v[n - 1] : undefined;
-      if (last !== undefined && (Number.isNaN(v) ? Number.isNaN(last) : Math.abs(v - last) < 0.02)) continue;
-      // Two changes at the same moment: the later one wins.
-      if (n && trace.t[n - 1] === time) trace.v[n - 1] = v;
-      else {
-        trace.t.push(time);
-        trace.v.push(v);
-      }
-      if (trace.t.length > TRACE_POINTS || (trace.t.length & 1023) === 0) this.prune(trace, time);
+      if (!level || level === watch.level) continue;
+      const was = watch.level;
+      watch.level = level;
+      const edge = watch.edge;
+      const went = level === 'H' ? 'rise' : 'fall';
+      if (was && edge && (edge === 'any' || edge === went) && !this.hit)
+        this.hit = { probe: watch.id, edge: went, time };
     }
-    for (const watch of this.scopeNets) {
-      const ground = this.sim.netVolts(watch.ground);
-      this.sampleTrace(watch.trace.ch1, this.sim.netVolts(watch.ch1) - ground, time);
-      this.sampleTrace(watch.trace.ch2, this.sim.netVolts(watch.ch2) - ground, time);
-    }
-    for (const watch of this.meterNets)
-      this.sampleTrace(watch.trace, this.sim.netVolts(watch.v) - this.sim.netVolts(watch.com), time);
+    for (const input of this.inputs()) input.read(time);
   }
 
-  /** Adds a scope reading (see addSample), keeping one reading from before the widest view. */
-  private sampleTrace(trace: Trace, value: number, time: number): void {
-    addSample(trace, time, value);
-    if (trace.t.length > TRACE_POINTS || (trace.t.length & 1023) === 0) this.prune(trace, time);
-  }
-
-  private prune(trace: Trace, now: number): void {
-    let drop = Math.max(0, trace.t.length - TRACE_POINTS);
-    // Keep one point from before the window, so the trace starts with the right value.
-    while (drop < trace.t.length - 1 && trace.t[drop + 1] < now - TRACE_SECONDS) drop++;
-    if (!drop) return;
-    trace.t.splice(0, drop);
-    trace.v.splice(0, drop);
+  /** Writes down the waves that have gone by, as closely as they're being looked at. */
+  private settleTraces(): void {
+    const time = this.sim.time;
+    for (const { input } of this.probeNets) input.recording.settle(time, PROBE_LOOK);
+    for (const { inputs, look } of this.scopeNets) for (const { recording } of inputs) recording.settle(time, look);
+    for (const { input } of this.meterNets) input.recording.settle(time, 0);
+    const old = performance.now() - WATCH_MS;
+    const gone = [...this.between].filter(([, { asked }]) => asked < old);
+    for (const [key] of gone) this.between.delete(key);
+    if (gone.length) this.watchMeters();
   }
 
   /** Whether the net hole `ref` is on switches faster than the screen can show, and how. */
@@ -919,16 +1090,17 @@ export class Simulation {
   }
 
   /**
-   * Once a readout's time has passed, works out how each net switched over it. A rebuild restarts
-   * the count, keeping what was found till the next readout says otherwise, so turning a knob
+   * Once a readout's time has passed, works out how each net has switched over the last few. A rebuild
+   * restarts the count, keeping what was found till the next readout says otherwise, so turning a knob
    * doesn't make a switching pin flicker.
    */
   private rollSwitching(now: number): void {
     const sim = this.sim;
     const count = sim.edgeNets;
-    const base = this.edgeBase;
-    const same = !!base && base.generation === sim.generation && base.rises.length === count;
-    if (same && now - base.at < READOUT_MS) return;
+    const last = this.edgeBases.at(-1);
+    const same = !!last && last.generation === sim.generation && last.rises.length === count;
+    if (same && now - last.at < READOUT_MS) return;
+    if (!same) this.edgeBases = [];
     const next: EdgeBase = {
       generation: sim.generation,
       at: now,
@@ -944,10 +1116,18 @@ export class Simulation {
       next.high[n] = e.high;
     }
     if (same) {
+      while (this.edgeBases.length > 1 && now - this.edgeBases[1].at >= SWITCHING_MS) this.edgeBases.shift();
+      const base = this.edgeBases[0];
       const dt = next.time - base.time;
+      const was = this.switchingNets;
       this.switchingNets = Array.from({ length: count }, (_, n) => {
+        const enough = was[n] ? 1 : SWITCHING_RISES;
+        const wave = sim.netCurve(n);
+        const turned = wave && wave.until === Infinity && wave.reach > 0.01 ? wave.turns / (2 * Math.PI) : 0;
+        if (wave && turned * dt >= enough)
+          return { hz: turned, duty: 0.5, swing: { low: wave.middle - wave.reach, high: wave.middle + wave.reach } };
         const rises = next.rises[n] - base.rises[n];
-        if (rises < SWITCHING_RISES || !(dt > 0)) return null;
+        if (rises < enough || !(dt > 0)) return null;
         // From one rising edge to another is whole periods, so a steady clock reads exactly.
         const span = next.lastRise[n] - base.lastRise[n];
         const hz = span > 0 ? rises / span : rises / dt;
@@ -955,7 +1135,7 @@ export class Simulation {
         return { hz, duty };
       });
     } else if (this.switchingNets.length !== count) this.switchingNets = [];
-    this.edgeBase = next;
+    this.edgeBases.push(next);
   }
 
   /** Looks for why the circuit might be doing nothing, and again when a hint that has to wait is due. */
@@ -975,23 +1155,41 @@ export class Simulation {
     if (next < Infinity) this.hintTimer = window.setTimeout(() => this.refresh(true), next - now + 1);
   }
 
-  /** What's listed: what harms a part first, then what else is wrong, then the hints. */
+  /**
+   * What's listed: what harms a part first, then what else is wrong, then the hints. Something wrong only half
+   * of the time (an amplifier at its limit at the top of a wave) stays listed in between, till the circuit's changed.
+   */
   private listed(problems: readonly Problem[]): Problem[] {
     const harm = (p: Problem): boolean => p.keep !== undefined;
+    const now = performance.now();
+    const what = (p: Problem): string => `${p.partId ?? ''}|${p.wireId ?? ''}|${p.message.replace(/[\d.]+/g, '#')}`;
+    if (!this.started || this.passingIn !== this.sim.generation) this.passing.clear();
+    this.passingIn = this.sim.generation;
+    for (const problem of problems) if (!harm(problem)) this.passing.set(what(problem), { problem, seen: now });
+    window.clearTimeout(this.passingTimer);
+    if (!this.paused) {
+      let next = Infinity;
+      for (const [key, { seen }] of this.passing)
+        if (now - seen >= PROBLEM_MS) this.passing.delete(key);
+        else if (seen < now) next = Math.min(next, seen + PROBLEM_MS);
+      // A circuit with nothing ticking isn't read again by itself.
+      if (next < Infinity) this.passingTimer = window.setTimeout(() => this.refresh(true), next - now + 1);
+    }
     return [
       ...problems.filter(harm),
-      ...problems.filter((p) => !harm(p)),
+      ...[...this.passing.values()].map((p) => p.problem),
       ...(this.started && !this.carrying ? this.tips : []),
     ];
   }
 
   private refresh(readouts: boolean): void {
+    this.settleTraces();
     const read = this.sim.snapshot();
     if (readouts) this.lookOver(read);
     this.result = { ...read, problems: this.listed(read.problems) };
     this.rollSwitching(performance.now());
-    this.updateGlow();
     this.updateScreens();
+    this.updateGlow();
     this.playSound();
     const result = this.result;
     const level = (w: WireDoc): WireLevel => {
@@ -1017,8 +1215,7 @@ export class Simulation {
     for (const m of this.store.doc.meters ?? []) this.sync.meters.show(m.id, this.meterInputs(m));
     for (const scope of this.store.doc.scopes ?? []) {
       const trace = this.scopeTraces.get(scope.id);
-      const watch = this.scopeNets.find((w) => w.id === scope.id);
-      const wired = { GND: (watch?.ground ?? -1) >= 0, CH1: (watch?.ch1 ?? -1) >= 0, CH2: (watch?.ch2 ?? -1) >= 0 };
+      const wired = this.scopeNets.find((w) => w.id === scope.id)?.wired ?? { GND: false, CH1: false, CH2: false };
       this.sync.scopes.show(scope.id, {
         on: this.started,
         paused: this.paused,
@@ -1041,20 +1238,24 @@ export class Simulation {
     if (this.saveTimer) return;
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = 0;
-      const writes = this.sim.takeWrites();
-      if (!writes.size) return;
-      this.store.update(
-        (doc) => {
-          for (const p of doc.parts) {
-            const data = writes.get(p.id);
-            if (data !== undefined) p[memoryField(p)] = data;
-          }
-          // It came from the circuit, which needn't be put together again for it.
-          this.built = electricalKey(doc);
-        },
-        { history: false },
-      );
+      this.keepWrites();
     }, 300);
+  }
+
+  private keepWrites(): void {
+    const writes = this.sim.takeWrites();
+    if (!writes.size) return;
+    this.store.update(
+      (doc) => {
+        for (const p of doc.parts) {
+          const data = writes.get(p.id);
+          if (data !== undefined) p[memoryField(p)] = data;
+        }
+        // It came from the circuit, which needn't be put together again for it.
+        this.built = electricalKey(doc);
+      },
+      { history: false },
+    );
   }
 
   /** Character LCDs: the backlight and what the controller shows, on each one's glass. */
@@ -1088,6 +1289,22 @@ export class Simulation {
       });
     }
     if (this.tftScreens.update(tfts)) this.view.invalidate();
+    const modules: ModuleItem[] = [];
+    for (const part of this.store.doc.parts) {
+      const def = PARTS[part.def];
+      if (def?.kind !== 'module') continue;
+      const carried = this.dragGlow?.id === part.id ? this.dragGlow.world : null;
+      const matrix = carried
+        ? partPieces(def, carried, { facing: facingOf(def, [], carried, this.store.doc.boards) })[0].matrix
+        : this.sync.partMatrix(part.id);
+      if (!matrix || (!carried && this.sync.isHidden(part.id))) continue;
+      const state = (this.result.live && this.result.modules.get(part.id)) || null;
+      const lights = this.result.live ? (this.result.segments.get(part.id) ?? []) : [];
+      const own = `${part.id}:`;
+      const pressed = new Set([...this.pressed].flatMap((id) => (id.startsWith(own) ? [id.slice(own.length)] : [])));
+      modules.push({ id: part.id, def: part.def, matrix, state, around: aroundOf(def, part.around), lights, pressed });
+    }
+    if (this.moduleViews.update(modules)) this.view.invalidate();
   }
 
   private updateGlow(): void {
@@ -1143,6 +1360,25 @@ export class Simulation {
           });
           key += `${part.id}.${led};`;
         }
+      } else if (def.kind === 'module') {
+        // Its LEDs are drawn with it, so they go away with it while it's carried.
+        if (this.sync.isHidden(part.id)) continue;
+        const dome = ledDome(3);
+        this.moduleViews.leds(part.id).forEach(({ at, color, scale, level: lit }, i) => {
+          if (lit <= 0) return;
+          items.push({
+            kind: 'led',
+            size: 3,
+            matrix: matrix
+              .clone()
+              .multiply(new THREE.Matrix4().makeTranslation(at).scale(new THREE.Vector3(scale, scale, scale)))
+              .multiply(new THREE.Matrix4().makeTranslation(dome.clone().negate())),
+            color,
+            level: lit,
+            center: at.clone().applyMatrix4(matrix),
+          });
+          key += `${part.id}.${i}:${lit};`;
+        });
       } else if (def.kind === 'display') {
         const segments = this.result.segments.get(part.id);
         if (!segments) continue;

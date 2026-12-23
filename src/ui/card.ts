@@ -15,7 +15,7 @@ export interface InspectorDeps {
   readonly tools: Tools;
   readonly sim: Simulation;
   readonly sync: SceneSync;
-  toast(message: string): void;
+  toast(message: string, ms?: number): void;
   /** Opens the file picker for an EEPROM's image, or one for a Nano to program, to be loaded into part `id`. */
   pickFile(id: Id): void;
   /** Opens the Code panel on this part. */
@@ -32,6 +32,15 @@ export type Live = (update: () => void) => void;
  * card while the circuit runs: every frame, they flicker too fast to read. Paused or stepped, they change at once.
  */
 export const READING_MS = 400;
+
+/** A reading to three figures, in the size of unit that suits it: 12.3 mA, 5.00 V, 410 µA. */
+export function formatAmount(amount: number, unit: 'V' | 'A' | 'W'): string {
+  const a = Math.abs(amount);
+  if (!(a >= 5e-7)) return `0 ${unit}`;
+  const [scale, size] = a >= 0.9995 ? [1, ''] : a >= 0.9995e-3 ? [1e3, 'm'] : [1e6, 'µ'];
+  const text = a * scale >= 999.5 ? (amount * scale).toFixed(0) : (amount * scale).toPrecision(3);
+  return `${text.replace('-', '−')} ${size}${unit}`;
+}
 
 /** A value and the text it's shown with. */
 export type Option<V> = readonly [value: V, label: string];
@@ -66,25 +75,22 @@ export class Card {
     return n;
   }
 
-  /** A problem the simulator found with this part. */
-  warn(text: string): void {
-    this.body.append(warning(text));
-  }
-
-  /** Problems that come and go as the circuit is put right. */
+  /** Problems, which come and go as the circuit is put right: at once, but the numbers in them only now and then. */
   warnings(read: () => string[]): void {
     const list = el('div', 'warns');
     let shown: string | null = null;
-    const update = (): void => {
+    const update = (key: (lines: string) => string) => (): void => {
       const lines = read();
       const now = lines.join('\n');
-      if (now === shown) return;
+      if (shown !== null && key(now) === key(shown)) return;
       shown = now;
       list.hidden = !now;
       list.replaceChildren(...lines.map(warning));
     };
-    update();
-    this.live(update);
+    const besidesNumbers = update((lines) => lines.replace(/[\d.]+/g, '#'));
+    besidesNumbers();
+    this.live(besidesNumbers);
+    this.slow(update((lines) => lines));
     this.body.append(list);
   }
 

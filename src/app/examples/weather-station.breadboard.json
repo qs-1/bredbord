@@ -1,0 +1,412 @@
+{
+  "version": 1,
+  "name": "Example: Weather station",
+  "boards": [
+    {
+      "id": "b1",
+      "type": "bb830",
+      "x": 0,
+      "z": 0
+    }
+  ],
+  "wires": [
+    {
+      "id": "w4",
+      "a": {
+        "board": "b1",
+        "hole": "a49"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "a20"
+      },
+      "color": "yellow"
+    },
+    {
+      "id": "w5",
+      "a": {
+        "board": "b1",
+        "hole": "b48"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b21"
+      },
+      "color": "blue"
+    },
+    {
+      "id": "w6",
+      "a": {
+        "board": "b1",
+        "hole": "T+46"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+46"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w7",
+      "a": {
+        "board": "b1",
+        "hole": "T-50"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-50"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w8",
+      "a": {
+        "board": "b1",
+        "hole": "a36"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b20"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": 10.16,
+          "z": -16.51
+        },
+        {
+          "x": -33.02,
+          "z": -16.51
+        },
+        {
+          "x": -33.02,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w9",
+      "a": {
+        "board": "b1",
+        "hole": "a37"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "a21"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 12.7,
+          "z": -19.05
+        },
+        {
+          "x": -27.94,
+          "z": -19.05
+        }
+      ]
+    },
+    {
+      "id": "w10",
+      "a": {
+        "board": "b1",
+        "hole": "a6"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+4"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w11",
+      "a": {
+        "board": "b1",
+        "hole": "a35"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+28"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w12",
+      "a": {
+        "board": "b1",
+        "hole": "a50"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-41"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 45.72,
+          "z": -21.59
+        }
+      ]
+    },
+    {
+      "id": "w13",
+      "a": {
+        "board": "b1",
+        "hole": "a51"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+42"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": 50.8,
+          "z": -13.97
+        }
+      ]
+    },
+    {
+      "id": "w14",
+      "a": {
+        "board": "b1",
+        "hole": "a4"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-2"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w15",
+      "a": {
+        "board": "b1",
+        "hole": "a34"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-27"
+      },
+      "color": "black"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "def": "pico",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "h2"
+        },
+        {
+          "board": "b1",
+          "hole": "h3"
+        },
+        {
+          "board": "b1",
+          "hole": "h4"
+        },
+        {
+          "board": "b1",
+          "hole": "h5"
+        },
+        {
+          "board": "b1",
+          "hole": "h6"
+        },
+        {
+          "board": "b1",
+          "hole": "h7"
+        },
+        {
+          "board": "b1",
+          "hole": "h8"
+        },
+        {
+          "board": "b1",
+          "hole": "h9"
+        },
+        {
+          "board": "b1",
+          "hole": "h10"
+        },
+        {
+          "board": "b1",
+          "hole": "h11"
+        },
+        {
+          "board": "b1",
+          "hole": "h12"
+        },
+        {
+          "board": "b1",
+          "hole": "h13"
+        },
+        {
+          "board": "b1",
+          "hole": "h14"
+        },
+        {
+          "board": "b1",
+          "hole": "h15"
+        },
+        {
+          "board": "b1",
+          "hole": "h16"
+        },
+        {
+          "board": "b1",
+          "hole": "h17"
+        },
+        {
+          "board": "b1",
+          "hole": "h18"
+        },
+        {
+          "board": "b1",
+          "hole": "h19"
+        },
+        {
+          "board": "b1",
+          "hole": "h20"
+        },
+        {
+          "board": "b1",
+          "hole": "h21"
+        },
+        {
+          "board": "b1",
+          "hole": "c21"
+        },
+        {
+          "board": "b1",
+          "hole": "c20"
+        },
+        {
+          "board": "b1",
+          "hole": "c19"
+        },
+        {
+          "board": "b1",
+          "hole": "c18"
+        },
+        {
+          "board": "b1",
+          "hole": "c17"
+        },
+        {
+          "board": "b1",
+          "hole": "c16"
+        },
+        {
+          "board": "b1",
+          "hole": "c15"
+        },
+        {
+          "board": "b1",
+          "hole": "c14"
+        },
+        {
+          "board": "b1",
+          "hole": "c13"
+        },
+        {
+          "board": "b1",
+          "hole": "c12"
+        },
+        {
+          "board": "b1",
+          "hole": "c11"
+        },
+        {
+          "board": "b1",
+          "hole": "c10"
+        },
+        {
+          "board": "b1",
+          "hole": "c9"
+        },
+        {
+          "board": "b1",
+          "hole": "c8"
+        },
+        {
+          "board": "b1",
+          "hole": "c7"
+        },
+        {
+          "board": "b1",
+          "hole": "c6"
+        },
+        {
+          "board": "b1",
+          "hole": "c5"
+        },
+        {
+          "board": "b1",
+          "hole": "c4"
+        },
+        {
+          "board": "b1",
+          "hole": "c3"
+        },
+        {
+          "board": "b1",
+          "hole": "c2"
+        }
+      ],
+      "source": "# A small weather station: a BME280 and an OLED on the same two wires, GP16 and GP17. Pick the sensor and move its\n# sliders: the line across the bottom is the temperature over the last minute.\nfrom machine import I2C, Pin\nfrom bme280 import BME280\nfrom ssd1306 import SSD1306_I2C\nimport time\n\ni2c = I2C(0, sda=Pin(16), scl=Pin(17), freq=400000)\nsensor = BME280(i2c=i2c)\noled = SSD1306_I2C(128, 64, i2c)\n\npast = []\n\nwhile True:\n    # Hundredths of a degree, 1/256 pascal and 1/1024 percent, as the driver gives them.\n    t, p, h = sensor.read_compensated_data()\n    past = (past + [t])[-120:]\n\n    oled.fill(0)\n    oled.text(\"%.1f C\" % (t / 100), 0, 0)\n    oled.text(\"%d %%\" % (h // 1024), 88, 0)\n    oled.text(\"%d hPa\" % (p // 25600), 0, 12)\n\n    low, high = min(past) - 50, max(past) + 50\n    for x, v in enumerate(past):\n        y = 63 - (v - low) * 36 // (high - low)\n        oled.vline(x + 4, y, 64 - y, 1)\n    oled.show()\n    time.sleep_ms(500)\n",
+      "data": "IyBBIHNtYWxsIHdlYXRoZXIgc3RhdGlvbjogYSBCTUUyODAgYW5kIGFuIE9MRUQgb24gdGhlIHNhbWUgdHdvIHdpcmVzLCBHUDE2IGFuZCBHUDE3LiBQaWNrIHRoZSBzZW5zb3IgYW5kIG1vdmUgaXRzCiMgc2xpZGVyczogdGhlIGxpbmUgYWNyb3NzIHRoZSBib3R0b20gaXMgdGhlIHRlbXBlcmF0dXJlIG92ZXIgdGhlIGxhc3QgbWludXRlLgpmcm9tIG1hY2hpbmUgaW1wb3J0IEkyQywgUGluCmZyb20gYm1lMjgwIGltcG9ydCBCTUUyODAKZnJvbSBzc2QxMzA2IGltcG9ydCBTU0QxMzA2X0kyQwppbXBvcnQgdGltZQoKaTJjID0gSTJDKDAsIHNkYT1QaW4oMTYpLCBzY2w9UGluKDE3KSwgZnJlcT00MDAwMDApCnNlbnNvciA9IEJNRTI4MChpMmM9aTJjKQpvbGVkID0gU1NEMTMwNl9JMkMoMTI4LCA2NCwgaTJjKQoKcGFzdCA9IFtdCgp3aGlsZSBUcnVlOgogICAgIyBIdW5kcmVkdGhzIG9mIGEgZGVncmVlLCAxLzI1NiBwYXNjYWwgYW5kIDEvMTAyNCBwZXJjZW50LCBhcyB0aGUgZHJpdmVyIGdpdmVzIHRoZW0uCiAgICB0LCBwLCBoID0gc2Vuc29yLnJlYWRfY29tcGVuc2F0ZWRfZGF0YSgpCiAgICBwYXN0ID0gKHBhc3QgKyBbdF0pWy0xMjA6XQoKICAgIG9sZWQuZmlsbCgwKQogICAgb2xlZC50ZXh0KCIlLjFmIEMiICUgKHQgLyAxMDApLCAwLCAwKQogICAgb2xlZC50ZXh0KCIlZCAlJSIgJSAoaCAvLyAxMDI0KSwgODgsIDApCiAgICBvbGVkLnRleHQoIiVkIGhQYSIgJSAocCAvLyAyNTYwMCksIDAsIDEyKQoKICAgIGxvdywgaGlnaCA9IG1pbihwYXN0KSAtIDUwLCBtYXgocGFzdCkgKyA1MAogICAgZm9yIHgsIHYgaW4gZW51bWVyYXRlKHBhc3QpOgogICAgICAgIHkgPSA2MyAtICh2IC0gbG93KSAqIDM2IC8vIChoaWdoIC0gbG93KQogICAgICAgIG9sZWQudmxpbmUoeCArIDQsIHksIDY0IC0geSwgMSkKICAgIG9sZWQuc2hvdygpCiAgICB0aW1lLnNsZWVwX21zKDUwMCkK"
+    },
+    {
+      "id": "p2",
+      "def": "oled-ssd1306",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "e34"
+        },
+        {
+          "board": "b1",
+          "hole": "e35"
+        },
+        {
+          "board": "b1",
+          "hole": "e36"
+        },
+        {
+          "board": "b1",
+          "hole": "e37"
+        }
+      ]
+    },
+    {
+      "id": "p3",
+      "def": "sensor-bme280",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "e48"
+        },
+        {
+          "board": "b1",
+          "hole": "e49"
+        },
+        {
+          "board": "b1",
+          "hole": "e50"
+        },
+        {
+          "board": "b1",
+          "hole": "e51"
+        }
+      ],
+      "around": {
+        "temperature": 21
+      }
+    }
+  ],
+  "nextId": 16
+}

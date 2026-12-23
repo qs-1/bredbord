@@ -38,6 +38,23 @@ export function openMenu(name: string): void {
   if (!m) return;
   m.classList.add('open');
   b?.setAttribute('aria-expanded', 'true');
+  fitMenu(m);
+}
+
+/** Keeps a menu inside the desk, if it's on it (what's past its edge can't be seen), or else inside the window. */
+function fitMenu(m: HTMLElement): void {
+  m.style.maxHeight = m.style.overflow = m.style.translate = '';
+  const desk = m.closest('.desk')?.getBoundingClientRect();
+  // The parts panel lies over the desk's right side, which the empty desk's line stops short of.
+  const across = m.closest('.empty')?.getBoundingClientRect() ?? desk;
+  const [left, right, bottom] = [across?.left ?? 0, across?.right ?? innerWidth, desk?.bottom ?? innerHeight];
+  const r = m.getBoundingClientRect();
+  const over = Math.max(0, r.right - (right - 8)) - Math.max(0, left + 8 - r.left);
+  if (over) m.style.translate = `${-over}px`;
+  // One with submenus can't scroll: they'd be cut off at its side.
+  if (r.bottom <= bottom - 8 || m.querySelector('.sub')) return;
+  m.style.maxHeight = `${Math.max(80, bottom - 8 - r.top - 6)}px`;
+  m.style.overflow = 'hidden auto';
 }
 
 /** A submenu opens when you point at its item or click it, and closes when you point at another item of the same menu. */
@@ -146,9 +163,15 @@ function showTip(t: HTMLElement): void {
   const r = t.getBoundingClientRect();
   const w = tip.offsetWidth;
   const h = tip.offsetHeight;
-  const x = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+  let x = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
   let y = r.bottom + 6;
   if (y + h > innerHeight - 8) y = r.top - h - 6;
+  // Buttons all round each other: beside the lot of them, not over the others.
+  const group = t.closest('[data-tip-beside]')?.getBoundingClientRect();
+  if (group) {
+    x = group.left - w - 6;
+    y = Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2);
+  }
   tip.style.left = `${x}px`;
   tip.style.top = `${y}px`;
 }
@@ -208,6 +231,7 @@ export function installMenus(): void {
       if (open && m) {
         m.classList.add('open');
         mb.setAttribute('aria-expanded', 'true');
+        fitMenu(m);
       }
       return;
     }

@@ -12,7 +12,7 @@ interface PartBase {
 
 export interface DipDef extends PartBase {
   readonly kind: 'dip';
-  readonly family: 'logic' | 'timing' | 'memory' | 'cpu';
+  readonly family: 'logic' | 'timing' | 'analog' | 'memory' | 'cpu';
   /** Text printed on the package. */
   readonly label: string;
   readonly pins: number;
@@ -124,6 +124,10 @@ export interface DiodeDef extends PartBase {
   /** Series resistance once it conducts, ohms. */
   readonly ohms: number;
   readonly glass: boolean;
+  /** What it does to a signal: its saturation current, the volts for e times the current, and what's in series. */
+  readonly curve?: { readonly amps: number; readonly slope: number; readonly ohms: number };
+  /** A Zener's voltage: backwards it holds off anything less, and conducts past it. */
+  readonly zener?: number;
 }
 
 /** Three legs in a row: end, wiper, end. `value` is the full resistance; `state` the knob, 0–1000. */
@@ -137,6 +141,10 @@ export interface TransistorDef extends PartBase {
   readonly pnp: boolean;
   /** Forward current gain. */
   readonly beta: number;
+  /** And with its collector and emitter the other way round: what sets how little it leaves across itself when it's full on. */
+  readonly betaR: number;
+  /** Saturation current, amps: what sets its base's voltage at a given current. */
+  readonly is: number;
   /** Collector current it is rated for, amps. */
   readonly maxAmps: number;
 }
@@ -180,7 +188,7 @@ export interface NetworkDef extends PartBase {
 }
 
 /**
- * An Arduino Nano straddling the channel like a 0.6" DIP, USB end at pin 1. It runs one of a few
+ * An Arduino Nano straddling the channel like a 0.6" DIP, USB end at pin 15. It runs one of a few
  * built-in sketches (`state`) or loaded ATmega328P firmware, powered over USB whenever the simulation runs.
  */
 export interface NanoDef extends PartBase {
@@ -216,6 +224,50 @@ export interface AmpDef extends PartBase {
   readonly kind: 'amp';
   readonly pinNames: readonly string[];
 }
+
+/**
+ * A module, usually a chip or a sensor on a small board with a row of header pins. What's round it for a
+ * sensor to notice (how far off the wall is, how warm the room) is set on its card and kept in the part's `around`.
+ */
+export interface ModuleDef extends PartBase {
+  readonly kind: 'module';
+  readonly pinNames: readonly string[];
+  /** The letters it goes by on a schematic, if not U. */
+  readonly ref?: string;
+  /**
+   * For one with its pins either side of the centre channel, like a relay: the pins of a DIP, by number, that it
+   * has. Left out, its pins are a single row.
+   */
+  readonly across?: { readonly pins: number; readonly wide: boolean; readonly legs: readonly number[] };
+  /** How many columns its pins are apart, if not side by side: a buzzer's legs are three. */
+  readonly apart?: number;
+  /** It lies on the desk beside the board, plugged in by its lead, so it always faces off the edge nearer its pins. */
+  readonly beside?: true;
+  readonly senses?: readonly Sense[];
+}
+
+/** Something a sensor can notice, as a slider on its card. */
+export interface Sense {
+  readonly key: string;
+  readonly label: string;
+  readonly unit: string;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  /** What it is until someone sets it. */
+  readonly usual: number;
+  /** The slider goes up by so many times rather than by so much, as light does to the eye. `min` is over 0. */
+  readonly byRatio?: true;
+  /** A few to choose from instead of a slider: whether anything's moving in front of it. */
+  readonly choices?: readonly (readonly [number, string])[];
+}
+
+/** What a module notices, each thing as it's set on its card or as it usually is. */
+export const aroundOf = (
+  def: PartDef | undefined,
+  set: Readonly<Record<string, number>> = {},
+): Record<string, number> =>
+  def?.kind === 'module' ? Object.fromEntries((def.senses ?? []).map((s) => [s.key, set[s.key] ?? s.usual])) : {};
 
 /** Pico pins 1–40, counted like a DIP from GP0 at the USB end. */
 export const PICO_PIN_NAMES: readonly string[] = [
@@ -260,8 +312,8 @@ export const PICO_PIN_NAMES: readonly string[] = [
   'VSYS',
   'VBUS',
 ];
-/** Pico pins of VBUS (5 V from USB), the 3.3 V output and the grounds. */
-export const PICO_POWER = { vbus: 40, v3: 36, gnd: [3, 8, 13, 18, 23, 28, 33, 38] } as const;
+/** Pico pins of VBUS (5 V from USB), the 3.3 V output and the grounds, and VSYS, which is where to power it without USB. */
+export const PICO_POWER = { vbus: 40, vsys: 39, v3: 36, gnd: [3, 8, 13, 18, 23, 28, 33, 38] } as const;
 
 /** TFT header pins 1–8, as printed on the common red 1.8" module. */
 export const TFT_PIN_NAMES: readonly string[] = ['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL'];
@@ -322,7 +374,8 @@ export type PartDef =
   | LcdDef
   | PicoDef
   | TftDef
-  | AmpDef;
+  | AmpDef
+  | ModuleDef;
 
 /**
  * Where each LED colour starts to conduct, volts; on top of this its series resistance adds about
@@ -335,7 +388,7 @@ export const LED_VF: Readonly<Record<LedColor, number>> = { red: 1.64, yellow: 2
 export const SEGMENT_PINS: readonly number[] = [7, 6, 4, 2, 1, 9, 10, 5];
 export const SEGMENT_NAMES: readonly string[] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
 
-/** Nano header pins 1–30, counted like a DIP from TX at the USB end. */
+/** Nano header pins 1–30, counted like a DIP from TX, at the end away from the USB socket. */
 export const NANO_PIN_NAMES: readonly string[] = [
   'D1/TX',
   'D0/RX',
@@ -468,6 +521,9 @@ function led(color: LedColor): LedDef {
     color,
   };
 }
+
+/** The pins nearly every double op-amp and comparator has. */
+const DOUBLE_AMP = ['1OUT', '1IN−', '1IN+', 'V−', '2IN+', '2IN−', '2OUT', 'V+'];
 
 export const PART_LIST: readonly PartDef[] = [
   dip('74LS00', 'SN74LS00N', 'Quad 2-input NAND', GATES),
@@ -834,6 +890,47 @@ export const PART_LIST: readonly PartDef[] = [
     'VCC',
   ]),
   dip('NE555', 'NE555P', 'Timer', ['GND', 'TRIG', 'OUT', 'RESET', 'CTRL', 'THR', 'DIS', 'VCC'], 'timing'),
+  dip('LM358', 'LM358P', 'Dual op-amp', DOUBLE_AMP, 'analog'),
+  dip('MCP6002', 'MCP6002', 'Dual op-amp, rail to rail', DOUBLE_AMP, 'analog'),
+  dip('TL072', 'TL072CP', 'Dual op-amp, JFET inputs', DOUBLE_AMP, 'analog'),
+  dip('LM741', 'LM741CN', 'Op-amp', ['NULL', 'IN−', 'IN+', 'V−', 'NULL', 'OUT', 'V+', 'NC'], 'analog'),
+  dip('LM393', 'LM393P', 'Dual comparator', DOUBLE_AMP, 'analog'),
+  dip('L293D', 'L293D', 'Motor driver, 2 motors both ways', [
+    'EN1,2',
+    '1A',
+    '1Y',
+    'GND',
+    'GND',
+    '2Y',
+    '2A',
+    'VCC2',
+    'EN3,4',
+    '3A',
+    '3Y',
+    'GND',
+    'GND',
+    '4Y',
+    '4A',
+    'VCC1',
+  ]),
+  dip('ULN2003A', 'ULN2003AN', '7 Darlington drivers', [
+    'IN1',
+    'IN2',
+    'IN3',
+    'IN4',
+    'IN5',
+    'IN6',
+    'IN7',
+    'GND',
+    'COM',
+    'OUT7',
+    'OUT6',
+    'OUT5',
+    'OUT4',
+    'OUT3',
+    'OUT2',
+    'OUT1',
+  ]),
   dip(
     '74LS189',
     'SN74LS189N',
@@ -892,11 +989,69 @@ export const PART_LIST: readonly PartDef[] = [
     style: 'electrolytic',
   },
   { kind: 'pot', id: 'pot', title: 'Potentiometer', subtitle: 'Turn the knob' },
-  { kind: 'diode', id: '1N4148', title: '1N4148', subtitle: 'Signal diode', vf: 0.62, ohms: 4, glass: true },
-  { kind: 'diode', id: '1N4007', title: '1N4007', subtitle: 'Rectifier diode', vf: 0.7, ohms: 0.3, glass: false },
-  { kind: 'transistor', id: '2N3904', title: '2N3904', subtitle: 'NPN, 200 mA', pnp: false, beta: 150, maxAmps: 0.2 },
-  { kind: 'transistor', id: '2N2222', title: '2N2222', subtitle: 'NPN, 600 mA', pnp: false, beta: 150, maxAmps: 0.6 },
-  { kind: 'transistor', id: '2N3906', title: '2N3906', subtitle: 'PNP, 200 mA', pnp: true, beta: 120, maxAmps: 0.2 },
+  {
+    kind: 'diode',
+    id: '1N4148',
+    title: '1N4148',
+    subtitle: 'Signal diode',
+    vf: 0.62,
+    ohms: 4,
+    glass: true,
+    curve: { amps: 2.52e-9, slope: 0.0453, ohms: 0.568 },
+  },
+  {
+    kind: 'diode',
+    id: '1N4007',
+    title: '1N4007',
+    subtitle: 'Rectifier diode',
+    vf: 0.7,
+    ohms: 0.3,
+    glass: false,
+    curve: { amps: 7.03e-9, slope: 0.0467, ohms: 0.034 },
+  },
+  {
+    kind: 'diode',
+    id: '1N4733A',
+    title: '1N4733A',
+    subtitle: 'Zener diode, 5.1 V',
+    vf: 0.7,
+    ohms: 1,
+    glass: true,
+    zener: 5.1,
+  },
+  {
+    kind: 'transistor',
+    id: '2N3904',
+    title: '2N3904',
+    subtitle: 'NPN, 200 mA',
+    pnp: false,
+    beta: 150,
+    betaR: 0.737,
+    is: 6.734e-15,
+    maxAmps: 0.2,
+  },
+  {
+    kind: 'transistor',
+    id: '2N2222',
+    title: '2N2222',
+    subtitle: 'NPN, 600 mA',
+    pnp: false,
+    beta: 150,
+    betaR: 6.09,
+    is: 1.434e-14,
+    maxAmps: 0.6,
+  },
+  {
+    kind: 'transistor',
+    id: '2N3906',
+    title: '2N3906',
+    subtitle: 'PNP, 200 mA',
+    pnp: true,
+    beta: 120,
+    betaR: 4.98,
+    is: 1.41e-15,
+    maxAmps: 0.2,
+  },
   { kind: 'power', id: 'power', title: 'Power module', subtitle: '5 V or 3.3 V per side' },
   { kind: 'button', id: 'button', title: 'Push button', subtitle: '6 mm tactile switch' },
   { kind: 'slide', id: 'slide-switch', title: 'Slide switch', subtitle: 'SPDT' },
@@ -940,6 +1095,336 @@ export const PART_LIST: readonly PartDef[] = [
     subtitle: 'MAX98357A, with a speaker',
     pinNames: AMP_PIN_NAMES,
   },
+  {
+    kind: 'module',
+    id: 'oled-ssd1306',
+    title: 'OLED screen',
+    subtitle: '0.96" 128 × 64, SSD1306',
+    pinNames: ['GND', 'VCC', 'SCL', 'SDA'],
+  },
+  {
+    kind: 'module',
+    id: 'servo-sg90',
+    title: 'Micro servo',
+    subtitle: 'SG90, turns 180°',
+    pinNames: ['GND', 'VCC', 'SIG'],
+    ref: 'MT',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'motor-dc',
+    title: 'DC motor',
+    subtitle: '130 size, 4.5 to 9 V',
+    pinNames: ['+', '−'],
+    ref: 'MT',
+    beside: true,
+    senses: [{ key: 'load', label: 'Hold the shaft', unit: '%', min: 0, max: 100, step: 5, usual: 0 }],
+  },
+  {
+    kind: 'module',
+    id: 'stepper-28byj48',
+    title: 'Stepper motor',
+    subtitle: '28BYJ-48 with a ULN2003 board',
+    pinNames: ['IN1', 'IN2', 'IN3', 'IN4', '−', '+'],
+    ref: 'MT',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'relay-5v',
+    title: 'Relay',
+    subtitle: '5 V coil, 2 changeover contacts',
+    pinNames: ['COIL A', 'COM1', 'NC1', 'NO1', 'NO2', 'NC2', 'COM2', 'COIL B'],
+    ref: 'K',
+    across: { pins: 16, wide: false, legs: [1, 4, 6, 8, 9, 11, 13, 16] },
+  },
+  {
+    kind: 'module',
+    id: 'buzzer-active',
+    title: 'Active buzzer',
+    subtitle: 'Beeps by itself, 3 to 5 V',
+    pinNames: ['+', '−'],
+    ref: 'BZ',
+    apart: 3,
+  },
+  {
+    kind: 'module',
+    id: 'buzzer-passive',
+    title: 'Passive buzzer',
+    subtitle: 'Plays the tone it’s driven with',
+    pinNames: ['+', '−'],
+    ref: 'BZ',
+    apart: 3,
+  },
+  {
+    kind: 'module',
+    id: 'speaker-8ohm',
+    title: 'Speaker',
+    subtitle: '8 Ω, 0.25 W, 28 mm across',
+    pinNames: ['1', '2'],
+    ref: 'LS',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'lcd-1602-i2c',
+    title: 'I2C LCD',
+    subtitle: '16 × 2 characters, with a PCF8574',
+    pinNames: ['GND', 'VCC', 'SDA', 'SCL'],
+    senses: [{ key: 'contrast', label: 'Contrast', unit: '%', min: 0, max: 100, step: 1, usual: 84 }],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-mpu6050',
+    title: 'Tilt sensor',
+    subtitle: 'Accelerometer and gyroscope, MPU-6050',
+    pinNames: ['INT', 'AD0', 'XCL', 'XDA', 'SDA', 'SCL', 'GND', 'VCC'],
+    senses: ['X', 'Y'].map((axis) => ({
+      key: axis.toLowerCase(),
+      label: `Tilt about ${axis}`,
+      unit: '°',
+      min: -90,
+      max: 90,
+      step: 1,
+      usual: 0,
+    })),
+  },
+  {
+    kind: 'module',
+    id: 'sensor-bme280',
+    title: 'Weather sensor',
+    subtitle: 'Temperature, humidity and pressure, BME280',
+    pinNames: ['SDA', 'SCL', 'GND', 'VIN'],
+    senses: [
+      { key: 'temperature', label: 'Temperature', unit: '°C', min: -40, max: 85, step: 0.5, usual: 22 },
+      { key: 'humidity', label: 'Humidity', unit: '%', min: 0, max: 100, step: 1, usual: 45 },
+      { key: 'pressure', label: 'Pressure', unit: 'hPa', min: 300, max: 1100, step: 1, usual: 1013 },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-ds3231',
+    title: 'Real-time clock',
+    subtitle: 'DS3231, keeps the time and date',
+    pinNames: ['32K', 'SQW', 'SCL', 'SDA', 'VCC', 'GND'],
+    senses: [
+      {
+        key: 'cell',
+        label: 'Coin cell',
+        unit: '',
+        min: 0,
+        max: 1,
+        step: 1,
+        usual: 1,
+        choices: [
+          [1, 'In'],
+          [0, 'None'],
+        ],
+      },
+      { key: 'temperature', label: 'Temperature', unit: '°C', min: -40, max: 85, step: 0.5, usual: 22 },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-hcsr04',
+    title: 'Distance sensor',
+    subtitle: 'Ultrasonic, HC-SR04',
+    pinNames: ['VCC', 'TRIG', 'ECHO', 'GND'],
+    senses: [{ key: 'distance', label: 'Distance', unit: 'cm', min: 2, max: 450, step: 1, usual: 30 }],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-dht22',
+    title: 'Humidity sensor',
+    subtitle: 'Temperature and humidity, DHT22',
+    pinNames: ['+', 'OUT', '−'],
+    senses: [
+      { key: 'temperature', label: 'Temperature', unit: '°C', min: -40, max: 80, step: 0.5, usual: 22 },
+      { key: 'humidity', label: 'Humidity', unit: '%', min: 0, max: 100, step: 1, usual: 45 },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-dht11',
+    title: 'DHT11 sensor',
+    subtitle: 'Temperature and humidity, whole numbers',
+    pinNames: ['+', 'OUT', '−'],
+    senses: [
+      { key: 'temperature', label: 'Temperature', unit: '°C', min: 0, max: 50, step: 1, usual: 22 },
+      { key: 'humidity', label: 'Humidity', unit: '%', min: 20, max: 90, step: 1, usual: 45 },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-ds18b20',
+    title: 'Thermometer',
+    subtitle: 'DS18B20, on one wire',
+    pinNames: ['GND', 'DQ', 'VDD'],
+    senses: [{ key: 'temperature', label: 'Temperature', unit: '°C', min: -55, max: 125, step: 0.5, usual: 22 }],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-tmp36',
+    title: 'Temperature sensor',
+    subtitle: 'TMP36, gives volts',
+    pinNames: ['+VS', 'VOUT', 'GND'],
+    senses: [{ key: 'temperature', label: 'Temperature', unit: '°C', min: -40, max: 125, step: 0.5, usual: 22 }],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-thermistor',
+    title: 'Thermistor',
+    subtitle: '10 kΩ at 25 °C, less when warmer',
+    pinNames: ['1', '2'],
+    ref: 'RT',
+    senses: [{ key: 'temperature', label: 'Temperature', unit: '°C', min: -40, max: 125, step: 0.5, usual: 22 }],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-light',
+    title: 'Light sensor',
+    subtitle: 'Photoresistor, GL5528',
+    pinNames: ['1', '2'],
+    ref: 'LDR',
+    senses: [
+      { key: 'light', label: 'Light', unit: 'lux', min: 0.1, max: 20_000, step: 0.1, usual: 200, byRatio: true },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-pir',
+    title: 'Motion sensor',
+    subtitle: 'Infrared, HC-SR501',
+    pinNames: ['VCC', 'OUT', 'GND'],
+    senses: [
+      {
+        key: 'motion',
+        label: 'Movement',
+        unit: 'm',
+        min: 0,
+        max: 6,
+        step: 1,
+        usual: 0,
+        choices: [
+          [0, 'None'],
+          [2, '2 m'],
+          [6, '6 m'],
+        ],
+      },
+      { key: 'range', label: 'Sees up to', unit: 'm', min: 3, max: 7, step: 0.5, usual: 5 },
+      { key: 'delay', label: 'Stays on for', unit: 's', min: 3, max: 300, step: 1, usual: 3 },
+      {
+        key: 'repeats',
+        label: 'Jumper',
+        unit: '',
+        min: 0,
+        max: 1,
+        step: 1,
+        usual: 1,
+        choices: [
+          [1, 'H, repeats'],
+          [0, 'L, once'],
+        ],
+      },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'IRLZ44N',
+    title: 'IRLZ44N',
+    subtitle: 'N-channel MOSFET, 47 A',
+    pinNames: ['G', 'D', 'S'],
+    ref: 'Q',
+  },
+  { kind: 'module', id: 'L7805', title: 'L7805', subtitle: '5 V regulator, 1.5 A', pinNames: ['IN', 'GND', 'OUT'] },
+  {
+    kind: 'module',
+    id: 'LD1117V33',
+    title: 'LD1117V33',
+    subtitle: '3.3 V regulator, 800 mA',
+    pinNames: ['GND', 'OUT', 'IN'],
+  },
+  {
+    kind: 'module',
+    id: 'pixels-ws2812-8',
+    title: 'LED stick',
+    subtitle: '8 colour LEDs, WS2812B',
+    pinNames: ['GND', 'DIN', 'VCC', 'DOUT'],
+    ref: 'D',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'pixels-ws2812-16',
+    title: 'LED ring',
+    subtitle: '16 colour LEDs, WS2812B',
+    pinNames: ['GND', 'DIN', 'VCC', 'DOUT'],
+    ref: 'D',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'rgb-led',
+    title: 'RGB LED',
+    subtitle: 'Red, green and blue in one, common cathode',
+    pinNames: ['R', '−', 'G', 'B'],
+    ref: 'D',
+  },
+  {
+    kind: 'module',
+    id: 'rgb-led-ca',
+    title: 'RGB LED',
+    subtitle: 'Red, green and blue in one, common anode',
+    pinNames: ['R', '+', 'G', 'B'],
+    ref: 'D',
+  },
+  {
+    kind: 'module',
+    id: 'matrix-max7219',
+    title: 'LED matrix',
+    subtitle: '8 × 8 red LEDs, MAX7219',
+    pinNames: ['DOUT', 'VCC', 'GND', 'DIN', 'CS', 'CLK'],
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'tm1637',
+    title: 'Clock display',
+    subtitle: '4 digits and a colon, TM1637',
+    pinNames: ['CLK', 'DIO', 'VCC', 'GND'],
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'keypad-4x4',
+    title: 'Keypad',
+    subtitle: '16 keys, 4 × 4',
+    pinNames: ['R1', 'R2', 'R3', 'R4', 'C1', 'C2', 'C3', 'C4'],
+    ref: 'KP',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'joystick-ky023',
+    title: 'Joystick',
+    subtitle: 'Two axes and a switch, KY-023',
+    pinNames: ['GND', '+5V', 'VRx', 'VRy', 'SW'],
+    ref: 'JS',
+    beside: true,
+    senses: [
+      { key: 'x', label: 'Left to right', unit: '%', min: -100, max: 100, step: 1, usual: 0 },
+      { key: 'y', label: 'Up to down', unit: '%', min: -100, max: 100, step: 1, usual: 0 },
+    ],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-ir',
+    title: 'Remote control',
+    subtitle: 'Infrared, with its receiver',
+    pinNames: ['OUT', 'GND', 'VCC'],
+    beside: true,
+  },
 ];
 
 export const PARTS: Readonly<Record<string, PartDef>> = Object.fromEntries(PART_LIST.map((p) => [p.id, p]));
@@ -976,6 +1461,11 @@ export function defaultValue(def: PartDef): number | undefined {
 /** How many legs a part has (and so how many holes it takes). */
 export function pinCount(def: PartDef): number {
   switch (def.kind) {
+    case 'led':
+    case 'resistor':
+    case 'capacitor':
+    case 'diode':
+      return 2;
     case 'dip':
     case 'nano':
     case 'pico':
@@ -995,6 +1485,8 @@ export function pinCount(def: PartDef): number {
       return 8;
     case 'amp':
       return 7;
+    case 'module':
+      return def.pinNames.length;
     case 'button':
     case 'power':
       return 4;
@@ -1002,8 +1494,6 @@ export function pinCount(def: PartDef): number {
       return 6;
     case 'display':
       return 10;
-    default:
-      return 2;
   }
 }
 
@@ -1011,6 +1501,8 @@ export function pinCount(def: PartDef): number {
 export interface DipFootprint {
   pins: number;
   wide: boolean;
+  /** The pins it has of the DIP's, if not all. */
+  legs?: readonly number[];
   rows?: readonly [TerminalRow, TerminalRow];
 }
 
@@ -1023,6 +1515,7 @@ export function dipFootprint(def: PartDef): DipFootprint | null {
   if (def.kind === 'bargraph') return { pins: def.segments * 2, wide: false };
   if (def.kind === 'nano') return { pins: def.pins, wide: true };
   if (def.kind === 'pico') return { pins: def.pins, wide: true, rows: ['h', 'c'] };
+  if (def.kind === 'module') return def.across ?? null;
   return null;
 }
 
@@ -1044,7 +1537,7 @@ export function dipPinHoles(
     pins.push(flipped ? { row: far, col: startCol + n - 1 - i } : { row: near, col: startCol + i });
   for (let i = 0; i < n; i++)
     pins.push(flipped ? { row: near, col: startCol + i } : { row: far, col: startCol + n - 1 - i });
-  return pins;
+  return def.legs ? def.legs.map((leg) => pins[leg - 1]) : pins;
 }
 
 const BAND_NAMES = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'blue', 'violet', 'grey', 'white'];

@@ -3,6 +3,9 @@
 
 import type { PartDoc } from '../circuit';
 import { Cpu65, FLAG } from './cpu65';
+import { L293D_MODEL, ULN2003A_MODEL } from './drivers';
+import { OPAMP_MODELS, type Amplifiers } from './opamps';
+import type { I2cTarget } from './i2c';
 import type { LcdState } from './lcd';
 import type { AmpState } from './amp';
 import type { PicoRun } from './pico/chip';
@@ -12,7 +15,7 @@ import type { TftState } from './tft';
 export type Bit = 0 | 1;
 /** What an output pin is doing: driving low, driving high, or letting go (high impedance). */
 export type Drive = Bit | null;
-export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040';
+export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040' | 'ANALOG';
 
 export interface FamilyTraits {
   /** High output level for a given supply voltage, and its source resistance. */
@@ -105,7 +108,7 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
     pull: 20000,
     supply: { min: 1.8, off: 1.8 },
   },
-  // The RP2040's pads run from the Pico's own 3.3 V, whatever its supply: 4 mA drive, 50 kΩ pulls.
+  // The RP2040's pads run from the Pico's own 3.3 V: 4 mA drive, 50 kΩ pulls.
   RP2040: {
     voh: () => 3.3,
     roh: 75,
@@ -114,7 +117,18 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
     input: null,
     threshold: at(1.65),
     pull: 50000,
-    supply: { min: 4.5, off: 4 },
+    supply: { min: 1.8, off: 1.8 },
+  },
+  // Op-amps and comparators, which have no levels: only their supply counts here (see opamps.ts).
+  ANALOG: {
+    voh: (vcc) => vcc,
+    roh: 100,
+    vol: 0,
+    rol: 100,
+    input: null,
+    threshold: half,
+    pull: 20000,
+    supply: { min: 3, off: 3 },
   },
 };
 
@@ -149,6 +163,8 @@ export interface ChipIO {
   volts(pin: number): number;
   /** Where the pin's voltage is heading, ignoring capacitors that are still charging. */
   steady(pin: number): number;
+  /** How quickly it's going there: 1 / its time constant, or 0 if it's holding still. */
+  rate?(pin: number): number;
   set(pin: number, value: Drive): void;
   pull?(pin: number, enabled: boolean): void;
   /** A pull-down, for chips that have them; with a pull-up as well it holds the pin as it is (a bus keeper). */
@@ -161,10 +177,25 @@ export interface ChipIO {
    * a capacitor), short of the power rails.
    */
   answers?(pin: number): boolean;
-  /** Whether anything but this pin is on its net: another part's pin. */
-  connected?(pin: number): boolean;
+  /**
+   * Whether anything but this pin is on its net: another part's pin, or somebody looking at it with a probe or a
+   * scope, who doesn't count when only `parts` do.
+   */
+  connected?(pin: number, parts?: 'parts'): boolean;
+  /** Sets link `k` of its model's `joins`: how well it conducts, siemens (0 is open), and the volts in it. */
+  join?(k: number, siemens: number, volts?: number): void;
+  /** The current through link `k`, amps, from its first pin to its second. */
+  amps?(k: number): number;
+  /** What the output of amplifier `k` of its model's `amplifiers` gives once capacitors have charged, amps; below 0 it takes. */
+  gives?(k: number): number;
+  /** Whether a button on the part itself (a keypad's key) is being pressed, by its name (see ModuleModel.controls). */
+  pressed?(control: string): boolean;
   /** Buses from this chip's pins to a part that reads them whole (see `ChipModel.reads`). */
   readonly links?: readonly BusLink[];
+  /** I2C buses this chip can work without the circuit's help. */
+  readonly i2c?: readonly I2cBus[];
+  /** Whether the wire it reads is being handed to it (`BusReader`'s 'wire'): its pin there says nothing meanwhile. */
+  readonly handed?: boolean;
   /** Memory that keeps its contents without power (an EEPROM) was written. */
   wrote(): void;
 }
@@ -176,6 +207,13 @@ export interface ChipState {
   mem?: Uint8Array;
   /** Circuit time a microcontroller next does something by itself. */
   wake?: number;
+  /**
+   * Of one that runs ahead, when `wake` is only how far it has got and nothing is due then: how much further than that
+   * another may go before it must wait, seconds. The other hears of what this one does that much late at worst, so
+   * it's the one that last broke a silence (`spoke`, circuit time) that goes, and what that one says is heard on time.
+   */
+  slack?: number;
+  spoke?: number;
   /** A microcontroller's running sketch. */
   run?: SketchRun;
   avr?: AvrRun;
@@ -195,11 +233,16 @@ export interface ChipState {
   tft?: TftState;
   /** An I2S amplifier's sound. */
   amp?: AmpState;
+  /** A module's own state (sim/modules/), of whatever kind its model keeps. */
+  module?: object;
 }
 
-/** How a part reads a bus: words clocked in on the rising edge (serial, 8 bits, while `select` is low), or I2S. */
+/**
+ * How a part reads a bus: words clocked in on the rising edge (serial, 8 bits, while `select` is low), or I2S; or a
+ * wire that says it all by how long its pulses last, which is its clock and its data both.
+ */
 export interface BusReader {
-  mode: 'serial' | 'i2s';
+  mode: 'serial' | 'i2s' | 'wire';
   clock: number;
   data: number;
   /** The chip select (serial), or the word select (I2S); 0 for none. */
@@ -214,15 +257,18 @@ export interface BusReader {
  * microcontroller's; `select` is 0 when the part's select isn't on one of them.
  */
 export interface BusLink {
-  mode: 'serial' | 'i2s';
+  mode: BusReader['mode'];
   clock: number;
   data: number;
   select: number;
   /**
-   * A serial byte; or an I2S sample, `channel` 0 left, 1 right, MSB at bit 31. `at` is when it was sent,
-   * in circuit seconds: a run of words between two changes on the chip's other pins can come at once.
+   * A serial byte; or an I2S sample, `channel` 0 left, 1 right, MSB at bit 31; or the level a wire has gone to. `at`
+   * is when it was sent, in circuit seconds: a run of words between two changes on the chip's other pins can come at
+   * once.
    */
   deliver(value: number, channel: number, bits: number, at: number): void;
+  /** A 'wire' to nowhere: `data` has nothing on it, and what's delivered is only counted. */
+  bare?: boolean;
   /**
    * For a screen whose every signal comes from this chip and goes nowhere else, so the chip can run its controller
    * itself and send pictures: its RES and DC pins there.
@@ -235,6 +281,20 @@ export interface BusLink {
     /** Its state as the circuit has it: another one once its power has been off, null while it is. */
     readonly state: ChipState | null;
   };
+}
+
+/**
+ * An I2C bus with nothing on it but one microcontroller, parts with a port on it and their pull-ups, and nobody
+ * looking at its wires: the microcontroller works the ports itself, and the wires stay at rest.
+ */
+export interface I2cBus {
+  /** The microcontroller's pins. */
+  sda: number;
+  scl: number;
+  /** The ports of the parts on it that have power. */
+  ports(): I2cTarget[];
+  /** How often its wires would have gone high, and how long they'd have been low, for whoever asks how they switch. */
+  tally(sda: { rises: number; low: number }, scl: { rises: number; low: number }): void;
 }
 
 /** Which pins make up a CPU's bus, so the simulator can log it for the bus trace panel. */
@@ -281,6 +341,8 @@ export interface AvrRun {
   progress?: number;
   /** How long until it next does something, seconds. */
   step(io: ChipIO): number;
+  /** See `ChipModel.crossings`. */
+  crossings(pin: number): readonly number[];
   /** Text typed into its serial monitor. */
   type(text: string): void;
 }
@@ -300,6 +362,8 @@ export interface ChipModel {
    * something different. Other inputs switch at the family's threshold.
    */
   thresholds?(pin: number, io: ChipIO): readonly number[];
+  /** More voltages it's to hear of an input passing, on top of where it switches: a Nano's analog comparator's. */
+  crossings?(pin: number, s: ChipState): readonly number[];
   /**
    * Schmitt-trigger inputs: an input reads high once it climbs above `rise` and low once it falls
    * below `fall` (volts above the chip's ground), and holds its last reading in between. A floating
@@ -319,6 +383,10 @@ export interface ChipModel {
   bus?: BusTap;
   /** The least supply it works from, volts, if that isn't its family's (see `supplyOf`). */
   minVcc?: number;
+  /** And the most it stands. */
+  maxVcc?: number;
+  /** The op-amps or comparators in it. The circuit works them itself, so their pins aren't `inputs` it reads. */
+  amplifiers?: Amplifiers;
   /**
    * A bus it can take whole: when only a microcontroller's pins are on the other end of its wires, it's
    * handed words through `word` instead of following edges in `eval` (which it still does otherwise).
@@ -327,8 +395,38 @@ export interface ChipModel {
   word?(io: ChipIO, s: ChipState, value: number, channel: number, bits: number, at: number): void;
   /** A screen's state, from a microcontroller that has run its controller for it (see BusLink.screen). */
   show?(s: ChipState, tft: TftState): void;
-  /** A microcontroller that can hand such a bus over (it's given `io.links`). */
+  /**
+   * A part with no supply of its own, such as a motor or a light sensor: it goes whenever anything has power, and
+   * reads voltages from 0 V. Its `vcc` and `gnd` are 0. It's evaluated again whenever the voltage on one of its
+   * `inputs` moves.
+   */
+  passive?: boolean;
+  /**
+   * Links between two of its pins that current flows through, set with `io.join`: a relay's contacts, a motor's
+   * winding, a resistance that follows the light. Without power they're open, or as `rest` leaves them.
+   */
+  joins?: readonly (readonly [number, number])[];
+  /** The two pins it makes a sound of the voltage across, for a module whose `sound` is an `Ear`. */
+  hears?: readonly [number, number];
+  /**
+   * Which of its `joins`, by number, only carry current from their first pin to their second, and only past the
+   * volts they're set with: a driver's output transistors and the diodes round them.
+   */
+  oneWay?: readonly number[];
+  /** Sets its `joins` as they are without power: the contact a relay rests on. */
+  rest?(io: ChipIO): void;
+  /** LEDs of its own straight across two of its pins; what each gives is in `SimResult.segments`, in this order. */
+  leds?: readonly { anode: number; cathode: number; vf: number; ohms: number }[];
+  /** Diodes of its own across its pins that give no light: a MOSFET's body diode, a driver's clamps. */
+  diodes?: readonly { anode: number; cathode: number; vf: number; ohms: number }[];
+  /** Its port on an I2C bus (see i2c.ts). */
+  i2c?: { sda: number; scl: number; port(s: ChipState): I2cTarget };
+  /** A microcontroller that can hand such a bus over (it's given `io.links` and `io.i2c`). */
   taps?: boolean;
+  /** Pins it can keep to itself when they change very fast with nothing on them: it's given links for those too. */
+  bares?: readonly number[];
+  /** Runs its program ahead of the circuit, as far as that can't matter. */
+  ahead?: boolean;
 }
 
 const bits = (io: ChipIO, pins: readonly number[]): number => pins.reduce((acc, p, i) => acc | (io.get(p) << i), 0);
@@ -465,9 +563,12 @@ const BUFFERS = [
   [13, 12, 11],
 ] as const;
 
-/** What a gate chip's gates are, for drawing them: each gate's input pins, its output pin, and an enable pin (active low). */
+/**
+ * What a gate chip's gates are, for drawing them: each gate's input pins, its output pin, and an enable pin (active
+ * low). An op-amp's or a comparator's are drawn the same way, its inputs − then +.
+ */
 export interface GateLayout {
-  gate: 'and' | 'nand' | 'or' | 'nor' | 'xor' | 'not' | 'buffer';
+  gate: 'and' | 'nand' | 'or' | 'nor' | 'xor' | 'not' | 'buffer' | 'amp';
   /** Inputs with hysteresis (the 74LS14). */
   schmitt?: boolean;
   gates: readonly { inputs: readonly number[]; output: number; enable?: number }[];
@@ -490,6 +591,12 @@ export const GATE_LAYOUTS: Readonly<Record<string, GateLayout>> = {
   '74LS04': { gate: 'not', gates: inverters },
   '74LS14': { gate: 'not', schmitt: true, gates: inverters },
   '74LS125': { gate: 'buffer', gates: BUFFERS.map(([g, a, y]) => ({ inputs: [a], output: y, enable: g })) },
+  ...Object.fromEntries(
+    Object.entries(OPAMP_MODELS).map(([id, { amplifiers }]): [string, GateLayout] => [
+      id,
+      { gate: 'amp', gates: amplifiers!.units.map(({ plus, minus, out }) => ({ inputs: [minus, plus], output: out })) },
+    ]),
+  ),
 };
 
 const hexInverter: ChipModel = {
@@ -967,4 +1074,8 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
 
   // 32K × 8 static RAM. Wakes up holding whatever it likes.
   '62256': memory32k(false),
+
+  L293D: L293D_MODEL,
+  ...OPAMP_MODELS,
+  ULN2003A: ULN2003A_MODEL,
 };

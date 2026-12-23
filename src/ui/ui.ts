@@ -71,6 +71,7 @@ import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
 import { whileBusy } from '../loading';
 import { $, capitalise, download, el, safeFileName, setText } from './dom';
+import { Gizmo } from './gizmo';
 import { HoldChips } from './hold-chips';
 import { HoverCard } from './hover';
 import { Inspector, WIRE_CSS } from './inspector';
@@ -108,8 +109,6 @@ export class UI {
   private readonly schematic: SchematicView;
   private toastTimer = 0;
   private wiresHidden = false;
-  /** The circuit can't keep up with the speed asked for. */
-  private behind = false;
   /** What to do once the "save first?" popup is answered. */
   private asked: (() => void) | null = null;
   /** The popup's main button saves first (`save`), or only goes ahead (`go`). */
@@ -165,7 +164,7 @@ export class UI {
         tools,
         sim,
         sync,
-        toast: (m) => this.toast(m),
+        toast: (m, ms) => this.toast(m, ms),
         openCode: (id) => this.code.open(id),
         showBus: () => this.dock.show('bus'),
       },
@@ -226,6 +225,7 @@ export class UI {
     tools.onChange(() => this.refresh());
     store.subscribe(() => this.refresh());
     sim.onChange(() => this.refresh());
+    sim.live?.onChange(() => this.inspector.refresh());
     sim.onFrame(() => this.refreshClock());
     view.onCameraChange(() => this.syncViewButtons());
     this.refresh();
@@ -656,9 +656,6 @@ export class UI {
 
     $('#power').addEventListener('click', () => this.tools.toggleRunning());
     $('#pause').addEventListener('click', () => this.tools.togglePause());
-    // Only at the user's word: the desk stops being drawn so a busy circuit runs faster. Touching it draws it again.
-    $('#rest').addEventListener('click', () => this.sim.setDeskResting(!this.sim.deskResting));
-    this.view.renderer.domElement.addEventListener('pointerdown', () => this.sim.setDeskResting(false));
     $('#step').addEventListener('click', () => this.tools.step());
     document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) =>
       b.addEventListener('click', () => {
@@ -670,6 +667,7 @@ export class UI {
 
   private bindMenu(): void {
     for (const list of [$('#menu-ex')]) {
+      list.style.setProperty('--rows', String(Math.ceil(EXAMPLES.length / 2)));
       for (const example of EXAMPLES) {
         const b = el('button', 'mi', example.title);
         b.setAttribute('role', 'menuitem');
@@ -790,6 +788,7 @@ export class UI {
     // Fit and zoom act on the schematic while it's open.
     const sch = this.schematic;
     $('#fit').addEventListener('click', () => (sch.isOpen ? sch.fit() : this.view.fit(this.sync.boardsBox())));
+    $('#desk').append(new Gizmo(this.view).root);
     $('#zoom-in').addEventListener('click', () => (sch.isOpen ? sch.zoom(0.7) : this.view.zoom(0.7)));
     $('#zoom-out').addEventListener('click', () => (sch.isOpen ? sch.zoom(1 / 0.7) : this.view.zoom(1 / 0.7)));
     document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) =>
@@ -1142,7 +1141,8 @@ export class UI {
       doc.wires.length ||
       doc.supplies?.length ||
       doc.meters?.length ||
-      doc.scopes?.length
+      doc.scopes?.length ||
+      doc.generators?.length
     );
   }
 
@@ -1513,10 +1513,9 @@ export class UI {
     $<HTMLButtonElement>('#step').disabled = !paused;
     const scale = sim.timeScale;
     const clock = $('#clock');
-    // Too busy to keep up: on below 80 % of the speed asked for, off again above 90 %, so it doesn't flicker.
-    this.behind = on && !paused && sim.speed < (this.behind ? 0.9 : 0.8);
-    clock.classList.toggle('slow', scale !== 1 && !this.behind);
-    clock.classList.toggle('behind', this.behind);
+    const slow = sim.behind;
+    clock.classList.toggle('slow', scale !== 1 && !slow);
+    clock.classList.toggle('behind', slow);
     let short = '';
     document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => {
       const cur = Number(b.dataset.speed) === scale;
@@ -1524,21 +1523,12 @@ export class UI {
       if (cur) short = b.dataset.short ?? '';
     });
     const real = scale * sim.speed;
-    setText($('#speed-l'), this.behind ? `${formatSpeed(real)}×` : short);
+    setText($('#speed-l'), slow ? `${formatSpeed(real)}×` : short);
     const behind = $('#behind');
-    behind.hidden = !this.behind;
-    if (this.behind)
+    behind.hidden = !slow;
+    if (slow)
       setText(behind, `The circuit is too busy to keep up. It runs at about ${Math.round(sim.speed * 100)} % of this.`);
-    clock.dataset.tip = this.behind ? 'Running slower than asked' : 'Circuit time and speed';
-    const resting = sim.deskResting;
-    this.view.rest(resting || sim.deskCovered);
-    const rest = $('#rest');
-    rest.hidden = !resting && !this.behind;
-    rest.classList.toggle('on', resting);
-    setText($('#rest-l'), resting ? 'Resume 3D view' : 'Pause 3D view');
-    rest.dataset.tip = resting
-      ? 'The 3D desk is left as it was so the circuit runs faster. Draw it again'
-      : "The circuit can't keep up. Stop drawing the 3D desk so it runs faster: the desk stays as it is till you resume";
+    clock.dataset.tip = slow ? 'Running slower than asked' : 'Circuit time and speed';
     this.refreshClock();
   }
 

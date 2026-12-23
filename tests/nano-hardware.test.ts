@@ -163,17 +163,57 @@ describe('a Nano running compiled sketches', () => {
     expect(n.run(0.1)).toBe('1\r\n1\r\n');
   }, 60_000);
 
-  it('compiles every example', async () => {
-    for (const { title, source } of EXAMPLES) {
-      const { image, diagnostics } = await compileSketch(source);
-      expect(diagnostics, title).toEqual([]);
-      expect(image!.length, title).toBeGreaterThan(400);
-    }
-  }, 120_000);
+  it.each(EXAMPLES)(
+    'compiles the example $title',
+    async ({ source }) => {
+      expect((await firmware(source)).length).toBeGreaterThan(400);
+    },
+    60_000,
+  );
 
   it('says which line is wrong', async () => {
     const { image, diagnostics } = await compileSketch('void setup() {\n  pinMod(13, OUTPUT);\n}\nvoid loop() {}\n');
     expect(image).toBeNull();
     expect(diagnostics[0]).toMatchObject({ error: true, file: 'sketch.ino', line: 2 });
+  }, 60_000);
+});
+
+describe('a Nano asleep, and reset by its watchdog', () => {
+  it('sleeps till a timer wakes it, and in power-down till a pin or the watchdog does, with millis stopped', async () => {
+    const idle = await nano(`#include <avr/sleep.h>
+      int naps;
+      void setup() { Serial.begin(115200); set_sleep_mode(SLEEP_MODE_IDLE); }
+      void loop() { unsigned long end = millis() + 20; while (millis() < end) { sleep_mode(); naps++; }
+        Serial.print(naps); Serial.print(' '); Serial.println(millis()); Serial.flush(); naps = 0; delay(1000); }`);
+    const [naps, ms] = idle.run(0.1).trim().split(' ').map(Number);
+    // Timer 0 wakes it about every 1.024 ms, for millis().
+    expect(naps).toBeGreaterThan(17);
+    expect(naps).toBeLessThan(23);
+    expect(ms).toBeLessThan(24);
+
+    const deep = await nano(
+      `#include <avr/sleep.h>
+#include <avr/wdt.h>
+      ISR(WDT_vect) {}
+      void setup() { Serial.begin(115200); pinMode(13, OUTPUT); set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+        for (int i = 0; i < 3; i++) { cli(); MCUSR = 0; WDTCSR = _BV(WDCE) | _BV(WDE); WDTCSR = _BV(WDIE) | _BV(WDP2); sei();
+          digitalWrite(13, HIGH); digitalWrite(13, LOW); sleep_mode(); }
+        wdt_disable(); Serial.println(millis()); }
+      void loop() {}`,
+    );
+    // Three sleeps of a quarter of a second, which millis() knows nothing of.
+    expect(deep.run(0.7)).toBe('');
+    expect(Number(deep.run(0.2))).toBeLessThan(5);
+    expect(deep.rises('D13')).toBe(3);
+  }, 60_000);
+
+  it('starts again after a watchdog reset with its pins let go and its interrupts off', async () => {
+    const n = await nano(`#include <avr/wdt.h>
+      void setup() { byte ddr = DDRD, mask = TIMSK2, why = MCUSR; MCUSR = 0; wdt_disable(); Serial.begin(115200);
+        Serial.print(ddr); Serial.print(' '); Serial.print(mask); Serial.print(' '); Serial.println(!!(why & _BV(WDRF))); Serial.flush();
+        pinMode(4, OUTPUT); digitalWrite(4, HIGH); TIMSK2 = 1; TCCR2B = 1; wdt_enable(WDTO_15MS); }
+      ISR(TIMER2_OVF_vect) {}
+      void loop() {}`);
+    expect(n.run(0.1).split('\r\n').slice(0, 3)).toEqual(['0 0 0', '0 0 1', '0 0 1']);
   }, 60_000);
 });

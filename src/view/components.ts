@@ -4,7 +4,6 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries as merge } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOARD_HEIGHT as H, PITCH } from '../engine/breadboard';
 import {
   capacitorCode,
@@ -27,7 +26,8 @@ import {
 import { piecesToGroup, type Piece } from './batcher';
 import { chipBody, chipLegGeometry, sheetLeg } from './chip-model';
 import { roundCorners, tube } from './geometry';
-import { epoxyMaterial, LED_HEX, tinMaterial } from './materials';
+import { LCD, LCD_CENTER, LCD_PARTS, LCD_PCB_TOP } from './lcd-model';
+import { clearPlastic, epoxyMaterial, LED_HEX, tinMaterial } from './materials';
 import {
   capacitorCodeTexture,
   chipTopTexture,
@@ -41,55 +41,11 @@ import {
   resistorTexture,
   transistorTexture,
 } from './textures';
+import { moduleAtRest, modulePieces, moduleObstacles } from './modules';
 import { boxObstacle, capsuleObstacle, discObstacle, LEG_REACH, type Obstacle } from './routing';
+import { block, cached, centroid, HOLE_DEPTH, mergeGeometries, midpoint, placement, turned } from './solids';
 
 type V = THREE.Vector3;
-
-const HOLE_DEPTH = 3.2;
-
-const centroid = (pins: readonly V[]): V =>
-  pins.reduce((acc, p) => acc.add(p), new THREE.Vector3()).divideScalar(pins.length);
-const midpoint = (a: V, b: V): V => a.clone().add(b).multiplyScalar(0.5);
-
-/** Turns local +x towards `to` (seen from `from`) and puts the origin on the board surface at `center`. */
-function placement(from: V, to: V, center: V): THREE.Matrix4 {
-  return new THREE.Matrix4()
-    .makeRotationY(Math.atan2(-(to.z - from.z), to.x - from.x))
-    .setPosition(center.x, H, center.z);
-}
-
-const cache = new Map<string, THREE.BufferGeometry>();
-function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
-  let g = cache.get(key);
-  if (!g) cache.set(key, (g = make()));
-  return g;
-}
-
-/**
- * Merges geometries whether or not they share corners between their triangles (bevelled blocks don't).
- * With `groups`, each keeps its own place in the piece's list of materials.
- */
-function mergeGeometries(list: THREE.BufferGeometry[], groups = false): THREE.BufferGeometry | null {
-  const mixed = list.some((g) => g.index) && list.some((g) => !g.index);
-  return merge(mixed ? list.map((g) => (g.index ? g.toNonIndexed() : g)) : list, groups);
-}
-
-/**
- * A block with its edges just broken, as anything moulded or stamped has: that thin line of light along an
- * edge is most of what makes a small thing look solid. Pins and films are too thin to need it.
- */
-function block(w: number, h: number, d: number, x = 0, y = 0, z = 0, bevel = 0.16): THREE.BufferGeometry {
-  const thin = Math.min(w, h, d);
-  const g = thin < 0.7 ? new THREE.BoxGeometry(w, h, d) : new RoundedBoxGeometry(w, h, d, 1, Math.min(bevel, thin / 4));
-  return g.translate(x, y, z);
-}
-
-/** A turned part: an outline of [radius, height] pairs spun round. */
-const turned = (outline: [number, number][], segments = 32): THREE.BufferGeometry =>
-  new THREE.LatheGeometry(
-    outline.map(([radius, y]) => new THREE.Vector2(radius, y)),
-    segments,
-  );
 
 // ---- DIP chips ----
 
@@ -324,27 +280,6 @@ function ledInner(size: number): THREE.BufferGeometry {
     ).translate(0.2 * k, 0, 0);
     return mergeGeometries([anvil, post, cup])!.translate(0, LED_BASE + 1, 0);
   });
-}
-
-/**
- * Clear coloured plastic, without the cost of really bending light: thin where you look straight through
- * it, thick and deep in colour round its edges, with some of the room's light caught inside.
- */
-function clearPlastic(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `{
-        float lensEdge = 1.0 - abs(dot(normal, normalize(vViewPosition)));
-        diffuseColor.a = mix(diffuseColor.a, 1.0, smoothstep(0.25, 1.0, lensEdge));
-        float lensUp = 0.5 + 0.5 * dot(normal, viewMatrix[1].xyz);
-        outgoingLight += diffuse * mix(0.55, 0.1, lensUp) * (1.0 - 0.6 * lensEdge);
-      }
-      #include <opaque_fragment>`,
-    );
-  };
-  m.customProgramCacheKey = () => 'clear-plastic';
-  return m;
 }
 
 const lensMaterials = new Map<LedColor, THREE.Material>();
@@ -1710,17 +1645,17 @@ function switchPieces(n: number, pins: readonly V[], state: number): Piece[] {
 }
 
 // ---- Arduino Nano ----
-// Local frame: x from the USB end (pin 1) towards pin 15, pins 1–15 at +z. The board rides on its
-// header's plastic strips, which sit on the breadboard.
+// Local frame: x from the end with the ICSP header (pin 1, TX) towards the USB end (pin 15, D12), pins 1–15
+// at +z. The board rides on its header's plastic strips, which sit on the breadboard.
 
 const NANO = { length: 43.2, width: 18, spacer: 2.5, pcb: 1.6, span: 6 * PITCH };
 const NANO_TOP = NANO.spacer + NANO.pcb;
 /** The four little LEDs by the reset button, in the Nano's frame. */
 export const NANO_LEDS = {
-  tx: new THREE.Vector3(-10, NANO_TOP + 0.3, -3.6),
-  rx: new THREE.Vector3(-10, NANO_TOP + 0.3, -1.2),
-  pwr: new THREE.Vector3(-10, NANO_TOP + 0.3, 1.2),
-  l: new THREE.Vector3(-10, NANO_TOP + 0.3, 3.6),
+  tx: new THREE.Vector3(-10, NANO_TOP + 0.3, 3.6),
+  rx: new THREE.Vector3(-10, NANO_TOP + 0.3, 1.2),
+  pwr: new THREE.Vector3(-10, NANO_TOP + 0.3, -1.2),
+  l: new THREE.Vector3(-10, NANO_TOP + 0.3, -3.6),
 } as const;
 export type NanoLed = keyof typeof NANO_LEDS;
 export const NANO_LED_COLORS: Record<NanoLed, LedColor> = { tx: 'yellow', rx: 'yellow', pwr: 'green', l: 'red' };
@@ -1763,11 +1698,11 @@ function nanoParts(): {
         box(15 * PITCH, NANO.spacer, 2.5, 0, NANO.spacer / 2, -NANO.span / 2),
         // ATmega328P (the 5 mm QFN, turned 45°, clear of the pin names) and the ICSP header's plastic
         new THREE.BoxGeometry(5, 1, 5).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.5, 0),
-        box(5, 2.5, 7.6, 18.5, NANO_TOP + 1.25, 0),
+        box(5, 2.5, 7.6, -18.5, NANO_TOP + 1.25, 0),
         // reset button body (the voltage regulator is on the underside)
         box(6, 1.6, 3.6, -3.5, NANO_TOP + 0.8, 0),
         // the inside of the USB socket's mouth
-        new THREE.BoxGeometry(0.06, 2.9, 6.5).translate(-NANO.length / 2 - 1.31, NANO_TOP + 2, 0),
+        new THREE.BoxGeometry(0.06, 2.9, 6.5).translate(NANO.length / 2 + 1.31, NANO_TOP + 2, 0),
       ])!,
     ),
     metal: cached('nano-metal', () =>
@@ -1781,7 +1716,7 @@ function nanoParts(): {
         ]),
         // ICSP pins and the QFN's pads
         ...[-1, 0, 1].flatMap((k) =>
-          [-1, 1].map((side) => box(0.64, 6, 0.64, 18.5 + side * 1.27, NANO_TOP + 3, k * PITCH)),
+          [-1, 1].map((side) => box(0.64, 6, 0.64, -18.5 + side * 1.27, NANO_TOP + 3, k * PITCH)),
         ),
         new THREE.BoxGeometry(5.8, 0.2, 5.8).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.1, 0),
       ])!,
@@ -1789,8 +1724,8 @@ function nanoParts(): {
     chrome: cached('nano-chrome', () =>
       mergeGeometries([
         // mini USB socket, overhanging the end, and the 16 MHz crystal
-        new RoundedBoxGeometry(9.2, 4, 7.7, 2, 0.5).translate(-NANO.length / 2 + 3.3, NANO_TOP + 2, 0),
-        new RoundedBoxGeometry(4.6, 1.3, 2.2, 2, 0.6).rotateY(Math.PI / 2).translate(12.5, NANO_TOP + 0.65, 0),
+        new RoundedBoxGeometry(9.2, 4, 7.7, 2, 0.5).translate(NANO.length / 2 - 3.3, NANO_TOP + 2, 0),
+        new RoundedBoxGeometry(4.6, 1.3, 2.2, 2, 0.6).rotateY(Math.PI / 2).translate(11.3, NANO_TOP + 0.65, 0),
       ])!,
     ),
     button: cached('nano-button', () =>
@@ -1842,96 +1777,13 @@ export function nanoLedMatrix(part: THREE.Matrix4, led: NanoLed): THREE.Matrix4 
 
 // ---- character LCD (16 × 2, HD44780) ----
 
-/**
- * A 1602 module: an 80 × 36 mm board on a row of 16 header pins, a metal frame round the glass.
- * In its own frame pin 1 is at the left, the pins run along x, and the board reaches out towards
- * +z, so the text reads the right way up from the front of the desk.
- */
-const LCD = { length: 80, width: 36, spacer: 2.5, pcb: 1.6, frame: { length: 71.2, width: 24.2, height: 7 } };
-const LCD_PCB_TOP = LCD.spacer + LCD.pcb;
-/** Where the board's middle is from the middle of the pins: pin 1 is 8 mm in from its left edge and 2.5 mm from its top. */
-const LCD_CENTER = { x: LCD.length / 2 - 8 - 7.5 * PITCH, z: LCD.width / 2 - 2.5 };
-/** The window in the frame where the glass shows, in the LCD's frame. The live screen is drawn on it. */
-export const LCD_SCREEN = {
-  center: new THREE.Vector3(LCD_CENTER.x, LCD_PCB_TOP + LCD.frame.height + 0.02, LCD_CENTER.z),
-  length: 64.5,
-  width: 16,
+const lcdPieces = (pins: readonly V[]): Piece[] => {
+  const matrix = placement(pins[0], pins[15], centroid(pins));
+  return LCD_PARTS.map(({ key, geometry, material }) => ({ key, geometry: geometry(), material, matrix }));
 };
 
-const lcdPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x2c6a36, roughness: 0.36 });
-const lcdFrameMaterial = new THREE.MeshStandardMaterial({ color: 0x2a2b2c, metalness: 0.55, roughness: 0.45 });
-/** The glass with the backlight off: a dull olive green. */
-const lcdGlassMaterial = new THREE.MeshStandardMaterial({ color: 0x8d985a, roughness: 0.3 });
-
-function lcdParts(): {
-  pcb: THREE.BufferGeometry;
-  frame: THREE.BufferGeometry;
-  glass: THREE.BufferGeometry;
-  black: THREE.BufferGeometry;
-  metal: THREE.BufferGeometry;
-} {
-  const box = block;
-  const pinX = (i: number): number => (i - 7.5) * PITCH;
-  const { x: cx, z: cz } = LCD_CENTER;
-  return {
-    pcb: cached('lcd-pcb', () =>
-      new RoundedBoxGeometry(LCD.length, LCD.pcb, LCD.width, 2, 0.4).translate(cx, LCD.spacer + LCD.pcb / 2, cz),
-    ),
-    frame: cached('lcd-frame', () =>
-      new RoundedBoxGeometry(LCD.frame.length, LCD.frame.height, LCD.frame.width, 2, 0.6).translate(
-        cx,
-        LCD_PCB_TOP + LCD.frame.height / 2,
-        cz,
-      ),
-    ),
-    glass: cached('lcd-glass', () =>
-      new THREE.PlaneGeometry(LCD_SCREEN.length, LCD_SCREEN.width)
-        .rotateX(-Math.PI / 2)
-        .translate(cx, LCD_PCB_TOP + LCD.frame.height + 0.01, cz),
-    ),
-    black: cached('lcd-black', () =>
-      mergeGeometries([
-        // the header's plastic strip under the board
-        box(16 * PITCH, LCD.spacer, 2.5, 0, LCD.spacer / 2, 0),
-        // the four mounting holes, seen as dark rings on the board
-        ...[-1, 1].flatMap((sx) =>
-          [-1, 1].map((sz) =>
-            new THREE.CylinderGeometry(1.6, 1.6, 0.05, 20).translate(
-              cx + sx * (LCD.length / 2 - 2.5),
-              LCD_PCB_TOP + 0.03,
-              cz + sz * (LCD.width / 2 - 2.5),
-            ),
-          ),
-        ),
-      ])!,
-    ),
-    metal: cached('lcd-metal', () =>
-      mergeGeometries(
-        Array.from({ length: 16 }, (_, i) => [
-          box(0.64, LCD_PCB_TOP + HOLE_DEPTH + 0.8, 0.64, pinX(i), (LCD_PCB_TOP + 0.8 - HOLE_DEPTH) / 2, 0),
-          new THREE.SphereGeometry(0.75, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
-            .scale(1, 0.6, 1)
-            .translate(pinX(i), LCD_PCB_TOP, 0),
-        ]).flat(),
-      )!,
-    ),
-  };
-}
-
-function lcdPieces(pins: readonly V[]): Piece[] {
-  const g = lcdParts();
-  const matrix = placement(pins[0], pins[15], centroid(pins));
-  return [
-    { key: 'lcd-pcb', geometry: g.pcb, material: lcdPcbMaterial, matrix },
-    { key: 'lcd-frame', geometry: g.frame, material: lcdFrameMaterial, matrix },
-    { key: 'lcd-glass', geometry: g.glass, material: lcdGlassMaterial, matrix },
-    { key: 'lcd-black', geometry: g.black, material: epoxyMaterial, matrix },
-    { key: 'lcd-metal', geometry: g.metal, material: tinMaterial, matrix },
-  ];
-}
-
 // ---- Raspberry Pi Pico ----
-// Local frame as the Nano's: x from the USB end (pin 1) towards pin 20, pins 1–20 at +z. Its rows
+// Local frame: x from the USB end (pin 1) towards pin 20, pins 1–20 at +z. Its rows
 // are 0.7" apart, so it takes rows c and h and leaves two free holes each side.
 
 const PICO = { length: 51, width: 21, spacer: 2.5, pcb: 1, span: 7 * PITCH };
@@ -2238,7 +2090,7 @@ export interface PartOptions {
   pressed?: boolean;
   /** A push button kept down by its Hold popup. */
   held?: boolean;
-  /** Power modules: -1 at the left end of a board, +1 at the right end. */
+  /** For one that reaches off its board, which way: see `facingOf`. */
   facing?: number;
 }
 
@@ -2284,12 +2136,19 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
       return tftPieces(pins);
     case 'amp':
       return ampPieces(pins);
+    case 'module':
+      return modulePieces(def, pins, options.facing);
   }
 }
 
-/** A stand-alone copy of a part, for placement previews. */
-export function buildPart(def: PartDef, pins: readonly V[], options: PartOptions = {}): THREE.Group {
-  return piecesToGroup(partPieces(def, pins, options));
+/**
+ * A stand-alone copy of a part, for placement previews. `whole` puts what turns on a module on it as well, which one
+ * already on the desk brings along itself as it's dragged.
+ */
+export function buildPart(def: PartDef, pins: readonly V[], options: PartOptions = {}, whole = false): THREE.Group {
+  const group = piecesToGroup(partPieces(def, pins, options));
+  const moving = whole && def.kind === 'module' ? moduleAtRest(def, pins, options.facing) : null;
+  return moving ? group.add(moving) : group;
 }
 
 /** A part's two legs, each from its hole in to where it meets the body: they splay out when the holes are further apart. */
@@ -2539,6 +2398,8 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
         boxObstacle(c.x - 4 * PITCH, c.x + 4 * PITCH, c.z - 1.25, c.z + 1.25, H + TFT.spacer),
       ];
     }
+    case 'module':
+      return moduleObstacles(def, pins, options.facing);
     case 'amp': {
       const c = centroid(pins);
       const dir = pins[6].x >= pins[0].x ? 1 : -1;

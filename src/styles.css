@@ -338,31 +338,6 @@ kbd {
   border-color: var(--ink);
   color: #fff;
 }
-/* offered only while the circuit can't keep up: stop drawing the desk so it runs faster */
-.rest {
-  height: 30px;
-  padding: 0 10px 0 8px;
-  margin-right: 8px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--ink-2);
-  background: var(--card);
-  flex: none;
-  /* fits either label, so it doesn't change width when pressed */
-  min-width: 136px;
-}
-.rest:hover {
-  background: var(--raised);
-  color: var(--ink);
-}
-.rest.on {
-  color: var(--ink);
-  border-color: var(--ink-3);
-}
 /* circuit time and speed in one button: the time, then the speed it runs at */
 .grp .clock {
   height: 30px;
@@ -830,6 +805,16 @@ kbd {
 .empty .menu.open {
   transform: translate(-50%, 0);
 }
+/* Two columns, read down: there are too many examples for one to fit under the middle of the desk. */
+#menu-ex {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--rows), auto);
+}
+/* Over the camera buttons and the little desk in the corner. */
+.empty:has(.menu.open) {
+  z-index: 11;
+}
 
 /* the camera, top-left of the desk: the view, then fit and zoom */
 .camera {
@@ -840,6 +825,79 @@ kbd {
   gap: 8px;
   justify-items: start;
   z-index: 10;
+}
+/* the little desk in the corner: which way it's seen from */
+.gizmo {
+  position: absolute;
+  right: calc(var(--pw) + 12px);
+  top: 12px;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  z-index: 6;
+  cursor: grab;
+  touch-action: none;
+  transition:
+    background-color 0.12s var(--ease),
+    right 0.16s var(--ease);
+}
+/* Beside the card while there is one, as they have the same corner. */
+.desk:has(.card.open) .gizmo {
+  right: calc(var(--pw) + 276px);
+}
+.desk:has(.card.wide.open) .gizmo {
+  right: calc(var(--pw) + 380px);
+}
+.desk:has(.card.xwide.open) .gizmo {
+  right: calc(var(--pw) + 412px);
+}
+.gizmo:hover,
+.gizmo.turning {
+  background: rgba(31, 29, 26, 0.07);
+}
+.gizmo.turning,
+.gizmo.turning button {
+  cursor: grabbing;
+}
+.gizmo canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.gizmo button {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--way);
+  border-radius: 50%;
+  background: var(--way);
+  color: #fff;
+  font: 500 10px/1 var(--mono);
+}
+.gizmo button.back {
+  background: var(--card);
+  color: var(--way);
+}
+/* Those on the far side are paler: mixed with the desk, not see-through, so nothing shows behind the letter. */
+.gizmo button.far {
+  border-color: color-mix(in srgb, var(--way) 60%, var(--press));
+  background: color-mix(in srgb, var(--way) 60%, var(--press));
+}
+.gizmo button.back.far {
+  background: var(--press);
+}
+.gizmo button:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+/* two fingers turn the desk there */
+.phone .gizmo {
+  display: none;
 }
 .zoom {
   flex-direction: column;
@@ -963,7 +1021,7 @@ kbd {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   padding: 8px 6px 8px 12px;
   border-bottom: 1px solid var(--line);
 }
@@ -972,7 +1030,7 @@ kbd {
   min-width: 0;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
 }
 .card .tt b {
   font-size: 14px;
@@ -1244,7 +1302,8 @@ select[data-dd] {
   white-space: nowrap;
 }
 .unit.w {
-  width: 46px;
+  width: auto;
+  min-width: 46px;
   text-align: right;
 }
 /* The way into Code, on the card of everything that runs a program. */
@@ -1356,6 +1415,21 @@ select[data-dd] {
 }
 .gates .dot {
   fill: var(--ink-2);
+}
+.segs .digit {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+.segs .digit .label {
+  font-size: 10px;
+}
+.segs .digit .lit {
+  fill: var(--ink);
+}
+.gates .pad {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.8;
 }
 .gates .label {
   font: 400 7px/1 var(--mono);
@@ -1568,6 +1642,14 @@ select[data-dd] {
   padding: 0 10px;
   font-size: 12.5px;
 }
+.pair .filename {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* a channel's name over its rows, in the scope's Position and coupling fold */
 .chhead {
   display: flex;
@@ -1689,20 +1771,6 @@ select[data-dd] {
   bottom: auto;
   top: 2px;
   background: var(--ink);
-}
-.legs {
-  display: flex;
-  gap: 4px;
-}
-.legs span {
-  width: 30px;
-  height: 24px;
-  border: 1px solid var(--line-2);
-  border-radius: 4px;
-  display: grid;
-  place-items: center;
-  font: 400 12px var(--mono);
-  background: var(--bar);
 }
 .segs {
   display: grid;
@@ -2325,7 +2393,7 @@ a.primary {
 }
 /* the label column: the probe, its hole on one line (cut short with … if it must), its reading below */
 .lcol {
-  width: 184px;
+  width: 212px;
   flex: none;
   border-right: 1px solid var(--line);
 }
@@ -2380,14 +2448,45 @@ a.primary {
   line-height: 16px;
   color: var(--ink-2);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .lname .ib {
   height: 24px;
   min-width: 24px;
   visibility: hidden;
 }
-.lname:hover .ib {
+.lname:hover .ib,
+.lname .listen {
   visibility: visible;
+}
+.lname .listen.on {
+  background: var(--ink);
+  color: #fff;
+}
+/* what to read it as, out of the way until it's wanted */
+.lname .sel.dd {
+  flex: none;
+  width: 84px;
+  height: 24px;
+  font-size: 12px;
+  display: none;
+}
+.lname:hover .sel.dd,
+.lname .sel.dd[aria-expanded='true'] {
+  display: flex;
+}
+/* what its messages are, level with them under the trace */
+.lsays {
+  height: 22px;
+  margin-top: -1px;
+  padding: 1px 12px 0 32px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bar);
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  position: relative;
 }
 .lsvg {
   flex: 1;

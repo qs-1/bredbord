@@ -5,9 +5,10 @@
 import { specOf } from '../breadboard';
 import type { CircuitDoc, HoleRef } from '../circuit';
 import { Connectivity } from '../netlist';
-import { buttonPairs, PARTS, powerSideVolts, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
+import { buttonPairs, PARTS, PICO_POWER, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
 import { CHIP_MODELS } from '../sim/chips';
 import { NANO_POWER } from '../sim/nano';
+import { levelsOf, sourcesOf } from '../sources';
 import { splitBars } from './text';
 
 export interface SchNet {
@@ -36,6 +37,7 @@ export function pinNames(def: PartDef): string[] {
     case 'pico':
     case 'tft':
     case 'amp':
+    case 'module':
       return [...def.pinNames];
     case 'display': {
       const names: string[] = Array.from({ length: 10 }, () => (def.common === 'cathode' ? 'CC' : 'CA'));
@@ -84,6 +86,9 @@ function insideJoins(def: PartDef, pins: readonly HoleRef[]): [number, number][]
         [NANO_POWER.gnd[0] - 1, NANO_POWER.gnd[1] - 1],
         [2, 27],
       ];
+    case 'pico':
+      // Every GND pin is the one ground.
+      return PICO_POWER.gnd.slice(1).map((pin) => [PICO_POWER.gnd[0] - 1, pin - 1]);
     case 'power':
       // The module's two − pins are one ground.
       return [[1, 3]];
@@ -94,7 +99,7 @@ function insideJoins(def: PartDef, pins: readonly HoleRef[]): [number, number][]
 
 /** "+5V", "+3.3V", "GND". */
 export function supplyName(volts: number): string {
-  return volts === 0 ? 'GND' : `+${Number(volts.toFixed(2))}V`;
+  return volts === 0 ? 'GND' : `${volts < 0 ? '−' : '+'}${Number(Math.abs(volts).toFixed(2))}V`;
 }
 
 /** Words fit for a label: a note's first line, trimmed. */
@@ -144,34 +149,22 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
     const r = find(n);
     if (!volts.has(r)) volts.set(r, v);
   };
-  for (const p of doc.parts) {
-    const def = PARTS[p.def];
-    if (def?.kind === 'power') {
-      const plus = ([0, 1] as const).map((side) => powerSideVolts(p.state, side));
-      fix(pinNode.get(key(p.id, 0)), plus[0]);
-      fix(pinNode.get(key(p.id, 2)), plus[1]);
-      fix(pinNode.get(key(p.id, 1)), 0);
-      fix(pinNode.get(key(p.id, 3)), 0);
-    } else if (def?.kind === 'nano') {
-      fix(pinNode.get(key(p.id, NANO_POWER.v5 - 1)), 5);
-      fix(pinNode.get(key(p.id, NANO_POWER.v3 - 1)), 3.3);
-      for (const g of NANO_POWER.gnd) fix(pinNode.get(key(p.id, g - 1)), 0);
+  const levels = levelsOf(
+    sourcesOf(doc, conn, () => true),
+    doc,
+    conn,
+  );
+  for (const [root, v] of levels.volts) fix(node(root), v);
+  // Bench supplies and signal generators: their terminals are holes, so a net reaches them through wires.
+  const sourceNodes: { id: string; ends: (number | undefined)[] }[] = [];
+  for (const [all, holes] of [
+    [doc.supplies, ['+', '-']],
+    [doc.generators, ['OUT', 'GND']],
+  ] as const)
+    for (const { id } of all ?? []) {
+      const ends = holes.map((hole) => conn.netOf({ board: id, hole }));
+      sourceNodes.push({ id, ends: ends.map((n) => (n >= 0 ? node(n) : undefined)) });
     }
-  }
-  // Bench supplies: their terminals are holes, so a net reaches them through wires.
-  const supplyNodes: { id: string; plus?: number; minus?: number }[] = [];
-  for (const s of doc.supplies ?? []) {
-    const plus = conn.netOf({ board: s.id, hole: '+' });
-    const minus = conn.netOf({ board: s.id, hole: '-' });
-    const entry = {
-      id: s.id,
-      plus: plus >= 0 ? node(plus) : undefined,
-      minus: minus >= 0 ? node(minus) : undefined,
-    };
-    supplyNodes.push(entry);
-    fix(entry.plus, s.volts);
-    fix(entry.minus, 0);
-  }
 
   // Number the nets that have pins, in the order their first pin comes.
   const nets: SchNet[] = [];
@@ -196,11 +189,8 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
       if (n !== undefined) take(n, p.id, i);
     });
   }
-  // A bench supply's terminals are pins of its symbol: pin 0 is +, pin 1 is −.
-  for (const s of supplyNodes) {
-    if (s.plus !== undefined) take(s.plus, s.id, 0);
-    if (s.minus !== undefined) take(s.minus, s.id, 1);
-  }
+  // Their terminals are pins of their symbols: pin 0 is + or OUT, pin 1 is − or GND.
+  for (const { id, ends } of sourceNodes) ends.forEach((n, pin) => n !== undefined && take(n, id, pin));
 
   // Names: a note, a supply, or the most telling pin on the net.
   for (const note of doc.notes ?? []) {
@@ -236,7 +226,7 @@ function pinNetName(doc: CircuitDoc, net: SchNet, refOf: (id: string) => string)
     if (!def) continue;
     const names = pinNames(def);
     const model = def.kind === 'dip' ? CHIP_MODELS[def.id] : undefined;
-    const chip = def.kind === 'dip' || def.kind === 'nano' || def.kind === 'lcd';
+    const chip = 'pinNames' in def;
     const output = model ? model.outputs.includes(pin + 1) && !model.inputs.includes(pin + 1) : false;
     const score = (output ? 4 : 0) + (chip ? 2 : 0);
     const name = `${refOf(part)}_${splitBars(names[pin]).text.replace(/\//g, '_')}${splitBars(names[pin]).barred.some(Boolean) ? 'N' : ''}`;

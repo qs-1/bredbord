@@ -191,7 +191,7 @@ export class Desk {
           float shadow = shadowUv.x < 0.0 || shadowUv.x > 1.0 || shadowUv.y < 0.0 || shadowUv.y > 1.0 ? 1.0 : texture2D(uDeskShadow, shadowUv).r;
           // The painted picture has a softer shadow, and how much of the sky gets here.
           vec2 groundSpot = groundUv(vDeskWorld);
-          vec4 ground = groundAt(groundSpot);
+          vec4 ground = groundAt(vDeskWorld);
           float sky = ground.g;
           shadow = uGroundOn > 0.5 ? ground.a : shadow;
           vec2 place = deskViewToTable(normalize(cameraPosition - vDeskWorld)) * (DESK_TABLE - 1.0) + 0.5;
@@ -249,7 +249,7 @@ export class Desk {
     u.uShadowMap.value = depth;
     u.uFromShadow.value.copy(shadow.matrix).invert();
     u.uSize.value.copy(size);
-    // The light's own biases (about 1 mm between them) keep parts from shadowing themselves in specks,
+    // The light's own biases (about one of the map's dots) keep parts from shadowing themselves in specks,
     // but on the desk they'd leave a lit strip along the foot of every board. The desk is flat and its
     // depth here is exact, so it's looked up from just above it, with no bias.
     u.uPlaneY.value = DESK_SHADOW_LIFT;

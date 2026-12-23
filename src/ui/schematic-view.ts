@@ -8,7 +8,7 @@ import { drawSchematic, SHEET_H, SHEET_W, type Schematic } from '../engine/schem
 import { download, el, safeFileName } from './dom';
 import { schematicPdf } from './pdf';
 import { icon } from './px';
-import { partRef, supplyRef } from './refs';
+import { partRef, sourceRef } from './refs';
 import { sheetSvg } from './schematic-svg';
 
 const today = (): string =>
@@ -17,7 +17,7 @@ const today = (): string =>
 export function schematicOf(doc: CircuitDoc, title: string): Schematic {
   const parts = new Set(doc.parts.map((p) => p.id));
   return drawSchematic(doc, {
-    refOf: (id) => (parts.has(id) ? partRef(doc, id) : supplyRef(doc, id)),
+    refOf: (id) => (parts.has(id) ? partRef(doc, id) : sourceRef(doc, id)),
     title,
     date: today(),
   });
@@ -107,7 +107,7 @@ export class SchematicView {
   redraw(): void {
     if (!this.root) return;
     const doc = this.store.doc;
-    const empty = doc.parts.length === 0 && (doc.supplies?.length ?? 0) === 0;
+    const empty = doc.parts.length === 0 && !doc.supplies?.length && !doc.generators?.length;
     this.root.querySelector<HTMLElement>('.schem-empty')!.hidden = !empty;
     this.root.querySelector<HTMLElement>('.schem-page')!.hidden = empty;
     this.root.querySelector<HTMLButtonElement>('.schem-pdf')!.disabled = empty;

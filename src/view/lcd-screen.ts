@@ -5,8 +5,8 @@
 import * as THREE from 'three';
 import type { Id } from '../engine/circuit';
 import { LCD_COLS, LCD_ROWS, type LcdReading } from '../engine/sim/lcd';
-import { LCD_SCREEN } from './components';
 import { screenLights, setSpillLights, type SpillLight } from './grounding';
+import { LCD_SCREEN } from './lcd-model';
 
 /** Canvas pixels per millimetre of glass. */
 const PX = 12;
@@ -34,21 +34,66 @@ export interface ScreenItem {
   backlight: number;
 }
 
-interface Screen {
-  mesh: THREE.Mesh;
-  canvas: HTMLCanvasElement;
-  texture: THREE.CanvasTexture;
-  material: THREE.MeshStandardMaterial;
-  key: string;
-}
-
 let geometry: THREE.BufferGeometry | null = null;
 /** From the middle of the glass to near one end of it. */
 const ALONG = new THREE.Vector3(LCD_SCREEN.length * 0.34, 0, 0);
 
+/** The light a lit glass throws on what's round it, for an LCD whose own frame is at `matrix`. */
+export const glassLights = (matrix: THREE.Matrix4, backlight: number): SpillLight[] =>
+  backlight > 0.03
+    ? screenLights(matrix, LCD_SCREEN.center, ALONG, GLASS_LIT.clone().multiplyScalar(1.15 * backlight), 95)
+    : [];
+
+/** One LCD's glass, its middle at its own origin. */
+export class LcdGlass {
+  readonly mesh: THREE.Mesh;
+  private readonly canvas = document.createElement('canvas');
+  private readonly texture: THREE.CanvasTexture;
+  private readonly material: THREE.MeshStandardMaterial;
+  private key = '';
+
+  constructor() {
+    geometry ??= new THREE.PlaneGeometry(LCD_SCREEN.length, LCD_SCREEN.width).rotateX(-Math.PI / 2);
+    this.canvas.width = Math.round(LCD_SCREEN.length * PX);
+    this.canvas.height = Math.round(LCD_SCREEN.width * PX);
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.anisotropy = 4;
+    this.material = new THREE.MeshStandardMaterial({
+      map: this.texture,
+      emissive: 0xffffff,
+      emissiveMap: this.texture,
+      emissiveIntensity: 0,
+      roughness: 0.3,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.mesh = new THREE.Mesh(geometry, this.material);
+  }
+
+  /** Paints what it shows, if that's changed: true if it has. */
+  show(reading: LcdReading | undefined, backlight: number): boolean {
+    const light = Math.round(backlight * 32) / 32;
+    const key = `${light}|${reading?.key ?? ''}`;
+    if (key === this.key) return false;
+    this.key = key;
+    paint(this.canvas, reading, light);
+    this.texture.needsUpdate = true;
+    // A lit backlight shines through on its own; an unlit screen is only seen by the room's light.
+    this.material.emissiveIntensity = 0.85 * light;
+    return true;
+  }
+
+  dispose(): void {
+    this.texture.dispose();
+    this.material.dispose();
+  }
+}
+
 export class LcdScreens {
   readonly group = new THREE.Group();
-  private readonly screens = new Map<Id, Screen>();
+  private readonly screens = new Map<Id, LcdGlass>();
 
   /** Brings every screen up to date; true if anything on them changed. */
   update(items: readonly ScreenItem[]): boolean {
@@ -57,74 +102,33 @@ export class LcdScreens {
     const lights: SpillLight[] = [];
     for (const item of items) {
       seen.add(item.id);
-      if (item.backlight > 0.03)
-        lights.push(
-          ...screenLights(
-            item.matrix,
-            LCD_SCREEN.center,
-            ALONG,
-            GLASS_LIT.clone().multiplyScalar(1.15 * item.backlight),
-            95,
-          ),
-        );
+      lights.push(...glassLights(item.matrix, item.backlight));
       let screen = this.screens.get(item.id);
       if (!screen) {
-        screen = this.make();
+        screen = new LcdGlass();
+        screen.mesh.matrixAutoUpdate = false;
         this.screens.set(item.id, screen);
         this.group.add(screen.mesh);
       }
-      const matrix = item.matrix
-        .clone()
-        .multiply(new THREE.Matrix4().makeTranslation(LCD_SCREEN.center.x, LCD_SCREEN.center.y, LCD_SCREEN.center.z));
+      const { x, y, z } = LCD_SCREEN.center;
+      const matrix = item.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(x, y, z));
       if (!screen.mesh.matrix.equals(matrix)) {
         screen.mesh.matrix.copy(matrix);
         // Its matrix is set by hand, so three has to be told to carry it into the world matrix.
         screen.mesh.matrixWorldNeedsUpdate = true;
         changed = true;
       }
-      const light = Math.round(item.backlight * 32) / 32;
-      const key = `${light}|${item.reading?.key ?? ''}`;
-      if (key === screen.key) continue;
-      screen.key = key;
-      paint(screen.canvas, item.reading, light);
-      screen.texture.needsUpdate = true;
-      // A lit backlight shines through on its own; an unlit screen is only seen by the room's light.
-      screen.material.emissiveIntensity = 0.85 * light;
-      changed = true;
+      if (screen.show(item.reading, item.backlight)) changed = true;
     }
     for (const [id, screen] of this.screens) {
       if (seen.has(id)) continue;
       this.group.remove(screen.mesh);
-      screen.texture.dispose();
-      screen.material.dispose();
+      screen.dispose();
       this.screens.delete(id);
       changed = true;
     }
     if (changed) setSpillLights(lights, 'lcd');
     return changed;
-  }
-
-  private make(): Screen {
-    geometry ??= new THREE.PlaneGeometry(LCD_SCREEN.length, LCD_SCREEN.width).rotateX(-Math.PI / 2);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(LCD_SCREEN.length * PX);
-    canvas.height = Math.round(LCD_SCREEN.width * PX);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    const material = new THREE.MeshStandardMaterial({
-      map: texture,
-      emissive: 0xffffff,
-      emissiveMap: texture,
-      emissiveIntensity: 0,
-      roughness: 0.3,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.matrixAutoUpdate = false;
-    return { mesh, canvas, texture, material, key: '' };
   }
 }
 

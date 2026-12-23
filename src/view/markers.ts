@@ -2,6 +2,7 @@
 // connected to the hovered one.
 
 import * as THREE from 'three';
+import { BOARD_LAYER } from './lens';
 import { themed } from './materials';
 
 const LIFT = 0.05;
@@ -95,6 +96,8 @@ export class Markers {
       m.visible = false;
       m.renderOrder = 5;
     }
+    // Seen through what's in front of the hole too.
+    for (const m of [this.hover, this.start]) m.layers.enable(BOARD_LAYER);
     this.group.add(this.net, this.hover, this.start);
   }
 

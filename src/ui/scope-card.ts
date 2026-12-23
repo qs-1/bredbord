@@ -11,6 +11,7 @@ import {
   SCOPE_VOLTS_PER_DIV,
   type Measurements,
 } from '../engine/scope';
+import { CHANNEL_PRINT } from '../view/scope';
 import { checkbox, choice, numberField, select, valueSelect, type Card, type InspectorDeps } from './card';
 import { el, setText } from './dom';
 
@@ -22,8 +23,8 @@ const MEASUREMENTS: readonly [string, (m: Measurements) => string][] = [
   ['Duty', (m) => (Number.isFinite(m.duty) ? `${Math.round(m.duty * 100)} %` : 'None')],
 ];
 
-/** CH1 yellow and CH2 cyan, as on the scope's own screen. */
-const CHANNEL_CSS = ['#f0d33a', '#4fc3d9'];
+/** Each channel's colour, as printed on the scope. */
+const CHANNEL_CSS = [CHANNEL_PRINT.CH1, CHANNEL_PRINT.CH2];
 
 /**
  * Fills the card. Returns a function that stops copying the scope's screen, to call when the card

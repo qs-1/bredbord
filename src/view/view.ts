@@ -7,6 +7,7 @@ import { Desk } from './desk';
 import { FlatCamera } from './flat-camera';
 import { Grounding, GROUNDING, groundUniforms } from './grounding';
 import { holeFlat, setHoleDepth } from './holes';
+import { BOARD_LAYER, Lens } from './lens';
 import { LIGHT_DIRECTION, type Theme } from './materials';
 import { disposeStudio, studio } from './studio';
 import { setMaxAnisotropy } from './textures';
@@ -41,6 +42,8 @@ const SCENE_THEMES: Record<
  */
 const LAMP_OFF = { background: 0x353230, hemi: 0.35, env: 0.17, key: 0.06, spill: 1.9 };
 const LAMP_MS = 520;
+/** How far off the lamp is for its shadows, mm: its light comes in all one way, so it only has to be clear of everything. */
+const LAMP_FAR = 800;
 
 /**
  * While the camera moves, a scene too big for the graphics to keep up with is drawn at a lower
@@ -82,9 +85,10 @@ const MIN_SPAN = 60;
 const LOUPE = { size: 150, zoom: 1.7, lift: 124 };
 
 interface Tween {
-  fromPos: THREE.Vector3;
+  /** Where the camera is from what it looks at: it goes round it, not through it. */
+  from: THREE.Spherical;
+  to: THREE.Spherical;
   fromTarget: THREE.Vector3;
-  toPos: THREE.Vector3;
   toTarget: THREE.Vector3;
   start: number;
   duration: number;
@@ -99,7 +103,8 @@ export class View {
   readonly world = new THREE.Group();
   /** Hover markers, ghosts and previews. */
   readonly overlay = new THREE.Group();
-  readonly stats = { fps: 0, calls: 0, triangles: 0, lastRender: 0 };
+  /** `lastRender`: the time of the frame last drawn, as its callbacks were given it; `took`: how long that was, ms. */
+  readonly stats = { fps: 0, calls: 0, triangles: 0, lastRender: 0, took: 0 };
 
   private readonly key = new THREE.DirectionalLight(0xffffff, 2.3);
   private readonly hemi = new THREE.HemisphereLight();
@@ -107,6 +112,7 @@ export class View {
   private readonly desk: Desk | null;
   /** Soft shadows and the LEDs' light, painted ahead; not on the landing page, whose board turns over. */
   private readonly grounding: Grounding | null;
+  private readonly lens = new Lens();
   private dirty = true;
   private continuous = 0;
   private tween: Tween | null = null;
@@ -115,6 +121,7 @@ export class View {
   private lamp = 1;
   private lampTo = 1;
   private lampAt = 0;
+  private readonly lampListeners = new Set<(on: boolean) => void>();
   /** While a picture is being taken from above: the camera moves, but nothing is told. */
   private capturing = false;
   /** While a picture is being framed: the area to frame is the 4:3 middle of the canvas, with no panels over it. */
@@ -180,8 +187,7 @@ export class View {
 
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
-    this.key.shadow.bias = -0.0004;
-    this.key.shadow.normalBias = 0.3;
+    this.key.shadow.radius = 2;
     s.add(this.hemi, this.key, this.key.target);
     this.setShadowBounds(new THREE.Box3(new THREE.Vector3(-90, 0, -30), new THREE.Vector3(90, 10, 30)));
 
@@ -199,7 +205,8 @@ export class View {
     }
     const grounding = transparent ? null : new Grounding(r, s, GROUNDING[options.low ? 'low' : 'high']);
     this.grounding = grounding?.works ? grounding : null;
-    s.add(this.world, this.overlay);
+    s.add(this.world, this.overlay, this.lens.disc);
+    for (const lit of [this.key, this.hemi]) lit.layers.enable(BOARD_LAYER);
     this.setTheme('light');
 
     const c = (this.controls = new OrbitControls(this.camera, canvas));
@@ -256,12 +263,18 @@ export class View {
     return this.lampTo === 1;
   }
 
+  /** Called when the desk lamp is switched on or off, with which. */
+  onLamp(fn: (on: boolean) => void): void {
+    this.lampListeners.add(fn);
+  }
+
   /** Switches the desk lamp. It fades, unless `now` or the reader has asked for less motion. */
   setLamp(on: boolean, now = false): void {
     this.lampTo = on ? 1 : 0;
     this.lampAt = performance.now();
     if (now || matchMedia('(prefers-reduced-motion: reduce)').matches) this.lamp = this.lampTo;
     this.light();
+    for (const fn of this.lampListeners) fn(on);
   }
 
   /** Sets every light in the scene for how far on the lamp is. */
@@ -298,6 +311,7 @@ export class View {
     const full = Math.min(window.devicePixelRatio, 2);
     if (ratio < full) this.renderer.setPixelRatio(full);
     this.grounding?.step(this.scene, true);
+    this.lens.hide();
     this.draw();
     if (ratio < full) {
       // The canvas keeps the full-size drawing until the next frame; copy it before shrinking back.
@@ -557,11 +571,16 @@ export class View {
     cam.right = r;
     cam.top = r;
     cam.bottom = -r;
-    cam.near = 1;
-    cam.far = 2000;
+    cam.near = LAMP_FAR - r;
+    cam.far = LAMP_FAR + r;
     cam.updateProjectionMatrix();
+    // Kept clear of its own shadow by about one of the map's dots. Any more and the light gets in under a part:
+    // its shadow would start a little way off, with a bright line between them.
+    const dot = (2 * r) / this.key.shadow.mapSize.x;
+    this.key.shadow.normalBias = dot;
+    this.key.shadow.bias = (-dot * 0.6) / (2 * r);
     this.key.target.position.copy(sphere.center);
-    this.key.position.copy(sphere.center).addScaledVector(LIGHT_DIRECTION, 800);
+    this.key.position.copy(sphere.center).addScaledVector(LIGHT_DIRECTION, LAMP_FAR);
     this.grounding?.setBounds(box);
     this.invalidateShadows();
   }
@@ -687,11 +706,43 @@ export class View {
     this.setTopView(!this.isTopView());
   }
 
+  /** Looks at the same spot from as far, from the side `from` points to: from the edge of the desk, or from above. */
+  lookFromSide(from: THREE.Vector3): void {
+    if (from.y > 0.5) return this.setTopView(true);
+    const { target, maxPolarAngle } = this.controls;
+    const distance = this.camera.position.distanceTo(target);
+    const dir = new THREE.Vector3().setFromSphericalCoords(1, maxPolarAngle, Math.atan2(from.x, from.z));
+    this.animateTo(target.clone().addScaledVector(dir, distance), target);
+  }
+
+  /** Turns the camera round what it's looking at, by so many radians about the vertical and up or down. */
+  turn(across: number, up: number): void {
+    this.tween = null;
+    const { target, minPolarAngle, maxPolarAngle } = this.controls;
+    const at = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(target));
+    at.theta += across;
+    at.phi = THREE.MathUtils.clamp(at.phi + up, minPolarAngle, maxPolarAngle);
+    at.makeSafe();
+    this.camera.position.setFromSpherical(at).add(target);
+    this.controls.update();
+  }
+
+  /** Lets the board be seen at a spot that something stands in front of; null once nobody's pointing there. */
+  peek(at: THREE.Vector3 | null): void {
+    this.lens.look(at);
+  }
+
   animateTo(pos: THREE.Vector3, target: THREE.Vector3, duration = 450): void {
+    const around = (p: THREE.Vector3, of: THREE.Vector3): THREE.Spherical =>
+      new THREE.Spherical().setFromVector3(p.clone().sub(of));
+    const from = around(this.camera.position, this.controls.target);
+    const to = around(pos, target);
+    // The short way round.
+    to.theta -= 2 * Math.PI * Math.round((to.theta - from.theta) / (2 * Math.PI));
     this.tween = {
-      fromPos: this.camera.position.clone(),
+      from,
+      to,
       fromTarget: this.controls.target.clone(),
-      toPos: pos.clone(),
       toTarget: target.clone(),
       start: performance.now(),
       duration,
@@ -738,7 +789,7 @@ export class View {
     if (!on) this.invalidate();
   }
 
-  /** Set while the user has the desk left as it is, so a busy circuit runs faster: nothing is drawn. */
+  /** Set while something covers the whole desk: nothing is drawn. */
   private resting = false;
 
   /** Stops drawing the desk (what's on screen stays) or starts again. */
@@ -784,8 +835,11 @@ export class View {
       const tw = this.tween;
       const t = Math.min(1, (now - tw.start) / tw.duration);
       const k = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-      this.camera.position.lerpVectors(tw.fromPos, tw.toPos, k);
+      const between = (key: 'radius' | 'phi' | 'theta'): number => THREE.MathUtils.lerp(tw.from[key], tw.to[key], k);
       this.controls.target.lerpVectors(tw.fromTarget, tw.toTarget, k);
+      this.camera.position
+        .setFromSphericalCoords(between('radius'), between('phi'), between('theta'))
+        .add(this.controls.target);
       if (t >= 1) this.tween = null;
       moving = true;
     }
@@ -808,12 +862,15 @@ export class View {
     if (this.setScale(inMotion ? this.motionScale : 1)) this.dirty = true;
     // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.
     if (this.grounding?.step(this.scene, false, moving)) this.dirty = true;
+    if (this.lens.step(now)) this.dirty = true;
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
     if (inMotion) this.timeMovingFrame(now);
     if (this.onSlow && this.maxRatio > 1) this.watchPace(now, moving);
     this.lastFrameAt = now;
+    const from = performance.now();
     this.draw();
+    this.stats.took = performance.now() - from;
     this.stats.calls = this.renderer.info.render.calls;
     this.stats.triangles = this.renderer.info.render.triangles;
     this.stats.lastRender = now;
@@ -897,6 +954,7 @@ export class View {
     this.grounding?.paintSpill();
     this.uploadScreens();
     if (this.loupe?.at) this.drawLoupe(this.loupe.canvas, this.loupe.at);
+    this.lens.prepare(this.renderer, this.scene, this.camera);
     this.renderer.render(this.scene, this.camera);
   }
 

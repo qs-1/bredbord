@@ -14,11 +14,14 @@ import {
   powerText,
   SEGMENT_NAMES,
   SEGMENT_PINS,
+  type ModuleDef,
   type PartDef,
 } from '../../engine/parts';
+import { isRecorded, speedSays, waveSays, WAVE_NAMES } from '../../engine/generator';
 import { formatFrequency, formatTime, formatVolts } from '../../engine/scope';
 import { sketchOf } from '../../engine/sim/nano';
 import type { ScreenTag } from '../../ui/tags';
+import { MODULE_VIEWS } from '../../view/modules';
 import type { HoleHit, ItemRef, SceneSync } from '../scene-sync';
 import type { Simulation, Switching } from '../simulation';
 import type { Store } from '../store';
@@ -35,6 +38,11 @@ export interface Describing {
 /** How a voltage reads to TTL logic. */
 /** A pin switching faster than the screen shows: how often, and how much of the time it's high. */
 export function describeSwitching(s: Switching): string {
+  if (s.swing)
+    return `${formatFrequency(s.hz)} wave, ${formatVolts(s.swing.low)} to ${formatVolts(s.swing.high)}`.replaceAll(
+      '-',
+      '−',
+    );
   return `Switching, ${formatFrequency(s.hz)}, ${Math.round(s.duty * 100)} % high`;
 }
 
@@ -101,6 +109,8 @@ export function describePin(part: PartDoc, pin: number): string {
       return `TFT pin ${pin + 1} (${def.pinNames[pin]})`;
     case 'amp':
       return `Amplifier pin ${pin + 1} (${def.pinNames[pin]})`;
+    case 'module':
+      return `${def.title} pin ${pin + 1} (${def.pinNames[pin]})`;
   }
 }
 
@@ -112,8 +122,9 @@ export function describeHoleHit(d: Describing, h: HoleHit): string[] {
     const v = live ? sim.result.volts(h.ref) : null;
     const meter = sync.meter(h.ref.board);
     const scope = sync.scope(h.ref.board);
-    const label = meter || scope ? h.ref.hole : h.ref.hole === '+' ? '+' : '−';
-    const name = meter ? 'Multimeter' : scope ? 'Oscilloscope' : 'Bench supply';
+    const generator = sync.generator(h.ref.board);
+    const label = h.ref.hole === '-' ? '−' : h.ref.hole;
+    const name = meter ? 'Multimeter' : scope ? 'Oscilloscope' : generator ? 'Signal generator' : 'Bench supply';
     const sw = live ? sim.switching(h.ref) : null;
     return [name, `${label} terminal`, ...(sw ? [describeSwitching(sw)] : v !== null ? [describeVolts(v)] : [])];
   }
@@ -163,6 +174,25 @@ export function describeItem(d: Describing, item: ItemRef): string[] {
     }
     case 'scope':
       return describeScope(d, item);
+    case 'generator': {
+      const g = sync.generator(item.id);
+      if (!g) return [];
+      const height = `${g.volts.toFixed(2)} V peak to peak`;
+      switch (item.setting) {
+        case 'wave':
+          return ['Wave', WAVE_NAMES[g.wave]];
+        case 'output':
+          return ['Output', g.off ? 'Off' : 'On'];
+        case 'hz':
+          if (g.wave === 'live') return ['Frequency', 'Nothing to live input'];
+          return isRecorded(g.wave) ? ['Speed', speedSays(g.speed)] : ['Frequency', formatFrequency(g.hz)];
+        case 'volts':
+          return ['Amplitude', height];
+        case 'offset':
+          return ['Offset', `${g.offset.toFixed(2).replace('-', '−')} V`];
+      }
+      return ['Signal generator', waveSays(g), g.off ? 'Off' : height];
+    }
     case 'part': {
       const p = doc.parts.find((x) => x.id === item.id);
       return p ? describePart(sim, p) : [];
@@ -283,6 +313,10 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
     case 'tft':
     case 'amp':
       return [def.title, def.subtitle, ...(live ? sim.moduleFaults(p.id).slice(0, 1) : [])];
+    case 'module': {
+      const says = sim.moduleSays(p.id);
+      return [def.title, ...(says ? [says] : [def.subtitle])];
+    }
   }
 }
 
@@ -330,8 +364,21 @@ export function polarityTags(def: PartDef, legs: readonly THREE.Vector3[]): Scre
   ];
 }
 
-/** A tag on every pin of a chip (or Nano, display, transistor, LCD), running out away from its body. */
-export function pinTags(def: PartDef, at: readonly THREE.Vector3[]): ScreenTag[] {
+/**
+ * How far out from its row of pins a module's tags go, mm, more than 0 for the front: just past the body, on the side
+ * it leaves free. It reaches out over the other, or stands up at it.
+ */
+function clearOf(def: ModuleDef): number {
+  const { rooms } = MODULE_VIEWS[def.id];
+  const [back, front] = [-Math.min(...rooms.map((r) => r.z0)), Math.max(...rooms.map((r) => r.z1))];
+  return front < back ? front + 2.5 : -back - 2.5;
+}
+
+/**
+ * A tag on every pin of a chip (or Nano, display, transistor, LCD), running out away from its body. `facing` as from
+ * `facingOf`.
+ */
+export function pinTags(def: PartDef, at: readonly THREE.Vector3[], facing?: number): ScreenTag[] {
   const names = pinNamesOf(def);
   if (!names) return [];
   const centre = at.reduce((c, w) => c.add(w), new THREE.Vector3()).divideScalar(at.length);
@@ -343,13 +390,16 @@ export function pinTags(def: PartDef, at: readonly THREE.Vector3[]): ScreenTag[]
     .setY(0)
     .normalize();
   const across = new THREE.Vector3(-along.z, 0, along.x);
+  const far = def.kind === 'module' && !def.across && facing === undefined ? clearOf(def) : 1.5;
   return at.map((w, i) => {
     const out = across.clone();
     // An LCD's one row of pins: away from the screen, which reaches out over the other side.
-    if (def.kind === 'lcd' || def.kind === 'tft' || def.kind === 'amp') out.negate();
+    if (facing !== undefined && def.kind === 'module') out.set(0, 0, -Math.sign(facing));
+    else if (def.kind === 'lcd' || def.kind === 'tft' || def.kind === 'amp') out.negate();
+    else if (def.kind === 'module' && !def.across) out.normalize();
     else if (at.length > 3) out.multiplyScalar(Math.sign(w.clone().sub(centre).dot(across)) || 1);
     else if (out.z < 0) out.negate();
-    out.multiplyScalar(1.5);
+    out.multiplyScalar(far);
     return {
       world: w
         .clone()

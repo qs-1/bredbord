@@ -10,7 +10,7 @@ import { CATALOGUE, SECTIONS, type Section } from './catalogue';
 import { colorIn, searchParts } from './part-search';
 import { $ } from './dom';
 import { closeMenus } from './menus';
-import { pictureSVG, type PictureName } from './pictures';
+import { pictureSVG, type TilePicture } from './pictures';
 import { readJson, writeJson } from './settings';
 
 const RECENT_MAX = 6;
@@ -19,7 +19,7 @@ const RECENT_MAX = 6;
 type Pick =
   | { kind: 'part'; def: () => PartDef }
   | { kind: 'board'; type: BoardType }
-  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' }
+  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' | 'generator' }
   | { kind: 'probe' };
 
 interface Entry {
@@ -27,7 +27,7 @@ interface Entry {
   name: string;
   sub: string;
   section: Section;
-  pic: PictureName | { chip: string; pins: number };
+  pic: TilePicture;
   keywords: string;
   pick: Pick;
 }
@@ -281,6 +281,7 @@ export class Library {
 /** Parts whose card switches between them while placing, and the tile they share. */
 export const SAME_TILE: Record<string, string> = {
   '1N4007': '1N4148',
+  '1N4733A': '1N4148',
   '2N2222': '2N3904',
   'dip-switch-4': 'dip-switch-8',
   '7seg-ca': '7seg-cc',

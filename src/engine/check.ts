@@ -27,6 +27,8 @@ import {
   type PartDef,
 } from './parts';
 import { CHIP_MODELS } from './sim/chips';
+import { levelsOf, sourcesOf } from './sources';
+import { MODULE_MODELS } from './sim/modules';
 import { NANO_POWER } from './sim/nano';
 import type { Problem, SimResult } from './sim/simulator';
 
@@ -73,6 +75,9 @@ interface Way {
   ohms: number;
 }
 
+/** Grounds joined by less than this are one: a meter measuring the current, or a resistor to measure it across. */
+const SAME_GROUND = 10;
+
 const isTwoLegged = (def: PartDef): boolean =>
   def.kind === 'resistor' || def.kind === 'led' || def.kind === 'diode' || def.kind === 'capacitor';
 
@@ -113,15 +118,26 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
     }
     case 'dipswitch':
       return Array.from({ length: def.positions }, (_, s) => [s, 2 * def.positions - 1 - s, 0]);
+    case 'module':
+      return (MODULE_MODELS[def.id]?.joins ?? []).map(([a, b]) => [a - 1, b - 1, 0]);
     default:
       return [];
   }
 }
 
+/** Sensors that are only a resistor, by what to call them: they need another to make a voltage of it. */
+const BARE_SENSORS: Readonly<Record<string, string>> = {
+  'sensor-light': 'light sensor',
+  'sensor-thermistor': 'thermistor',
+};
+
 /** The lights in a part, as its anode and cathode pins. */
 function lampsOf(def: PartDef): [number, number][] {
   if (def.kind === 'led') return [[0, 1]];
   if (def.kind === 'bargraph') return Array.from({ length: def.segments }, (_, s) => [s, 2 * def.segments - 1 - s]);
+  // One that's only LEDs, such as an RGB one.
+  if (def.kind === 'module' && MODULE_MODELS[def.id]?.passive)
+    return (MODULE_MODELS[def.id].leds ?? []).map(({ anode, cathode }) => [anode - 1, cathode - 1]);
   if (def.kind !== 'display') return [];
   // Both common pins are the same inside; people wire either.
   return SEGMENT_PINS.flatMap((pin) =>
@@ -133,6 +149,7 @@ function lampsOf(def: PartDef): [number, number][] {
 function drives({ def, i }: Pin): boolean {
   if (def.kind === 'dip') return !!CHIP_MODELS[def.id]?.outputs.includes(i + 1);
   if (def.kind === 'nano') return /^[DA]\d/.test(NANO_PIN_NAMES[i]);
+  if (def.kind === 'module') return !!MODULE_MODELS[def.id]?.outputs.includes(i + 1);
   return def.kind === 'pico' && PICO_PIN_NAMES[i].startsWith('GP');
 }
 
@@ -155,6 +172,8 @@ export class Checker {
   private readonly taken = new Set<string>();
   /** The highest voltage there is. */
   private readonly top: number;
+  /** And the lowest: 0 V, or below it with a negative supply. */
+  private readonly bottom: number;
   /** Nets with a power rail on them. */
   private readonly railed = new Set<number>();
   /** Nets with a wire that a hint says goes nowhere: what's on them needs no hint of its own. */
@@ -186,8 +205,14 @@ export class Checker {
     }
     for (const scope of doc.scopes ?? [])
       for (const hole of ['GND', 'CH1', 'CH2']) this.meant.add(conn.netOf({ board: scope.id, hole }));
+    // A bench supply's leads feed whatever column they're in, with no rail in between.
+    for (const generator of doc.generators ?? [])
+      for (const hole of ['OUT', 'GND']) this.meant.add(conn.netOf({ board: generator.id, hole }));
+    for (const supply of doc.supplies ?? [])
+      for (const hole of ['+', '-']) this.meant.add(conn.netOf({ board: supply.id, hole }));
     this.findRails();
     this.top = Math.max(0, ...[...this.rails.values()].map((r) => r.volts));
+    this.bottom = Math.min(0, ...[...this.rails.values()].map((r) => r.volts));
 
     if (!this.rails.size) this.nothingOn();
     else {
@@ -195,6 +220,7 @@ export class Checker {
       this.sameStrip();
       this.backwards();
       this.looseEnds();
+      this.grounds();
     }
   }
 
@@ -204,7 +230,8 @@ export class Checker {
     // A part that has a problem of its own needs no hint too.
     const told = new Set(result.problems.map((p) => p.partId));
     const found = this.found.filter((p) => !p.partId || !told.has(p.partId));
-    if (this.rails.size) found.push(...this.dimLeds(result, told), ...this.unheldInputs(result));
+    if (this.rails.size)
+      found.push(...this.dimLeds(result, told), ...this.unheldInputs(result), ...this.noDivider(result));
     return found;
   }
 
@@ -241,38 +268,19 @@ export class Checker {
 
   private findRails(): void {
     const { doc, conn } = this;
-    const hold = (at: HoleRef, volts: number): void => {
+    const sources = sourcesOf(doc, conn, () => true);
+    const { volts } = levelsOf(sources, doc, conn);
+    for (const { at } of sources.flatMap((s) => s.holds)) {
       const n = conn.netOf(at);
-      if (n >= 0) this.rails.set(n, { volts, at });
-    };
-    for (const { id, def, pins, state } of doc.parts) {
-      const kind = PARTS[def]?.kind;
-      if (kind === 'power')
-        for (const side of [0, 1] as const) {
-          const volts = powerSideVolts(state, side);
-          if (volts !== null) hold(pins[side * 2], volts);
-          else this.off.set(conn.netOf(pins[side * 2]), id);
-          hold(pins[side * 2 + 1], 0);
-        }
-      if (kind === 'nano') {
-        hold(pins[NANO_POWER.v5 - 1], 5);
-        hold(pins[NANO_POWER.v3 - 1], 3.3);
-        for (const pin of NANO_POWER.gnd) hold(pins[pin - 1], 0);
-      }
-      if (kind === 'pico') {
-        hold(pins[PICO_POWER.vbus - 1], 5);
-        hold(pins[PICO_POWER.v3 - 1], 3.3);
-        for (const pin of PICO_POWER.gnd) hold(pins[pin - 1], 0);
-      }
+      this.rails.set(n, { volts: volts.get(n)!, at });
     }
-    for (const s of doc.supplies ?? []) {
-      const [plus, minus] = ['+', '-'].map((hole) => ({ board: s.id, hole }));
-      if (s.off || conn.members(plus).length < 2 || conn.members(minus).length < 2) continue;
-      hold(plus, s.volts);
-      hold(minus, 0);
-    }
+    for (const { id, def, pins, state } of doc.parts)
+      if (PARTS[def]?.kind === 'power')
+        for (const side of [0, 1] as const)
+          if (powerSideVolts(state, side) === null) this.off.set(conn.netOf(pins[side * 2]), id);
     // With every jumper off there's a ground and nothing else: that isn't power.
-    if (![...this.rails.values()].some((r) => r.volts > 0)) this.rails.clear();
+    const held = [...this.rails.values()].map((r) => r.volts);
+    if (!held.some((v) => v !== 0)) this.rails.clear();
   }
 
   // ---- words ----
@@ -307,6 +315,14 @@ export class Checker {
         partId: module.id,
       });
     const supply = this.doc.supplies?.[0];
+    const board = this.doc.parts.find((p) => p.unplugged);
+    if (board && !supply) {
+      const nano = PARTS[board.def]?.kind === 'nano';
+      return this.say(
+        `The ${nano ? 'Nano' : 'Pico'}’s USB is unplugged, so nothing gets power. Plug it in, or wire a bench supply to its ${nano ? 'VIN' : 'VSYS'} and GND.`,
+        { partId: board.id },
+      );
+    }
     if (!supply) return;
     const leads = ['+', '-'].map((hole) => this.conn.members({ board: supply.id, hole }).length > 1);
     this.say(
@@ -406,7 +422,8 @@ export class Checker {
         volts.push(rail.volts);
         continue;
       }
-      if (this.pins.get(n)?.some((p) => p.part !== light && !waysThrough(p.part, p.def).length)) return null;
+      if (this.pins.get(n)?.some((p) => p.part !== light && (drives(p) || !waysThrough(p.part, p.def).length)))
+        return null;
       for (const way of this.ways.get(n) ?? []) seen.add(way.to);
     }
     return volts;
@@ -445,11 +462,12 @@ export class Checker {
       let wrong = 0;
       for (const [a, k] of wired) {
         const [anode, cathode] = [this.rests(nets[a], part), this.rests(nets[k], part)];
-        const grounded = !!anode?.length && anode.every((v) => v === 0);
+        const grounded = !!anode?.length && anode.every((v) => v === this.bottom);
         const topped = !!cathode?.length && cathode.every((v) => v === this.top);
-        if (grounded && this.leads(nets[k], part, (v) => v > 0)) wrong++;
+        if (grounded && this.leads(nets[k], part, (v) => v > this.bottom)) wrong++;
         else if (topped && this.leads(nets[a], part, (v) => v < this.top)) wrong++;
-        else if (anode?.length && cathode?.length) wrong = -Infinity;
+        // One that has somewhere to go at both ends may light, for all the wiring says.
+        else if (anode?.length !== 0 && cathode?.length !== 0) wrong = -Infinity;
       }
       if (wrong <= 0) continue;
       const about = { partId: part.id };
@@ -467,6 +485,10 @@ export class Checker {
             : 'This display is common anode: its common pins go to +, not −. Rewire it, or use a common cathode one.',
           about,
         );
+      else if (def.id === 'rgb-led')
+        this.say('This RGB LED is common cathode: its − leg goes to −. Rewire it, or use a common anode one.', about);
+      else if (def.id === 'rgb-led-ca')
+        this.say('This RGB LED is common anode: its + leg goes to +. Rewire it, or use a common cathode one.', about);
     }
   }
 
@@ -531,6 +553,78 @@ export class Checker {
         );
     }
     for (const end of loose) if (end.wire && done.has(end.net)) this.dangling.add(end.net);
+  }
+
+  /**
+   * Two things that give power, parts of one circuit, and no ground they share: a Nano switching a motor that has
+   * a supply of its own. On a real board nothing would come of it, since a voltage is only one against a ground.
+   */
+  private grounds(): void {
+    const { doc, conn } = this;
+    const sources: { name: string; ground: string; nets: number[]; grounds: number[]; at: { partId: Id } }[] = [];
+    for (const part of doc.parts) {
+      const nets = part.pins.map((ref) => conn.netOf(ref));
+      const add = (name: string, ground: string, grounds: readonly number[]): void =>
+        void sources.push({
+          name,
+          ground,
+          nets,
+          grounds: grounds.map((pin) => nets[pin - 1]),
+          at: { partId: part.id },
+        });
+      const kind = PARTS[part.def]?.kind;
+      if (kind === 'nano') add('the Nano', 'the Nano’s GND', NANO_POWER.gnd);
+      if (kind === 'pico') add('the Pico', 'the Pico’s GND', PICO_POWER.gnd);
+      if (kind === 'power') add('the power module', 'the − rail', [2, 4]);
+    }
+    for (const supply of doc.supplies ?? []) {
+      const [plus, minus] = ['+', '-'].map((hole) => conn.netOf({ board: supply.id, hole }));
+      if (this.rails.has(minus) && conn.members({ board: supply.id, hole: '-' }).length > 1)
+        sources.push({
+          name: 'the bench supply',
+          ground: 'the bench supply’s −',
+          nets: [plus, minus],
+          grounds: [minus],
+          at: { partId: supply.id },
+        });
+    }
+    if (sources.length < 2) return;
+    // Everything a part's pins are on is one circuit, but for the two sides of a relay, which are apart.
+    const circuit = new Map<number, number>();
+    const find = (n: number): number => {
+      let to = n;
+      while (circuit.has(to)) to = circuit.get(to)!;
+      return to;
+    };
+    const join = (nets: readonly number[]): void =>
+      nets.slice(1).forEach((n) => {
+        const [a, b] = [find(n), find(nets[0])];
+        if (a !== b) circuit.set(a, b);
+      });
+    const ground = new Map<number, number>();
+    const same = (n: number): number => (ground.has(n) ? same(ground.get(n)!) : n);
+    for (const part of doc.parts) {
+      const nets = part.pins.map((ref) => conn.netOf(ref));
+      if (nets.some((n) => n < 0)) continue;
+      const model = MODULE_MODELS[part.def];
+      if (model?.passive) for (const [a, b] of model.joins ?? []) join([nets[a - 1], nets[b - 1]]);
+      else join(nets);
+    }
+    for (const { nets, grounds } of sources) {
+      join(nets);
+      for (const n of grounds) if (same(n) !== same(grounds[0])) ground.set(same(n), same(grounds[0]));
+    }
+    for (const [n, ways] of this.ways)
+      for (const { to, ohms } of ways) if (ohms <= SAME_GROUND && same(to) !== same(n)) ground.set(same(to), same(n));
+    const [first, ...rest] = sources;
+    const other = rest.find(
+      (s) => find(s.nets[0]) === find(first.nets[0]) && same(s.grounds[0]) !== same(first.grounds[0]),
+    );
+    if (!other) return;
+    this.say(
+      `${first.name[0].toUpperCase()}${first.name.slice(1)} and ${other.name} have no ground in common. Join ${other.ground} to ${first.ground} with a wire.`,
+      other.at,
+    );
   }
 
   /** Whether a probe or a note is on a strip: somebody means it to be there. */
@@ -670,6 +764,38 @@ export class Checker {
       }
     }
     return best;
+  }
+
+  /**
+   * A light sensor or thermistor from a rail straight to an analog pin. Each is only a resistor: with no second one
+   * to share the voltage with, the pin is at the rail whatever the sensor feels, and the reading never moves.
+   */
+  private noDivider(result: SimResult): Problem[] {
+    const out: Problem[] = [];
+    for (const part of this.doc.parts) {
+      const name = BARE_SENSORS[part.def];
+      if (!name) continue;
+      const nets = part.pins.map((ref) => this.conn.netOf(ref));
+      for (const i of [0, 1]) {
+        const rail = this.rails.get(nets[1 - i]);
+        const others = (this.pins.get(nets[i]) ?? []).filter((p) => p.part !== part && p.def.kind !== 'capacitor');
+        const [mcu] = others;
+        if (!rail || this.rails.has(nets[i]) || others.length !== 1) continue;
+        if (mcu.def.kind !== 'nano' && mcu.def.kind !== 'pico') continue;
+        const pico = mcu.def.kind === 'pico';
+        const pin = (pico ? PICO_PIN_NAMES : NANO_PIN_NAMES)[mcu.i];
+        // A pin's own pull-up, or one it drives, isn't at the rail.
+        const off = (result.volts(part.pins[i]) ?? NaN) - rail.volts;
+        if (!(pico ? /^GP2[678]\b/ : /^A\d/).test(pin) || !(Math.abs(off) < 0.005)) continue;
+        const to = rail.volts > 0 ? 'GND' : pico ? '3V3' : '5V';
+        out.push({
+          partId: part.id,
+          message: `${pin} has only the ${name} on it, so it reads the same whatever happens. Add a 10 kΩ resistor from ${pin} to ${to}.`,
+          hint: true,
+        });
+      }
+    }
+    return out;
   }
 
   /** Inputs a microcontroller's program reads with nothing holding them: a button with no pull-up, mostly. */

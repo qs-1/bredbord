@@ -61,9 +61,9 @@ export const MAX_A = 10;
 /**
  * Resistance and continuity: the V jack is driven from TEST_VOLTS through TEST_OHMS (COM is 0 V),
  * and the reading worked back from the voltage that gives across the leads. Low enough that a
- * silicon diode doesn't conduct, as on real meters.
+ * silicon diode hardly conducts, as on real meters: one reads about a megohm.
  */
-export const TEST_VOLTS = 0.45;
+export const TEST_VOLTS = 0.2;
 export const TEST_OHMS = 10_000;
 /** Diode test: about a milliamp, from up to 3 V, as real meters do it. */
 export const DIODE_VOLTS = 3;

@@ -937,3 +937,57 @@ describe('Output current', () => {
     expect(fine.problems.some((p) => p.partId === 's1')).toBe(false);
   });
 });
+
+describe('Too much for what gives it', () => {
+  const kept = (b: Bench): string[] => b.sim.snapshot().problems.map((p) => p.message);
+  const load = (ohms: number): Bench =>
+    new Bench().part('r', 'resistor', ['a10', 'a15'], { value: ohms }).toRail('b10', 'T+').toRail('b15', 'T-');
+
+  it('says when a resistor burns, and only then', () => {
+    for (const [ohms, words] of [
+      [100, []],
+      [33, ['Too hot: 0.8 W in a resistor made for ¼ W.']],
+    ] as const) {
+      const b = load(ohms);
+      b.sim.run(b.doc, new Connectivity(b.doc), new Set(), true);
+      expect(kept(b)).toEqual([]);
+      b.sim.advance(0.5);
+      expect(kept(b)).toEqual(words);
+    }
+    // 0.6 W for half of every millisecond.
+    const b = new Bench();
+    b.doc.supplies = [{ id: 's1', x: -150, z: 0, volts: 9, limit: 1 }];
+    b.doc.generators = [{ id: 'g1', x: 150, z: 0, wave: 'square', hz: 1000, volts: 5, offset: 2.5 }];
+    const wire = (id: string, board: string, hole: string, to: string): void =>
+      void b.doc.wires.push({ id, a: { board, hole }, b: h(to), color: 'red' });
+    wire('w1', 's1', '+', 'e20');
+    wire('w2', 's1', '-', 'T-2');
+    wire('w3', 'g1', 'OUT', 'e25');
+    wire('w4', 'g1', 'GND', 'T-3');
+    b.part('q', '2N2222', ['a10', 'a11', 'a12']).toRail('b10', 'T-');
+    b.part('rb', 'resistor', ['b11', 'b25'], { value: 1000 }).part('r', 'resistor', ['b12', 'b20'], { value: 135 });
+    b.sim.run(b.doc, new Connectivity(b.doc), new Set(), true);
+    for (let i = 0; i < 100; i++) {
+      b.sim.advance(0.0163);
+      expect(kept(b)).toEqual([]);
+    }
+  });
+
+  it('says when more is taken from a power pin than it gives, once it has lasted', () => {
+    // 20 resistors of 120 Ω: 0.83 A from the module, none of them hot.
+    const b = new Bench();
+    for (let i = 0; i < 20; i++)
+      b.part(`r${i}`, 'resistor', [`${i % 2 ? 'a' : 'b'}${10 + Math.floor(i / 2) * 2}`, `${i % 2 ? 'c' : 'd'}40`], {
+        value: 120,
+      });
+    for (let i = 0; i < 10; i++) b.toRail(`e${10 + i * 2}`, 'T+');
+    b.toRail('e40', 'T-');
+    b.sim.run(b.doc, new Connectivity(b.doc), new Set(), true);
+    expect(kept(b)).toEqual([]);
+    for (let i = 0; i < 5; i++) {
+      b.sim.advance(0.1);
+      b.sim.snapshot();
+    }
+    expect(kept(b)).toEqual(['Too much current from the power module: 833 mA, limit 700 mA.']);
+  });
+});

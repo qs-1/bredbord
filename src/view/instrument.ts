@@ -268,6 +268,61 @@ export function ribbedKnob(r: number, depth: number): THREE.BufferGeometry {
   return toCreasedNormals(geometry, 0.6);
 }
 
+/** Knob travel, either side of straight up. */
+export const KNOB_SWEEP = (135 * Math.PI) / 180;
+
+/** Prints the scale round a knob of radius `r` at (`x`, `y`) on the canvas. Returns how far out it reaches, mm. */
+export function knobScale(g: CanvasRenderingContext2D, x: number, y: number, px: number, r: number): number {
+  const long = r + 2.6;
+  for (let k = 0; k <= 20; k++) {
+    const a = KNOB_SWEEP * (k / 10 - 1);
+    const major = k % 5 === 0;
+    const r0 = (r + 1.1) * px;
+    const r1 = (major ? long : r + 1.9) * px;
+    g.strokeStyle = major ? PANEL_INK.text : PANEL_INK.soft;
+    g.lineWidth = major ? 4 : 2.5;
+    g.beginPath();
+    g.moveTo(x + Math.sin(a) * r0, y - Math.cos(a) * r0);
+    g.lineTo(x + Math.sin(a) * r1, y - Math.cos(a) * r1);
+    g.stroke();
+  }
+  return long;
+}
+
+const postMetal = new THREE.MeshStandardMaterial({ color: 0xd6c48a, metalness: 1, roughness: 0.3 });
+const postRed = new THREE.MeshStandardMaterial({ color: 0xd22a35, roughness: 0.4 });
+const postBlack = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.4 });
+const postHole = new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 0.9 });
+let post: Record<'base' | 'metal' | 'hole' | 'cap', THREE.BufferGeometry> | null = null;
+
+/** A binding post standing out along +z: a pale cap, as the knobs are, on a red or a black base. */
+export function bindingPost(red: boolean): THREE.Group {
+  post ??= {
+    base: new THREE.CylinderGeometry(4.9, 5.2, 1.6, 36).rotateX(Math.PI / 2).translate(0, 0, 0.8),
+    metal: mergeGeometries(
+      [
+        new THREE.CylinderGeometry(1.7, 1.7, 3, 16).rotateX(Math.PI / 2).translate(0, 0, 2.6),
+        new THREE.RingGeometry(1.35, 2.2, 24).translate(0, 0, 8.05),
+      ].map((g) => g.toNonIndexed()),
+    )!,
+    hole: new THREE.CircleGeometry(1.4, 20).translate(0, 0, 8),
+    // The cap screws down onto a wire on the stud, and a plug goes into the hole through it.
+    cap: ribbedKnob(3.5, 4.8).translate(0, 0, 3.3),
+  };
+  const group = new THREE.Group();
+  for (const [geometry, material] of [
+    [post.base, red ? postRed : postBlack],
+    [post.metal, postMetal],
+    [post.hole, postHole],
+    [post.cap, knobMaterial],
+  ] as const) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
 /** The line on a knob's top showing where it points. */
 export const knobLine = (r: number, depth: number): THREE.BufferGeometry =>
   new THREE.BoxGeometry(Math.max(0.6, r * 0.13), r * 0.46, 0.4).translate(0, r * 0.57, depth - 0.12);

@@ -55,7 +55,7 @@ export type ToDesk =
   | { type: 'example'; index: number }
   | { type: 'place'; part: string }
   | { type: 'board'; board: BoardType }
-  | { type: 'carry'; what: 'supply' | 'meter' | 'scope' }
+  | { type: 'carry'; what: 'supply' | 'meter' | 'scope' | 'generator' }
   | { type: 'probe' }
   /** Note mode: the next tap on a hole starts a note there. */
   | { type: 'note' }
@@ -258,6 +258,7 @@ async function start(): Promise<void> {
       const pico = sim.picoOf(id);
       return sim.moduleFaults(id).join('. ') || (pico ? sim.picoStatus(pico) : 'On');
     }
+    if (kind === 'module') return sim.moduleSays(id);
     if (kind === 'nano') {
       const mcu = sim.result.mcus.get(id);
       const part = store.doc.parts.find((p) => p.id === id);
@@ -351,7 +352,7 @@ async function start(): Promise<void> {
       top: view.isTopView(),
       paused: sim.isOn && sim.isPaused,
       scale: sim.timeScale,
-      behind: sim.isOn && !sim.isPaused && sim.speed < 0.8,
+      behind: sim.behind,
       reading: readings.reading,
       probes: store.doc.probes?.length ?? 0,
       notes: notes.count,
@@ -491,6 +492,7 @@ async function start(): Promise<void> {
     const def = part && PARTS[part.def];
     if (!part || !def) return;
     const n = Number(value);
+    if (id.startsWith('around:')) return sim.setAround(part.id, { [id.slice(7)]: n });
     switch (id) {
       case 'color': {
         const color = LED_COLORS.find((c) => c === value) as LedColor | undefined;

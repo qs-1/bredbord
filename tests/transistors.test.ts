@@ -19,6 +19,16 @@ describe('Transistors', () => {
     expect(q.overCurrent).toBe(false);
   });
 
+  it('says when nothing holds back the current into its base', () => {
+    const b = withTransistor();
+    b.toRail('b30', 'T-', 30).toRail('b31', 'T+', 30);
+    b.part('rc', 'resistor', ['b32', 'b40'], { value: 1000 }).toRail('c40', 'T+', 40);
+    const said = b.run().problems.filter((p) => p.partId === 'q');
+    expect(said.map((p) => p.message).join()).toMatch(
+      /^Too much base current: \d+ mA\. Put a resistor in line with its base, such as 1 kΩ\.$/,
+    );
+  });
+
   it('cuts off with the base held at the emitter', () => {
     const b = withTransistor();
     b.wire('b30', rail('T-', 30));
@@ -66,7 +76,7 @@ describe('Transistors', () => {
     b.part('rl', 'resistor', ['b32', railNear('T-', 33)], { value: 1000 });
     const r = b.run();
     expect(b.v('c32')).toBeGreaterThan(4.85);
-    expect(r.transistors.get('q')!.collector * 1000).toBeCloseTo(4.9, 1);
+    expect(r.transistors.get('q')!.collector * 1000).toBeCloseTo(4.95, 1);
     // Base tied up to the emitter: off, and the load sits at ground.
     b.doc.parts.find((p) => p.id === 'rb')!.pins = [h('b31'), h(railNear('T+', 31))];
     b.run();

@@ -128,6 +128,27 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'Two resistors and a capacitor make it a clock, at about 1.44 ÷ ((R1 + 2·R2) × C) hertz. Wired as a one-shot, a pulse on its trigger gives one output pulse 1.1 × R × C long.',
     datasheet: TI('ne555'),
   },
+  LM358: {
+    text: 'Each op-amp drives its output so that its two inputs come out level. With the output joined to − it copies a voltage; with two resistors it multiplies one, by 1 + R2 ÷ R1. It gets down to 0 V on a single supply.',
+    datasheet: TI('lm358'),
+  },
+  MCP6002: {
+    text: 'Like an LM358, but its output goes all the way up to the supply as well as down to 0 V. The one to pick at 3.3 V, or in front of a microcontroller’s analog pin.',
+    datasheet:
+      'https://ww1.microchip.com/downloads/en/DeviceDoc/MCP6001-1R-1U-2-4-1-MHz-Low-Power-Op-Amp-DS20001733L.pdf',
+  },
+  TL072: {
+    text: 'Next to nothing flows into its inputs, and it adds little noise, so it’s common in audio. It can’t get within about 1.5 V of either supply, so it usually has one above 0 V and one below.',
+    datasheet: TI('tl072'),
+  },
+  LM741: {
+    text: 'From 1968, and still in many books. It wants plenty of supply, such as +9 V and −9 V, and can’t get near either end of it. For 5 V, take an LM358 or an MCP6002.',
+    datasheet: TI('lm741'),
+  },
+  LM393: {
+    text: 'Says which of two voltages is higher: it pulls its output down while − is above +, and lets go while it isn’t. A resistor to the supply makes that a high. Good for turning a sensor’s voltage into yes or no.',
+    datasheet: TI('lm393'),
+  },
   W65C02S: {
     text: 'An 8-bit processor with 16 address lines, so it can reach 64K. At reset it reads where to start from $FFFC and $FFFD. Its clock can be slowed right down, or stopped, to watch it step.',
     datasheet: 'https://www.westerndesigncenter.com/wdc/documentation/w65c02s.pdf',
@@ -153,6 +174,55 @@ const BY_ID: Readonly<Record<string, About>> = {
   '1N4007': {
     text: 'Lets current through one way only, up to 1 A; the band marks the cathode. Guards a circuit against its power being put in backwards.',
     datasheet: 'https://www.vishay.com/docs/88503/1n4001.pdf',
+  },
+  L293D: {
+    text: 'Four outputs that can each push or pull up to 600 mA, enough to turn two small motors both ways. VCC1 is 5 V for the chip and VCC2, 4.5 to 36 V, is what the motors get, less about 2.6 V lost inside it. EN turns a pair on, and PWM on it sets the speed. The diodes a motor needs are in it.',
+    datasheet: TI('l293d'),
+  },
+  ULN2003A: {
+    text: 'Seven switches that each join a load to ground, up to 500 mA, when their input is high. Put the load between its + and OUT, and COM to that + so the diodes inside catch the kick of a motor or a relay. It can’t give out a voltage itself, only pull down.',
+    datasheet: TI('uln2003a'),
+  },
+  '1N4733A': {
+    text: 'Conducts like any diode from anode to cathode, and also backwards once there is more than 5.1 V across it. With a resistor in series it holds a voltage steady, or keeps a pin from getting more than it can take.',
+    datasheet: 'https://www.vishay.com/docs/85816/1n4728a.pdf',
+  },
+  IRLZ44N: {
+    text: 'A switch worked by voltage: 5 V on its gate joins drain to source with almost no resistance, for motors and strips of LEDs, and its gate takes no current. Put a 10 kΩ resistor from gate to source, or it stays however it was left. At 3.3 V it is only partly on.',
+    datasheet: 'https://www.infineon.com/assets/row/public/documents/24/49/infineon-irlz44npbf-datasheet-en.pdf',
+  },
+  L7805: {
+    text: 'Makes a steady 5 V from 7 V or more. What it takes off turns to heat, so with a high input or a big load it needs a heatsink. A capacitor on each side keeps it steady.',
+    datasheet: 'https://www.st.com/resource/en/datasheet/l78.pdf',
+  },
+  LD1117V33: {
+    text: 'Makes a steady 3.3 V from 4.4 V or more, up to 800 mA: enough for a Pico’s screens and sensors from a 5 V supply. Its legs are in another order than an L7805’s.',
+    datasheet: 'https://www.st.com/resource/en/datasheet/ld1117.pdf',
+  },
+  'servo-sg90': {
+    text: 'Turns its arm to an angle and holds it there. Brown goes to GND, red to 5 V, and orange (SIG) to a pin that sends it a pulse about 50 times a second: 0.5 ms for 0°, 1.5 ms for the middle, 2.4 ms for 180°. Servo.h sends them for you. It draws up to 650 mA as it turns, so more than one wants a supply of its own, with the grounds joined.',
+    datasheet: 'https://components101.com/sites/default/files/component_datasheet/SG90%20Servo%20Motor%20Datasheet.pdf',
+  },
+  'motor-dc': {
+    text: 'Spins with a voltage across it, and the other way with its leads swapped. It takes about 70 mA running free at 5 V but over half an amp as it starts, far more than a pin can give: switch it with a transistor or a MOSFET, or with an L293D to turn it both ways. A diode across it, stripe to +, catches the kick as it’s switched off. PWM sets its speed.',
+  },
+  'relay-5v': {
+    text: 'A switch moved by an electromagnet, so what it switches is kept apart from what works it. 5 V across the coil, pins 1 and 16, moves both contacts from NC to NO with a click. The coil takes 100 mA, which is too much for a pin: drive it with a transistor or a ULN2003A, with a diode across the coil, stripe to +.',
+    datasheet: 'https://components.omron.com/us-en/products/relays/G5V-2',
+  },
+  'buzzer-active': {
+    text: 'Beeps by itself, always at the same pitch, for as long as it has 3 to 5 V across it, so digitalWrite is enough. The leg by the + goes to the higher voltage. It takes about 30 mA, more than a Pico’s pin should give.',
+  },
+  'buzzer-passive': {
+    text: 'Has no sound of its own: it plays the tone it’s driven with, from tone() on an Arduino or PWM on a Pico, so it can play tunes. A steady voltage only makes it click.',
+  },
+  'speaker-8ohm': {
+    text: 'Plays whatever voltage is across it, either way round. It’s only 8 Ω, so it takes far more current than a pin or an op-amp gives: put a transistor in front of it, and a capacitor of 100 µF or more in line to keep a steady voltage off it. Being so small it hardly plays anything under 600 Hz. More than half a watt ruins it.',
+    datasheet: 'https://www.adafruit.com/product/1890',
+  },
+  'stepper-28byj48': {
+    text: 'Turns in steps, 2048 to a turn, so a program always knows where it is. IN1 to IN4 switch its four coils through the ULN2003 on its board, with an LED for each, and + and − bring it 5 V. With Stepper.h, give its pins in the order IN1, IN3, IN2, IN4. Past about 15 turns a minute it misses steps.',
+    datasheet: 'https://components101.com/sites/default/files/component_datasheet/28byj48-step-motor-datasheet.pdf',
   },
   '2N3904': {
     text: 'A small current into the base lets one about 150 times larger flow from collector to emitter, up to 200 mA. Switches an LED or buzzer from a logic output, with a resistor of a few kΩ on the base.',
@@ -181,6 +251,89 @@ const BY_ID: Readonly<Record<string, About>> = {
   'tft-st7735': {
     text: 'A 1.8" colour screen of 160 × 128 pixels, run by an ST7735 controller. Pixels arrive over SPI (SCL and SDA) while CS is low; DC says whether a byte is a command or data, and BL lights it.',
     datasheet: 'https://www.displayfuture.com/Display/datasheet/controller/ST7735.pdf',
+  },
+  'oled-ssd1306': {
+    text: 'A 0.96" screen of 128 × 64 dots that light by themselves, run by an SSD1306 controller. It takes commands and picture bytes over I2C at address 0x3C: SCL is the clock and SDA the data. It works from 3.3 V or 5 V.',
+    datasheet: 'https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf',
+  },
+  'lcd-1602-i2c': {
+    text: 'The 16 × 2 LCD on four wires: a PCF8574 on the black board takes bytes over I2C at address 0x27 and works the LCD’s pins with them. The blue knob sets the contrast; if nothing shows, or only blocks, turn that first. It is made for 5 V; beside a Pico give it 3.3 V, since it pulls SDA and SCL up to whatever it gets.',
+    datasheet: TI('pcf8574'),
+  },
+  'sensor-mpu6050': {
+    text: 'Feels which way is down and how fast it is turning, on three axes each, and tells it over I2C at address 0x68, or 0x69 with AD0 high. It starts asleep, so a program has to wake it first. VCC can be 3.3 V or 5 V. XDA and XCL are for a second sensor and can be left out.',
+    datasheet: 'https://cdn.sparkfun.com/datasheets/Sensors/Accelerometers/RM-MPU-6000A.pdf',
+  },
+  'sensor-bme280': {
+    text: 'Measures temperature, humidity and air pressure, which also gives height. It speaks I2C at address 0x76, and many libraries look for it at 0x77 unless told. VIN can be 3.3 V or 5 V.',
+    datasheet: 'https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf',
+  },
+  'sensor-ds3231': {
+    text: 'Keeps the time and date to a few seconds a month, and goes on keeping them from its coin cell when the power is off. The clock is at I2C address 0x68, and 4 KB of memory on the same board at 0x57. SQW goes low for an alarm, or can beat once a second.',
+    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/ds3231.pdf',
+  },
+  'sensor-hcsr04': {
+    text: 'Measures how far off something is, from 2 cm to 4 m, by how long a click too high to hear takes to come back. A 10 µs pulse on TRIG starts it, and ECHO is then high for 58 µs for each centimetre, or 38 ms if nothing answers. It needs 5 V, and gives 5 V on ECHO: into a Pico, bring that down with two equal resistors.',
+    datasheet: 'https://cdn.sparkfun.com/datasheets/Sensors/Proximity/HCSR04.pdf',
+  },
+  'sensor-dht22': {
+    text: 'Measures temperature, from −40 to 80 °C, and humidity, both to a tenth, and sends them over one wire, OUT. Holding OUT low for a millisecond asks for a reading. It measures once in two seconds, and only when it is asked, so what it sends is the reading from the time before. It takes a second to wake up. + can be 3.3 V or 5 V; beside a Pico give it 3.3 V, since its board pulls OUT up to whatever it gets.',
+    datasheet: 'https://cdn.sparkfun.com/assets/f/7/d/9/c/DHT22.pdf',
+  },
+  'pixels-ws2812-8': {
+    text: 'Eight WS2812B LEDs, each any colour you like, on one data wire. Each keeps the first colour it is sent on DIN and passes the rest along, so DOUT can go to the DIN of another. They take 5 V, and 0.4 A with all of them at full white, so give a second stick a supply of its own, with its ground joined to the board’s. The 3.3 V of a Pico’s pin is a little under what they ask for on DIN, and nearly always works.',
+    datasheet: 'https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf',
+  },
+  'sensor-dht11': {
+    text: 'Measures temperature, from 0 to 50 °C, and humidity, from 20 to 90 %, in whole numbers, and sends them over one wire, OUT. Holding OUT low for 18 ms asks for a reading. It measures once a second, and only when it is asked, so what it sends is the reading from the time before. + can be 3.3 V or 5 V; beside a Pico give it 3.3 V, since its board pulls OUT up to whatever it gets.',
+    datasheet: 'https://ece-classes.usc.edu/ee459/library/datasheets/DHT11.pdf',
+  },
+  'sensor-ds18b20': {
+    text: 'A thermometer from −55 to 125 °C, to a sixteenth of a degree, on 1-Wire: DQ carries everything both ways, and needs a 4.7 kΩ resistor up to VDD. Each has a number of its own, so many can share that wire and resistor. Measuring takes three quarters of a second after it is told to; before the first time it says 85 °C. VDD can be 3.3 V or 5 V, and here it has to be connected.',
+    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/ds18b20.pdf',
+  },
+  'sensor-tmp36': {
+    text: 'A thermometer from −40 to 125 °C whose VOUT is a voltage: half a volt at 0 °C, and a hundredth more for each degree, whatever it is powered from. An analog pin reads it straight. It takes 2.7 to 5.5 V, and with +VS and GND swapped a real one gets hot enough to burn.',
+    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/tmp35_36_37.pdf',
+  },
+  'sensor-thermistor': {
+    text: 'A resistor that changes with the warmth: 10 kΩ at 25 °C, about 34 kΩ at 0 °C and 1.5 kΩ at 75 °C. Put it in a row with a 10 kΩ resistor between the supply and ground, and an analog pin between the two reads a voltage that says how warm it is. Either way round will do.',
+  },
+  'sensor-light': {
+    text: 'A resistor that changes with the light on it: about 1 MΩ in the dark, 10 kΩ in a dim room and under 1 kΩ by a lamp. Put it in a row with a 10 kΩ resistor between the supply and ground, and an analog pin between the two reads a voltage that says how bright it is. Either way round will do. Here it sees the desk lamp too: turn that off and it is nearly in the dark.',
+  },
+  'sensor-pir': {
+    text: 'Notices people and animals by the warmth of them moving, up to 7 m off, and holds OUT high for as long as its delay knob says. With the jumper at H each movement starts that time over; at L it runs out and OUT goes low whatever happens. For its first minute it can go off by itself. VCC takes 4.5 to 20 V, and OUT gives 3.3 V, so a Pico can read it straight.',
+    datasheet:
+      'https://components101.com/sites/default/files/component_datasheet/HC%20SR501%20PIR%20Sensor%20Datasheet.pdf',
+  },
+  'pixels-ws2812-16': {
+    text: 'Sixteen WS2812B LEDs in a circle, each any colour you like, on one data wire. The first is by DIN and the rest follow clockwise, each keeping the first colour it is sent and passing the others along, and DOUT carries on to another ring or stick. They take 5 V, and 0.8 A with all of them at full white: more than a board’s 5V pin should give, so keep them dimmer or give them a supply of their own, with its ground joined to the board’s.',
+    datasheet: 'https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf',
+  },
+  'matrix-max7219': {
+    text: 'Sixty-four red LEDs in 8 rows of 8, and a MAX7219 that keeps them lit on three wires. An address and a value go in at DIN a bit at a time, one for each tick of CLK, and are taken as CS goes high: a row of dots, or how bright they are. It starts shut down, so a program has to wake it. DOUT to the DIN of another makes the two one long display. It takes 5 V and up to 0.33 A; a Pico’s 3.3 V on DIN is a little under what it asks for, and usually works.',
+    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/max7219-max7221.pdf',
+  },
+  'keypad-4x4': {
+    text: 'Sixteen keys on eight wires: a key joins the wire of its row, R1 to R4, to that of its column, C1 to C4. A program pulls one column low at a time and sees which row goes low with it. Click a key to press it, or hold Shift to keep it down.',
+  },
+  'joystick-ky023': {
+    text: 'Two 10 kΩ potentiometers that the stick turns, and a switch that pushing it down closes. VRx goes from 0 V at the left to +5V at the right, VRy from 0 V at the top, and both rest near the middle. SW joins to GND, so give its pin a pull-up. Drag the stick to lean it, and click it to press it. Beside a Pico, +5V goes to 3V3.',
+  },
+  'sensor-ir': {
+    text: 'A receiver that sees the infrared flashes of a remote control, and the remote. Each key sends its own number, 38 000 flashes a second in short and long gaps, the way most remotes do: NEC. OUT goes low for as long as each burst lasts. Click a key to press it; held, it says it is still down nine times a second. VCC takes 2.7 to 5.5 V; beside a Pico give it 3.3 V, since OUT rests at whatever it gets.',
+    datasheet: 'https://www.elecrow.com/download/Infrared%20receiver%20vs1838b.pdf',
+  },
+  tm1637: {
+    text: 'Four digits with a colon between them, and a TM1637 that keeps them lit on two wires, CLK and DIO. A program sends which bars to light in each digit, and how bright they all are. The wires look like I2C and are not, so any two pins will do, and it cannot share them with anything. VCC takes 3.3 V or 5 V; beside a Pico give it 3.3 V, since the board pulls both wires up to whatever it gets.',
+    datasheet: 'https://www.makerguides.com/wp-content/uploads/2019/08/TM1637-Datasheet.pdf',
+  },
+  'rgb-led': {
+    text: 'A red, a green and a blue LED in one body, which mix to any colour. They share a cathode, the longest leg, which goes to ground, so a colour lights when its leg is high. Each of the other three needs a resistor of its own, 220 Ω to 1 kΩ from 5 V. PWM on the three sets how much of each there is.',
+  },
+  'rgb-led-ca': {
+    text: 'A red, a green and a blue LED in one body, which mix to any colour. They share an anode, the longest leg, which goes to the supply, so a colour lights when its leg is low: PWM works upside down, with 0 for full. Each of the other three needs a resistor of its own, 220 Ω to 1 kΩ from 5 V.',
   },
   'i2s-amp': {
     text: 'A MAX98357A amplifier with a small speaker. Sound arrives as numbers over I2S: BCLK ticks once a bit, DIN carries the bits, and LRC says whether they are for the left or the right. Left open, SD plays both sides together and GAIN is 9 dB; SD to GND turns it off.',

@@ -1,0 +1,401 @@
+{
+  "version": 1,
+  "name": "Example: Keypad lock",
+  "boards": [
+    {
+      "id": "b1",
+      "type": "bb830",
+      "x": 0,
+      "z": 0
+    }
+  ],
+  "wires": [
+    {
+      "id": "w5",
+      "a": {
+        "board": "b1",
+        "hole": "e52"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i14"
+      },
+      "color": "orange",
+      "points": [
+        {
+          "x": -38.1,
+          "z": -3.81
+        },
+        {
+          "x": -38.1,
+          "z": 11.43
+        }
+      ]
+    },
+    {
+      "id": "w6",
+      "a": {
+        "board": "b1",
+        "hole": "f39"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "c8"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": 17.78,
+          "z": -8.89
+        }
+      ]
+    },
+    {
+      "id": "w7",
+      "a": {
+        "board": "b1",
+        "hole": "f38"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b9"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": 15.24,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w8",
+      "a": {
+        "board": "b1",
+        "hole": "T+46"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+46"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w9",
+      "a": {
+        "board": "b1",
+        "hole": "T-50"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-50"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w10",
+      "a": {
+        "board": "b1",
+        "hole": "i36"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-28"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 7.62,
+          "z": 11.43
+        }
+      ]
+    },
+    {
+      "id": "w11",
+      "a": {
+        "board": "b1",
+        "hole": "h37"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+27"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": 5.08,
+          "z": 8.89
+        }
+      ]
+    },
+    {
+      "id": "w12",
+      "a": {
+        "board": "b1",
+        "hole": "b50"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-40"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 43.18,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w13",
+      "a": {
+        "board": "b1",
+        "hole": "b51"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+43"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": 53.34,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w14",
+      "a": {
+        "board": "b1",
+        "hole": "a5"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+3"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w15",
+      "a": {
+        "board": "b1",
+        "hole": "a3"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-1"
+      },
+      "color": "black"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "def": "nano",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "h2"
+        },
+        {
+          "board": "b1",
+          "hole": "h3"
+        },
+        {
+          "board": "b1",
+          "hole": "h4"
+        },
+        {
+          "board": "b1",
+          "hole": "h5"
+        },
+        {
+          "board": "b1",
+          "hole": "h6"
+        },
+        {
+          "board": "b1",
+          "hole": "h7"
+        },
+        {
+          "board": "b1",
+          "hole": "h8"
+        },
+        {
+          "board": "b1",
+          "hole": "h9"
+        },
+        {
+          "board": "b1",
+          "hole": "h10"
+        },
+        {
+          "board": "b1",
+          "hole": "h11"
+        },
+        {
+          "board": "b1",
+          "hole": "h12"
+        },
+        {
+          "board": "b1",
+          "hole": "h13"
+        },
+        {
+          "board": "b1",
+          "hole": "h14"
+        },
+        {
+          "board": "b1",
+          "hole": "h15"
+        },
+        {
+          "board": "b1",
+          "hole": "h16"
+        },
+        {
+          "board": "b1",
+          "hole": "d16"
+        },
+        {
+          "board": "b1",
+          "hole": "d15"
+        },
+        {
+          "board": "b1",
+          "hole": "d14"
+        },
+        {
+          "board": "b1",
+          "hole": "d13"
+        },
+        {
+          "board": "b1",
+          "hole": "d12"
+        },
+        {
+          "board": "b1",
+          "hole": "d11"
+        },
+        {
+          "board": "b1",
+          "hole": "d10"
+        },
+        {
+          "board": "b1",
+          "hole": "d9"
+        },
+        {
+          "board": "b1",
+          "hole": "d8"
+        },
+        {
+          "board": "b1",
+          "hole": "d7"
+        },
+        {
+          "board": "b1",
+          "hole": "d6"
+        },
+        {
+          "board": "b1",
+          "hole": "d5"
+        },
+        {
+          "board": "b1",
+          "hole": "d4"
+        },
+        {
+          "board": "b1",
+          "hole": "d3"
+        },
+        {
+          "board": "b1",
+          "hole": "d2"
+        }
+      ],
+      "source": "// A lock with a code: 1234, then #. The arm swings open for three seconds. * starts over.\n#include <Keypad.h>\n#include <LiquidCrystal_I2C.h>\n#include <Servo.h>\n\nconst String CODE = \"1234\";\n\nchar keys[4][4] = {\n  {'1', '2', '3', 'A'},\n  {'4', '5', '6', 'B'},\n  {'7', '8', '9', 'C'},\n  {'*', '0', '#', 'D'}\n};\nbyte rowPins[] = {2, 3, 4, 5};\nbyte colPins[] = {6, 7, 8, 9};\nKeypad keypad(makeKeymap(keys), rowPins, colPins, 4, 4);\nLiquidCrystal_I2C lcd(0x27, 16, 2);\nServo arm;\nString typed;\n\nvoid ask() {\n  typed = \"\";\n  lcd.clear();\n  lcd.print(\"Enter the code\");\n}\n\nvoid setup() {\n  arm.attach(10);\n  arm.write(0);\n  lcd.init();\n  lcd.backlight();\n  ask();\n}\n\nvoid loop() {\n  char key = keypad.getKey();\n  if (!key) return;\n\n  if (key == '*') ask();\n  else if (key == '#') {\n    lcd.clear();\n    if (typed == CODE) {\n      lcd.print(\"Open\");\n      arm.write(90);\n      delay(3000);\n      arm.write(0);\n    } else {\n      lcd.print(\"Wrong code\");\n      delay(1500);\n    }\n    ask();\n  } else if (typed.length() < 16) {\n    lcd.setCursor(typed.length(), 1);\n    lcd.print('*');\n    typed += key;\n  }\n}\n",
+      "firmware": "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"
+    },
+    {
+      "id": "p2",
+      "def": "keypad-4x4",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j6"
+        },
+        {
+          "board": "b1",
+          "hole": "j7"
+        },
+        {
+          "board": "b1",
+          "hole": "j8"
+        },
+        {
+          "board": "b1",
+          "hole": "j9"
+        },
+        {
+          "board": "b1",
+          "hole": "j10"
+        },
+        {
+          "board": "b1",
+          "hole": "j11"
+        },
+        {
+          "board": "b1",
+          "hole": "j12"
+        },
+        {
+          "board": "b1",
+          "hole": "j13"
+        }
+      ]
+    },
+    {
+      "id": "p3",
+      "def": "lcd-1602-i2c",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j36"
+        },
+        {
+          "board": "b1",
+          "hole": "j37"
+        },
+        {
+          "board": "b1",
+          "hole": "j38"
+        },
+        {
+          "board": "b1",
+          "hole": "j39"
+        }
+      ]
+    },
+    {
+      "id": "p4",
+      "def": "servo-sg90",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "a50"
+        },
+        {
+          "board": "b1",
+          "hole": "a51"
+        },
+        {
+          "board": "b1",
+          "hole": "a52"
+        }
+      ]
+    }
+  ],
+  "nextId": 16
+}

@@ -8,12 +8,14 @@ import {
   type HoleRef,
   type Id,
   type Occupant,
+  type GeneratorDoc,
   type SupplyDoc,
   type MeterDoc,
   type ScopeDoc,
 } from '../engine/circuit';
 import { Connectivity } from '../engine/netlist';
 import { PARTS, type PartDef } from '../engine/parts';
+import { GENERATOR_HOLES, GENERATOR_SIZE, GENERATOR_TERMINALS, isGeneratorTerminal } from '../engine/generator';
 import { isTerminal, SUPPLY_HOLES, SUPPLY_SIZE, SUPPLY_TERMINALS } from '../engine/supply';
 import {
   isMeterTerminal,
@@ -34,9 +36,11 @@ import type { View } from '../view/view';
 import { SupplyLayer, supplyObstacles, type SupplyKnob } from '../view/supply';
 import { MeterLayer, meterObstacles } from '../view/meter';
 import { ScopeLayer, type ScopeControl } from '../view/scope';
+import { GeneratorLayer, generatorObstacles, type GeneratorControl } from '../view/generator';
 import { WireLayer, type Obstacle } from '../view/wires';
 import { boxObstacle, obstaclesMeet } from '../view/routing';
 import { coveredHoles } from '../view/covered';
+import { facingOf } from '../view/facing';
 import type { Store } from './store';
 
 export interface HoleHit {
@@ -50,7 +54,7 @@ export interface HoleHit {
 }
 
 export interface ItemRef {
-  kind: 'wire' | 'part' | 'supply' | 'meter' | 'scope' | 'board';
+  kind: 'wire' | 'part' | 'supply' | 'meter' | 'scope' | 'generator' | 'board';
   id: Id;
   /** Where the ray hit it. */
   point?: THREE.Vector3;
@@ -64,17 +68,12 @@ export interface ItemRef {
   control?: ScopeControl;
   /** On an oscilloscope's knob: which half of it (-1 left, 1 right). */
   side?: -1 | 1;
+  /** A signal generator's knob or key, if that's what's under the ray. */
+  setting?: GeneratorControl;
 }
 
 /** Rows a to j, counted from 0 with the channel between them. */
 const ROWS_ACROSS = TERMINAL_GRID_ROW.j;
-
-/** Which end of its board a power module is at, -1 for the left: the first rail holes are there, unless the board is turned. */
-export const powerFacing = (pins: readonly HoleRef[], boards: readonly BoardDoc[]): number => {
-  const left = pins[0]?.hole === 'T+1';
-  const turned = !!boards.find((b) => b.id === pins[0]?.board)?.turned;
-  return left !== turned ? -1 : 1;
-};
 
 interface PartEntry {
   signature: string;
@@ -86,6 +85,8 @@ interface PartEntry {
   legs: Piece[];
   /** Its solid pieces, which wires go round and other parts keep out of. */
   solid: Obstacle[];
+  /** What it stands on, which is where pointing at it stops: the breadboard, or the desk for one that lies beside it. */
+  floor: number;
 }
 
 /**
@@ -147,6 +148,7 @@ export class SceneSync {
   readonly supplies = new SupplyLayer();
   readonly meters = new MeterLayer();
   readonly scopes = new ScopeLayer();
+  readonly generators = new GeneratorLayer();
   connectivity: Connectivity;
   occupancy: Map<string, Occupant>;
   obstacles: Obstacle[] = [];
@@ -162,6 +164,7 @@ export class SceneSync {
   private supplyDocs = new Map<Id, SupplyDoc>();
   private meterDocs = new Map<Id, MeterDoc>();
   private scopeDocs = new Map<Id, ScopeDoc>();
+  private generatorDocs = new Map<Id, GeneratorDoc>();
   private parts = new Map<Id, PartEntry>();
   private layoutSignature = '';
   /** What `covered` was last worked out from: the boards and every part where it is. */
@@ -181,7 +184,8 @@ export class SceneSync {
     private readonly view: View,
     private readonly store: Store,
   ) {
-    view.world.add(this.batcher.group, this.wires.group, this.supplies.group, this.meters, this.scopes);
+    view.world.add(this.batcher.group, this.wires.group);
+    view.world.add(this.supplies.group, this.meters, this.scopes, this.generators.group);
     this.connectivity = new Connectivity(store.doc);
     this.occupancy = occupancy(store.doc);
     store.subscribe(() => this.sync());
@@ -201,6 +205,8 @@ export class SceneSync {
     this.supplies.update(doc.supplies ?? []);
     this.meters.update(doc.meters ?? []);
     this.scopes.update(doc.scopes ?? []);
+    this.generatorDocs = new Map((doc.generators ?? []).map((g) => [g.id, g]));
+    this.generators.update(doc.generators ?? []);
 
     const parts = new Map<Id, PartEntry>();
     const obstacles: Obstacle[] = [];
@@ -217,11 +223,11 @@ export class SceneSync {
         state: p.state,
         pressed: this.pressed.has(p.id),
         held: this.held.has(p.id),
-        facing: def.kind === 'power' ? powerFacing(p.pins, doc.boards) : undefined,
+        facing: facingOf(def, p.pins, world, doc.boards),
       };
       const place = `${p.def}|${p.value ?? ''}|${p.state ?? ''}|${world.map((v) => `${v.x.toFixed(2)},${v.z.toFixed(2)}`).join(';')}`;
       covering.push(place);
-      const signature = `${place}|${options.pressed}|${options.held}`;
+      const signature = `${place}|${options.pressed}|${options.held}|${options.facing ?? ''}`;
       const old = this.parts.get(p.id);
       const entry =
         old?.signature === signature
@@ -229,13 +235,23 @@ export class SceneSync {
           : (() => {
               const pieces = partPieces(def, world, options);
               const body = bodyPieces(pieces);
+              const solid = partObstacles(def, world, options);
+              const bounds = piecesBounds(pieces);
+              const beside = def.kind === 'module' && !!def.beside;
+              // Room for what turns on it too, which isn't among its pieces.
+              if (beside)
+                for (const o of solid)
+                  bounds
+                    .expandByPoint(new THREE.Vector3(o.minX, o.bottom, o.minZ))
+                    .expandByPoint(new THREE.Vector3(o.maxX, o.top, o.maxZ));
               return {
                 signature,
                 pieces,
-                bounds: piecesBounds(pieces),
+                bounds,
                 outline: outlineBounds(pieces),
                 legs: pieces.filter((p) => !body.includes(p)),
-                solid: partObstacles(def, world, options),
+                solid,
+                floor: beside ? 0 : H,
               };
             })();
       parts.set(p.id, entry);
@@ -248,6 +264,7 @@ export class SceneSync {
     // Desk instruments are solid too. This makes a jumper or a hanging lead rise above their
     // cases instead of visually passing through them.
     for (const supply of doc.supplies ?? []) obstacles.push(...supplyObstacles(supply));
+    for (const generator of doc.generators ?? []) obstacles.push(...generatorObstacles(generator));
     for (const meter of doc.meters ?? []) {
       const box = this.meterBounds(meter.id);
       if (box) obstacles.push(...meterObstacles(box, meter.z));
@@ -272,6 +289,7 @@ export class SceneSync {
       ...(doc.supplies ?? []).map((s) => `supply@${s.x},${s.z}`),
       ...(doc.meters ?? []).map((m) => `meter@${m.x},${m.z}`),
       ...(doc.scopes ?? []).map((s) => `scope@${s.x},${s.z}`),
+      ...(doc.generators ?? []).map((g) => `generator@${g.x},${g.z}`),
       ...shown.map((e) => e.signature),
     ].join('/');
     if (layout !== this.layoutSignature) {
@@ -286,6 +304,10 @@ export class SceneSync {
       doc.wires.filter((w) => w.id !== this.hidden),
       (r) => this.holeWorld(r),
       obstacles,
+      doc.boards.flatMap((b) => {
+        const box = this.boardBounds(b.id);
+        return box ? [{ minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z }] : [];
+      }),
     );
     this.connectivity = new Connectivity(doc);
     this.occupancy = occupancy(doc);
@@ -316,6 +338,12 @@ export class SceneSync {
       if (!isScopeTerminal(ref.hole)) return null;
       const p = scopeTerminalPos(scope, ref.hole);
       return new THREE.Vector3(p.x, p.y, p.z);
+    }
+    const generator = this.generatorDocs.get(ref.board);
+    if (generator) {
+      if (!isGeneratorTerminal(ref.hole)) return null;
+      const t = GENERATOR_TERMINALS[ref.hole];
+      return new THREE.Vector3(generator.x + t.x, t.y, generator.z + t.z);
     }
     const board = this.boards.get(ref.board);
     const hole = board && specOf(board).hole(ref.hole);
@@ -367,6 +395,7 @@ export class SceneSync {
   hole(ref: HoleRef): Hole | undefined {
     if (this.supplyDocs.has(ref.board)) return SUPPLY_HOLES.hole(ref.hole);
     if (this.meterDocs.has(ref.board)) return METER_HOLES.hole(ref.hole);
+    if (this.generatorDocs.has(ref.board)) return GENERATOR_HOLES.hole(ref.hole);
     const board = this.boards.get(ref.board);
     return board && specOf(board).hole(ref.hole);
   }
@@ -410,6 +439,18 @@ export class SceneSync {
     return box;
   }
 
+  generator(id: Id): GeneratorDoc | undefined {
+    return this.generatorDocs.get(id);
+  }
+
+  generatorBounds(id: Id): THREE.Box3 | undefined {
+    const generator = this.generatorDocs.get(id);
+    if (!generator) return undefined;
+    const box = new THREE.Box3();
+    this.generators.expand(box, generator);
+    return box;
+  }
+
   scopeBounds(id: Id): THREE.Box3 | undefined {
     const scope = this.scopeDocs.get(id);
     if (!scope) return undefined;
@@ -420,13 +461,13 @@ export class SceneSync {
 
   /**
    * The front of a bench instrument, for looking straight at it: where its face is, which way it
-   * looks, and how big it is. The supply and the scope are seen from a little above their fronts;
+   * looks, and how big it is. Those that stand up are seen from a little above their fronts;
    * the meter, propped up on the desk, from square on to its tilted face.
    */
   instrumentFace(id: Id): { center: THREE.Vector3; normal: THREE.Vector3; width: number; height: number } | undefined {
-    const box = this.supplyDocs.get(id) ?? this.scopeDocs.get(id);
+    const box = this.supplyDocs.get(id) ?? this.scopeDocs.get(id) ?? this.generatorDocs.get(id);
     if (box) {
-      const size = this.supplyDocs.has(id) ? SUPPLY_SIZE : SCOPE_SIZE;
+      const size = this.supplyDocs.has(id) ? SUPPLY_SIZE : this.scopeDocs.has(id) ? SCOPE_SIZE : GENERATOR_SIZE;
       const up = THREE.MathUtils.degToRad(12);
       return {
         center: new THREE.Vector3(box.x, size.y / 2, box.z + size.z / 2),
@@ -464,6 +505,7 @@ export class SceneSync {
     for (const supply of this.supplyDocs.values()) consider(supply.id, supply.x, supply.z, SUPPLY_HOLES.holes);
     for (const meter of this.meterDocs.values()) consider(meter.id, meter.x, meter.z, METER_HOLES.holes);
     for (const scope of this.scopeDocs.values()) consider(scope.id, scope.x, scope.z, SCOPE_HOLES.holes);
+    for (const g of this.generatorDocs.values()) consider(g.id, g.x, g.z, GENERATOR_HOLES.holes);
     return candidate.value?.hit ?? null;
   }
 
@@ -495,6 +537,11 @@ export class SceneSync {
     return this.parts.get(id)?.outline.clone();
   }
 
+  /** How high what a part stands on is: the breadboard's surface, or the desk's for one lying beside it. */
+  partFloor(id: Id): number {
+    return this.parts.get(id)?.floor ?? H;
+  }
+
   /** The hole nearest to where the ray meets the board surface. */
   pickHole(ray: THREE.Ray, reach = 1.4): HoleHit | null {
     const p = ray.intersectPlane(this.surface, new THREE.Vector3());
@@ -523,12 +570,12 @@ export class SceneSync {
     for (const [id, e] of this.parts) {
       if (id === this.hidden) continue;
       const box = e.bounds.clone().expandByScalar(LEG_REACH);
-      box.min.y = Math.max(box.min.y, H);
+      box.min.y = Math.max(box.min.y, e.floor);
       if (!ray.intersectsBox(box)) continue;
       // The whole box, legs and all, can be far bigger than the part (long legs run off at an angle):
       // only its body's box or the legs themselves count.
       const body = e.outline.clone();
-      body.min.y = Math.max(body.min.y, H);
+      body.min.y = Math.max(body.min.y, e.floor);
       let distance: number | null = ray.intersectBox(body, hit) ? hit.distanceTo(ray.origin) : null;
       const leg = nearPieces(ray, e.legs);
       if (leg !== null && (distance === null || leg < distance)) distance = leg;
@@ -574,6 +621,11 @@ export class SceneSync {
         distance: scope.distance,
       };
     }
+    const generator = this.generators.pick(ray);
+    if (generator && (!best || generator.distance < best.distance)) {
+      const { id, point, control } = generator;
+      best = { item: { kind: 'generator', id, point, setting: control }, distance: generator.distance };
+    }
     const wire = this.wires.pick(ray);
     if (wire && (!best || wire.distance < best.distance))
       return { kind: 'wire', id: wire.id, point: ray.at(wire.distance, new THREE.Vector3()) };
@@ -610,6 +662,7 @@ export class SceneSync {
     this.supplies.expand(box);
     this.meters.expand(box);
     this.scopes.expand(box);
+    this.generators.expand(box);
     for (const e of this.parts.values()) {
       box.expandByPoint(new THREE.Vector3(e.bounds.min.x, 0, e.bounds.min.z));
       box.expandByPoint(new THREE.Vector3(e.bounds.max.x, Math.max(H, e.bounds.max.y), e.bounds.max.z));

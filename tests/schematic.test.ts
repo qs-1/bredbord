@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { CircuitDoc } from '../src/engine/circuit';
+import { createDoc, type CircuitDoc } from '../src/engine/circuit';
 import { buildNets } from '../src/engine/schematic/nets';
 import { drawSchematic, SHEET_H, SHEET_W } from '../src/engine/schematic/schematic';
-import { partRef, supplyRef } from '../src/ui/refs';
+import { partRef, sourceRef } from '../src/ui/refs';
 import { schematicPdf } from '../src/ui/pdf';
 import { sheetSvg } from '../src/ui/schematic-svg';
 
@@ -11,11 +11,26 @@ const examples = Object.entries(files).map(([path, doc]) => [path.split('/').pop
 
 const refOf = (doc: CircuitDoc) => {
   const parts = new Set(doc.parts.map((p) => p.id));
-  return (id: string): string => (parts.has(id) ? partRef(doc, id) : supplyRef(doc, id));
+  return (id: string): string => (parts.has(id) ? partRef(doc, id) : sourceRef(doc, id));
 };
 const draw = (doc: CircuitDoc) => drawSchematic(doc, { refOf: refOf(doc), title: 'Test', date: '1 January 2026' });
 
 describe('schematic', () => {
+  it('puts nothing of its own into the page from a part’s id, which is whatever a shared file says', () => {
+    const doc = createDoc();
+    doc.parts.push({
+      id: 'x" onmouseover="alert(1)',
+      def: 'resistor',
+      pins: ['a10', 'a15'].map((hole) => ({ board: 'b1', hole })),
+      value: 1000,
+    });
+    const svg = draw(doc)
+      .sheets.map((s) => sheetSvg(s))
+      .join('');
+    expect(svg).toContain('data-part="x&quot; onmouseover=&quot;alert(1)"');
+    expect(svg).not.toContain('" onmouseover="');
+  });
+
   it('finds the examples', () => {
     expect(examples.length).toBeGreaterThanOrEqual(6);
   });
@@ -107,5 +122,24 @@ describe('schematic', () => {
     const sch = draw(doc);
     expect(sch.sheets.length).toBe(1);
     expect(sch.sheets[0].parts.some((p) => p.id === 'ps_test')).toBe(true);
+  });
+
+  it('draws a signal generator with its wave, on the nets its leads are on', () => {
+    const doc: CircuitDoc = {
+      ...examples[0][1],
+      boards: [{ id: 'b1', type: 'bb830', x: 0, z: 0 }],
+      parts: [{ id: 'r1', def: 'resistor', pins: ['a10', 'a15'].map((hole) => ({ board: 'b1', hole })), value: 1000 }],
+      wires: [
+        { id: 'w1', color: 'red', a: { board: 'g1', hole: 'OUT' }, b: { board: 'b1', hole: 'c10' } },
+        { id: 'w2', color: 'black', a: { board: 'g1', hole: 'GND' }, b: { board: 'b1', hole: 'c15' } },
+      ],
+      generators: [{ id: 'g1', x: 0, z: -100, wave: 'sine', hz: 1000, volts: 5, offset: 0 }],
+    };
+    const sch = draw(doc);
+    expect(sch.sheets[0].parts.map((p) => p.ref).sort()).toEqual(['FG1', 'R1']);
+    expect(sch.sheets[0].prims.some((p) => p.k === 'text' && p.s === '1 kHz, 5 V p-p')).toBe(true);
+    const pins = (part: string) => sch.nets.filter((n) => n.pins.some((p) => p.part === part)).map((n) => n.id);
+    expect(pins('g1')).toEqual(pins('r1'));
+    expect(pins('g1')).toHaveLength(2);
   });
 });
