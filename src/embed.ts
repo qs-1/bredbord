@@ -478,6 +478,12 @@ async function start(): Promise<void> {
   });
   document.addEventListener('visibilitychange', () => document.hidden && docs.sendNow());
 
+  /** In the app a circuit opens in 2D, the easiest to work in on a phone. Played on a page, in 3D. */
+  const look = (): void => {
+    view.set2D(!playing, false);
+    view.fit(sync.boardsBox(), false);
+  };
+
   const load = (raw: unknown, key?: number, after?: number): void => {
     // The last words typed in the Code editor go in the circuit first: they're a change too.
     if (code.isOpen) code.open();
@@ -495,9 +501,7 @@ async function start(): Promise<void> {
     tools.dropUnfinished();
     store.replace(read.doc);
     loading = false;
-    // In the app a circuit opens in 2D, the easiest to work in on a phone.
-    view.set2D(!playing, false);
-    view.fit(sync.boardsBox(), false);
+    look();
     state();
     post({ type: 'loaded', doc: store.doc, key, whole: read.whole });
   };
@@ -742,6 +746,8 @@ async function start(): Promise<void> {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') post({ type: 'escape' });
     });
+  // A new circuit is never sent: there's nothing in it yet.
+  look();
   post({ type: 'ready' });
   // On its own in a browser, with no app to send it a circuit: show an example.
   if (!host && !framed) load(await EXAMPLES[0].make());
