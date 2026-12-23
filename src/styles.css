@@ -820,14 +820,26 @@ kbd {
 .gizmo {
   position: absolute;
   right: calc(var(--pw) + 12px);
-  bottom: calc(var(--dh) + 12px);
+  top: 12px;
   width: 84px;
   height: 84px;
   border-radius: 50%;
   z-index: 6;
   cursor: grab;
   touch-action: none;
-  transition: background-color 0.12s var(--ease);
+  transition:
+    background-color 0.12s var(--ease),
+    right 0.16s var(--ease);
+}
+/* Beside the card while there is one, as they have the same corner. */
+.desk:has(.card.open) .gizmo {
+  right: calc(var(--pw) + 276px);
+}
+.desk:has(.card.wide.open) .gizmo {
+  right: calc(var(--pw) + 380px);
+}
+.desk:has(.card.xwide.open) .gizmo {
+  right: calc(var(--pw) + 412px);
 }
 .gizmo:hover,
 .gizmo.turning {
@@ -850,15 +862,23 @@ kbd {
   width: 18px;
   height: 18px;
   padding: 0;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--way);
   border-radius: 50%;
-  background: var(--card);
-  color: var(--ink-2);
+  background: var(--way);
+  color: #fff;
   font: 500 10px/1 var(--mono);
 }
+.gizmo button.back {
+  background: var(--card);
+  color: var(--way);
+}
+/* Those on the far side are paler: mixed with the desk, not see-through, so nothing shows behind the letter. */
 .gizmo button.far {
+  border-color: color-mix(in srgb, var(--way) 60%, var(--press));
+  background: color-mix(in srgb, var(--way) 60%, var(--press));
+}
+.gizmo button.back.far {
   background: var(--press);
-  color: var(--ink-3);
 }
 .gizmo button:hover {
   background: var(--ink);

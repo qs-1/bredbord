@@ -1,5 +1,6 @@
 // The little model of the desk in the corner: which way it's seen from. Clicking a side looks from there, and dragging
-// it turns the desk. The board in the middle lies as the real ones do.
+// it turns the desk. The board in the middle lies as the real ones do. Its three ways have the colours they have in
+// any 3D program (across red, up green, front to back blue), only quieter, as what's bright here is the circuit.
 
 import * as THREE from 'three';
 import type { View } from '../view/view';
@@ -14,18 +15,19 @@ const BOARD = { x: 0.6, z: 0.24 } as const;
 /** How far one drag across it turns the desk, radians a pixel. */
 const TURN = 0.012;
 
+const [ACROSS, UP, DEEP] = ['#ad5147', '#54784a', '#4a6f9c'];
 const SIDES = [
-  { from: new THREE.Vector3(0, 1, 0), letter: 'T', name: 'From above', key: 'T' },
-  { from: new THREE.Vector3(0, 0, 1), letter: 'F', name: 'From the front' },
-  { from: new THREE.Vector3(1, 0, 0), letter: 'R', name: 'From the right' },
-  { from: new THREE.Vector3(0, 0, -1), letter: 'B', name: 'From behind' },
-  { from: new THREE.Vector3(-1, 0, 0), letter: 'L', name: 'From the left' },
+  { from: new THREE.Vector3(0, 1, 0), letter: 'T', name: 'From above', color: UP, key: 'T' },
+  { from: new THREE.Vector3(0, 0, 1), letter: 'F', name: 'From the front', color: DEEP },
+  { from: new THREE.Vector3(1, 0, 0), letter: 'R', name: 'From the right', color: ACROSS },
+  { from: new THREE.Vector3(0, 0, -1), letter: 'B', name: 'From behind', color: DEEP },
+  { from: new THREE.Vector3(-1, 0, 0), letter: 'L', name: 'From the left', color: ACROSS },
 ] as const;
 
 export class Gizmo {
   readonly root = el('div', 'gizmo');
   private readonly canvas = el('canvas');
-  private readonly sides: { from: THREE.Vector3; button: HTMLButtonElement }[] = [];
+  private readonly sides: { from: THREE.Vector3; color: string; button: HTMLButtonElement }[] = [];
   private readonly turned = new THREE.Quaternion();
   private readonly v = new THREE.Vector3();
 
@@ -35,14 +37,16 @@ export class Gizmo {
     this.root.dataset.tipBeside = '';
     this.root.append(this.canvas);
     for (const side of SIDES) {
-      const button = el('button', '', side.letter);
+      // Filled one way and only outlined the other.
+      const button = el('button', side.from.x + side.from.y + side.from.z < 0 ? 'back' : '', side.letter);
+      button.style.setProperty('--way', side.color);
       button.dataset.tip = side.name;
       if ('key' in side) button.dataset.key = side.key;
       button.setAttribute('aria-label', side.name);
       // From the keyboard; the mouse's are in `press`.
       button.addEventListener('click', (e) => e.detail === 0 && view.lookFromSide(side.from));
       this.root.append(button);
-      this.sides.push({ from: side.from, button });
+      this.sides.push({ from: side.from, color: side.color, button });
     }
     this.root.addEventListener('pointerdown', (e) => this.press(e));
     view.onCameraChange(() => this.draw());
@@ -92,11 +96,11 @@ export class Gizmo {
       if (close) g.closePath();
     };
     // Light under dark, so it shows on the desk with the lamp on or off.
-    const stroke = (width: number): void => {
+    const stroke = (width: number, color = '#57524a'): void => {
       g.strokeStyle = 'rgba(251, 250, 247, 0.55)';
       g.lineWidth = width + 2;
       g.stroke();
-      g.strokeStyle = '#57524a';
+      g.strokeStyle = color;
       g.lineWidth = width;
       g.stroke();
     };
@@ -107,12 +111,12 @@ export class Gizmo {
     stroke(1);
     line([at(-x, 0, 0), at(x, 0, 0)], false);
     stroke(1);
-    for (const { from, button } of this.sides) {
+    for (const { from, color, button } of this.sides) {
       const edge = from.y ? 0 : from.x ? x : z;
       const tip = at(from.x, from.y, from.z);
       // From the board's edge out to the button.
       line([at(from.x * edge, 0, from.z * edge), at(from.x * 0.72, from.y * 0.72, from.z * 0.72)], false);
-      stroke(1);
+      stroke(1.5, color);
       button.style.transform = `translate(${(tip[0] - BUTTON).toFixed(1)}px, ${(tip[1] - BUTTON).toFixed(1)}px)`;
       button.style.zIndex = String(10 + Math.round(tip[2] * 5));
       button.classList.toggle('far', tip[2] < -0.25);
