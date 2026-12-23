@@ -35,7 +35,7 @@ function desk(doc: CircuitDoc): {
     scopes: { show: () => {} },
   };
   store.subscribe(() => (sync.connectivity = new Connectivity(store.doc)));
-  const view = { world: new THREE.Group(), invalidate: () => {} } as unknown as View;
+  const view = { world: new THREE.Group(), stats: { lastRender: 0, took: 0 }, invalidate: () => {} } as unknown as View;
   const sim = new Simulation(store, sync as unknown as SceneSync, view);
   return {
     store,

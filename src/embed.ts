@@ -352,7 +352,7 @@ async function start(): Promise<void> {
       top: view.isTopView(),
       paused: sim.isOn && sim.isPaused,
       scale: sim.timeScale,
-      behind: sim.isOn && !sim.isPaused && sim.speed < 0.8,
+      behind: sim.behind,
       reading: readings.reading,
       probes: store.doc.probes?.length ?? 0,
       notes: notes.count,

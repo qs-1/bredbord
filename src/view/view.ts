@@ -101,7 +101,8 @@ export class View {
   readonly world = new THREE.Group();
   /** Hover markers, ghosts and previews. */
   readonly overlay = new THREE.Group();
-  readonly stats = { fps: 0, calls: 0, triangles: 0, lastRender: 0 };
+  /** `lastRender`: the time of the frame last drawn, as its callbacks were given it; `took`: how long that was, ms. */
+  readonly stats = { fps: 0, calls: 0, triangles: 0, lastRender: 0, took: 0 };
 
   private readonly key = new THREE.DirectionalLight(0xffffff, 2.3);
   private readonly hemi = new THREE.HemisphereLight();
@@ -744,7 +745,7 @@ export class View {
     if (!on) this.invalidate();
   }
 
-  /** Set while the user has the desk left as it is, so a busy circuit runs faster: nothing is drawn. */
+  /** Set while something covers the whole desk: nothing is drawn. */
   private resting = false;
 
   /** Stops drawing the desk (what's on screen stays) or starts again. */
@@ -819,7 +820,9 @@ export class View {
     if (inMotion) this.timeMovingFrame(now);
     if (this.onSlow && this.maxRatio > 1) this.watchPace(now, moving);
     this.lastFrameAt = now;
+    const from = performance.now();
     this.draw();
+    this.stats.took = performance.now() - from;
     this.stats.calls = this.renderer.info.render.calls;
     this.stats.triangles = this.renderer.info.render.triangles;
     this.stats.lastRender = now;

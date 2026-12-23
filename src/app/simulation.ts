@@ -49,6 +49,7 @@ import type { View } from '../view/view';
 import type { WireLevel } from '../view/wires';
 import type { SceneSync } from './scene-sync';
 import { Input } from './input';
+import { Pace } from './pace';
 import type { Store } from './store';
 import type { BusRecord } from '../engine/sim/chips';
 import { Recording } from '../engine/recording';
@@ -56,11 +57,6 @@ import { measureTurns, type ScopeTerminalName } from '../engine/scope';
 import { AC_WINDOW, isOhmsMode, MODE_JACK, SHUNT_A, SHUNT_MA, testSource, type MeterInputs } from '../engine/meter';
 import { ohmmeterVolts } from '../engine/sim/simulator';
 
-/**
- * The share of a frame the circuit may take, ms: it starts at what a slow laptop can spare and goes up while
- * frames keep coming on time, down when one is late, so the circuit gets what drawing leaves.
- */
-const BUDGET = { start: 9, least: 3, step: 0.25, back: 0.8, share: 0.8, resting: 0.95 };
 /** Readouts around the 3D view update this often while the circuit runs. */
 const READOUT_MS = 120;
 /**
@@ -145,8 +141,6 @@ interface EdgeBase {
 
 export class Simulation {
   result: SimResult;
-  /** How much of real time the circuit keeps up with (1 = all of it). */
-  speed = 1;
   /** Slow motion: 1 is real time. */
   timeScale = 1;
   /** Wires show the level they carry (instead of their own colours) while the circuit runs. */
@@ -197,9 +191,7 @@ export class Simulation {
   private readonly listeners = new Set<() => void>();
   private frame = 0;
   private last = 0;
-  private budget = BUDGET.start;
-  /** The screen's frame interval, ms: the shortest seen lately. */
-  private interval = 1000 / 60;
+  private readonly pace = new Pace();
   /** Held for a moment by the app (a card moving over the desk): time stands still till it's let go. */
   private stillHeld = false;
   private lastReadout = 0;
@@ -263,30 +255,21 @@ export class Simulation {
     this.breakListeners.add(fn);
   }
 
-  /**
-   * The 3D desk isn't being drawn, as the user asked when the circuit couldn't keep up, so the circuit has more
-   * of each frame. Lasts until they resume it or the power goes off.
-   */
-  get deskResting(): boolean {
-    return this.resting && this.started;
+  /** How much of the time it's asked for the circuit gets through (1 = all of it). */
+  get speed(): number {
+    return this.pace.speed;
   }
 
-  setDeskResting(on: boolean): void {
-    if (this.resting === on) return;
-    this.resting = on;
-    this.refresh(true);
+  /** The circuit has been too busy to keep up for a while. */
+  get behind(): boolean {
+    return this.started && !this.paused && this.pace.behind;
   }
-
-  private resting = false;
 
   /** Something covers the whole screen, so the desk behind it isn't drawn: there's nothing of it to see. */
-  get deskCovered(): boolean {
-    return this.covered;
-  }
-
   setDeskCovered(on: boolean): void {
     if (this.covered === on) return;
     this.covered = on;
+    this.view.rest(on);
     this.refresh(true);
   }
 
@@ -300,7 +283,7 @@ export class Simulation {
   setPaused(paused: boolean): void {
     if (!this.started || paused === this.paused) return;
     this.paused = paused;
-    this.speed = 1;
+    this.pace.restart();
     this.refresh(true);
     if (!paused && !this.frame && this.clockRuns) {
       this.last = performance.now();
@@ -587,7 +570,7 @@ export class Simulation {
     this.started = on;
     this.paused = false;
     this.hit = null;
-    this.resting = false;
+    this.pace.restart();
     if (!on) {
       this.pressed.clear();
       this.held.clear();
@@ -789,47 +772,43 @@ export class Simulation {
     if (!this.ticking) {
       // Nothing in the circuit changes by itself, so only the clock moves on.
       this.sim.advance(asked);
-      this.speed = 1;
+      this.pace.restart();
       for (const fn of this.frameListeners) fn();
       this.frame = requestAnimationFrame((t) => this.tick(t));
       return;
     }
-    if (gap > 0) {
-      this.interval = Math.min(gap, this.interval * 1.01);
-      this.budget =
-        gap > this.interval * 1.5
-          ? Math.max(BUDGET.least, this.budget * BUDGET.back)
-          : Math.min(
-              this.interval * (this.deskResting || this.covered ? BUDGET.resting : BUDGET.share),
-              this.budget + BUDGET.step,
-            );
-    }
+    // What the last tick showed was drawn as this frame began, before the circuit's turn.
+    const drew = this.view.stats.lastRender === now;
+    const { budget, show: due } = this.pace.frame(now, gap, drew);
+    const readouts = now - this.lastReadout > READOUT_MS;
+    // With the desk out of sight there are only the readouts to keep up.
+    const show = this.covered ? readouts : due;
     // A Pico on its own thread goes far enough ahead that a frame or two that's late doesn't hold it up.
-    setPicoLead((Math.max(60, Math.min(120, this.interval * 2 + gap)) / 1000) * this.timeScale);
-    const covered = this.sim.advance(asked, {
-      deadline: performance.now() + this.budget,
-      stop: () => this.hit !== null,
-    });
-    this.sim.frame();
+    setPicoLead((Math.max(60, Math.min(120, this.pace.interval * 2 + gap)) / 1000) * this.timeScale);
+    const began = performance.now();
+    const done = this.sim.advance(asked, { deadline: began + budget, stop: () => this.hit !== null });
     const hit = this.hit;
     this.hit = null;
     if (hit) this.paused = true;
-    else if (asked > 0) {
-      this.speed = this.speed * 0.85 + (covered / asked) * 0.15;
-    }
+    else this.pace.ran(asked, done, performance.now() - began, this.timeScale);
     this.saveWrites();
     this.sample();
-    const readouts = now - this.lastReadout > READOUT_MS;
-    this.refresh(readouts);
-    for (const fn of this.frameListeners) fn();
+    if (show || hit) {
+      const from = performance.now();
+      // Lights are shown as bright as they've been on average since they were last shown.
+      this.sim.frame();
+      this.refresh(readouts);
+      for (const fn of this.frameListeners) fn();
+      this.pace.took(performance.now() - from + this.view.stats.took);
+    } else this.playSound();
     if (hit) {
-      this.speed = 1;
+      this.pace.restart();
       this.refresh(true);
       for (const fn of this.breakListeners) fn(hit);
       return;
     }
     if (!this.ticking) {
-      this.speed = 1;
+      this.pace.restart();
       this.refresh(true);
     }
     if (this.clockRuns) this.frame = requestAnimationFrame((t) => this.tick(t));
