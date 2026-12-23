@@ -17,12 +17,29 @@ import { LIGHT_DIRECTION, tinMaterial } from './materials';
 const PROBE_LAYER = 29;
 /** What stands in the way of an LED's light is put on this one while its height is drawn. */
 const HEIGHT_LAYER = 28;
-/** How far past the boards the picture reaches, mm: about as far as a shadow gets. */
+/** How much of the picture is kept for the desk past what's on it, on each side, mm of its middle. */
 const MARGIN = 46;
+/** How far past what's on the desk shade is kept, for each mm the tallest of it stands, whichever way it falls. */
+const REACH = 1.2;
+/** How far out of the margin the lamp's shadows are whole, and what's kept of the sky's light, as shares of it. */
+const LAMP_WHOLE = 0.9;
+const SKY_WHOLE = 0.3;
 /** Just clear of a surface, so it isn't in its own shadow. */
 const LIFT = 0.06;
 /** Half the width of the lamp, as seen from the desk, in radians: how fast shadows soften. */
 const LAMP_SPREAD = 0.05;
+
+/** How far past everything on the desk its shade is kept, mm, with the tallest thing on it standing `tall` mm. */
+export const shadeReach = (tall: number): number => Math.max(MARGIN, REACH * tall);
+
+/**
+ * How far past everything on the desk the lamp's shadows are drawn whole, mm, when shade is kept for `reach`: they're
+ * eased to nothing from there to the edge.
+ */
+export const shadowReach = (reach: number): number => {
+  const out = LAMP_WHOLE * MARGIN;
+  return out * (1 + ((reach / MARGIN - 1) * out) / MARGIN);
+};
 
 export interface GroundingQuality {
   /** Directions the sky and the lamp are sampled from. */
@@ -49,6 +66,9 @@ export const groundUniforms = {
   uGroundMap: { value: null as THREE.Texture | null },
   /** Where the picture starts (x, z) and one over its size, mm. */
   uGroundRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+  /** What's on the desk, from (x, z) to (x, z), and how far past it shade is kept, mm. */
+  uGroundBox: { value: new THREE.Vector4() },
+  uGroundPast: { value: MARGIN },
   uGroundOn: { value: 0 },
   /** The LEDs' light, three pictures side by side: on the boards, on the tops of what's there, and on the desk. */
   uSpillMap: { value: null as THREE.Texture | null },
@@ -61,6 +81,8 @@ export const GROUND_GLSL = /* glsl */ `
 uniform sampler2D uGroundMap;
 uniform sampler2D uSpillMap;
 uniform vec4 uGroundRect;
+uniform vec4 uGroundBox;
+uniform float uGroundPast;
 uniform float uGroundOn;
 uniform float uSpill;
 vec2 groundUv(vec3 p) { return (p.xz - uGroundRect.xy) * uGroundRect.zw; }
@@ -69,7 +91,22 @@ float groundWithin(vec2 uv) {
   vec2 e = smoothstep(vec2(0.0), vec2(0.03), uv) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - uv);
   return e.x * e.y * uGroundOn;
 }
-vec4 groundAt(vec2 uv) { return mix(vec4(1.0), texture2D(uGroundMap, uv), groundWithin(uv)); }
+// How far out a spot past what's on the desk is in the picture: the other way round from FAR_GLSL.
+vec2 groundFar(vec2 far) {
+  float more = uGroundPast / ${MARGIN.toFixed(1)} - 1.0;
+  return 2.0 * far / (1.0 + sqrt(1.0 + 4.0 * more * far / ${MARGIN.toFixed(1)}));
+}
+vec4 groundAt(vec3 p) {
+  vec2 before = groundFar(max(uGroundBox.xy - p.xz, 0.0));
+  vec2 after = groundFar(max(p.xz - uGroundBox.zw, 0.0));
+  vec2 at = clamp(p.xz, uGroundBox.xy, uGroundBox.zw) - before + after;
+  // Eased to nothing before the picture ends on every side, the sky's shade long before: it has no edge of its own.
+  vec2 far = (before + after) / ${MARGIN.toFixed(1)};
+  vec2 sky = 1.0 - smoothstep(vec2(${SKY_WHOLE}), vec2(1.0), far);
+  vec2 lamp = 1.0 - smoothstep(vec2(${LAMP_WHOLE}), vec2(1.0), far);
+  vec4 there = texture2D(uGroundMap, (at - uGroundRect.xy) * uGroundRect.zw);
+  return mix(vec4(1.0), there, vec4(vec2(sky.x * sky.y), vec2(lamp.x * lamp.y)) * uGroundOn);
+}
 // The LEDs' light on the boards (0), on the top of whatever is there (1) or on the desk (2).
 vec3 spillAt(vec2 uv, float level) {
   return texture2D(uSpillMap, vec2((clamp(uv.x, 0.003, 0.997) + level) / 3.0, uv.y)).rgb * (uSpill * groundWithin(uv));
@@ -147,7 +184,7 @@ export function grounded<M extends THREE.Material>(material: M, mode: GroundMode
       .replace('#include <common>', `#include <common>\nvarying vec3 vGround;\n${GROUND_GLSL}`)
       .replace(
         '#include <lights_fragment_begin>',
-        `vec2 groundSpot = groundUv(vGround);\nvec4 ground = groundAt(groundSpot);\n${lights}`,
+        `vec2 groundSpot = groundUv(vGround);\nvec4 ground = groundAt(vGround);\n${lights}`,
       )
       .replace(
         '#include <aomap_fragment>',
@@ -216,6 +253,14 @@ export const spillsRead = (): boolean => groundUniforms.uGroundOn.value > 0.5;
 
 const QUAD_VERTEX = /* glsl */ `void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
+/**
+ * Over what's on the desk the picture is as the desk is. Past it, it takes in more and more the further out it goes, so
+ * a tall thing's long shadow is all there and the shadows on the boards are no coarser for it.
+ */
+const FAR_GLSL = /* glsl */ `
+vec2 farOut(vec2 o) { return o * (1.0 + (uPast / ${MARGIN.toFixed(1)} - 1.0) * o / ${MARGIN.toFixed(1)}); }
+`;
+
 /** One direction's worth: whether light from there reaches each spot of the boards' level and of the desk. */
 const GATHER_FRAGMENT = /* glsl */ `
 uniform highp sampler2DShadow uProbe;
@@ -223,8 +268,11 @@ uniform mat4 uProbeMatrix;
 uniform vec4 uRect; // x, z, width, depth
 uniform vec2 uSize;
 uniform vec2 uBlur; // on the boards, and on the desk
+uniform float uGrows; // how much more on the desk, for each mm past what's on it
 uniform vec4 uAdd;
-float reaches(float x, float y, float z, float blur) {
+uniform vec4 uBox; // what's on the desk: from (x, z) to (x, z)
+uniform float uPast;
+${FAR_GLSL}float reaches(float x, float y, float z, float blur) {
   vec3 at = (uProbeMatrix * vec4(x, y, z, 1.0)).xyz;
   if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) return 1.0;
   float sum = 0.0;
@@ -235,9 +283,11 @@ float reaches(float x, float y, float z, float blur) {
   return sum * 0.25;
 }
 void main() {
-  vec2 p = uRect.xy + gl_FragCoord.xy / uSize * uRect.zw;
+  vec2 at = uRect.xy + gl_FragCoord.xy / uSize * uRect.zw;
+  vec2 past = farOut(max(at - uBox.zw, 0.0)) - farOut(max(uBox.xy - at, 0.0));
+  vec2 p = clamp(at, uBox.xy, uBox.zw) + past;
   float board = reaches(p.x, ${(H + LIFT).toFixed(2)}, p.y, uBlur.x);
-  float desk = reaches(p.x, ${LIFT.toFixed(2)}, p.y, uBlur.y);
+  float desk = reaches(p.x, ${LIFT.toFixed(2)}, p.y, max(uBlur.y, uGrows * length(past)));
   gl_FragColor = vec4(board, desk, board, desk) * uAdd;
 }
 `;
@@ -365,7 +415,10 @@ export class Grounding {
       uRect: { value: new THREE.Vector4() },
       uSize: { value: new THREE.Vector2() },
       uBlur: { value: new THREE.Vector2() },
+      uGrows: { value: 0 },
       uAdd: { value: new THREE.Vector4() },
+      uBox: { value: new THREE.Vector4() },
+      uPast: { value: MARGIN },
     },
     ...ADDING,
   });
@@ -404,12 +457,22 @@ export class Grounding {
   /**
    * `blur` softens a direction's shadows by that many of the shadow map's own dots. On the desk they're
    * softened by `apart` mm too: as far as the next direction puts the shadow of a board's edge (further, the
-   * lower the light comes in), which is long and straight enough for the shadows to show one by one.
+   * lower the light comes in), which is long and straight enough for the shadows to show one by one. The lamp's are
+   * softer by `grows` mm for each mm they fall past everything: a tall thing's are further apart than a board's there.
    */
-  private readonly directions: { dir: THREE.Vector3; add: THREE.Vector4; blur: number; apart: number }[] = [];
+  private readonly directions: {
+    dir: THREE.Vector3;
+    add: THREE.Vector4;
+    blur: number;
+    apart: number;
+    grows: number;
+  }[] = [];
   private bounds = new THREE.Box3();
   /** The area the picture being painted covers: x, z, width, depth. */
   private rect = new THREE.Vector4(0, 0, 1, 1);
+  /** What was on the desk when it was begun: from (x, z) to (x, z), and how far past that it keeps shade. */
+  private readonly box = new THREE.Vector4();
+  private past = MARGIN;
   private readonly sphere = new THREE.Sphere();
   /** The next direction to draw; past the last when the picture is finished. */
   private at = 0;
@@ -465,6 +528,7 @@ export class Grounding {
         add: new THREE.Vector4(1 / q.sky, 1 / q.sky, 0, 0),
         blur: 2.2,
         apart: Math.min(7, (H * Math.sqrt(Math.PI / q.sky)) / y ** 3),
+        grows: 0,
       });
     }
     const side = new THREE.Vector3(0, 1, 0).cross(LIGHT_DIRECTION).normalize();
@@ -479,6 +543,9 @@ export class Grounding {
         add: new THREE.Vector4(0, 0, 1 / q.sun, 1 / q.sun),
         blur: 1.1,
         apart: (H * LAMP_SPREAD * Math.sqrt(Math.PI / q.sun)) / LIGHT_DIRECTION.y ** 2,
+        grows:
+          (LAMP_SPREAD * Math.sqrt(Math.PI / q.sun)) /
+          (LIGHT_DIRECTION.y * Math.hypot(LIGHT_DIRECTION.x, LIGHT_DIRECTION.z)),
       });
     }
     this.ready = false;
@@ -551,6 +618,8 @@ export class Grounding {
     [this.shown, this.next] = [this.next, this.shown];
     groundUniforms.uGroundMap.value = this.shown.texture;
     groundUniforms.uGroundRect.value.set(this.rect.x, this.rect.y, 1 / this.rect.z, 1 / this.rect.w);
+    groundUniforms.uGroundBox.value.copy(this.box);
+    groundUniforms.uGroundPast.value = this.past;
     groundUniforms.uGroundOn.value = 1;
     this.ready = true;
     this.drawHeights(scene);
@@ -564,6 +633,8 @@ export class Grounding {
     // Square pixels: as wide as it is deep.
     const size = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) + 2 * MARGIN;
     this.rect.set((b.min.x + b.max.x - size) / 2, (b.min.z + b.max.z - size) / 2, size, size);
+    this.box.set(b.min.x, b.min.z, b.max.x, b.max.z);
+    this.past = shadeReach(b.max.y);
     b.getBoundingSphere(this.sphere);
     const cam = this.probe.shadow.camera;
     const reach = this.sphere.radius + 12;
@@ -597,7 +668,7 @@ export class Grounding {
   }
 
   private draw(scene: THREE.Scene, i: number): void {
-    const { dir, add, blur, apart } = this.directions[i];
+    const { dir, add, blur, apart, grows } = this.directions[i];
     const r = this.renderer;
     const { probe } = this;
     const reach = this.sphere.radius + 12;
@@ -614,10 +685,13 @@ export class Grounding {
     u.uProbe.value = depth;
     u.uProbeMatrix.value.copy(probe.shadow.matrix);
     u.uRect.value.copy(this.rect);
+    u.uBox.value.copy(this.box);
+    u.uPast.value = this.past;
     u.uSize.value.set(this.next.width, this.next.height);
     const across = probe.shadow.camera.right - probe.shadow.camera.left;
     const onBoards = blur / probe.shadow.mapSize.x;
     u.uBlur.value.set(onBoards, Math.max(onBoards, apart / across));
+    u.uGrows.value = grows / across;
     u.uAdd.value.copy(add);
     r.autoClear = false;
     r.setRenderTarget(this.next);
