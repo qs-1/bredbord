@@ -6,7 +6,7 @@ A free 3D breadboard simulator that runs in the browser.
 
 ![An 8-bit computer on fourteen breadboards, counting through the Fibonacci numbers](media/bredbord.gif)
 
-Ben Eater's breadboard computer [videos](https://www.youtube.com/playlist?list=PLowKtXNTBypGqImE405J2565dvjafglHU) were a huge inspiration for this. Most of the chips from his 8-bit and 6502 builds are here, and a whole [8-bit computer](https://bredbord.vercel.app/app/?example=6) is one of the examples. There are probably some issues so beware.
+Ben Eater's breadboard computer [videos](https://www.youtube.com/playlist?list=PLowKtXNTBypGqImE405J2565dvjafglHU) were a huge inspiration for this. Most of the chips from his 8-bit and 6502 builds are here, and a whole [8-bit computer](https://bredbord.vercel.app/app/?example=6) is one of the thirteen examples. There are probably some issues so beware.
 
 There's also an Android app, with the same simulator and Community: [bredbord-app](https://github.com/qs-1/bredbord-app).
 
@@ -19,11 +19,11 @@ On a phone, the site opens the app's own screens in the browser.
 ![Every part](media/parts.png)
 
 - Breadboards, power rails, a power module (5 V / 3.3 V)
-- Resistors, capacitors, LEDs, RGB LEDs, diodes, transistors, an IRLZ44N MOSFET, potentiometers, 5 V and 3.3 V regulators
+- Resistors, resistor networks, capacitors, LEDs, RGB LEDs, diodes, transistors, an IRLZ44N MOSFET, potentiometers, 5 V and 3.3 V regulators
 - Push buttons, slide switches, DIP switches, a 4×4 keypad, a joystick, an infrared remote and its receiver
 - 7-segment displays, LED bar graph, 16×2 LCD (with or without I2C), 0.96" OLED, 1.8" ST7735 TFT, a TM1637 clock display, an 8×8 MAX7219 matrix, WS2812 stick and ring
 - Sensors: light, thermistor, TMP36, DS18B20, DHT11, DHT22, BME280, MPU-6050, HC-SR04, HC-SR501, and a DS3231 clock
-- A servo, a DC motor, a stepper motor with its driver, a relay, buzzers, a small speaker, and one on a MAX98357A
+- A servo, a DC motor, a stepper motor with its driver, L293D and ULN2003A motor drivers, a relay, buzzers, a small speaker, and one on a MAX98357A
 - 74LS00, 02, 04, 08, 10, 11, 14, 27, 32, 47, 74, 76, 86, 107, 125, 138, 139, 157, 161, 173, 189, 193, 245, 273, 283, 74HC153, 165, 595, NE555
 - LM358, MCP6002, TL072 and LM741 op-amps, LM393 comparator
 - 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU
@@ -31,7 +31,7 @@ On a phone, the site opens the app's own screens in the browser.
 - A bench supply, a signal generator that can also play a guitar, drums, a sound file, or your own guitar or microphone live, a multimeter, a two-channel oscilloscope and logic probes
 - Raspberry Pi Pico (MicroPython, or any RP2040 `.uf2`; Doom comes with it)
 
-Probes read I2C, SPI, serial and LED data off the wires, and can be listened to: play a guitar into the [fuzz pedal](https://bredbord.vercel.app/app/?example=12) and hear what each part of it does. Any circuit can be seen as a schematic.
+Probes read I2C, SPI, serial and LED data off the wires, and can be listened to: play a guitar into the [fuzz pedal](https://bredbord.vercel.app/app/?example=12) and hear what each part of it does. Any circuit can be seen as a schematic, and common wiring mistakes are pointed out.
 
 ![The 6502 Hello world example: a W65C02S, an EEPROM holding its program and an LCD that types Hello, world!](media/6502.gif)
 

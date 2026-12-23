@@ -60,7 +60,8 @@ this version doesn't know can be looked at and run, but is never saved over.
   adds up a shadow map drawn from many directions, a few each frame at the pace the graphics card
   keeps, and only when something has moved. A second small picture holds the coloured light thrown by
   LEDs and screens. Every material on the desk reads both (`grounded`), so a frame costs the same
-  however much is lit.
+  however much is lit. The desk past what's on it is drawn smaller the further out it is, so a scope's
+  long shadow fits and the ones on the boards stay sharp.
 - What metal and plastic reflect is a small painted room (`studio.ts`). The board's holes are flat,
   with their depth worked out per pixel (`holes.ts`).
 - An LED's light is another small picture (`paintSpill` in `grounding.ts`), painted when what's lit
