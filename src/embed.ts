@@ -14,6 +14,7 @@ import { logicLevel } from './engine/sim/chips';
 import './embed.css';
 import { EXAMPLES } from './app/example';
 import { SceneSync } from './app/scene-sync';
+import { isMuted, setMuted } from './app/pico/host';
 import { Simulation } from './app/simulation';
 import { Store } from './app/store';
 import { Tools } from './app/tools/tools';
@@ -73,6 +74,8 @@ export type ToDesk =
   | { type: 'speed'; scale: number }
   /** Probe traces wanted (the app's Probes panel is open), over the last `span` seconds of circuit time; or not. */
   | { type: 'traces'; on: boolean; span?: number }
+  /** Headphones on this probe (a lane's `id`), or off. */
+  | { type: 'listen'; id: string | null }
   /** The selected memory chip's hex view from this address. */
   | { type: 'memoryFrom'; from: number }
   /** Fills the selected EEPROM: erased (preset null) or with ready-made contents (an index into `memory.presets`). */
@@ -118,6 +121,8 @@ export type ToDesk =
       snapping?: boolean;
       /** How wires are laid out: side by side in bundles (tidy, the default) or each on its own (classic). */
       wires?: 'tidy' | 'classic';
+      /** Nothing on the desk makes a sound. */
+      muted?: boolean;
     };
 
 export type FromDesk =
@@ -189,9 +194,21 @@ export type FromDesk =
   /**
    * The probes' traces over the last `span` seconds, while the app asks for them. Each lane is `cols`
    * columns, a letter each: h high, l low, m in between, z floating, x both high and low (it switched
-   * within the column), '.' nothing yet.
+   * within the column), '.' nothing yet. `heard` is whether it's being listened to, and what's in the way
+   * if it can't be heard.
    */
-  | { type: 'traces'; span: number; lanes: { ref: string; color: string; reading: string; cols: string }[] }
+  | {
+      type: 'traces';
+      span: number;
+      lanes: {
+        id: string;
+        ref: string;
+        color: string;
+        reading: string;
+        cols: string;
+        heard: 'no' | 'yes' | 'slow' | 'muted';
+      }[];
+    }
   /** The circuit just changed by the user's hand; the app may give a light vibration. */
   | { type: 'bump' }
   /** The picture asked for, with which kind it is. */
@@ -422,7 +439,7 @@ async function start(): Promise<void> {
         : Number.isFinite(last)
           ? `${last.toFixed(2)} V`
           : 'Floating';
-      return { ref: `P${i + 1}`, color: probeColor(i), reading, cols };
+      return { id: p.id, ref: `P${i + 1}`, color: probeColor(i), reading, cols, heard: sim.heard(p.id) };
     });
     post({ type: 'traces', span: traceSpan, lanes });
   };
@@ -617,6 +634,10 @@ async function start(): Promise<void> {
         tracesOn = m.on;
         if (m.on) sendTraces();
         return;
+      case 'listen':
+        sim.listen(m.id);
+        if (tracesOn) sendTraces();
+        return;
       case 'codeOpen':
         if (m.on) code.open(tools.selection?.kind === 'part' ? tools.selection.id : undefined);
         else {
@@ -681,6 +702,10 @@ async function start(): Promise<void> {
         if (m.snapping !== undefined) tools.snapping = m.snapping;
         sync.wires.setQuality(m.graphics === 'low' ? 'fast' : 'smooth');
         sync.wires.setStyle(m.wires ?? 'tidy');
+        if (!!m.muted !== isMuted()) {
+          setMuted(!!m.muted);
+          if (tracesOn) sendTraces();
+        }
         view.setLow(m.graphics === 'low');
         view.invalidateShadows();
         return;
