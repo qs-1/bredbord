@@ -213,6 +213,20 @@ describe('reading saved circuits', () => {
     expect(notes).toEqual(['Skipped 5 wires to missing holes', 'Skipped 1 invalid item']);
   });
 
+  it('gives new pieces ids of their own, however big the numbers in the file', () => {
+    const doc = createDoc();
+    doc.wires.push({
+      id: 'w99999999999999999999',
+      a: { board: 'b1', hole: 'a1' },
+      b: { board: 'b1', hole: 'a9' },
+      color: 'red',
+    });
+    for (const nextId of [1, 1e300]) {
+      const { nextId: next } = read({ ...JSON.parse(JSON.stringify(doc)), nextId }).doc;
+      expect(`w${next + 1}`).not.toBe(`w${next}`);
+    }
+  });
+
   it('leaves out an EEPROM image too big for any chip', () => {
     const doc = createDoc();
     doc.parts.push({

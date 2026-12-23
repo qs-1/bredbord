@@ -27,6 +27,9 @@ export interface Junction {
   ohms: number;
 }
 
+/** What one that only lets current through one way goes by where a curve's asked for: it has none. */
+const VALVE: Junction = { amps: 1, volts: 0, slope: 1, ohms: 0 };
+
 /** kT/q in a warm room, volts. */
 export const THERMAL = 0.02585;
 
@@ -94,6 +97,8 @@ const MOST_PASSES = 14;
 const PATIENCE = 9;
 /** A junction that has moved less than this since the last look is right to its square: while it carries much, and not. */
 const [STILL, STILL_FAINT] = [1e-4, 1e-3];
+/** So close to where a valve opens, volts, it makes no difference whether it's open. */
+const SHUT = 1e-7;
 /** Currents too small for that to matter, and too small for anything to, amps. */
 const [FAINT, SILENT] = [1e-6, 1e-12];
 /** The longest stretch worked ahead, steps. */
@@ -179,6 +184,8 @@ export class Stepped {
   private readonly dB: number[] = [];
   private readonly dOf: Junction[] = [];
   private readonly dOn: boolean[] = [];
+  /** For one that's a valve, its conductance and the voltage it opens at; null for a real diode. */
+  private readonly dValve: ([g: number, volts: number] | null)[] = [];
   private readonly qC: number[] = [];
   private readonly qB: number[] = [];
   private readonly qE: number[] = [];
@@ -320,7 +327,18 @@ export class Stepped {
     this.dA.push(a);
     this.dB.push(b);
     this.dOf.push(junction);
+    this.dValve.push(null);
     return this.dOn.push(true) - 1;
+  }
+
+  /**
+   * A conductance that only lets current through one way, from `a` to `b`: a chip's output that gives and doesn't
+   * take. It's counted among the diodes, and as straight as they're curved. `setValve` opens it.
+   */
+  valve(a: number, b: number): number {
+    const k = this.diode(a, b, VALVE);
+    this.dValve[k] = [0, 0];
+    return k;
   }
 
   transistor(c: number, b: number, e: number, model: TransistorModel): number {
@@ -370,6 +388,17 @@ export class Stepped {
     if (!this.due.length && this.dOn[k] === on) return;
     this.due.push(() => {
       this.dOn[k] = on;
+      if (this.el) this.powerDiode(k);
+    });
+  }
+
+  /** Valve `k` carries `g` times what there is over `volts` across it from now on; with `g` 0, nothing. */
+  setValve(k: number, g: number, volts: number): void {
+    const [was, at] = this.dValve[k]!;
+    const opens = g ? volts : 0;
+    if (!this.due.length && was === g && at === opens) return;
+    this.due.push(() => {
+      this.dValve[k] = [g, opens];
       if (this.el) this.powerDiode(k);
     });
   }
@@ -1267,7 +1296,7 @@ export class Stepped {
   private plans(at: Plan['at'], doubles: number): Plan {
     const { m, el, lates } = this;
     return {
-      ...{ m, doubles, lates, at, leak: G_LEAK, patience: PATIENCE, still: STILL, stillFaint: STILL_FAINT },
+      ...{ m, doubles, lates, at, leak: G_LEAK, patience: PATIENCE, still: STILL, stillFaint: STILL_FAINT, shut: SHUT },
       ...{ rhs: el.rhs, lateFrom: el.lateFrom, lateTo: el.lateTo },
       ...{ reduce: el.reduce, forward: el.forward, solveLate: el.solveLate, back: el.back },
       sources: Int32Array.from(this.sNet),
@@ -1277,7 +1306,9 @@ export class Stepped {
         a: this.wA.slice(first, first + n),
         b: this.wB.slice(first, first + n),
       })),
-      diodes: this.dA.map((a, k) => ({ a, b: this.dB[k], curve: this.dCurve[k], spot: this.dSpots[k] })),
+      diodes: this.dA.map((a, k) => ({
+        ...{ a, b: this.dB[k], curve: this.dValve[k] ? null : this.dCurve[k], spot: this.dSpots[k] },
+      })),
       transistors: this.qC.map((c, k) => ({
         ...{ c, b: this.qB[k], e: this.qE[k], curve: this.qCurve[k], spots: this.qSpots[k] },
         ...this.qOf[k],
@@ -1290,6 +1321,11 @@ export class Stepped {
   }
 
   private powerDiode(k: number): void {
+    const valve = this.dValve[k];
+    if (valve) {
+      [this.dAmps[k], this.dSat[k]] = valve;
+      return;
+    }
     const { amps, volts, slope } = this.dOf[k];
     this.dAmps[k] = this.dOn[k] ? amps : 0;
     this.dSat[k] = this.dOn[k] ? amps * Math.exp(-volts / slope) : 0;
@@ -1472,13 +1508,21 @@ export class Stepped {
       else A[rhs + r] -= g * x[c];
     };
     for (let d = 0; d < nD; d++) {
-      const { slope, volts, ohms } = this.dCurve[d];
-      const e = this.dAmps[d] * Math.exp((j[d] - volts) / slope);
-      const i = e - this.dSat[d];
-      const g = e / slope + G_LEAK;
-      // With its series resistance: the line through the same point, seen from outside.
-      const G = (jG[d] = g / (1 + g * ohms));
-      const line = (jLine[d] = i - G * (j[d] + ohms * i));
+      if (this.dValve[d]) {
+        // Already a line, or nothing.
+        const open = j[d] > this.dSat[d];
+        jG[d] = (open ? this.dAmps[d] : 0) + G_LEAK;
+        jLine[d] = open ? -(this.dAmps[d] * this.dSat[d]) : 0;
+      } else {
+        const { slope, volts, ohms } = this.dCurve[d];
+        const e = this.dAmps[d] * Math.exp((j[d] - volts) / slope);
+        const i = e - this.dSat[d];
+        const g = e / slope + G_LEAK;
+        // With its series resistance: the line through the same point, seen from outside.
+        jG[d] = g / (1 + g * ohms);
+        jLine[d] = i - jG[d] * (j[d] + ohms * i);
+      }
+      const [G, line] = [jG[d], jLine[d]];
       const [a, b] = [this.dA[d], this.dB[d]];
       const [aa, bb, ab, ba] = this.dSpots[d];
       if (a < m) A[rhs + a] -= line;
@@ -1528,6 +1572,13 @@ export class Stepped {
     for (let d = 0; d < nD; d++) {
       const across = x[this.dA[d]] - x[this.dB[d]];
       jI[d] = jLine[d] + jG[d] * across;
+      if (this.dValve[d]) {
+        // Right if it's on the side of where it opens that it was thought to be.
+        const [now, was] = [across - this.dSat[d], j[d] - this.dSat[d]];
+        if (this.dAmps[d] !== 0 && !(now * was > 0) && Math.abs(now) > SHUT) still = false;
+        j[d] += share * (across - j[d]);
+        continue;
+      }
       const next = limited(across - this.dCurve[d].ohms * jI[d], j[d], this.dCurve[d]);
       if (!atRest(next, j[d], this.dCurve[d])) still = false;
       j[d] += share * (next - j[d]);

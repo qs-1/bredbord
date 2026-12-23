@@ -445,7 +445,8 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     set: How bright, 0–7
     point: Whether the colon is lit, POINT_ON or POINT_OFF
     display: Which digit, 0–3, then a figure, 0–15
-    displayNum: A whole number
+    displayNum: A number, then how many decimals
+    displayStr: Text, going by if it's long
     clearDisplay: Nothing showing
   `),
   MD_Parola: list(`

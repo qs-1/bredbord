@@ -6,7 +6,7 @@ import { Store } from '../src/app/store';
 import { HINT_AFTER } from '../src/engine/check';
 import type { CircuitDoc, GeneratorDoc, MeterDoc, WireDoc } from '../src/engine/circuit';
 import { Connectivity } from '../src/engine/netlist';
-import { LOGIC_HIGH } from '../src/engine/sim/chips';
+import { LOGIC_HIGH, type ChipIO, type ChipState } from '../src/engine/sim/chips';
 import type { View } from '../src/view/view';
 import type { WireLevel } from '../src/view/wires';
 import { Bench, h, pinHole, rail, railNear, sameStrip } from './helpers/bench';
@@ -272,6 +272,63 @@ describe('the running circuit on the desk', () => {
     // An open input sits at 1.6 V: neither.
     store.update((d) => d.wires.push({ id: 'open', a: h(at(9)), b: h('j55'), color: 'blue' }));
     expect(levels().get('open')).toBe('Z');
+  });
+
+  it('says what’s wrong once it has lasted, with nothing in the circuit ticking', () => {
+    const { sim } = desk(
+      new Bench().part('r', 'resistor', ['a10', 'a15'], { value: 33 }).toRail('b10', 'T+').toRail('b15', 'T-').doc,
+    );
+    const says = (): string[] => sim.result.problems.map((p) => p.message);
+    sim.setRunning(true);
+    wait(0.1);
+    expect(says()).toEqual([]);
+    wait(0.5);
+    expect(says()).toEqual(['Too hot: 0.8 W in a resistor made for ¼ W.']);
+    expect(sim.running).toBe(false);
+
+    // 0.83 A from the power module, in resistors that stay cool.
+    const b = new Bench();
+    for (let i = 0; i < 20; i++)
+      b.part(`r${i}`, 'resistor', [`${i % 2 ? 'a' : 'b'}${10 + Math.floor(i / 2) * 2}`, `${i % 2 ? 'c' : 'd'}40`], {
+        value: 120,
+      });
+    for (let i = 0; i < 10; i++) b.toRail(`e${10 + i * 2}`, 'T+');
+    b.toRail('e40', 'T-');
+    const much = desk(b.doc).sim;
+    much.setRunning(true);
+    wait(0.6);
+    expect(much.result.problems.map((p) => p.message).join()).toMatch(/^Too much current from the power module/);
+  });
+
+  it('keeps what an EEPROM was sent in the circuit it was sent in, not in the next one opened', () => {
+    const with28C16 = (first: number): CircuitDoc => {
+      const b = new Bench().chip('u', '28C16', 20);
+      b.doc.parts.at(-1)!.data = btoa(String.fromCharCode(first));
+      return b.doc;
+    };
+    const { store, sim } = desk(with28C16(1));
+    const first = (): number => atob(store.doc.parts.find((p) => p.id === 'u')!.data!).charCodeAt(0);
+    const write = (value: number): void => {
+      const { chips } = (sim as unknown as { sim: { chips: { part: { id: string }; state: ChipState }[] } }).sim;
+      const chip = chips.find((c) => c.part.id === 'u')! as unknown as ChipIO & { state: ChipState };
+      chip.state.mem![0] = value;
+      chip.wrote();
+    };
+    sim.setRunning(true);
+    wait(0.2);
+    write(99);
+    sim.setRunning(false);
+    expect(first()).toBe(99);
+    store.replace(with28C16(77));
+    wait(1);
+    expect(first()).toBe(77);
+    // And with the power left on.
+    sim.setRunning(true);
+    wait(0.2);
+    write(99);
+    store.replace(with28C16(55));
+    wait(1);
+    expect(first()).toBe(55);
   });
 
   it('stops at a breakpoint as a loaded TTL output goes high', () => {

@@ -116,8 +116,8 @@ export const IR_MODEL: ChipModel = {
   eval(io, s) {
     const { low, wake } = (s.module as IrReceiver).run(io);
     io.set(OUT, low ? 0 : null);
-    // 0.6 mA for itself.
-    io.join!(0, 6e-4 / io.vcc);
+    // 0.4 mA for itself.
+    io.join!(0, 4e-4 / io.vcc);
     s.wake = wake;
   },
 };

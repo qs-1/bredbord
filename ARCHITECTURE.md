@@ -140,7 +140,9 @@ something feeding it changes.
 switches and wrong for anything that amplifies. So a cluster is gone through in small steps instead, with the real
 curves, where those show: with a transistor in it, a diode that isn't an LED, or an LED or op-amp beside a capacitor or
 the signal generator (`bends` in `makeCluster`). The curves are Shockley's for a junction and Ebers and Moll's for a
-transistor, and an op-amp has a bandwidth and a slew rate.
+transistor, and an op-amp has a bandwidth and a slew rate. A chip's output that only gives or only takes (`oneWay` in
+its model: a regulator, a motor driver, a TMP36) is a valve in both: nothing one way, and the other way a resistance
+past a voltage, which the chip changes as it goes. It's no reason by itself to go through a cluster in steps.
 
 - Once nothing in it moves it rests, and costs nothing till something disturbs it. An oscillator stands still too,
   balanced on a point, so `modes.ts` first asks whether any way it could move would grow; if one would, it's started.

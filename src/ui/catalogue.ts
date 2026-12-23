@@ -221,7 +221,7 @@ function build(): CatalogueEntry[] {
     'Keypad',
     '16 keys, 4 × 4',
     'Switches and displays',
-    'keyboard matrix membrane number pad buttons pin code',
+    '4x4 keyboard matrix membrane number pad buttons pin code',
   );
   module(
     'joystick-ky023',

@@ -75,6 +75,9 @@ interface Way {
   ohms: number;
 }
 
+/** Grounds joined by less than this are one: a meter measuring the current, or a resistor to measure it across. */
+const SAME_GROUND = 10;
+
 const isTwoLegged = (def: PartDef): boolean =>
   def.kind === 'resistor' || def.kind === 'led' || def.kind === 'diode' || def.kind === 'capacitor';
 
@@ -121,6 +124,12 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
       return [];
   }
 }
+
+/** Sensors that are only a resistor, by what to call them: they need another to make a voltage of it. */
+const BARE_SENSORS: Readonly<Record<string, string>> = {
+  'sensor-light': 'light sensor',
+  'sensor-thermistor': 'thermistor',
+};
 
 /** The lights in a part, as its anode and cathode pins. */
 function lampsOf(def: PartDef): [number, number][] {
@@ -221,7 +230,8 @@ export class Checker {
     // A part that has a problem of its own needs no hint too.
     const told = new Set(result.problems.map((p) => p.partId));
     const found = this.found.filter((p) => !p.partId || !told.has(p.partId));
-    if (this.rails.size) found.push(...this.dimLeds(result, told), ...this.unheldInputs(result));
+    if (this.rails.size)
+      found.push(...this.dimLeds(result, told), ...this.unheldInputs(result), ...this.noDivider(result));
     return found;
   }
 
@@ -604,6 +614,8 @@ export class Checker {
       join(nets);
       for (const n of grounds) if (same(n) !== same(grounds[0])) ground.set(same(n), same(grounds[0]));
     }
+    for (const [n, ways] of this.ways)
+      for (const { to, ohms } of ways) if (ohms <= SAME_GROUND && same(to) !== same(n)) ground.set(same(to), same(n));
     const [first, ...rest] = sources;
     const other = rest.find(
       (s) => find(s.nets[0]) === find(first.nets[0]) && same(s.grounds[0]) !== same(first.grounds[0]),
@@ -752,6 +764,38 @@ export class Checker {
       }
     }
     return best;
+  }
+
+  /**
+   * A light sensor or thermistor from a rail straight to an analog pin. Each is only a resistor: with no second one
+   * to share the voltage with, the pin is at the rail whatever the sensor feels, and the reading never moves.
+   */
+  private noDivider(result: SimResult): Problem[] {
+    const out: Problem[] = [];
+    for (const part of this.doc.parts) {
+      const name = BARE_SENSORS[part.def];
+      if (!name) continue;
+      const nets = part.pins.map((ref) => this.conn.netOf(ref));
+      for (const i of [0, 1]) {
+        const rail = this.rails.get(nets[1 - i]);
+        const others = (this.pins.get(nets[i]) ?? []).filter((p) => p.part !== part && p.def.kind !== 'capacitor');
+        const [mcu] = others;
+        if (!rail || this.rails.has(nets[i]) || others.length !== 1) continue;
+        if (mcu.def.kind !== 'nano' && mcu.def.kind !== 'pico') continue;
+        const pico = mcu.def.kind === 'pico';
+        const pin = (pico ? PICO_PIN_NAMES : NANO_PIN_NAMES)[mcu.i];
+        // A pin's own pull-up, or one it drives, isn't at the rail.
+        const off = (result.volts(part.pins[i]) ?? NaN) - rail.volts;
+        if (!(pico ? /^GP2[678]\b/ : /^A\d/).test(pin) || !(Math.abs(off) < 0.005)) continue;
+        const to = rail.volts > 0 ? 'GND' : pico ? '3V3' : '5V';
+        out.push({
+          partId: part.id,
+          message: `${pin} has only the ${name} on it, so it reads the same whatever happens. Add a 10 kΩ resistor from ${pin} to ${to}.`,
+          hint: true,
+        });
+      }
+    }
+    return out;
   }
 
   /** Inputs a microcontroller's program reads with nothing holding them: a button with no pull-up, mostly. */

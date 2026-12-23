@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CircuitDoc } from '../src/engine/circuit';
+import { createDoc, type CircuitDoc } from '../src/engine/circuit';
 import { buildNets } from '../src/engine/schematic/nets';
 import { drawSchematic, SHEET_H, SHEET_W } from '../src/engine/schematic/schematic';
 import { partRef, sourceRef } from '../src/ui/refs';
@@ -16,6 +16,21 @@ const refOf = (doc: CircuitDoc) => {
 const draw = (doc: CircuitDoc) => drawSchematic(doc, { refOf: refOf(doc), title: 'Test', date: '1 January 2026' });
 
 describe('schematic', () => {
+  it('puts nothing of its own into the page from a part’s id, which is whatever a shared file says', () => {
+    const doc = createDoc();
+    doc.parts.push({
+      id: 'x" onmouseover="alert(1)',
+      def: 'resistor',
+      pins: ['a10', 'a15'].map((hole) => ({ board: 'b1', hole })),
+      value: 1000,
+    });
+    const svg = draw(doc)
+      .sheets.map((s) => sheetSvg(s))
+      .join('');
+    expect(svg).toContain('data-part="x&quot; onmouseover=&quot;alert(1)"');
+    expect(svg).not.toContain('" onmouseover="');
+  });
+
   it('finds the examples', () => {
     expect(examples.length).toBeGreaterThanOrEqual(6);
   });

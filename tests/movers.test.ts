@@ -168,6 +168,31 @@ describe('an L293D', () => {
   });
 });
 
+describe('what an L293D stands', () => {
+  // Its second half pushes, into `ohms` or into the 100 nF everybody solders across a motor.
+  const loaded = (def: string, value: number): string[] => {
+    const b = new Bench().chip('u', 'L293D', 20);
+    const pin = (n: number): string => sameStrip(pinHole('L293D', 20, n));
+    for (const n of [1, 2, 7, 8]) b.toRail(pin(n), 'T+', 40);
+    b.toRail(pin(4), 'T-');
+    b.part('load', def, [pin(6).replace(/^./, pin(6)[0] === 'a' ? 'c' : 'h'), 'a50'], { value }).toRail(
+      'b50',
+      'T-',
+      50,
+    );
+    b.run();
+    const said = messages(b.sim.snapshot());
+    b.sim.advance(0.5);
+    return [...said, ...messages(b.sim.snapshot())];
+  };
+
+  it('is no less for a capacitor on its output, but is for what goes on', () => {
+    expect(loaded('cap-ceramic', 1e-7)).toEqual([]);
+    expect(loaded('resistor', 100)).toEqual([]);
+    expect(loaded('resistor', 4).join()).toMatch(/Too much output current: \d{3} mA on pin 6, limit 600 mA/);
+  });
+});
+
 describe('a ULN2003A', () => {
   const sink = (input: 'B+' | 'B-' | null, ohms: number): Bench => {
     const b = new Bench();
@@ -190,9 +215,10 @@ describe('a ULN2003A', () => {
 
   it('takes a couple of mA to drive, and says when an output carries too much', () => {
     expect(messages(sink('B+', 41).sim.snapshot())).toEqual([]);
-    expect(messages(sink('B+', 6).sim.snapshot()).join()).toMatch(
-      /Too much output current: 5\d\d mA on pin 16, limit 500 mA/,
-    );
+    const b = sink('B+', 6);
+    b.sim.snapshot();
+    b.sim.advance(0.5);
+    expect(messages(b.sim.snapshot()).join()).toMatch(/Too much output current: 5\d\d mA on pin 16, limit 500 mA/);
   });
 
   it('gives what a coil kicks back a way to COM', () => {

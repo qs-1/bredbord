@@ -1,9 +1,11 @@
-// The links along the bottom of the landing page, the logo in small in its pixel capitals; and on a phone,
+// The links along the bottom of the landing page, the logo in small in its pixel capitals, and the Examples heading; and on a phone,
 // the menu at the top left that holds Community and My circuits.
 
 import { pixelText } from '../ui/pixel-text';
 
-document.querySelectorAll<SVGSVGElement>('.foot svg[data-px]').forEach((svg) => pixelText(svg, svg.dataset.px ?? ''));
+document
+  .querySelectorAll<SVGSVGElement>('.foot svg[data-px], .made svg[data-px]')
+  .forEach((svg) => pixelText(svg, svg.dataset.px ?? ''));
 
 const bar = document.querySelector<HTMLElement>('.top');
 const menu = bar?.querySelector<HTMLButtonElement>('.menu');

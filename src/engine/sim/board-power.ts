@@ -14,7 +14,7 @@ const NANO_WATTS = 1;
 
 const [GND, PICO_GND] = [NANO_POWER.gnd[1], PICO_POWER.gnd[7]];
 
-function said(model: ChipModel, trouble: (r: Regulator) => { message: string; keep?: number } | null): ChipModel {
+function said(model: ChipModel, trouble: (r: Regulator) => ReturnType<NonNullable<ModuleState['trouble']>>): ChipModel {
   return {
     ...model,
     init: () => {
@@ -39,6 +39,7 @@ export const NANO_REGULATORS: readonly ChipModel[] = [
       return {
         message: `Its regulator is too hot: ${watts.toFixed(1)} W, limit ${NANO_WATTS} W. Use less than ${r.vin.toFixed(0)} V on VIN, or power the rest from somewhere else.`,
         keep: watts,
+        heat: true,
       };
     return null;
   }),

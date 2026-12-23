@@ -31,6 +31,8 @@ async function nano(pin: number | null, volts: number, load?: number) {
   const sim = new Simulator();
   sim.run(doc, new Connectivity(doc), new Set(), true);
   sim.advance(0.2);
+  sim.snapshot();
+  sim.advance(0.3);
   const r = sim.snapshot();
   return {
     doc,

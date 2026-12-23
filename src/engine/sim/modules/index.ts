@@ -33,8 +33,11 @@ import { TMP36_MODEL } from './tmp36';
 export interface ModuleState {
   /** What it's doing, in a few words for its card: "Turned to 90°". */
   says?(): string;
-  /** What's harming it or stopping it, as a problem of the circuit's: null for nothing. `keep` as in `Problem`. */
-  trouble?(): { message: string; keep?: number } | null;
+  /**
+   * What's harming it or stopping it, as a problem of the circuit's: null for nothing. `keep` as in `Problem`. One
+   * that's `heat` only counts once it has lasted: a capacitor filling makes no difference to a heatsink.
+   */
+  trouble?(): { message: string; keep?: number; heat?: true } | null;
   /** The sound it makes, for the speakers. */
   readonly sound?: Sounding;
 }

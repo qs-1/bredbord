@@ -206,6 +206,73 @@ describe('signals', () => {
     }
   });
 
+  it('come out of an amplifier on a regulator as they do on a supply, and cost no more', () => {
+    const fed = (part: string | null): { b: Bench; events: number; gain: number } => {
+      const b = driven({ volts: 0.002 });
+      // The top rails from a bench supply, and the bottom ones, which the amplifier's on, by way of the regulator.
+      b.doc.parts = [];
+      b.doc.supplies = [{ id: 's', x: -150, z: 100, volts: part ? 9 : 5, limit: 3 }];
+      b.doc.wires.push({ id: 's1', a: { board: 's', hole: '+' }, b: h('T+1'), color: 'red' });
+      b.doc.wires.push({ id: 's2', a: { board: 's', hole: '-' }, b: h('T-2'), color: 'black' });
+      if (part) {
+        b.part('u', part, ['a10', 'a11', 'a12']).toRail('b10', 'T+', 8).toRail('b11', 'T-', 8).wire('b12', 'B+4');
+        b.part('co', 'cap-electrolytic', ['B+6', 'T-6'], { value: 1e-5 });
+      } else b.wire('T+4', 'B+4');
+      b.part('q', '2N3904', ['a30', 'a31', 'a32']).part('rc', 'resistor', ['b32', 'B+37'], { value: 2200 });
+      b.part('r1', 'resistor', ['b31', 'B+31'], { value: 33_000 });
+      b.part('r2', 'resistor', ['c31', railNear('T-', 31)], { value: 10_000 });
+      b.part('re', 'resistor', ['b30', railNear('T-', 25)], { value: 470 });
+      b.part('cin', 'cap-electrolytic', ['d31', 'b5'], { value: 1e-6 });
+      b.part('ce', 'cap-electrolytic', ['c30', railNear('T-', 40)], { value: 100e-6 });
+      const gain = hear(start(b), 'c32', 0.15).height / 0.001;
+      let events = 0;
+      b.sim.watcher = () => events++;
+      b.sim.advance(0.1);
+      return { b, events, gain };
+    };
+    const [plain, regulated] = [fed(null), fed('L7805')];
+    expect(regulated.b.v('B+37')).toBeCloseTo(5, 3);
+    expect(regulated.gain / plain.gain).toBeCloseTo(1, 2);
+    // It looked at what it gives ten thousand times a second.
+    expect(regulated.events).toBeLessThan(plain.events + 50);
+  });
+
+  it('leave a sensor and a regulator beside them giving what they give', () => {
+    // A TMP36 with a capacitor on it, straight and by way of a transistor: it read 0 V.
+    const t = new Bench().part('t', 'sensor-tmp36', ['a10', 'a11', 'a12']).toRail('b10', 'T+').toRail('b12', 'T-');
+    start(t);
+    const alone = t.v('c11');
+    t.part('c', 'cap-ceramic', ['b11', 'b18'], { value: 1e-7 }).toRail('c18', 'T-');
+    expect(alone).toBeGreaterThan(0.6);
+    start(t).sim.advance(0.01);
+    expect(t.v('c11')).toBeCloseTo(alone, 4);
+    t.part('q', '2N3904', ['a30', 'a31', 'a32']).part('rb', 'resistor', ['d11', 'b31'], { value: 100_000 });
+    t.toRail('b30', 'T-').part('rc', 'resistor', ['b32', 'b40'], { value: 1000 }).toRail('c40', 'T+', 40);
+    start(t).sim.advance(0.01);
+    expect(t.v('c11')).toBeCloseTo(alone, 3);
+
+    // A regulator with too little to go on, and one that's shorted, each with a transistor on its output.
+    const on = (volts: number, ohms: number): Bench => {
+      const b = new Bench(false);
+      b.doc.parts = [];
+      b.doc.supplies = [{ id: 's', x: -150, z: 0, volts, limit: 3 }];
+      b.doc.wires.push({ id: 's1', a: { board: 's', hole: '+' }, b: h('T+1'), color: 'red' });
+      b.doc.wires.push({ id: 's2', a: { board: 's', hole: '-' }, b: h('T-1'), color: 'black' });
+      b.part('u', 'L7805', ['a10', 'a11', 'a12']).toRail('b10', 'T+').toRail('b11', 'T-');
+      b.part('r', 'resistor', ['c12', 'c20'], { value: ohms }).toRail('d20', 'T-');
+      b.part('q', '2N3904', ['a30', 'a31', 'a32']).toRail('b30', 'T-');
+      b.part('rb', 'resistor', ['d12', 'b31'], { value: 100_000 }).part('rc', 'resistor', ['e12', 'b32'], {
+        value: 1000,
+      });
+      start(b).sim.advance(0.01);
+      return b;
+    };
+    expect(on(5, 1000).v('b12')).toBeCloseTo(3.3, 1);
+    const short = on(9, 0.1);
+    expect(short.v('b12')).toBeCloseTo(0.15, 2);
+    expect(short.sim.snapshot().supplies.get('s')!.amps).toBeCloseTo(1.505, 1);
+  });
+
   it('go on through a change to the circuit, with the capacitors as they were', () => {
     const b = amplifier(0.01, true);
     b.sim.advance(0.06);

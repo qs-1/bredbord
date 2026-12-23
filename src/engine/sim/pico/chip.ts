@@ -239,14 +239,14 @@ export class PicoRun {
 
   /**
    * Header pins wired to something that are inputs with no pull and nothing holding them. They all start with
-   * a pull-down, so one without is one the program set up to read.
+   * a pull-down, so one without is one the program set up to read. Somebody looking at one is nothing on it.
    */
   get unheld(): number[] {
     const { io, pins } = this;
     if (!io || this.held || this.saving || !(this.x || (this.thread && this.runs))) return [];
     const loose = this.wired & ~this.tapped & ~(pins.oe | pins.up | pins.down);
     return HEADER_GPIOS.map((g) => ((loose >> g) & 1 ? PICO_GPIO_PIN[g] : 0)).filter(
-      (pin) => pin && Number.isNaN(io.volts(pin)),
+      (pin) => pin && Number.isNaN(io.volts(pin)) && io.connected?.(pin, 'parts'),
     );
   }
 
@@ -292,11 +292,16 @@ export class PicoRun {
       if (this.saving) this.saving = { step: 'boot', heard: '', since: 0 };
     }
     this.rewire();
-    const now = (io.now - this.start) * 1e6;
+    let now = (io.now - this.start) * 1e6;
     if (!x) return this.follow(now);
     if (this.land(now)) return this.next(now, true);
     // Still ahead of the circuit: wait for the next change it has, or its own time.
-    if (x.rp_now_us() > now + SAME) return this.next(now, false);
+    const over = x.rp_now_us() - now;
+    if (over > SAME) {
+      if (!this.woken(now, over)) return this.next(now, false);
+      this.start -= over / 1e6;
+      now += over;
+    }
     // What's on the pin it has just changed hasn't had its say yet: what it answers, or when it's going to.
     if (now === this.landed) return this.next(now, true);
     // Caught up with the circuit: on from here, with what the circuit has on its pins now.
@@ -428,6 +433,17 @@ export class PicoRun {
     if (since > CALM && own) this.spoke = this.io.now;
     this.apace = since > CALM ? Infinity : Math.min(since, this.apace * 1.1);
     this.stirred = now;
+  }
+
+  /**
+   * Whether the other chip has just broken a silence, with this one `over` µs ahead of it. Then this one's clock goes
+   * on by that much and it hears of it there and then: told late, it would miss a start bit shorter than that.
+   */
+  private woken(now: number, over: number): boolean {
+    if (over > SLACK + SAME || now - this.stirred <= CALM || this.queue.length || this.pictures.length) return false;
+    return HEADER_GPIOS.some(
+      (g) => (this.shared >> g) & 1 && this.io.get(PICO_GPIO_PIN[g]) !== ((this.inputs >> g) & 1),
+    );
   }
 
   /** See `ChipState.slack`: a small part of the time between two changes, while there are any. */

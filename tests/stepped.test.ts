@@ -26,6 +26,7 @@ function anyCircuit(seed: number, made: boolean): { s: Stepped; m: number } {
   };
   const upTo = (n: number): number => Math.floor(next() * n);
   const between = (a: number, b: number): number => a * (b / a) ** next();
+  const valves = Math.max(0, (Math.abs(seed) % 9) - 6);
   const m = 3 + upTo(9);
   // 0 V, 9 V and −9 V are held.
   const s = new Stepped(m, [0, 9, -9], made);
@@ -41,6 +42,11 @@ function anyCircuit(seed: number, made: boolean): { s: Stepped; m: number } {
   for (let i = 0; i < diodes; i++) {
     const a = upTo(m);
     s.diode(a, other(a), { amps: D.is, volts: 0, slope: D.slope, ohms: 0.568 });
+  }
+  // In every third one, a valve or two: a chip's output that only gives.
+  for (let i = 0; i < valves; i++) {
+    const a = upTo(m);
+    s.setValve(s.valve(a, other(a)), 1 / between(0.1, 1000), between(0.1, 5));
   }
   for (let i = 0; i < transistors; i++) {
     const b = upTo(m);
@@ -107,6 +113,43 @@ describe('the stepped solver', () => {
       return read;
     });
     a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 4));
+  });
+
+  it('lets current through a valve one way, as straight as a resistor, and as much as it’s set to', () => {
+    for (const made of [true, false]) {
+      // 9 V by way of a valve to a capacitor and 100 Ω, with a sine and a transistor there for it to have to step.
+      const s = new Stepped(4, [0, 9], made);
+      const k = s.valve(5, 0);
+      s.capacitor(0, 4, 1e-6);
+      s.conductance(0, 4, 1 / 100);
+      s.source(1, 1 / 50, sine(0.01));
+      s.conductance(1, 2, 1 / 1000);
+      s.conductance(5, 2, 1 / 1e6);
+      s.conductance(5, 3, 1 / 1000);
+      s.transistor(3, 2, 4, Q);
+      s.begin(0);
+      let t = 0;
+      const after = (seconds: number): number => {
+        for (t += seconds; s.front < t;) s.ahead(s.front);
+        s.read(t);
+        return s.volts[0];
+      };
+      expect(after(1e-3)).toBeCloseTo(0, 6);
+      s.setValve(k, 1 / 10, 1.7);
+      s.disturb(t);
+      expect(after(5e-3)).toBeCloseTo(((9 - 1.7) * 100) / 110, 5);
+      expect(s.current[0]).toBeCloseTo((9 - 1.7) / 110, 6);
+      // 9 V less more than it's charged to: shut, it holds nothing back and gives nothing.
+      s.setValve(k, 1 / 10, 5);
+      s.disturb(t);
+      expect(after(3e-5)).toBeCloseTo(((9 - 1.7) * 100 * Math.exp(-0.3)) / 110, 2);
+      expect(s.current[0]).toBeCloseTo(0, 9);
+      expect(after(5e-3)).toBeCloseTo(((9 - 5) * 100) / 110, 5);
+      s.setValve(k, 0, 0);
+      s.disturb(t);
+      expect(after(5e-3)).toBeCloseTo(0, 5);
+      expect(s.compiled).toBe(made);
+    }
   });
 
   it('charges a capacitor and fills a coil at the pace they should', () => {

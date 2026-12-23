@@ -96,7 +96,8 @@ export interface Plan {
   sources: Int32Array;
   caps: { a: number; b: number; farads: number }[];
   coils: { first: number; n: number; K: number; a: number[]; b: number[] }[];
-  diodes: { a: number; b: number; curve: CurveOf; spot: readonly number[] }[];
+  /** Those without a curve are valves: conductances that only let current through one way. */
+  diodes: { a: number; b: number; curve: CurveOf | null; spot: readonly number[] }[];
   transistors: {
     c: number;
     b: number;
@@ -123,6 +124,8 @@ export interface Plan {
   patience: number;
   still: number;
   stillFaint: number;
+  /** So close to where a valve opens it makes no difference whether it's open, volts. */
+  shut: number;
 }
 
 /** Numbers kept for each amplifier in `aLim`: its limits, and whether it has any power. */
@@ -228,12 +231,20 @@ export function kernel(
   put(set(GOOD, i32(1)));
 
   plan.diodes.forEach(({ a, b, curve, spot }, d) => {
-    const { slope, volts, ohms } = curve;
-    put(set(E, mul(load(at.dAmps + d), call(EXP, mul(sub(load(at.j + d), f64(volts)), f64(1 / slope))))));
-    put(set(U, sub(get(E), load(at.dSat + d))));
-    put(set(GF, add(mul(get(E), f64(1 / slope)), f64(plan.leak))));
-    put(set(V, div(get(GF), add(f64(1), mul(get(GF), f64(ohms))))));
-    put(set(P, sub(get(U), mul(get(V), add(load(at.j + d), mul(f64(ohms), get(U)))))));
+    if (curve) {
+      const { slope, volts, ohms } = curve;
+      put(set(E, mul(load(at.dAmps + d), call(EXP, mul(sub(load(at.j + d), f64(volts)), f64(1 / slope))))));
+      put(set(U, sub(get(E), load(at.dSat + d))));
+      put(set(GF, add(mul(get(E), f64(1 / slope)), f64(plan.leak))));
+      put(set(V, div(get(GF), add(f64(1), mul(get(GF), f64(ohms))))));
+      put(set(P, sub(get(U), mul(get(V), add(load(at.j + d), mul(f64(ohms), get(U)))))));
+    } else {
+      // A valve's conductance and where it opens are kept where a diode's amps are.
+      const [g, opens] = [load(at.dAmps + d), load(at.dSat + d)];
+      const open = gt(load(at.j + d), opens);
+      put(set(V, add(either(open, g, f64(0)), f64(plan.leak))));
+      put(set(P, either(open, neg(mul(g, opens)), f64(0))));
+    }
     put(store(at.jG + d, get(V)), store(at.jLine + d, get(P)));
     if (a < m) put(less(rhs + a, get(P)));
     if (b < m) put(plus(rhs + b, get(P)));
@@ -339,6 +350,8 @@ export function kernel(
   for (const b of sums(plan.solveLate)) out.push(b);
   for (const n of lates) put(store(at.x + n, load(rhs + n)));
 
+  /** How much of the way it goes at each look. */
+  const share = either(ltInt(get(PASS), i32(plan.patience)), f64(1), f64(0.5));
   /** Moves junction `d` on to U, or as far towards it as it's let, and sees whether that was far. */
   const moveOn = (d: number, { slope, critical, silent, faint, top }: CurveOf): void => {
     put(set(V, load(at.j + d)), set(P, max(get(V), f64(critical))));
@@ -354,14 +367,23 @@ export function kernel(
       and(le(get(Q), f64(plan.stillFaint)), lt(get(T), f64(faint))),
     );
     put(iff(not(still), set(GOOD, i32(0))));
-    const share = either(ltInt(get(PASS), i32(plan.patience)), f64(1), f64(0.5));
     put(store(at.j + d, add(get(V), mul(share, sub(get(U), get(V))))));
   };
   plan.diodes.forEach(({ a, b, curve }, d) => {
     put(set(E, sub(x(a), x(b))));
     put(set(F, add(load(at.jLine + d), mul(load(at.jG + d), get(E)))), store(at.jI + d, get(F)));
-    put(set(U, sub(get(E), mul(f64(curve.ohms), get(F)))));
-    moveOn(d, curve);
+    if (curve) {
+      put(set(U, sub(get(E), mul(f64(curve.ohms), get(F)))));
+      moveOn(d, curve);
+      return;
+    }
+    put(set(P, sub(get(E), load(at.dSat + d))), set(V, load(at.j + d)));
+    const right = or(
+      or(eq(load(at.dAmps + d), f64(0)), gt(mul(get(P), sub(get(V), load(at.dSat + d))), f64(0))),
+      le(abs(get(P)), f64(plan.shut)),
+    );
+    put(iff(not(right), set(GOOD, i32(0))));
+    put(store(at.j + d, add(get(V), mul(share, sub(get(E), get(V))))));
   });
   plan.transistors.forEach(({ c, b, e, pnp, curve }, q) => {
     [e, c].forEach((n, side) => {

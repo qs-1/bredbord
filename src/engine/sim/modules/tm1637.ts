@@ -22,9 +22,10 @@ const GONE = 2;
 const FIGURES = new Map(
   [
     ...[0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f].map((bars, i) => [bars, String(i)] as const),
-    ...Object.entries({ A: 0x77, b: 0x7c, C: 0x39, d: 0x5e, E: 0x79, F: 0x71, H: 0x76, L: 0x38, P: 0x73 }).map(
-      ([letter, bars]) => [bars, letter] as const,
-    ),
+    // A letter, and its bars after it.
+    ...'A77 b7C C39 c58 d5E E79 F71 G3D H76 h74 J1E L38 n54 o5C P73 q67 r50 t78 U3E u1C y6E _08'
+      .split(' ')
+      .map(([letter, ...bars]) => [Number.parseInt(bars.join(''), 16), letter] as const),
     [0x40, '−'] as const,
     [0x63, '°'] as const,
     [0, ' '] as const,

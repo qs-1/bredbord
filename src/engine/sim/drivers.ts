@@ -15,9 +15,14 @@ function worst(io: ChipIO, links: readonly { k: number; pin: number }[]): { amps
   return most;
 }
 
-const tooMuch = ({ amps, pin }: { amps: number; pin: number }, limit: number): { message: string; keep: number } => ({
+/** Its limits are what it stands for good: a motor's capacitor filling is over long before it warms. */
+const tooMuch = (
+  { amps, pin }: { amps: number; pin: number },
+  limit: number,
+): { message: string; keep: number; heat: true } => ({
   message: `Too much output current: ${(amps * 1000).toFixed(0)} mA on pin ${pin}, limit ${limit * 1000} mA.`,
   keep: amps,
+  heat: true,
 });
 
 /** A resistance that says where an output is with nothing on it. */
@@ -48,7 +53,7 @@ const HALF_LINKS = HALVES.flatMap(({ y }, i) => [
 /** What it says about itself while it has power; a chip's card shows problems only. */
 class L293d implements ModuleState {
   io: ChipIO | null = null;
-  trouble(): { message: string; keep?: number } | null {
+  trouble(): { message: string; keep?: number; heat?: true } | null {
     const { io } = this;
     if (!io) return null;
     if (!(io.volts(VCC2) > 1) && (io.get(1) || io.get(9)))
@@ -111,7 +116,7 @@ const ULN_AMPS = 0.5;
 
 class Uln2003 implements ModuleState {
   io: ChipIO | null = null;
-  trouble(): { message: string; keep?: number } | null {
+  trouble(): { message: string; keep?: number; heat?: true } | null {
     const { io } = this;
     if (!io) return null;
     if (!Number.isFinite(io.volts(E)))

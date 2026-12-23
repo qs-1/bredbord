@@ -42,7 +42,9 @@ export function pathData(d: readonly PathCmd[]): string {
     .join('');
 }
 
-const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** Safe in text and between double quotes: a part's id is whatever the file somebody shared says it is. */
+const esc = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Text with its barred characters in overlined spans. */
 function textBody(s: string): string {

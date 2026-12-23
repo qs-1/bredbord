@@ -23,7 +23,8 @@ class TM1637:
             raise ValueError("Brightness out of range")
         self._brightness = brightness
         clk.init(clk.OUT, value=0)
-        dio.init(dio.OUT, value=0)
+        # High is letting go of the wire, which the display's board pulls up: the display holds it low to answer.
+        dio.init(dio.OPEN_DRAIN, value=0)
         sleep_us(10)
         self._mode()
         self._light()
@@ -59,13 +60,13 @@ class TM1637:
             sleep_us(10)
             self.clk(0)
             sleep_us(10)
-        # One more tick, in which the display holds the wire low to say it got it: let go of it for that.
-        self.dio.init(self.dio.IN)
+        # One more tick, in which the display holds the wire low to say it got it.
+        self.dio(1)
         sleep_us(10)
         self.clk(1)
         sleep_us(10)
         self.clk(0)
-        self.dio.init(self.dio.OUT, value=0)
+        self.dio(0)
         sleep_us(10)
 
     def brightness(self, val=None):
@@ -141,7 +142,21 @@ class TM1637:
         self.write(bars[:4])
 
     def scroll(self, string, delay=250):
-        bars = bytearray(4) + self.encode_string(string) + bytearray(4)
+        # Letters, or a list of the bars themselves.
+        bars = bytearray(string) if isinstance(string, list) else self.encode_string(string)
+        bars = bytearray(4) + bars + bytearray(4)
         for i in range(len(bars) - 3):
             self.write(bars[i : i + 4])
             sleep_ms(delay)
+
+
+class TM1637Decimal(TM1637):
+    # For the displays with a point after each digit: one in a string goes with the character before it.
+    def encode_string(self, string):
+        bars = bytearray()
+        for c in string:
+            if c == "." and bars:
+                bars[-1] |= _COLON
+            else:
+                bars.append(self.encode_char(c))
+        return bars

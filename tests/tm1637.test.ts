@@ -64,8 +64,14 @@ describe('a TM1637 clock display', () => {
       'int8_t all[] = {1, 2, 0, 5}; d.point(POINT_ON); d.display(all);',
       'd.point(POINT_OFF); d.displayNum(-73);',
       'd.clearDisplay();',
+      'd.displayNum(-1.25, 2);',
+      'd.point(POINT_OFF); d.display(3, 7);',
+      'd.displayStr("HELP");',
+      'd.displayStr("cAFE12", 1);',
     ]);
-    expect(got).toEqual(['Showing 1  9', 'Showing 12:05', 'Showing  −73', 'Brightness 2 of 7']);
+    // The colon goes out only as its own digit, the second, is shown again.
+    expect(got.slice(0, 4)).toEqual(['Showing 1  9', 'Showing 12:05', 'Showing − 73', 'Brightness 2 of 7']);
+    expect(got.slice(4)).toEqual(['Showing −1:25', 'Showing −1:27', 'Showing HELP', 'Brightness 2 of 7']);
   }, 60_000);
 
   it('answers each byte, keeps to one digit at a fixed address, and takes more the brighter it is', async () => {
@@ -124,5 +130,39 @@ void loop() {}`,
     await rig.until(() => says(rig).startsWith('Showing 00:00'), 4);
     await rig.until(() => says(rig) === 'Showing 00:01', 1.5);
     expect(rig.now.problems).toEqual([]);
+  }, 60_000);
+
+  it('never has the Pico hold DIO high while the display pulls it low to answer', async () => {
+    const rig = onPico(
+      `import tm1637
+from machine import Pin
+tm = tm1637.TM1637(clk=Pin(2), dio=Pin(3))
+print('on')
+while True:
+    tm.brightness(7)`,
+      wired('GP2', 'GP3', '3V3'),
+    );
+    await rig.until('on', 4);
+    const wrong = new Set<string>();
+    for (let i = 0; i < 400; i++) for (const p of rig.run(0.000007).now.problems) wrong.add(p.message);
+    expect([...wrong]).toEqual([]);
+  }, 60_000);
+
+  it('and scrolls a list of bars there as it does letters, with points where the display has them', async () => {
+    const rig = onPico(
+      `import tm1637
+from machine import Pin
+tm = tm1637.TM1637(clk=Pin(2), dio=Pin(3))
+tm.scroll([0x3F, 0x06, 0x5B, 0x4F], 40)
+print(list(tm1637.TM1637Decimal(clk=Pin(2), dio=Pin(3)).encode_string('1.2')))`,
+      wired('GP2', 'GP3', '3V3'),
+    );
+    const seen = new Set<string>();
+    await rig.until(() => {
+      seen.add(says(rig));
+      return rig.serial.includes(']');
+    }, 5);
+    expect([...seen]).toContain('Showing 0123');
+    expect(rig.serial).toContain('[134, 91]');
   }, 60_000);
 });
