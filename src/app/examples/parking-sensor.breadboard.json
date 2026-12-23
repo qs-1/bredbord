@@ -1,0 +1,583 @@
+{
+  "version": 1,
+  "name": "Example: Parking sensor",
+  "boards": [
+    {
+      "id": "b1",
+      "type": "bb830",
+      "x": 0,
+      "z": 0
+    }
+  ],
+  "wires": [
+    {
+      "id": "w11",
+      "a": {
+        "board": "b1",
+        "hole": "i54"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i10"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w12",
+      "a": {
+        "board": "b1",
+        "hole": "j49"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j9"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": 43.18,
+          "z": 16.51
+        },
+        {
+          "x": -58.42,
+          "z": 16.51
+        }
+      ]
+    },
+    {
+      "id": "w13",
+      "a": {
+        "board": "b1",
+        "hole": "j44"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j8"
+      },
+      "color": "green",
+      "points": [
+        {
+          "x": 30.48,
+          "z": 19.05
+        },
+        {
+          "x": -60.96,
+          "z": 19.05
+        }
+      ]
+    },
+    {
+      "id": "w14",
+      "a": {
+        "board": "b1",
+        "hole": "e36"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j12"
+      },
+      "color": "orange",
+      "points": [
+        {
+          "x": -38.1,
+          "z": -3.81
+        },
+        {
+          "x": -38.1,
+          "z": 13.97
+        }
+      ]
+    },
+    {
+      "id": "w15",
+      "a": {
+        "board": "b1",
+        "hole": "c27"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i6"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -78.74,
+          "z": -8.89
+        },
+        {
+          "x": -78.74,
+          "z": 11.43
+        }
+      ]
+    },
+    {
+      "id": "w16",
+      "a": {
+        "board": "b1",
+        "hole": "b28"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j7"
+      },
+      "color": "white",
+      "points": [
+        {
+          "x": -81.28,
+          "z": -11.43
+        },
+        {
+          "x": -81.28,
+          "z": 13.97
+        }
+      ]
+    },
+    {
+      "id": "w17",
+      "a": {
+        "board": "b1",
+        "hole": "T+46"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+46"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w18",
+      "a": {
+        "board": "b1",
+        "hole": "T-47"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-47"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w19",
+      "a": {
+        "board": "b1",
+        "hole": "g29"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i15"
+      },
+      "color": "green",
+      "points": [
+        {
+          "x": -43.18,
+          "z": 6.35
+        }
+      ]
+    },
+    {
+      "id": "w20",
+      "a": {
+        "board": "b1",
+        "hole": "h28"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i16"
+      },
+      "color": "yellow",
+      "points": [
+        {
+          "x": -40.64,
+          "z": 8.89
+        }
+      ]
+    },
+    {
+      "id": "w21",
+      "a": {
+        "board": "b1",
+        "hole": "d39"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-32"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 20.32,
+          "z": -6.35
+        }
+      ]
+    },
+    {
+      "id": "w22",
+      "a": {
+        "board": "b1",
+        "hole": "h30"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-30"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 12.7,
+          "z": 8.89
+        }
+      ]
+    },
+    {
+      "id": "w23",
+      "a": {
+        "board": "b1",
+        "hole": "b29"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+25"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": -2.54,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w24",
+      "a": {
+        "board": "b1",
+        "hole": "i27"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+21"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w25",
+      "a": {
+        "board": "b1",
+        "hole": "c30"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-26"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 2.54,
+          "z": -8.89
+        }
+      ]
+    },
+    {
+      "id": "w26",
+      "a": {
+        "board": "b1",
+        "hole": "a5"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+3"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w27",
+      "a": {
+        "board": "b1",
+        "hole": "a3"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-1"
+      },
+      "color": "black"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "def": "nano",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "h2"
+        },
+        {
+          "board": "b1",
+          "hole": "h3"
+        },
+        {
+          "board": "b1",
+          "hole": "h4"
+        },
+        {
+          "board": "b1",
+          "hole": "h5"
+        },
+        {
+          "board": "b1",
+          "hole": "h6"
+        },
+        {
+          "board": "b1",
+          "hole": "h7"
+        },
+        {
+          "board": "b1",
+          "hole": "h8"
+        },
+        {
+          "board": "b1",
+          "hole": "h9"
+        },
+        {
+          "board": "b1",
+          "hole": "h10"
+        },
+        {
+          "board": "b1",
+          "hole": "h11"
+        },
+        {
+          "board": "b1",
+          "hole": "h12"
+        },
+        {
+          "board": "b1",
+          "hole": "h13"
+        },
+        {
+          "board": "b1",
+          "hole": "h14"
+        },
+        {
+          "board": "b1",
+          "hole": "h15"
+        },
+        {
+          "board": "b1",
+          "hole": "h16"
+        },
+        {
+          "board": "b1",
+          "hole": "d16"
+        },
+        {
+          "board": "b1",
+          "hole": "d15"
+        },
+        {
+          "board": "b1",
+          "hole": "d14"
+        },
+        {
+          "board": "b1",
+          "hole": "d13"
+        },
+        {
+          "board": "b1",
+          "hole": "d12"
+        },
+        {
+          "board": "b1",
+          "hole": "d11"
+        },
+        {
+          "board": "b1",
+          "hole": "d10"
+        },
+        {
+          "board": "b1",
+          "hole": "d9"
+        },
+        {
+          "board": "b1",
+          "hole": "d8"
+        },
+        {
+          "board": "b1",
+          "hole": "d7"
+        },
+        {
+          "board": "b1",
+          "hole": "d6"
+        },
+        {
+          "board": "b1",
+          "hole": "d5"
+        },
+        {
+          "board": "b1",
+          "hole": "d4"
+        },
+        {
+          "board": "b1",
+          "hole": "d3"
+        },
+        {
+          "board": "b1",
+          "hole": "d2"
+        }
+      ],
+      "source": "// A parking sensor: the nearer something is, the faster it beeps. Pick the distance sensor and move its slider.\n#include <NewPing.h>\n#include <TM1637Display.h>\n\nconst int BUZZER = 8;\nconst int LIGHTS[] = {4, 5, 6};  // green, yellow, red\n\nNewPing sonar(12, 11, 200);  // TRIG, ECHO, and no further than 200 cm\nTM1637Display display(2, 3);  // CLK, DIO\n\nunsigned long beeped = 0;\n\nvoid setup() {\n  pinMode(BUZZER, OUTPUT);\n  for (int pin : LIGHTS) pinMode(pin, OUTPUT);\n  display.setBrightness(5);\n}\n\nvoid loop() {\n  int cm = sonar.ping_cm();  // 0 when nothing's in reach\n  if (cm) display.showNumberDec(cm);\n  else display.clear();\n\n  bool far = cm >= 60, near = cm > 0 && cm < 25;\n  digitalWrite(LIGHTS[0], far);\n  digitalWrite(LIGHTS[1], cm && !far && !near);\n  digitalWrite(LIGHTS[2], near);\n\n  // A short beep, then as long a rest as there is room.\n  if (cm && cm < 100 && millis() - beeped > cm * 10UL) {\n    beeped = millis();\n    digitalWrite(BUZZER, HIGH);\n    delay(40);\n    digitalWrite(BUZZER, LOW);\n  }\n  delay(30);\n}\n",
+      "firmware": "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"
+    },
+    {
+      "id": "p2",
+      "def": "sensor-hcsr04",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j27"
+        },
+        {
+          "board": "b1",
+          "hole": "j28"
+        },
+        {
+          "board": "b1",
+          "hole": "j29"
+        },
+        {
+          "board": "b1",
+          "hole": "j30"
+        }
+      ],
+      "around": {
+        "distance": 42
+      }
+    },
+    {
+      "id": "p3",
+      "def": "tm1637",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "a27"
+        },
+        {
+          "board": "b1",
+          "hole": "a28"
+        },
+        {
+          "board": "b1",
+          "hole": "a29"
+        },
+        {
+          "board": "b1",
+          "hole": "a30"
+        }
+      ]
+    },
+    {
+      "id": "p4",
+      "def": "buzzer-active",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "a36"
+        },
+        {
+          "board": "b1",
+          "hole": "a39"
+        }
+      ]
+    },
+    {
+      "id": "p5",
+      "def": "led-green",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f44"
+        },
+        {
+          "board": "b1",
+          "hole": "f45"
+        }
+      ]
+    },
+    {
+      "id": "p6",
+      "def": "led-yellow",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f49"
+        },
+        {
+          "board": "b1",
+          "hole": "f50"
+        }
+      ]
+    },
+    {
+      "id": "p7",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f54"
+        },
+        {
+          "board": "b1",
+          "hole": "f55"
+        }
+      ]
+    },
+    {
+      "id": "p8",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j45"
+        },
+        {
+          "board": "b1",
+          "hole": "B-38"
+        }
+      ],
+      "value": 220
+    },
+    {
+      "id": "p9",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j50"
+        },
+        {
+          "board": "b1",
+          "hole": "B-42"
+        }
+      ],
+      "value": 220
+    },
+    {
+      "id": "p10",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j55"
+        },
+        {
+          "board": "b1",
+          "hole": "B-46"
+        }
+      ],
+      "value": 220
+    }
+  ],
+  "nextId": 28
+}

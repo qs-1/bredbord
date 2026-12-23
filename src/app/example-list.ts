@@ -10,4 +10,9 @@ export const EXAMPLE_LIST: readonly { title: string }[] = [
   { title: '8-bit computer clock' },
   { title: '6502 Hello world' },
   { title: '8-bit computer' },
+  { title: 'Parking sensor' },
+  { title: 'Keypad lock' },
+  { title: 'LED ring' },
+  { title: 'Weather station' },
+  { title: 'Low-pass filter' },
 ];

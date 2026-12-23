@@ -13,6 +13,11 @@ const example = (i: number, saved: unknown) => ({
   title: EXAMPLE_LIST[i].title,
   make: (): CircuitDoc => structuredClone(saved) as CircuitDoc,
 });
+/** One that's fetched when it's opened, so the desk opens no slower for it. */
+const later = (i: number, load: () => Promise<{ default: unknown }>) => ({
+  title: EXAMPLE_LIST[i].title,
+  make: async () => example(i, (await load()).default).make(),
+});
 
 /** The examples menu. */
 export const EXAMPLES: readonly { title: string; make: () => CircuitDoc | Promise<CircuitDoc> }[] = [
@@ -22,9 +27,10 @@ export const EXAMPLES: readonly { title: string; make: () => CircuitDoc | Promis
   example(3, register),
   example(4, computerClock),
   example(5, hello),
-  // Fourteen boards of it, as big as the rest together: fetched when it's opened, so the desk opens no slower.
-  {
-    title: EXAMPLE_LIST[6].title,
-    make: async () => example(6, (await import('./examples/8-bit-computer.breadboard.json')).default).make(),
-  },
+  later(6, () => import('./examples/8-bit-computer.breadboard.json')),
+  later(7, () => import('./examples/parking-sensor.breadboard.json')),
+  later(8, () => import('./examples/keypad-lock.breadboard.json')),
+  later(9, () => import('./examples/led-ring.breadboard.json')),
+  later(10, () => import('./examples/weather-station.breadboard.json')),
+  later(11, () => import('./examples/low-pass-filter.breadboard.json')),
 ];

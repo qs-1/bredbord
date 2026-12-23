@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "name": "Example: Low-pass filter",
+  "boards": [
+    {
+      "id": "b1",
+      "type": "bb830",
+      "x": 0,
+      "z": 0
+    }
+  ],
+  "wires": [
+    {
+      "id": "w3",
+      "a": {
+        "board": "b1",
+        "hole": "a34"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-27"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w6",
+      "a": {
+        "board": "g4",
+        "hole": "OUT"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "a26"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w7",
+      "a": {
+        "board": "g4",
+        "hole": "GND"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-18"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w8",
+      "a": {
+        "board": "s5",
+        "hole": "CH1"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b26"
+      },
+      "color": "yellow"
+    },
+    {
+      "id": "w9",
+      "a": {
+        "board": "s5",
+        "hole": "CH2"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "a32"
+      },
+      "color": "blue"
+    },
+    {
+      "id": "w10",
+      "a": {
+        "board": "s5",
+        "hole": "GND"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-34"
+      },
+      "color": "black"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "c26"
+        },
+        {
+          "board": "b1",
+          "hole": "c32"
+        }
+      ],
+      "value": 1600
+    },
+    {
+      "id": "p2",
+      "def": "cap-ceramic",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "d32"
+        },
+        {
+          "board": "b1",
+          "hole": "d34"
+        }
+      ],
+      "value": 1e-7
+    }
+  ],
+  "nextId": 11,
+  "generators": [
+    {
+      "id": "g4",
+      "x": -82,
+      "z": -92,
+      "wave": "sine",
+      "hz": 1000,
+      "volts": 4,
+      "offset": 0
+    }
+  ],
+  "scopes": [
+    {
+      "id": "s5",
+      "x": 62,
+      "z": -98,
+      "timebase": 0.002,
+      "voltsPerDiv": 1,
+      "voltsPerDiv2": 1
+    }
+  ]
+}
