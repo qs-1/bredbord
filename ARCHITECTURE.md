@@ -46,7 +46,11 @@ this version doesn't know can be looked at and run, but is never saved over.
   desk the size of Ben Eater's computer (50 chips, 500 wires) takes a handful of draw calls.
   Textures (board print, chip markings, resistor bands) are painted on canvases at startup.
 - Wires (`src/view/wires.ts`, `routing.ts`) are laid in straight lanes, side by side in bundles
-  (`harness.ts`, with `separate.ts` to space them), and hop over whatever they cross.
+  (`harness.ts`, with `separate.ts` to space them), and hop over whatever they cross, or go under what stands
+  high enough. Leads to the bench instruments are loose, and have their own way of lying (`leads.ts`).
+- Sensors, screens, motors and the like are _modules_ (`src/view/modules/`): each a file with its shapes, the room it
+  takes, what moves or lights up on it, and what can be pressed. One that lies on the desk beside the board has a lead,
+  and a version of itself for behind the board.
 - The renderer (`src/view/view.ts`) only draws when something has changed, so an idle workbench
   uses no GPU time. Low graphics (a setting) draws one pixel per screen pixel with simpler wires,
   coarser shadows and flat holes; pictures of a circuit are still taken at full detail. On a computer
@@ -65,6 +69,9 @@ this version doesn't know can be looked at and run, but is never saved over.
   don't stop it.
 - The scope and the bench supply (`scope.ts`, `supply.ts`) are built from the same pieces
   (`instrument.ts`) and follow real ones. A control on their front panels has to do something.
+- What's in the way of the hole you're aiming at fades round the pointer (`lens.ts`): the boards alone are drawn again
+  round that spot and laid over what's nearer. The little model of the desk in the corner (`src/ui/gizmo.ts`) turns
+  with the view and turns it.
 - The desk lamp (`src/ui/lamp.ts`, the O key) turns everything down but what glows. It's kept in the
   browser, not in the circuit.
 - Shaders for things that aren't on the desk yet are compiled from a sample of everything
@@ -126,6 +133,9 @@ something feeding it changes.
   exact for one capacitor. For several capacitors around a transistor held half on, the time
   constants come from the symmetric part of the matrix and are approximate.
 
+- _Op-amps and comparators_ (`opamps.ts`) are worked out with the parts round them, as each output hangs on its
+  inputs and the other way round, within what their datasheets say of their swing, speed and current.
+
 **The digital side** (`chips.ts`, `simulator.ts`). Each chip model works pin by pin, with
 electrical traits per logic family: 74LS outputs high at about 3.4 V with inputs floating at about
 1.6 V; 74HC rail to rail with high-impedance inputs. At each predicted moment, chips whose inputs
@@ -138,9 +148,15 @@ data), so dummy reads, stack traffic and page-crossing penalties appear on the p
 the same as on a real W65C02S. It passes Klaus Dormann's 6502 functional test and 65C02 extended
 opcode test (`tests/dormann.test.ts`, run in CI).
 
-**The Arduino Nano** (`nano.ts`) runs either a built-in sketch, written as a generator that yields
+**Modules** (`src/engine/sim/modules/`) are the same kind of model, one file each, written from the datasheet: a sensor
+answers on its wire with the real timing, at whatever temperature or distance its card is set to (`around.ts`). Parts
+on I2C are written once as a device (`i2c.ts`), whether their bytes come edge by edge or whole.
+
+**The Arduino Nano** (`nano.ts`, `avr.ts`) runs either a built-in sketch, written as a generator that yields
 how long until its next step, or ATmega328P Intel HEX firmware through
-[avr8js](https://github.com/wokwi/avr8js), with its GPIO wired to the simulated board.
+[avr8js](https://github.com/wokwi/avr8js)'s peripherals, with its GPIO wired to the simulated board. The program itself
+is compiled to JavaScript a block at a time (`avr-jit.ts`). It runs up to a millisecond ahead of the circuit, and stops
+where it looks at a pin or changes one that matters.
 
 **The Raspberry Pi Pico** (`src/engine/sim/pico/chip.ts`) is a whole RP2040, emulated in C and built to
 WebAssembly in its own package, `rp2040-wasm`, with its build, tests
@@ -157,7 +173,13 @@ its own), it stops at the change until the circuit has answered, so what it read
 did. A bus to a part that reads it whole, a TFT (`src/engine/sim/tft.ts`) or an I2S amplifier
 (`src/engine/sim/amp.ts`), is handed over a word at a time when nothing else is on those wires, and
 followed edge by edge when something is. `src/app/pico/host.ts` fetches the core and firmware and plays
-what the amplifiers are handed.
+what the amplifiers are handed. The Nano's screens and LED strips are handed over the same way, and so is a wire read by
+the length of its pulses, on either board: `BusLink` in `chips.ts`. A probe or a scope on such a wire puts every edge
+back on the circuit, and both ways have to come to the same.
+
+Two chips that run ahead and are wired together have to wait for each other. Neither can know what the other will do
+next, so the one that last broke a silence goes a little ahead (`slack` in `chips.ts`), a small part of the time between
+two changes on the wires they share.
 
 It's powered over USB from a computer, the Code panel, whose serial monitor is its USB serial port. It runs
 MicroPython (`public/pico/micropython.uf2`, the official build): saving the editor's code writes main.py
@@ -186,7 +208,14 @@ a wire is being moved. A hint has to be right to be worth showing, so when in do
 when something the simulator reads changes (`electricalKey`), so a new name or a bent wire is nothing
 to a running program, and a rebuilt circuit carries on from where it was. It advances circuit time each
 frame (or slower, at a chosen speed), and averages LED brightness over each frame. Fast blinking
-therefore looks dimmer, and multiplexed displays look steady.
+therefore looks dimmer, and multiplexed displays look steady. A circuit that can't keep up gets more of each second and
+the drawing less, easing in and out (`pace.ts`).
+
+**Reading wires.** `src/engine/decode.ts` reads I2C, SPI, serial and LED colours off probed wires, the way a logic
+analyser does, and the panel under the desk (`src/ui/dock.ts`) puts them in words under the traces.
+
+**The schematic** (`src/engine/schematic/`, `src/ui/schematic-view.ts`) is laid out from the circuit alone, sheet by
+sheet, as SVG on the page and as PDF to keep.
 
 ## The Code panel
 
@@ -213,6 +242,9 @@ going, and writes the chip when it's done if Write was pressed meanwhile.
 Arduino C++ (`src/code/arduino/`) is compiled in the browser by the real GCC, so nothing is sent anywhere.
 `sketch.ts` makes the sketch a C++ file as the Arduino IDE does, `worker.ts` gets the compiler (about 5 MB,
 once, from `public/arduino/`) and `toolchain.ts` runs its three programs. `native/avr/` builds it all.
+The libraries sketches include for the parts here are in `libraries/`, written for Bredbord with the names and
+functions of the well-known ones; a new header there is found by itself. The Pico's drivers are in `src/code/pico/`,
+and are saved on it when a program imports them.
 
 On the desktop `src/ui/codepanel.ts` joins the two, fetching the view in a quiet moment or when it's opened. On the
 phone the session is in the desk's page and the view is a page of its own, `embed/code.html`, which

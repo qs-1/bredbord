@@ -19,14 +19,19 @@ On a phone, the site opens the app's own screens in the browser.
 ![Every part](media/parts.png)
 
 - Breadboards, power rails, a power module (5 V / 3.3 V)
-- Resistors, capacitors, LEDs, diodes, transistors, potentiometers
-- Push buttons, slide switches, DIP switches, 7-segment displays, LED bar graph, 16×2 LCD
+- Resistors, capacitors, LEDs, RGB LEDs, diodes, transistors, an IRLZ44N MOSFET, potentiometers, 5 V and 3.3 V regulators
+- Push buttons, slide switches, DIP switches, a 4×4 keypad, a joystick, an infrared remote and its receiver
+- 7-segment displays, LED bar graph, 16×2 LCD (with or without I2C), 0.96" OLED, 1.8" ST7735 TFT, a TM1637 clock display, an 8×8 MAX7219 matrix, WS2812 stick and ring
+- Sensors: light, thermistor, TMP36, DS18B20, DHT11, DHT22, BME280, MPU-6050, HC-SR04, HC-SR501, and a DS3231 clock
+- A servo, a DC motor, a stepper motor with its driver, a relay, buzzers, and a speaker on a MAX98357A
 - 74LS00, 02, 04, 08, 10, 11, 14, 27, 32, 47, 74, 76, 86, 107, 125, 138, 139, 157, 161, 173, 189, 193, 245, 273, 283, 74HC153, 165, 595, NE555
 - LM358, MCP6002, TL072 and LM741 op-amps, LM393 comparator
 - 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU
-- Arduino Nano (Arduino C++ compiled in the browser, or ATmega328P `.hex` files)
+- Arduino Nano (Arduino C++ compiled in the browser, or ATmega328P `.hex` files), with the libraries people use for these parts: Adafruit's, FastLED, NewPing, IRremote, Keypad, MD_Parola and more
 - A bench supply, a signal generator, a multimeter, a two-channel oscilloscope and logic probes
-- Raspberry Pi Pico (MicroPython, or any RP2040 `.uf2`; Doom comes with it), 1.8" ST7735 TFT, MAX98357A I2S amplifier
+- Raspberry Pi Pico (MicroPython, or any RP2040 `.uf2`; Doom comes with it)
+
+Probes read I2C, SPI, serial and LED data off the wires, and any circuit can be seen as a schematic.
 
 ![The 6502 Hello world example: a W65C02S, an EEPROM holding its program and an LCD that types Hello, world!](media/6502.gif)
 
