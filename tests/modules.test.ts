@@ -9,6 +9,7 @@ import type { ChipModel } from '../src/engine/sim/chips';
 import { MODULE_MODELS } from '../src/engine/sim/modules';
 import { ohmmeterVolts } from '../src/engine/sim/simulator';
 import { Bench, h } from './helpers/bench';
+import { onNano } from './helpers/rig';
 
 const OHMS = 100;
 /** Two keys that each join a pin to the common one, and a light. */
@@ -80,11 +81,30 @@ const DRIVER: ChipModel = {
     s.module = { amps: () => io.amps!(0) };
   },
 };
+/** Notes every change on IN, and when: told of them by whoever drives it, or following it by itself. */
+const LISTENER: ChipModel = {
+  family: 'HC',
+  vcc: 1,
+  gnd: 2,
+  minVcc: 3,
+  inputs: [3],
+  outputs: [],
+  reads: { mode: 'wire', clock: 3, data: 3, select: 0 },
+  init: () => ({ module: { heard: [] } }),
+  eval(io, s) {
+    if (!io.handed && (io.rose(3) || io.fell(3))) (s.module as Heard).heard.push([io.get(3), io.now]);
+  },
+  word: (_io, s, level, _channel, _bits, at) => void (s.module as Heard).heard.push([level, at]),
+};
+interface Heard {
+  heard: [level: number, at: number][];
+}
 const made: Record<string, [ChipModel, Omit<PartDef & { kind: 'module' }, 'kind' | 'id'>]> = {
   'try-keys': [KEYS, { title: 'Keys', subtitle: '', pinNames: ['COM', 'A', 'B', 'LED'] }],
   'try-relay': [RELAY, { title: 'Relay', subtitle: '', pinNames: ['VCC', 'GND', 'IN', 'COM', 'NO', 'NC'] }],
   'try-driver': [DRIVER, { title: 'Driver', subtitle: '', pinNames: ['VCC', 'GND', 'IN', 'OUT'] }],
   'try-motor': [MOTOR, { title: 'Motor', subtitle: '', pinNames: ['+', '−'] }],
+  'try-listener': [LISTENER, { title: 'Listener', subtitle: '', pinNames: ['VCC', 'GND', 'IN'] }],
 };
 const [parts, models] = [PARTS as Record<string, PartDef>, MODULE_MODELS as Record<string, ChipModel>];
 beforeAll(() => {
@@ -179,4 +199,36 @@ describe('contacts moved by a chip', () => {
     // What goes through a contact isn't lost on the hints.
     expect(new Checker(b.doc, new Connectivity(b.doc)).hints(run(b))).toEqual([]);
   });
+});
+
+describe('a part that reads a wire by its pulses', () => {
+  it('hears the same at the same moments whether somebody’s watching the wire or not', async () => {
+    const heard = async (watched: boolean, resistor: boolean): Promise<Heard['heard']> => {
+      const rig = await onNano(
+        `void setup() {
+          Serial.begin(115200);
+          pinMode(6, OUTPUT); pinMode(7, OUTPUT);
+          for (byte i = 0; i < 20; i++) { digitalWrite(6, HIGH); if (i & 1) digitalWrite(7, HIGH); PORTD = 0; }
+          tone(6, 5000); delay(3); noTone(6); digitalWrite(6, LOW);
+          Serial.println("done");
+        }
+        void loop() {}`,
+        [
+          { def: 'try-listener', to: { VCC: '5V', GND: 'GND', IN: resistor ? 'c50' : 'D6' } },
+          ...(resistor ? [{ def: 'resistor', holes: ['b50', 'b55'], value: 470, to: { a: '', b: 'D6' } }] : []),
+        ],
+      );
+      if (watched) rig.sim.lookAt([h('b36')]);
+      await rig.until('done');
+      // Both of its ways end low.
+      expect(rig.now.volts(h('b36'))).toBeCloseTo(0, 3);
+      return rig.module<Heard>('try-listener').heard;
+    };
+    const [followed, told, through] = [await heard(true, false), await heard(false, false), await heard(false, true)];
+    expect(followed.length).toBeGreaterThan(60);
+    for (const other of [told, through]) {
+      expect(other.map(([level]) => level)).toEqual(followed.map(([level]) => level));
+      other.forEach(([, at], i) => expect(Math.abs(at - followed[i][1])).toBeLessThan(2e-9));
+    }
+  }, 30_000);
 });

@@ -37,6 +37,61 @@ const buzzer = (playing: string): string =>
   `<circle cx="19.4" cy="24" r="3.6" fill="none" stroke="#7d8087" stroke-width=".9"/><path d="M17.4 24h4M19.4 22v4" stroke="#7d8087" stroke-width="1"/>` +
   playing;
 
+/** A DHT sensor standing on its board: `w` × `h` its box, and the height of the ear it's screwed down by, if any. */
+const dht = (color: string, w: number, h: number, ear = 0): string => {
+  const [x, y] = [32 - w / 2, 31.5 - h];
+  const shade = 'rgba(0,0,0,.16)';
+  const rows = 5;
+  const [top, gap] = [y + (ear ? 2.2 : 1.8), ear ? 2.9 : 2.8];
+  return (
+    many(3, (i) => rect(28.4 + i * 2.9, 43, 1.4, 5, '#b9bcc1')) +
+    rect(24.6, ear ? 12 : 11, 14.8, 33, '#26282b', 0.4) +
+    `<circle cx="32" cy="36.6" r="2.3" fill="#f8f6f0" stroke="#c9ccd1" stroke-width="1.3"/>` +
+    many(4, (i) => rect(27.2 + i * 2.8, 31, 1.2, 2, '#c4c8cd')) +
+    rect(27.4, 42.2, 9.2, 2.8, '#141517') +
+    (ear
+      ? `<path d="M${x} ${y + 1}l${w * 0.22} ${-ear}h${w * 0.56}l${w * 0.22} ${ear}z" fill="#d6d4cd"/><circle cx="32" cy="${y - ear * 0.42}" r="1.6" fill="#26282b"/>`
+      : '') +
+    rect(x, y, w, h, color, 1) +
+    many(rows, (r) => many(3, (c) => rect(27.9 + c * 3.2, top + r * gap, 1.8, 1.8, '#30342f'))) +
+    many(
+      rows,
+      (r) => rect(x, top + r * gap, 2.4, 1.8, '#30342f') + rect(x + w - 2.4, top + r * gap, 2.4, 1.8, '#30342f'),
+    ) +
+    rect(x, y + h - 1.2, w, 1.2, shade, 0.6)
+  );
+};
+
+/** A thermometer in a transistor's package, with what's printed on it. */
+const to92 = (name: string, under: string, last: string): string =>
+  '<path d="M27.2 26v6.5l-5.4 6V47M32 26v21M36.8 26v6.5l5.4 6V47" fill="none" stroke="#b9bcc1" stroke-width="1.8"/>' +
+  '<path d="M22.5 6.5Q22.5 4 25 4h14q2.5 0 2.5 2.5V28h-19z" fill="#1b1c1e"/>' +
+  rect(24.3, 5.6, 15.4, 22.4, '#2a2b2e', 0.6) +
+  `<text x="32" y="13.2" font-size="5" text-anchor="middle" fill="#d3d2cd">${name}</text>` +
+  `<text x="32" y="19.4" font-size="4.2" text-anchor="middle" fill="#9b9a96">${under}</text>` +
+  `<text x="32" y="24.8" font-size="4.2" text-anchor="middle" fill="#9b9a96">${last}</text>`;
+
+/** A WS2812 lit in `color`: its white block, turned by `turn` degrees, and the round window it shines out of. */
+const pixel = (x: number, y: number, size: number, color: string, turn = 0): string =>
+  `<g transform="translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${turn})">` +
+  rect(-size / 2, -size / 2, size, size, '#f2f0ea', 0.4) +
+  `</g><circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${(size * 0.37).toFixed(2)}" fill="${color}"/>`;
+const hue = (turns: number): string => `hsl(${Math.round(turns * 360)} 95% 60%)`;
+
+/** An RGB LED on its four legs, milky, with its three colours showing through; `shared` marks its longest leg. */
+const rgbLed = (shared: string): string =>
+  [25.5, 29.9, 34.1, 38.5].map((x, i) => rect(x - 0.7, 28, 1.4, [13, 17.5, 15, 12][i], '#b9bcc1')).join('') +
+  '<rect x="22.5" y="28" width="19" height="3" rx="1" fill="#d9d8d2"/><path d="M24 29V17a8 8 0 0 1 16 0v12z" fill="#eceae4"/>' +
+  [
+    [29, 22.6, '#ff4b3e'],
+    [35, 22.6, '#3f7bff'],
+    [32, 17.4, '#34c759'],
+  ]
+    .map(([x, y, c]) => `<circle cx="${x}" cy="${y}" r="3.7" fill="${c}" opacity=".85"/>`)
+    .join('') +
+  '<path d="M27 16.5a5 5 0 0 1 3.6-4.2" stroke="#fff" stroke-width="1.5" fill="none" stroke-linecap="round"/>' +
+  `<path d="M18.4 43.5h5${shared === '+' ? 'M20.9 41v5' : ''}" stroke="#8a877f" stroke-width="1.3" stroke-linecap="round"/>`;
+
 const DRAWN = {
   'oled-ssd1306':
     board(11, 3, 42, 42, '#1f4c86', 4) +
@@ -139,6 +194,155 @@ const DRAWN = {
     [27.4, 30.6].map((x) => rect(x, 29, 2.2, 4.2, '#c4c8cd') + rect(x, 30, 2.2, 2.2, '#c39a6b')).join('') +
     [34.4, 39.8].map((x) => rect(x, 29.2, 4.4, 3.8, '#c4c8cd', 0.3) + rect(x, 30, 4.4, 2.2, '#1d1e21')).join('') +
     rect(19.8, 39.4, 24.4, 4.4, '#26272a', 0.5),
+  // The front of the HC-SR04 as it stands in a breadboard: its two cans, and the crystal between them.
+  'sensor-hcsr04':
+    many(4, (i) => rect(26.1 + i * 3.6, 36, 1.2, 7, '#b9bcc1')) +
+    rect(2, 9, 60, 28, '#1d66ad', 0.8) +
+    [4.4, 59.6].map((x) => [11.4, 34.6].map((y) => hole(x, y)).join('')).join('') +
+    [14.6, 49.4]
+      .map(
+        (x) =>
+          `<circle cx="${x}" cy="22.6" r="11.2" fill="#9da1a6"/><circle cx="${x}" cy="22.6" r="10.4" fill="#d5d8da"/>` +
+          `<circle cx="${x}" cy="22.6" r="8.4" fill="#232427"/><circle cx="${x}" cy="22.6" r="5" fill="#9a9da0"/>` +
+          `<circle cx="${x}" cy="22.6" r="2.2" fill="#d5d8da"/>`,
+      )
+      .join('') +
+    rect(26.6, 11, 10.8, 5, '#d8d6d0', 2.5) +
+    rect(27.6, 12, 8.8, 3, '#b3b1aa', 1.5) +
+    many(4, (i) => `<circle cx="${(26.7 + i * 3.6).toFixed(1)}" cy="34.4" r="1.2" fill="#d9dbdf"/>`) +
+    many(4, (i) => rect(26.2 + i * 3.6, 27, 1, 4.6, '#dfe8f2')),
+  'sensor-dht22': dht('#eceae4', 17, 23, 5.6),
+  'sensor-dht11': dht('#2a9fd3', 15.4, 17.5),
+  'sensor-ds18b20': to92('18B20', '2034C4', '+817AB'),
+  'sensor-tmp36': to92('TMP36', 'GT9Z', '#2218'),
+  // A drop of black epoxy on two legs.
+  'sensor-thermistor':
+    '<path d="M28.6 26L26 34v13M35.4 26l2.6 8v13" fill="none" stroke="#b9bcc1" stroke-width="1.5"/>' +
+    '<path d="M32 4c6 0 9.4 5 9.4 10.6 0 6.4-3.8 9.4-4.4 15.6h-1.6L32 25.8l-3.4 4.4H27c-.6-6.2-4.4-9.2-4.4-15.6C22.6 9 26 4 32 4z" fill="#1d1e21"/>' +
+    '<path d="M26.4 14.4c0-3.4 1.6-6 4-6.8" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="1.8" stroke-linecap="round"/>',
+  // Its face, with the track that feels the light snaking between two silver plates, and the legs under it.
+  'sensor-light':
+    '<path d="M24.5 28v19M39.5 28v19" stroke="#b9bcc1" stroke-width="1.8"/>' +
+    '<path d="M22.4 4.4h19.2a16.6 16.6 0 0 1 0 27.2H22.4a16.6 16.6 0 0 1 0-27.2z" fill="#c5532f"/>' +
+    '<path d="M23.2 6h17.6a14.6 14.6 0 0 1 0 24H23.2a14.6 14.6 0 0 1 0-24z" fill="#dddcd7"/>' +
+    '<path d="M44 7H28.4a1.85 1.85 0 0 0 0 3.7h7.2a1.85 1.85 0 0 1 0 3.7h-7.2a1.85 1.85 0 0 0 0 3.7h7.2a1.85 1.85 0 0 1 0 3.7h-7.2a1.85 1.85 0 0 0 0 3.7h7.2a1.85 1.85 0 0 1 0 3.7H20" fill="none" stroke="#a93d22" stroke-width="1.6"/>' +
+    [20.6, 43.4]
+      .map((x) => `<circle cx="${x}" cy="18" r="2.1" fill="#b9bcc1" stroke="#8f9297" stroke-width=".6"/>`)
+      .join(''),
+  // The HC-SR501 from above: the milky dome over its sensor, with its little lenses, on a green board.
+  'sensor-pir':
+    rect(4.5, 3, 55, 42, '#1d6b3c', 0.8) +
+    '<rect x="5.7" y="4.2" width="52.6" height="39.6" fill="none" stroke="#dfe7e1" stroke-width="1.2"/>' +
+    [8.6, 55.4].map((x) => hole(x, 24)).join('') +
+    [8.6, 55.4]
+      .map((x) => [8.2, 11.6, 36.4, 39.8].map((y) => `<circle cx="${x}" cy="${y}" r="1.2" fill="#c9ccd1"/>`).join(''))
+      .join('') +
+    rect(12, 4, 40, 40, '#dfe1df', 1.6) +
+    '<circle cx="32" cy="24" r="19.4" fill="#c3cccf"/><circle cx="32" cy="24" r="18.6" fill="#f3f6f7"/>' +
+    '<circle cx="32" cy="24" r="16.4" fill="#d3e0e6"/><g fill="none" stroke="#f3f6f7" stroke-width="1.3">' +
+    '<path d="M32 19.4l4 2.3v4.6l-4 2.3-4-2.3v-4.6z"/>' +
+    many(6, (i) => `<path d="M32 19.4v-4.6l5.6-1.4 2.8 4.6" transform="rotate(${i * 60} 32 24)"/>`) +
+    many(12, (i) => `<path d="M32 13.8V7" transform="rotate(${i * 30} 32 24)"/>`) +
+    '</g>' +
+    '<path d="M20 18a14 14 0 0 1 8.6-7.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>',
+  // A stick of eight, each lit a colour of its own, and the wires it's soldered to.
+  'pixels-ws2812-8':
+    ['#262422', '#2fa84f', '#e2362a']
+      .map((c, i) => `<path d="M0 ${19 + i * 3}h6" stroke="${c}" stroke-width="1.6"/>`)
+      .join('') +
+    '<path d="M58 22h6" stroke="#f0c419" stroke-width="1.6"/>' +
+    rect(3, 17, 58, 13, '#1f2124', 0.8) +
+    many(8, (i) => rect(5.4 + i * 7.05, 18.6, 2.4, 1.6, '#b48d5f')) +
+    [18.1, 45.9].map((x) => `<circle cx="${x}" cy="19.8" r="1.6" fill="#f8f6f0"/>`).join('') +
+    many(8, (i) => pixel(7.3 + i * 7.05, 25.2, 5.9, hue(i / 8))),
+  // A ring of sixteen, all the way round the rainbow.
+  'pixels-ws2812-16':
+    ['#262422', '#2fa84f', '#e2362a', '#f0c419']
+      .map((c, i) => `<path d="M${28.4 + i * 2.4} 0V${i % 3 ? 5 : 6}" stroke="${c}" stroke-width="1.5"/>`)
+      .join('') +
+    '<circle cx="32" cy="25" r="17.6" fill="none" stroke="#1f2124" stroke-width="7.4"/>' +
+    many(16, (i) => {
+      const a = (i * Math.PI) / 8;
+      return pixel(32 + 17.6 * Math.sin(a), 25 - 17.6 * Math.cos(a), 5, hue(i / 16), i * 22.5);
+    }),
+  // The matrix from above with a heart on it, below the chip that drives it.
+  // The pad with its sixteen keys, and the flat cable out of its foot.
+  'keypad-4x4':
+    rect(25, 36, 14, 12, '#dcdcd6') +
+    many(7, (i) => rect(26.2 + i * 1.8, 36, 0.9, 12, '#a4a7aa')) +
+    rect(12, 1, 40, 40, '#1b1b1d', 2.4) +
+    '<rect x="13.8" y="2.8" width="36.4" height="36.4" rx="1.6" fill="none" stroke="#f1f1ee" stroke-width=".8"/>' +
+    many(16, (i) => {
+      const [x, y] = [16 + (i % 4) * 8.3, 5 + Math.floor(i / 4) * 8.3];
+      return rect(x, y, 7, 7, i % 4 === 3 || i === 12 || i === 14 ? '#d8322c' : '#3f83cf', 0.9);
+    }),
+  // The stick from the front, on its board.
+  'joystick-ky023':
+    rect(10, 38, 44, 4, '#232427', 0.6) +
+    many(5, (i) => rect(4, 38.4 + i * 0.7, 6, 0.4, '#b9bcc1')) +
+    rect(20, 26, 24, 12, '#b9bcc1', 0.6) +
+    rect(16.4, 29, 4, 7, '#26282b', 0.6) +
+    '<path d="M16 31q1-12 11-15.5V12h10v3.5Q47 19 48 31z" fill="#2b2d30"/>' +
+    '<path d="M18.5 8.5Q19 5 32 5t13.5 3.5Q45 12.6 32 12.6T18.5 8.5z" fill="#35383c"/>' +
+    '<path d="M21 8.2Q25 6.4 32 6.4" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.2" stroke-linecap="round"/>',
+  // The remote lying at a slant, and the receiver by its front end.
+  'sensor-ir':
+    many(3, (i) => rect(8.6 + i * 3.4, 22, 1.2, 14, '#b9bcc1')) +
+    rect(6, 9, 13.4, 14, '#1d1a22', 1) +
+    '<circle cx="12.7" cy="16" r="4.6" fill="#322c3a"/><path d="M10 14.4a3.4 3.4 0 0 1 2-1.8" stroke="#fff" stroke-opacity=".6" stroke-width="1.1" fill="none" stroke-linecap="round"/>' +
+    '<g transform="rotate(14 42 24)">' +
+    rect(31, 2, 21, 44, '#1a1a1c', 2.8) +
+    many(12, (i) => {
+      const [x, y] = [36 + (i % 3) * 5.5, 7 + Math.floor(i / 3) * 5.1];
+      return `<circle cx="${x}" cy="${y.toFixed(1)}" r="2" fill="${i === 9 || i === 11 ? '#d9302a' : '#f4f4f1'}"/>`;
+    }) +
+    '<path d="M39.4 28h4.2v3h3v4.2h-3v3h-4.2v-3h-3V31h3z" fill="#f2f2ef"/><circle cx="41.5" cy="33.1" r="1.8" fill="#d9302a"/>' +
+    [
+      [41.5, 28.7],
+      [41.5, 37.5],
+      [37.1, 33.1],
+      [45.9, 33.1],
+    ]
+      .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.8" fill="#2a95dc"/>`)
+      .join('') +
+    '</g>',
+  // Its face showing 12:34, on the board, with the pins at its right-hand end.
+  tm1637:
+    many(4, (i) => rect(56, 17.4 + i * 3.6, 7, 1.2, '#b9bcc1')) +
+    rect(2, 8, 56, 32, '#155a9a', 0.8) +
+    [5.4, 54.6].map((x) => [11.4, 36.6].map((y) => hole(x, y)).join('')).join('') +
+    rect(53.6, 16.2, 3, 14.6, '#232427', 0.4) +
+    rect(10.6, 14, 41, 20, '#e4e3de', 0.6) +
+    rect(11.2, 14.6, 39.8, 18.8, '#1c1c1e', 0.4) +
+    [0x06, 0x5b, 0x4f, 0x66]
+      .map((on, i) => {
+        const [x, y] = [14.2 + i * 9.2 + (i > 1 ? 1.4 : 0), 18];
+        const bar = (bit: number, d: string): string =>
+          `<path d="M${d}" stroke="${(on >> bit) & 1 ? '#ff3b2c' : '#4a4845'}" stroke-width="1.5" stroke-linecap="round"/>`;
+        return (
+          bar(0, `${x + 1.3} ${y}h2.8`) +
+          bar(1, `${x + 5.2} ${y + 1.2}v3.7`) +
+          bar(2, `${x + 5.2} ${y + 7.1}v3.7`) +
+          bar(3, `${x + 1.3} ${y + 12}h2.8`) +
+          bar(4, `${x} ${y + 7.1}v3.7`) +
+          bar(5, `${x} ${y + 1.2}v3.7`) +
+          bar(6, `${x + 1.3} ${y + 6}h2.8`)
+        );
+      })
+      .join('') +
+    [21, 27].map((y) => `<circle cx="31.1" cy="${y}" r="1" fill="#ff3b2c"/>`).join(''),
+  'matrix-max7219':
+    rect(18, 1, 28, 46, '#1d6b3c', 1.2) +
+    many(5, (i) => rect(25.2 + i * 3.1, 2, 1.4, 1.8, '#d9dbdf')) +
+    rect(19.6, 6.6, 24.8, 5.6, '#26272a', 0.4) +
+    many(8, (i) => rect(21.2 + i * 2.9, 5.6, 1.4, 1, '#c4c8cd') + rect(21.2 + i * 2.9, 12.2, 1.4, 1, '#c4c8cd')) +
+    rect(18, 15.6, 28, 28, '#1b1b1d', 0.6) +
+    many(64, (i) => {
+      const on = ([0, 0x66, 0xff, 0xff, 0xff, 0x7e, 0x3c, 0x18][i >> 3] >> (7 - (i & 7))) & 1;
+      return `<circle cx="${20.1 + (i & 7) * 3.4}" cy="${(17.7 + (i >> 3) * 3.4).toFixed(1)}" r="1.35" fill="${on ? '#ff3b2e' : '#c4c1ba'}"/>`;
+    }),
+  'rgb-led': rgbLed('−'),
+  'rgb-led-ca': rgbLed('+'),
   IRLZ44N: to220('IRLZ44N'),
   L7805: to220('L7805'),
   LD1117V33: to220('LD1117', 'V33'),

@@ -21,7 +21,8 @@ import { lookOf, moduleAtRest, MODULE_VIEWS, moduleObstacles } from '../src/view
 import type { Going, Live } from '../src/view/modules/kit';
 import { obstaclesMeet, type Obstacle } from '../src/view/routing';
 
-const IDS = ['servo-sg90', 'motor-dc', 'stepper-28byj48'];
+const TURNING = ['servo-sg90', 'motor-dc', 'stepper-28byj48'];
+const IDS = [...TURNING, 'pixels-ws2812-8', 'pixels-ws2812-16', 'matrix-max7219'];
 const def = (id: string): ModuleDef => PARTS[id] as ModuleDef;
 const SERVO = def('servo-sg90');
 const MOTOR = def('motor-dc');
@@ -146,7 +147,7 @@ describe('the room it takes', () => {
 
   it('is room for what’s drawn, both sides of the board', () => {
     for (const id of IDS)
-      for (const look of [MODULE_VIEWS[id], MODULE_VIEWS[id].far!]) {
+      for (const look of [MODULE_VIEWS[id], MODULE_VIEWS[id].far ?? MODULE_VIEWS[id]]) {
         const box = new THREE.Box3();
         for (const shape of look.shapes) {
           const g = shape.geometry();
@@ -190,7 +191,7 @@ describe('the room it takes', () => {
 });
 
 it('is previewed with what turns on it where that will be', () => {
-  for (const id of IDS)
+  for (const id of TURNING)
     for (const row of ['a', 'j']) {
       const { at, facing } = lying(def(id), row, 30, [board()]);
       const resting = moduleAtRest(def(id), at, facing)!;
@@ -206,6 +207,9 @@ it('is previewed with what turns on it where that will be', () => {
       disposeOwned(resting);
     }
   expect(moduleAtRest(def('oled-ssd1306'), world(board(), ['a1', 'a2', 'a3', 'a4']))).toBeNull();
+  const knobs = moduleAtRest(def('sensor-pir'), world(board(), ['a20', 'a21', 'a22']))!;
+  expect(new THREE.Box3().setFromObject(knobs).isEmpty()).toBe(false);
+  disposeOwned(knobs);
 });
 
 it('a motor just switched on isn’t said to be too weak to turn', () => {
@@ -220,7 +224,7 @@ describe('its lead', () => {
   const at = new THREE.Vector3();
   /** Every corner of the lead's wires, in the lead's frame, with its colour. */
   function* corners(id: string, far: boolean, out: number, crossed: boolean) {
-    const look = far ? MODULE_VIEWS[id].far! : MODULE_VIEWS[id];
+    const look = (far && MODULE_VIEWS[id].far) || MODULE_VIEWS[id];
     const g = look
       .lead!.shapes({ out, crossed })
       .find((s) => s.name === 'leads-wires')!
@@ -259,6 +263,91 @@ describe('its lead', () => {
             });
           }
     });
+});
+
+describe('what lights up, either side of the board', () => {
+  const LIGHTS = ['pixels-ws2812-8', 'pixels-ws2812-16', 'matrix-max7219'];
+  /** What lights up on one as it lies: turned half round behind the board. */
+  const lit = (id: string, behind: boolean): THREE.Mesh => {
+    const live = lookOf(def(id), behind ? -13.3 : 13.3).live!();
+    const frame = new THREE.Group().add(live.object);
+    frame.rotation.y = behind ? Math.PI : 0;
+    frame.updateMatrixWorld(true);
+    const meshes: THREE.Mesh[] = [];
+    frame.traverse((o) => o instanceof THREE.Mesh && meshes.push(o));
+    return meshes[0];
+  };
+
+  it('a matrix is the right way up to you', () => {
+    for (const behind of [false, true]) {
+      const mesh = lit('matrix-max7219', behind);
+      const [at, uv] = [mesh.geometry.getAttribute('position'), mesh.geometry.getAttribute('uv')];
+      const corner = (u: number, v: number): THREE.Vector3 => {
+        const i = Array.from({ length: at.count }, (_, k) => k).find((k) => uv.getX(k) === u && uv.getY(k) === v)!;
+        return new THREE.Vector3().fromBufferAttribute(at, i).applyMatrix4(mesh.matrixWorld);
+      };
+      expect(corner(0, 0).z).toBeLessThan(corner(0, 1).z - 30);
+      expect(corner(0, 0).x).toBeLessThan(corner(1, 0).x - 30);
+    }
+  });
+
+  it('a stick counts from your left, and a ring clockwise', () => {
+    const places = (id: string, behind: boolean): THREE.Vector3[] => {
+      const mesh = lit(id, behind) as THREE.InstancedMesh;
+      return Array.from({ length: mesh.count }, (_, i) => {
+        const m = new THREE.Matrix4();
+        mesh.getMatrixAt(i, m);
+        return new THREE.Vector3().setFromMatrixPosition(m.premultiply(mesh.matrixWorld));
+      });
+    };
+    for (const behind of [false, true]) {
+      const stick = places('pixels-ws2812-8', behind);
+      stick.slice(1).forEach((p, i) => expect(p.x).toBeGreaterThan(stick[i].x + 5));
+      const ring = places('pixels-ws2812-16', behind);
+      const middle = ring.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(ring.length);
+      ring.slice(1).forEach((p, i) => {
+        const [a, b] = [ring[i].clone().sub(middle), p.clone().sub(middle)];
+        expect(a.x * b.z - a.z * b.x).toBeGreaterThan(0);
+      });
+    }
+  });
+
+  it('put down without turning it, no two wires of its lead go through each other', () => {
+    for (const id of LIGHTS)
+      for (const behind of [false, true])
+        for (const out of [7.6, 13.3, 26]) {
+          const { shapes } = lookOf(def(id), behind ? -out : out).lead!;
+          const g = shapes({ out, crossed: behind })
+            .find((s) => s.name === 'leads-wires')!
+            .geometry();
+          const [at, color] = [g.getAttribute('position'), g.getAttribute('color')];
+          const corners = new Map<string, THREE.Vector3[]>();
+          for (let i = 0; i < at.count; i++) {
+            const key = [color.getX(i), color.getY(i), color.getZ(i)].join();
+            corners.set(key, [...(corners.get(key) ?? []), new THREE.Vector3().fromBufferAttribute(at, i)]);
+          }
+          // Seven corners round it at each step along it, and then its two ends.
+          const middles = [...corners.values()].map((list) =>
+            Array.from({ length: (list.length - 16) / 7 }, (_, k) =>
+              list
+                .slice(k * 7, k * 7 + 7)
+                .reduce((sum, p) => sum.add(p), new THREE.Vector3())
+                .divideScalar(7),
+            ),
+          );
+          let near = Infinity;
+          const [on, point] = [new THREE.Line3(), new THREE.Vector3()];
+          middles.forEach((a, i) =>
+            middles.slice(i + 1).forEach((b) => {
+              for (let k = 1; k < b.length; k++) {
+                on.set(b[k - 1], b[k]);
+                for (const p of a) near = Math.min(near, on.closestPointToPoint(p, true, point).distanceTo(p));
+              }
+            }),
+          );
+          expect(near, `${id} ${behind ? 'behind' : 'in front'}, ${out}`).toBeGreaterThan(0.8);
+        }
+  });
 });
 
 describe('what turns on them', () => {

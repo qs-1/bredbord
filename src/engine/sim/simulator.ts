@@ -499,6 +499,7 @@ class ChipRun implements ChipIO {
   private readonly amplifiers: { index: number; bias: number[] }[];
   links: BusLink[] = [];
   i2c: I2cBus[] = [];
+  handed = false;
 
   constructor(
     readonly part: PartDoc,
@@ -511,6 +512,7 @@ class ChipRun implements ChipIO {
     private readonly clock: () => number,
     /** Part pins on each net. */
     private readonly users: Int32Array,
+    private readonly watched: ReadonlySet<number>,
     private readonly next: (chip: ChipRun) => number,
     private readonly answering: (chip: ChipRun, pin: number) => boolean,
     private readonly held: (control: string) => boolean,
@@ -595,9 +597,9 @@ class ChipRun implements ChipIO {
     return this.answering(this, pin);
   }
 
-  connected(pin: number): boolean {
+  connected(pin: number, parts?: 'parts'): boolean {
     const n = this.nets[pin];
-    return n >= 0 && this.users[n] > 1;
+    return n >= 0 && (this.users[n] > 1 || (!parts && this.watched.has(n)));
   }
 
   join(k: number, siemens: number, volts = 0): void {
@@ -739,6 +741,8 @@ export class Simulator {
    * the chip inputs in each group.
    */
   private group = new Int32Array(0);
+  /** For each chip that runs ahead of the circuit, the others that do and can't hear or be heard by it. */
+  private readonly strangers = new Map<ChipRun, ReadonlySet<ChipRun>>();
   private groupInputs = new Map<number, { chip: ChipRun; pin: number }[]>();
   private lights: Light[] = [];
   /** Which part a chip that's only something on it belongs to: a board's regulators. */
@@ -783,6 +787,8 @@ export class Simulator {
    * all (`highFrom`: since when, while it is). Counted from the last rebuild, which bumps `generation`.
    */
   private edgeLevel = new Int8Array(0);
+  /** Nets that a chip says the edges of itself: see `noteTold`. */
+  private told = new Uint8Array(0);
   /** The lowest it has been since it last went low, or the highest since it last went high. */
   private edgePeak = new Float64Array(0);
   private rises = new Float64Array(0);
@@ -1046,6 +1052,8 @@ export class Simulator {
 
   /** Holes someone is watching (a probe, a scope's leads): the nets they're on show every edge. */
   private watching: readonly HoleRef[] = [];
+  /** Those nets. */
+  private readonly lookedAt = new Set<number>();
   private doc: CircuitDoc | null = null;
   private pressed: ReadonlySet<string> = new Set();
   private partNets: number[][] = [];
@@ -1055,7 +1063,12 @@ export class Simulator {
     const key = (refs: readonly HoleRef[]): string => refs.map((r) => `${r.board}:${r.hole}`).join();
     if (key(holes) === key(this.watching)) return;
     this.watching = [...holes];
-    if (this.net) this.linkBuses();
+    if (!this.net) return;
+    this.linkBuses();
+    // Each takes the wires as they are now: ones handed over till now, and ones that will be from here on.
+    for (const chip of this.chips) this.mark(chip);
+    if (!this.settle()) this.oscillating = true;
+    this.net.predict(this.time, this.thresholdsOf);
   }
 
   /** Called whenever something switches (and after every rebuild), at that moment's circuit time. */
@@ -1096,6 +1109,7 @@ export class Simulator {
   }
 
   private stops: ReadonlySet<number> = new Set();
+
   /** The net a hole is on, for reading it often with `netVolts`: -1 if nothing electrical is there. */
   netOf(ref: HoleRef): number {
     const root = this.conn ? this.conn.netOf(ref) : -1;
@@ -1200,11 +1214,19 @@ export class Simulator {
     for (const { edges } of this.contacts.values()) if (edges[0] < next) next = edges[0];
     for (const { until } of this.generators) if (until < next) next = until;
     for (const chip of this.clocked) {
-      if (chip === except) continue;
-      const wake = chip.powered ? (chip.state?.wake ?? Infinity) : Infinity;
-      if (wake < next) next = wake;
+      if (chip === except || (except && this.strangers.get(except)?.has(chip))) continue;
+      const { wake = Infinity, slack = 0 } = (chip.powered && chip.state) || {};
+      const until = slack && except && this.leads(except, chip) ? wake + slack : wake;
+      if (until < next) next = until;
     }
     return next;
+  }
+
+  /** Whether `chip` is the one of the two that goes ahead (see `ChipState.slack`). */
+  private leads(chip: ChipRun, other: ChipRun): boolean {
+    const [a, b] = [chip, other].map((c) => c.state?.spoke);
+    if (a === undefined || b === undefined) return false;
+    return a > b || (a === b && this.chips.indexOf(chip) < this.chips.indexOf(other));
   }
 
   /** Presses a Nano's reset button: its sketch starts over at the next update. */
@@ -1659,6 +1681,7 @@ export class Simulator {
       (id) => this.written.add(id),
       () => this.time,
       this.users,
+      this.lookedAt,
       (c) => this.nextWake(c),
       (c, pin) => this.answers(c, pin),
       (control) => pressed.has(`${part.id}:${control}`),
@@ -1717,10 +1740,13 @@ export class Simulator {
    * words. Its clock and data (and an I2S word select) must each be on a net of just the two pins.
    */
   private linkBuses(): void {
-    const watched = new Set(this.watching.map((ref) => this.netOf(ref)));
+    const watched = this.lookedAt;
+    watched.clear();
+    for (const ref of this.watching) watched.add(this.netOf(ref));
     for (const chip of this.chips) {
       chip.links = [];
       chip.i2c = [];
+      chip.handed = false;
     }
     const at = new Map<number, { chip: ChipRun; pin: number }[]>();
     for (const chip of this.chips)
@@ -1734,9 +1760,16 @@ export class Simulator {
     for (const reader of this.chips) {
       const reads = reader.model.reads;
       if (!reads || !reader.model.word) continue;
-      // The pin on the other end of `pin`'s net, if it's alone there with it.
-      const other = (pin: number): { chip: ChipRun; pin: number } | null => {
+      const wire = reads.mode === 'wire';
+      // The pin on the other end of `pin`'s net, if it's alone there with it; on a wire read by its pulses, also from
+      // the far side of a resistor in it, as strips of LEDs are often given.
+      const net = (pin: number): number => {
         const n = reader.nets[pin];
+        const r = wire && this.users[n] === 2 ? this.resistors.find(({ a, b }) => a === n || b === n) : undefined;
+        return r ? (r.a === n ? r.b : r.a) : n;
+      };
+      const other = (pin: number): { chip: ChipRun; pin: number } | null => {
+        const n = net(pin);
         if (n < 0 || this.users[n] !== 2) return null;
         const there = at.get(n)?.find((m) => m.chip !== reader);
         return there?.chip.model.taps && there.chip.model.outputs.includes(there.pin) ? there : null;
@@ -1747,21 +1780,59 @@ export class Simulator {
       if (!clock || !data || data.chip !== clock.chip) continue;
       const mcu = clock.chip;
       if (reads.mode === 'i2s' && select?.chip !== mcu) continue;
-      if (mcu.links.length >= 4) continue;
-      // A Pico's go too fast to follow at all; a Nano's can be, for someone who wants to see them.
-      if (mcu.model !== PICO_MODEL && (watched.has(reader.nets[reads.clock]) || watched.has(reader.nets[reads.data])))
-        continue;
-      mcu.links.push({
+      // A chip can follow four buses; a wire read by its pulses takes none of those places, and comes after them.
+      const taps = mcu.links.filter((l) => l.mode !== 'wire').length;
+      if (!wire && taps >= 4) continue;
+      // A Pico's go too fast to follow at all; a Nano's can be, for someone who wants to see them, and any such wire.
+      const ends = [reader.nets[reads.clock], reader.nets[reads.data], net(reads.data)];
+      if ((mcu.model !== PICO_MODEL || wire) && ends.some((n) => watched.has(n))) continue;
+      // What's high for one is only high for the other if they stand on the same ground.
+      const [here, there] = [reader, mcu].map(({ nets, model }) => this.fixed.get(nets[model.gnd]));
+      if (wire && (here === undefined || here !== there)) continue;
+      reader.handed = true;
+      mcu.links.splice(wire ? mcu.links.length : taps, 0, {
         mode: reads.mode,
         clock: clock.pin,
         data: data.pin,
         select: select?.chip === mcu ? select.pin : 0,
         deliver: (value, channel, bits, at) => {
+          if (wire) for (const n of ends) this.noteTold(n, value, at);
           if (reader.powered && reader.state) reader.model.word!(reader, reader.state, value, channel, bits, at);
         },
         screen: this.screenOn(reader, mcu, reads, select?.chip === mcu ? other : null),
       });
     }
+    for (const chip of this.chips)
+      for (const pin of chip.model.bares ?? []) {
+        const n = chip.nets[pin];
+        if (n < 0 || this.users[n] !== 1 || watched.has(n)) continue;
+        const deliver = (level: number, _channel: number, _bits: number, at: number): void =>
+          this.noteTold(n, level, at);
+        chip.links.push({ mode: 'wire', clock: pin, data: pin, select: 0, deliver, bare: true });
+      }
+    // The circuit counts those itself till it's told again.
+    const { told } = this;
+    this.told = new Uint8Array(this.users.length);
+    told.forEach((was, n) => {
+      if (!was || n >= this.edgeLevel.length) return;
+      if (this.edgeLevel[n] === 1) this.highTotal[n] += this.time - this.highFrom[n];
+      this.edgeLevel[n] = -1;
+      this.noteLevel(n);
+    });
+  }
+
+  /** Counts net `n` going to `level`, as the chip that hands it over says, which can be a little ahead. */
+  private noteTold(n: number, level: number, at: number): void {
+    const was = this.edgeLevel[n];
+    this.told[n] = 1;
+    if (was === level) return;
+    if (was === 1) this.highTotal[n] += at - this.highFrom[n];
+    else if (was === 0) {
+      this.rises[n]++;
+      this.lastRise[n] = at;
+    }
+    if (level) this.highFrom[n] = at;
+    this.edgeLevel[n] = level;
   }
 
   /** Finds the I2C buses a microcontroller can work by itself: see I2cBus. */
@@ -1862,6 +1933,7 @@ export class Simulator {
       for (let i = 1; i < nets.length; i++) group[root(nets[i])] = root(nets[0]);
     });
     for (let n = 0; n < group.length; n++) group[n] = root(n);
+    this.findStrangers();
     const inputs = (this.groupInputs = new Map());
     for (const chip of this.chips)
       for (const pin of chip.model.inputs) {
@@ -1871,6 +1943,30 @@ export class Simulator {
         if (!list) inputs.set(group[n], (list = []));
         list.push({ chip, pin });
       }
+  }
+
+  /** Finds the chips running ahead of the circuit that nothing leads from one to the other of, not even through others. */
+  private findStrangers(): void {
+    this.strangers.clear();
+    const ahead = this.chips.filter((c) => c.model.ahead);
+    if (ahead.length < 2) return;
+    const reach = [...this.group];
+    const root = (n: number): number => {
+      while (reach[n] !== n) n = reach[n] = reach[reach[n]];
+      return n;
+    };
+    const netsOf = (chip: ChipRun): number[] => [...chip.nets].filter((n, pin) => pin && n >= 0 && !this.fixed.has(n));
+    for (const chip of this.chips) {
+      if (chip.model.ahead) continue;
+      const [first, ...rest] = netsOf(chip);
+      for (const n of rest) reach[root(n)] = root(first);
+    }
+    const circles = new Map(ahead.map((chip) => [chip, new Set(netsOf(chip).map(root))]));
+    for (const [chip, circle] of circles)
+      this.strangers.set(
+        chip,
+        new Set(ahead.filter((other) => other !== chip && ![...circle].some((n) => circles.get(other)!.has(n)))),
+      );
   }
 
   private answers(chip: ChipRun, pin: number): boolean {
@@ -1955,6 +2051,7 @@ export class Simulator {
     const v = this.net!.volts[n];
     if (Number.isNaN(v)) return;
     const was = this.edgeLevel[n];
+    if (was >= 0 && this.told[n]) return;
     const high = v >= LOGIC_HIGH;
     if (was < 0) {
       this.edgeLevel[n] = high ? 1 : 0;

@@ -126,6 +126,9 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
 function lampsOf(def: PartDef): [number, number][] {
   if (def.kind === 'led') return [[0, 1]];
   if (def.kind === 'bargraph') return Array.from({ length: def.segments }, (_, s) => [s, 2 * def.segments - 1 - s]);
+  // One that's only LEDs, such as an RGB one.
+  if (def.kind === 'module' && MODULE_MODELS[def.id]?.passive)
+    return (MODULE_MODELS[def.id].leds ?? []).map(({ anode, cathode }) => [anode - 1, cathode - 1]);
   if (def.kind !== 'display') return [];
   // Both common pins are the same inside; people wire either.
   return SEGMENT_PINS.flatMap((pin) =>
@@ -409,7 +412,8 @@ export class Checker {
         volts.push(rail.volts);
         continue;
       }
-      if (this.pins.get(n)?.some((p) => p.part !== light && !waysThrough(p.part, p.def).length)) return null;
+      if (this.pins.get(n)?.some((p) => p.part !== light && (drives(p) || !waysThrough(p.part, p.def).length)))
+        return null;
       for (const way of this.ways.get(n) ?? []) seen.add(way.to);
     }
     return volts;
@@ -452,7 +456,8 @@ export class Checker {
         const topped = !!cathode?.length && cathode.every((v) => v === this.top);
         if (grounded && this.leads(nets[k], part, (v) => v > this.bottom)) wrong++;
         else if (topped && this.leads(nets[a], part, (v) => v < this.top)) wrong++;
-        else if (anode?.length && cathode?.length) wrong = -Infinity;
+        // One that has somewhere to go at both ends may light, for all the wiring says.
+        else if (anode?.length !== 0 && cathode?.length !== 0) wrong = -Infinity;
       }
       if (wrong <= 0) continue;
       const about = { partId: part.id };
@@ -470,6 +475,10 @@ export class Checker {
             : 'This display is common anode: its common pins go to +, not −. Rewire it, or use a common cathode one.',
           about,
         );
+      else if (def.id === 'rgb-led')
+        this.say('This RGB LED is common cathode: its − leg goes to −. Rewire it, or use a common anode one.', about);
+      else if (def.id === 'rgb-led-ca')
+        this.say('This RGB LED is common anode: its + leg goes to +. Rewire it, or use a common cathode one.', about);
     }
   }
 

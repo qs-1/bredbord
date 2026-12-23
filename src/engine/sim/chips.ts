@@ -177,8 +177,11 @@ export interface ChipIO {
    * a capacitor), short of the power rails.
    */
   answers?(pin: number): boolean;
-  /** Whether anything but this pin is on its net: another part's pin. */
-  connected?(pin: number): boolean;
+  /**
+   * Whether anything but this pin is on its net: another part's pin, or somebody looking at it with a probe or a
+   * scope, who doesn't count when only `parts` do.
+   */
+  connected?(pin: number, parts?: 'parts'): boolean;
   /** Sets link `k` of its model's `joins`: how well it conducts, siemens (0 is open), and the volts in it. */
   join?(k: number, siemens: number, volts?: number): void;
   /** The current through link `k`, amps, from its first pin to its second. */
@@ -191,6 +194,8 @@ export interface ChipIO {
   readonly links?: readonly BusLink[];
   /** I2C buses this chip can work without the circuit's help. */
   readonly i2c?: readonly I2cBus[];
+  /** Whether the wire it reads is being handed to it (`BusReader`'s 'wire'): its pin there says nothing meanwhile. */
+  readonly handed?: boolean;
   /** Memory that keeps its contents without power (an EEPROM) was written. */
   wrote(): void;
 }
@@ -202,6 +207,13 @@ export interface ChipState {
   mem?: Uint8Array;
   /** Circuit time a microcontroller next does something by itself. */
   wake?: number;
+  /**
+   * Of one that runs ahead, when `wake` is only how far it has got and nothing is due then: how much further than that
+   * another may go before it must wait, seconds. The other hears of what this one does that much late at worst, so
+   * it's the one that last broke a silence (`spoke`, circuit time) that goes, and what that one says is heard on time.
+   */
+  slack?: number;
+  spoke?: number;
   /** A microcontroller's running sketch. */
   run?: SketchRun;
   avr?: AvrRun;
@@ -225,9 +237,12 @@ export interface ChipState {
   module?: object;
 }
 
-/** How a part reads a bus: words clocked in on the rising edge (serial, 8 bits, while `select` is low), or I2S. */
+/**
+ * How a part reads a bus: words clocked in on the rising edge (serial, 8 bits, while `select` is low), or I2S; or a
+ * wire that says it all by how long its pulses last, which is its clock and its data both.
+ */
 export interface BusReader {
-  mode: 'serial' | 'i2s';
+  mode: 'serial' | 'i2s' | 'wire';
   clock: number;
   data: number;
   /** The chip select (serial), or the word select (I2S); 0 for none. */
@@ -242,15 +257,18 @@ export interface BusReader {
  * microcontroller's; `select` is 0 when the part's select isn't on one of them.
  */
 export interface BusLink {
-  mode: 'serial' | 'i2s';
+  mode: BusReader['mode'];
   clock: number;
   data: number;
   select: number;
   /**
-   * A serial byte; or an I2S sample, `channel` 0 left, 1 right, MSB at bit 31. `at` is when it was sent,
-   * in circuit seconds: a run of words between two changes on the chip's other pins can come at once.
+   * A serial byte; or an I2S sample, `channel` 0 left, 1 right, MSB at bit 31; or the level a wire has gone to. `at`
+   * is when it was sent, in circuit seconds: a run of words between two changes on the chip's other pins can come at
+   * once.
    */
   deliver(value: number, channel: number, bits: number, at: number): void;
+  /** A 'wire' to nowhere: `data` has nothing on it, and what's delivered is only counted. */
+  bare?: boolean;
   /**
    * For a screen whose every signal comes from this chip and goes nowhere else, so the chip can run its controller
    * itself and send pictures: its RES and DC pins there.
@@ -403,6 +421,10 @@ export interface ChipModel {
   i2c?: { sda: number; scl: number; port(s: ChipState): I2cTarget };
   /** A microcontroller that can hand such a bus over (it's given `io.links` and `io.i2c`). */
   taps?: boolean;
+  /** Pins it can keep to itself when they change very fast with nothing on them: it's given links for those too. */
+  bares?: readonly number[];
+  /** Runs its program ahead of the circuit, as far as that can't matter. */
+  ahead?: boolean;
 }
 
 const bits = (io: ChipIO, pins: readonly number[]): number => pins.reduce((acc, p, i) => acc | (io.get(p) << i), 0);

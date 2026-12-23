@@ -1,6 +1,7 @@
 // The RP2040 itself: the rp2040-wasm package's core with its boot ROM and a program in its flash.
 
 import { createJit, type Jit } from 'rp2040-wasm/jit';
+import type { BusReader } from '../chips';
 import { uf2Blocks } from './program';
 
 export type PicoExports = Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
@@ -38,9 +39,12 @@ export function powerPico(x: PicoExports): void {
   x.rp_adc_input(3, VSYS / 3, VSYS / 3, 0);
 }
 
-/** A bus handed over a word at a time, by GPIO: how the core is to read it. `select` 31 is none. */
+/**
+ * A bus handed over a word at a time, by GPIO: how the core is to read it. `select` 31 is none. A wire read by its
+ * pulses it only has to watch, as it does any pin.
+ */
 export interface PicoTap {
-  mode: 'serial' | 'i2s';
+  mode: BusReader['mode'];
   clock: number;
   data: number;
   select: number;
@@ -50,7 +54,7 @@ export interface PicoTap {
 export function watchPico(x: PicoExports, taps: readonly PicoTap[], seen: number, stop: number): void {
   for (let i = 0; i < 4; i++) {
     const t = taps[i];
-    if (t) x.rp_tap(i, t.mode === 'serial' ? 1 : 2, t.clock, t.data, t.select);
+    if (t && t.mode !== 'wire') x.rp_tap(i, t.mode === 'serial' ? 1 : 2, t.clock, t.data, t.select);
     else x.rp_tap(i, 0, 0, 0, 31);
   }
   x.rp_pins_seen(seen >>> 0, stop >>> 0);

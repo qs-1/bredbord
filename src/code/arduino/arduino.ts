@@ -87,11 +87,30 @@ const HEADERS = list(`
   Adafruit_MPU6050.h: The MPU-6050 tilt sensor
   Adafruit_Sensor.h: What Adafruit's sensor libraries share
   Adafruit_SSD1306.h: OLED screens
+  Adafruit_NeoPixel.h: LEDs of any colour on one wire
+  FastLED.h: The same LEDs, with colour tools
   EEPROM.h: Memory kept without power
+  Keypad.h: Keys in rows and columns
+  IRremote.h: Infrared remote controls
+  LedControl.h: 8 × 8 LED matrices and digits, on a MAX7219
+  MD_Parola.h: Text that scrolls across LED matrices
+  MD_MAX72xx.h: LED matrices as one long picture
+  TM1637Display.h: Four digits and a colon, on a TM1637
+  TM1637.h: The same, a figure at a time
   LiquidCrystal.h: Character LCDs
   LiquidCrystal_I2C.h: Character LCDs on I2C
   MPU6050.h: The MPU-6050, as raw numbers
   MPU6050_light.h: The MPU-6050, as angles
+  DallasTemperature.h: DS18B20 thermometers
+  DHT.h: DHT11 and DHT22, temperature and humidity
+  DHT_U.h: The same, through Adafruit_Sensor.h
+  DHT11.h: A DHT11, in whole numbers
+  SimpleDHT.h: DHT11 and DHT22, with errors that say why
+  dht.h: DHT11 and DHT22, the older DHTLib
+  HCSR04.h: The HC-SR04 distance sensor
+  OneWire.h: Parts that share one wire
+  NewPing.h: Distance sensors, with a timer
+  Ultrasonic.h: Distance sensors
   RTClib.h: Real-time clocks, dates and times
   Servo.h: Servo motors
   SoftwareSerial.h: Serial on any pins
@@ -251,6 +270,84 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     setSampling: How often and how carefully it measures
     takeForcedMeasurement: Measure once, now
   `),
+  NewPing: list(`
+    ping: Microseconds till the echo; 0 for none
+    ping_cm: Centimetres; 0 for nothing in range
+    ping_in: Inches; 0 for nothing in range
+    ping_median: The middle one of a few pings, in microseconds
+    convert_cm: Microseconds to centimetres
+    ping_timer: Ping and carry on; calls a function to check
+    check_timer: Whether the echo has come, in that function
+    ping_result: Its microseconds
+  `),
+  DHT: list(`
+    begin: Start
+    readTemperature: Degrees Celsius, or Fahrenheit with true; NAN for no answer
+    readHumidity: Percent; NAN for no answer
+    computeHeatIndex: How warm it feels, from a temperature and a humidity
+    convertCtoF: Celsius to Fahrenheit
+    convertFtoC: Fahrenheit to Celsius
+  `),
+  DallasTemperature: list(`
+    begin: Look for them on the wire
+    getDeviceCount: How many there are
+    requestTemperatures: Have them all measure
+    getTempCByIndex: What one of them measured, in Celsius, counted from 0
+    getTempFByIndex: The same in Fahrenheit
+    getAddress: The number of one of them, into a DeviceAddress
+    getTempC: What the one with a number measured
+    getTempF: The same in Fahrenheit
+    setResolution: From 9 to 12 bits; fewer is quicker
+    getResolution: How many bits
+    setWaitForConversion: Whether requestTemperatures waits till they're done
+    isConversionComplete: Whether they are
+    isConnected: Whether the one with a number answers
+    setHighAlarmTemp: From how many degrees up it alarms
+    setLowAlarmTemp: From how many degrees down it alarms
+    hasAlarm: Whether it does
+  `),
+  OneWire: list(`
+    reset: Start over; 1 if anything answers
+    search: The number of the next one, into 8 bytes
+    reset_search: Search from the first again
+    select: The next command is for the one with a number
+    skip: The next command is for all of them
+    write: Send a byte
+    read: Read a byte
+    crc8: The check that ends what's read; a static function
+  `),
+  DHT11: list(`
+    readTemperature: Degrees Celsius, or an error
+    readHumidity: Percent, or an error
+    readTemperatureHumidity: Both at once; 0 if it answered
+    getErrorString: What an error means
+    setDelay: How long it waits before each reading, in ms
+  `),
+  SimpleDHT11: list(`
+    read: Both in whole numbers; 0 if it answered
+    read2: The same, with decimals
+  `),
+  SimpleDHT22: list(`
+    read: Both in whole numbers; 0 if it answered
+    read2: The same, with decimals
+  `),
+  dht: list(`
+    read11: Ask a DHT11; 0 if it answered
+    read22: Ask a DHT22; 0 if it answered
+    temperature: Degrees Celsius
+    humidity: Percent
+  `),
+  DHT_Unified: list(`
+    begin: Start
+    temperature: Its thermometer; getEvent reads it
+    humidity: Its humidity sensor; getEvent reads it
+  `),
+  Ultrasonic: list(`
+    read: Centimetres, or inches with INC
+  `),
+  UltraSonicDistanceSensor: list(`
+    measureDistanceCm: Centimetres; -1 for nothing in range
+  `),
   RTC_DS3231: list(`
     begin: Start; false if it doesn't answer
     now: The date and time
@@ -302,6 +399,112 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     read: The last angle
     detach: Let go of the pin
   `),
+  Adafruit_NeoPixel: list(`
+    begin: Start
+    setPixelColor: Which LED, then red, green and blue, or one colour
+    show: Send the colours; nothing changes till then
+    clear: All off, at the next show
+    fill: One colour, from one LED, for so many
+    setBrightness: 0–255 for all of them
+    Color: Red, green and blue as one colour, 0–255 each
+    ColorHSV: A colour from its hue, 0–65535
+    gamma32: Evens a colour out for the eye
+    rainbow: All of them, starting at a hue
+    numPixels: How many there are
+    getPixelColor: What an LED is set to
+    setPin: Another pin
+  `),
+  Keypad: list(`
+    getKey: The key just pressed, or NO_KEY
+    waitForKey: Wait till one is pressed
+    getState: PRESSED, HOLD, RELEASED or IDLE
+    setDebounceTime: How long a key takes to settle, in ms
+    setHoldTime: How long till it counts as held, in ms
+    addEventListener: A function to call with each key
+    isPressed: Whether this key has just been pressed
+  `),
+  IRrecv: list(`
+    begin: The pin of the receiver
+    decode: Whether something has come
+    resume: Ready for the next
+    decodedIRData: What came: command, address, flags
+    printIRResultShort: What came, printed; give it &Serial
+    enableIRIn: Start listening, the older way
+  `),
+  TM1637Display: list(`
+    showNumberDec: A number, then true to fill up with zeros
+    showNumberDecEx: The same, with points: 0b01000000 for the colon
+    showNumberHexEx: A number in base 16
+    setBrightness: 0 to 7, then false for off
+    setSegments: The bars themselves, an array of 4 bytes
+    encodeDigit: The bars of a figure, 0–15
+    clear: Nothing showing
+  `),
+  TM1637: list(`
+    init: Nothing showing, to begin with
+    set: How bright, 0–7
+    point: Whether the colon is lit, POINT_ON or POINT_OFF
+    display: Which digit, 0–3, then a figure, 0–15
+    displayNum: A whole number
+    clearDisplay: Nothing showing
+  `),
+  MD_Parola: list(`
+    begin: Wake the matrices
+    displayText: What to show, and how it comes in and goes out
+    displayScroll: Text going by
+    displayAnimate: Moves it on; true once it's done
+    displayReset: Start again
+    displayClear: All dark
+    print: Shown at once
+    setIntensity: Brightness, 0 to 15
+    setSpeed: Between two steps, in ms
+    setPause: How long it rests, in ms
+    setTextAlignment: PA_LEFT, PA_CENTER or PA_RIGHT
+    setTextBuffer: Another text
+    setTextEffect: How it comes in and goes out
+    setInvert: Dark on light
+    setZone: Which matrices are one zone's
+  `),
+  MD_MAX72XX: list(`
+    begin: Wake the matrices
+    clear: All dark
+    setPoint: One LED: row, column, on
+    setRow: A row at once
+    setColumn: A column at once, the top in bit 0
+    setChar: A letter, its left edge at this column
+    transform: Move, turn or flip the picture
+    control: Brightness and the like
+    update: Show what's changed
+  `),
+  LedControl: list(`
+    shutdown: Which one, then false to wake it
+    setIntensity: Which one, then how bright, 0–15
+    clearDisplay: All off, on one of them
+    setLed: Which one, row, column, on or off
+    setRow: Which one, a row, its 8 dots as a byte
+    setColumn: Which one, a column, its 8 dots as a byte
+    setDigit: On digits: which one, which digit, 0–15, and its point
+    setChar: On digits: a letter that seven bars can show
+    setScanLimit: Which one, then its last row, 0–7
+    getDeviceCount: How many there are
+  `),
+  CFastLED: list(`
+    addLeds: Which LEDs, their pin and colour order, then the array and how many
+    show: Send the colours; nothing changes till then
+    clear: All off
+    setBrightness: 0–255 for all of them
+    delay: Wait, and keep showing
+    setMaxPowerInVoltsAndMilliamps: Dims them to stay under that
+  `),
+  CRGB: list(`
+    r: Red, 0–255
+    g: Green, 0–255
+    b: Blue, 0–255
+    setRGB: Red, green and blue
+    setHSV: Hue, saturation and brightness, 0–255 each
+    fadeToBlackBy: A little darker, out of 256
+    nscale8: Dimmed to so many 256ths
+  `),
   Stepper: list(`
     setSpeed: Turns a minute
     step: Steps to move
@@ -327,10 +530,30 @@ const KNOWN_OBJECTS: Readonly<Record<string, string>> = {
   Wire: 'TwoWire',
   SPI: 'SPIClass',
   EEPROM: 'EEPROMClass',
+  FastLED: 'CFastLED',
 };
 
 /** What a header brings that it isn't named after. */
 const BROUGHT: Readonly<Record<string, readonly Suggestion[]>> = {
+  'Adafruit_NeoPixel.h': list(`
+    NEO_GRB: Colours sent green first, as a WS2812 wants
+    NEO_KHZ800: 800,000 bits a second, as a WS2812 wants
+  `),
+  'FastLED.h': list(`
+    CRGB: A colour, as red, green and blue
+    CHSV: A colour, as hue, saturation and brightness
+    WS2812B: The LEDs on a stick or a ring
+    NEOPIXEL: WS2812B with its colours in the right order
+    GRB: Green first, as a WS2812B wants
+    fill_solid: An array, how many and a colour
+    fill_rainbow: An array, how many, the first hue and the step
+    fadeToBlackBy: A whole array a little darker
+    beatsin8: A number that swings, so many times a minute
+    EVERY_N_MILLISECONDS: Runs what follows every so often
+    random8: 0–255
+    qadd8: Adds, and stops at 255
+    scale8: So many 256ths of a number
+  `),
   'Adafruit_MPU6050.h': list('sensors_event_t: One reading'),
   'MPU6050_light.h': list('MPU6050: The sensor; give it Wire'),
   'RTClib.h': list(`

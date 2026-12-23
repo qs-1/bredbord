@@ -14,8 +14,9 @@ import {
   type WireDoc,
 } from '../engine/circuit';
 import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
-import type { ModuleState } from '../engine/sim/modules';
+import { MODULE_MODELS, type ModuleState } from '../engine/sim/modules';
 import { setWallClock } from '../engine/sim/modules/ds3231';
+import { setDeskLamp } from '../engine/sim/modules/photoresistor';
 import { setRun } from '../engine/sim/open-pin';
 import type { Cpu65 } from '../engine/sim/cpu65';
 import { soundSince, type Sounding } from '../engine/sim/sound';
@@ -222,6 +223,10 @@ export class Simulation {
     view.world.add(this.tftScreens.group);
     view.world.add(this.moduleViews.group);
     setWallClock(() => new Date());
+    view.onLamp((on) => {
+      setDeskLamp(on);
+      if (this.store.doc.parts.some((p) => p.def === 'sensor-light')) this.rebuild();
+    });
     this.sim.watcher = () => this.sample();
     this.sim.update(store.doc, sync.connectivity, undefined, false);
     this.result = this.sim.snapshot();
@@ -480,7 +485,18 @@ export class Simulation {
   /** What a module is doing, in a few words for its card; '' with the power off or nothing to say. */
   moduleSays(id: Id): string {
     if (!this.started || !this.result.live) return '';
-    return (this.result.modules.get(id) as ModuleState | undefined)?.says?.() ?? '';
+    const says = (this.result.modules.get(id) as ModuleState | undefined)?.says?.();
+    if (says !== undefined) return says;
+    // One that's only LEDs says what goes through each, by the name of its leg.
+    const def = PARTS[this.partOf(id)?.def ?? ''];
+    const model = def?.kind === 'module' ? MODULE_MODELS[def.id] : undefined;
+    if (!model?.passive || !model.leds || def.kind !== 'module') return '';
+    const own = model.leds[0].anode === model.leds[1]?.anode ? 'cathode' : 'anode';
+    const readings = this.result.segments.get(id) ?? [];
+    return model.leds
+      .map((led, i) => `${def.pinNames[led[own] - 1]} ${((readings[i]?.current ?? 0) * 1000).toFixed(1)}`)
+      .join(', ')
+      .concat(' mA');
   }
 
   /** The screens Pico `id` drives. */
@@ -647,16 +663,18 @@ export class Simulation {
     this.turn((p) => (p.id === id ? value : undefined));
   }
 
-  /** Sets what's round a sensor for it to notice (see `Sense`). Like a knob, it's no edit. */
-  setAround(id: Id, key: string, value: number): void {
+  /** Sets what's round a sensor for it to notice (see `Sense`), one thing or a few. Like a knob, it's no edit. */
+  setAround(id: Id, values: Readonly<Record<string, number>>): void {
     const def = PARTS[this.partOf(id)?.def ?? ''];
-    const sense = def?.kind === 'module' ? def.senses?.find((s) => s.key === key) : undefined;
-    if (!sense || !Number.isFinite(value)) return;
+    const set = (def?.kind === 'module' ? (def.senses ?? []) : []).flatMap(({ key, min, max }) =>
+      Number.isFinite(values[key]) ? [[key, Math.max(min, Math.min(max, values[key]))] as const] : [],
+    );
+    if (!set.length) return;
     this.turning = true;
     this.store.update(
       (doc) => {
         const part = doc.parts.find((p) => p.id === id);
-        if (part) part.around = { ...part.around, [key]: Math.max(sense.min, Math.min(sense.max, value)) };
+        if (part) part.around = { ...part.around, ...Object.fromEntries(set) };
       },
       { history: false },
     );

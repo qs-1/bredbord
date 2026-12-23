@@ -193,6 +193,19 @@ describe('mistakes everyone makes once', () => {
     ]);
   });
 
+  it('an RGB LED of the wrong kind', () => {
+    // Its shared leg on ground and its green one on + through a resistor: right for a common cathode one only.
+    const wire = (def: string): Bench =>
+      new Bench()
+        .part('d', def, ['a20', 'a21', 'a22', 'a23'])
+        .toRail('b21', 'T-', 20)
+        .part('r', 'resistor', ['b22', railNear('T+', 26)], { value: 330 });
+    expect(said(wire('rgb-led'))).toEqual([]);
+    expect(said(wire('rgb-led-ca'))).toEqual([
+      'This RGB LED is common anode: its + leg goes to +. Rewire it, or use a common cathode one.',
+    ]);
+  });
+
   it('doesn’t say it when the power has been cut by a short, or a part already has a problem', () => {
     const short = lamp({ led: ['a11', 'a10'] }).wire(rail('T+', 20), rail('T-', 20));
     expect(said(short)).toEqual([]);

@@ -39,9 +39,9 @@ const WHITE = new THREE.Color(0xffffff);
  * and its colour is already scaled by how bright it is. Billboarded ones always face the camera
  * (halos); flat ones lie on the board (the colour a light throws around it).
  */
-function softLight(billboard: boolean): THREE.ShaderMaterial {
+function softLight(billboard: boolean, nearer = 0): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    defines: billboard ? { BILLBOARD: '' } : {},
+    defines: billboard ? { BILLBOARD: '', NEARER: nearer.toFixed(1) } : {},
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vColor;
@@ -51,6 +51,7 @@ function softLight(billboard: boolean): THREE.ShaderMaterial {
         #ifdef BILLBOARD
           vec4 center = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
           center.xy += position.xy * length(instanceMatrix[0].xyz);
+          center.xyz *= max(0.1, 1.0 - NEARER / length(center.xyz));
           gl_Position = projectionMatrix * center;
         #else
           gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
@@ -75,55 +76,56 @@ function softLight(billboard: boolean): THREE.ShaderMaterial {
   });
 }
 
-const haloMaterial = softLight(true);
+export const haloMaterial = softLight(true);
+/** The halo of a light that lies flat in something: brought nearer by this, mm, so what it's in doesn't cut it in half. */
+export const flatHaloMaterial = softLight(true, 7);
 const spillMaterial = softLight(false);
 const haloGeometry = new THREE.PlaneGeometry(1, 1);
 
-const lensMaterials = new Map<string, THREE.MeshStandardMaterial>();
+export interface LitLens {
+  readonly material: THREE.MeshStandardMaterial;
+  /** Sets its colour, and how bright it is, 0 to 1. */
+  shine(color: THREE.Color, level: number): void;
+}
+
 /**
- * A glossy lens lit from inside at a given brightness step. The light comes from `at`, a point in the lens's
- * own frame: white-hot where you look straight through that point, its own full colour further out, and
- * deeper towards the edges, which is what tells a lit lens from a bright sticker.
+ * A glossy lens lit from inside. The light comes from `at`, a point in the lens's own frame: white-hot where you look
+ * straight through that point, its own full colour further out, and deeper towards the edges, which is what tells a
+ * lit lens from a bright sticker.
  */
-function litLens(color: number, step: number, at: THREE.Vector3, radius: number): THREE.MeshStandardMaterial {
-  const key = `${color}-${step}-${radius}`;
-  let m = lensMaterials.get(key);
-  if (!m) {
-    const c = new THREE.Color(color);
-    m = new THREE.MeshStandardMaterial({
-      color: c.clone().multiplyScalar(0.25),
-      emissive: c,
-      roughness: 0.1,
-      transparent: true,
-      opacity: 0.96,
-      toneMapped: false,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const own = { uLampAt: { value: at }, uLampR: { value: radius }, uLampLevel: { value: step / STEPS } };
-    m.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, own);
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uLampAt;\nvarying vec3 vLamp;')
-        .replace(
-          '#include <project_vertex>',
-          `#include <project_vertex>
+export function litLens(at: THREE.Vector3, radius: number): LitLens {
+  const m = new THREE.MeshStandardMaterial({
+    roughness: 0.1,
+    transparent: true,
+    opacity: 0.96,
+    toneMapped: false,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const own = { uLampAt: { value: at }, uLampR: { value: radius }, uLampLevel: { value: 1 } };
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, own);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uLampAt;\nvarying vec3 vLamp;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
           vec4 lampAt = vec4(uLampAt, 1.0);
           #ifdef USE_INSTANCING
             lampAt = instanceMatrix * lampAt;
           #endif
           vLamp = (modelViewMatrix * lampAt).xyz;`,
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          '#include <common>\nuniform float uLampR;\nuniform float uLampLevel;\nvarying vec3 vLamp;',
-        )
-        .replace(
-          '#include <opaque_fragment>',
-          `{
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uLampR;\nuniform float uLampLevel;\nvarying vec3 vLamp;',
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `{
             // How near the line of sight passes to the light.
             vec3 look = normalize(vViewPosition);
             vec3 off = -vViewPosition - vLamp;
@@ -137,10 +139,28 @@ function litLens(color: number, step: number, at: THREE.Vector3, radius: number)
             outgoingLight = glow + 0.5 * (reflectedLight.directSpecular + reflectedLight.indirectSpecular);
           }
           #include <opaque_fragment>`,
-        );
-    };
-    m.customProgramCacheKey = () => 'lit-lens';
-    lensMaterials.set(key, m);
+      );
+  };
+  m.customProgramCacheKey = () => 'lit-lens';
+  return {
+    material: m,
+    shine(color, level) {
+      m.color.copy(color).multiplyScalar(0.25);
+      m.emissive.copy(color);
+      own.uLampLevel.value = level;
+    },
+  };
+}
+
+const lensMaterials = new Map<string, THREE.MeshStandardMaterial>();
+/** A lens lit in a colour at a given brightness step, shared by all that are. */
+function litIn(color: number, step: number, at: THREE.Vector3, radius: number): THREE.MeshStandardMaterial {
+  const key = `${color}-${step}-${radius}`;
+  let m = lensMaterials.get(key);
+  if (!m) {
+    const lens = litLens(at, radius);
+    lens.shine(new THREE.Color(color), step / STEPS);
+    lensMaterials.set(key, (m = lens.material));
   }
   return m;
 }
@@ -202,13 +222,13 @@ export class Glow {
     }
     for (const [key, list] of groups) {
       const [size, hex, step] = key.split('|').map(Number);
-      instanced(ledLensGeometry(size), litLens(hex, step, ledDome(size), size === 3 ? 1.35 : 2.2), list);
+      instanced(ledLensGeometry(size), litIn(hex, step, ledDome(size), size === 3 ? 1.35 : 2.2), list);
     }
     const small = lit.filter((i) => i.kind === 'small');
     for (const hex of new Set(small.map((i) => i.color)))
       instanced(
         powerLedGeometry(),
-        litLens(hex, STEPS, POWER_LED, 0.8),
+        litIn(hex, STEPS, POWER_LED, 0.8),
         small.filter((i) => i.color === hex),
       );
     for (let s = 0; s < 8; s++) {

@@ -189,6 +189,50 @@ function build(): CatalogueEntry[] {
   );
   module('oled-ssd1306', 'OLED screen', '128 × 64 dots, I2C', 'Switches and displays', 'ssd1306 i2c 0.96 display');
   module(
+    'pixels-ws2812-8',
+    'LED stick',
+    '8 LEDs of any colour',
+    'Switches and displays',
+    'ws2812b sk6812 neopixel pixels addressable rgb strip colour color fastled',
+  );
+  module(
+    'pixels-ws2812-16',
+    'LED ring',
+    '16 LEDs of any colour',
+    'Switches and displays',
+    'ws2812b sk6812 neopixel pixels addressable rgb circle colour color fastled',
+  );
+  module(
+    'matrix-max7219',
+    'LED matrix',
+    '8 × 8 dots, MAX7219',
+    'Switches and displays',
+    'max7219 dot matrix display 8x8 1088as 7219 spi scrolling text ledcontrol',
+  );
+  module(
+    'tm1637',
+    'Clock display',
+    '4 digits, TM1637',
+    'Switches and displays',
+    'tm1637 7-segment seven segment 7 numbers time counter 3642',
+  );
+  module(
+    'keypad-4x4',
+    'Keypad',
+    '16 keys, 4 × 4',
+    'Switches and displays',
+    'keyboard matrix membrane number pad buttons pin code',
+  );
+  module(
+    'joystick-ky023',
+    'Joystick',
+    'Two axes and a switch',
+    'Switches and displays',
+    'ky-023 ps2 thumb stick analog game controller',
+  );
+  module('rgb-led', 'RGB LED', 'Common cathode, −', 'Switches and displays', 'colour color tricolour multicolour');
+  module('rgb-led-ca', 'RGB LED', 'Common anode, +', 'Switches and displays', 'colour color tricolour multicolour');
+  module(
     'sensor-mpu6050',
     'Tilt sensor',
     'MPU-6050, gyro too',
@@ -208,6 +252,69 @@ function build(): CatalogueEntry[] {
     'DS3231, keeps the time',
     'Sensors and motors',
     'ds3231 rtc date alarm zs-042 ds1307 i2c',
+  );
+  module(
+    'sensor-hcsr04',
+    'Distance sensor',
+    'HC-SR04, ultrasonic',
+    'Sensors and motors',
+    'hcsr04 hc-sr04 ultrasound sonar range proximity ping echo',
+  );
+  module(
+    'sensor-dht22',
+    'Humidity sensor',
+    'DHT22, temperature too',
+    'Sensors and motors',
+    'dht22 am2302 dht21 am2301 thermometer weather damp',
+  );
+  module(
+    'sensor-dht11',
+    'DHT11 sensor',
+    'Humidity and temperature',
+    'Sensors and motors',
+    'dht11 ky-015 thermometer weather damp',
+  );
+  module(
+    'sensor-ds18b20',
+    'Thermometer',
+    'DS18B20, on one wire',
+    'Sensors and motors',
+    'ds18b20 18b20 dallas onewire 1-wire temperature sensor probe',
+  );
+  module(
+    'sensor-tmp36',
+    'Temperature sensor',
+    'TMP36, gives volts',
+    'Sensors and motors',
+    'tmp36 tmp35 lm35 analog analogue thermometer',
+  );
+  module(
+    'sensor-thermistor',
+    'Thermistor',
+    '10 kΩ, for temperature',
+    'Sensors and motors',
+    'ntc mf52 thermometer heat analog',
+  );
+  module(
+    'sensor-light',
+    'Light sensor',
+    'Photoresistor, GL5528',
+    'Sensors and motors',
+    'ldr photocell gl5528 light-dependent brightness dark analog',
+  );
+  module(
+    'sensor-ir',
+    'Remote control',
+    'Infrared, and its receiver',
+    'Sensors and motors',
+    'ir infrared receiver vs1838b hx1838 tsop38238 tsop4838 nec irremote ky-022 tv',
+  );
+  module(
+    'sensor-pir',
+    'Motion sensor',
+    'HC-SR501, sees people',
+    'Sensors and motors',
+    'pir hcsr501 hc-sr501 infrared movement presence alarm person detector',
   );
   module('servo-sg90', 'Servo', 'SG90, turns to an angle', 'Sensors and motors', 'micro servo sg90 motor arm 9g');
   module('motor-dc', 'DC motor', '4.5 to 9 V, with a fan', 'Sensors and motors', 'hobby toy 130 brushed spin');

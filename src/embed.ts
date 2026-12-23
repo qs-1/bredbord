@@ -492,7 +492,7 @@ async function start(): Promise<void> {
     const def = part && PARTS[part.def];
     if (!part || !def) return;
     const n = Number(value);
-    if (id.startsWith('around:')) return sim.setAround(part.id, id.slice(7), n);
+    if (id.startsWith('around:')) return sim.setAround(part.id, { [id.slice(7)]: n });
     switch (id) {
       case 'color': {
         const color = LED_COLORS.find((c) => c === value) as LedColor | undefined;

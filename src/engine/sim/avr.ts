@@ -30,7 +30,7 @@ import { Adc, Comparator } from './avr-analog';
 import { AvrJit, tick } from './avr-jit';
 import { I2cSlave, SpiSlave } from './avr-slave';
 import { avrTimer, type AvrTimer } from './avr-timer';
-import type { AvrRun, ChipIO, I2cBus } from './chips';
+import type { AvrRun, BusLink, ChipIO, I2cBus } from './chips';
 import type { I2cDevice } from './i2c';
 import { openVolts } from './open-pin';
 import { OpenReads } from './reads';
@@ -41,6 +41,8 @@ export const EEPROM_BYTES = 1024;
 const RAM_BYTES = 2048;
 /** The furthest the processor runs ahead of the circuit: a millisecond. */
 const AHEAD_CYCLES = 16_000;
+/** How many times in that the circuit is shown a pin with nothing on it change: more than PWM or a tone needs. */
+const BARE_SHOWN = 64;
 /** Circuit time is in seconds, so a cycle's moment comes out a hair off. */
 const ROUNDING = 0.02;
 /** What a reset leaves: PINB to PIND, which writing to would flip, and UDR, which would send it; why it was reset; the watchdog; the stack pointer. */
@@ -94,6 +96,7 @@ function findLooks(words: Uint16Array): Uint8Array {
 }
 
 type PortName = 'b' | 'c' | 'd';
+const DDR: Record<PortName, number> = { b: portBConfig.DDR, c: portCConfig.DDR, d: portDConfig.DDR };
 /** Which of the part's pins each port bit is on; `adc` by channel. */
 export interface AvrPins {
   ports: readonly { port: PortName; bit: number; pin: number }[];
@@ -117,6 +120,20 @@ interface Shown {
 type Wave = Generator<number, void, void>;
 
 const bitAt = (value: number, bit: number): 0 | 1 => ((value >> bit) & 1) as 0 | 1;
+
+/** What a pin like that comes to on a wire nothing else drives. */
+/** A pin whose changes something is told of as they come: `at` is its place among the pins. */
+interface Wire {
+  port: PortName;
+  bit: number;
+  pin: number;
+  at: number;
+  link: BusLink;
+  level: 0 | 1;
+}
+const noWires = (): Record<PortName, (Wire | undefined)[]> => ({ b: [], c: [], d: [] });
+
+const levelOf = (state: PinState): 0 | 1 => (state === PinState.High || state === PinState.InputPullUp ? 1 : 0);
 
 /** The bits of register `from` that instruction `code` picks out, or 0 if it does something else. */
 function picks(code: number, from: number, registers: Uint8Array): number {
@@ -146,6 +163,13 @@ export class AvrFirmwareRun implements AvrRun {
   private readonly text = new TextDecoder();
   private readonly typed: number[] = [];
   private io!: ChipIO;
+  private links: readonly BusLink[] | undefined;
+  /** Pins on a wire that's handed over (see `BusLink`), and the level each was last said to be at. */
+  private wires: Wire[] = [];
+  /** Those by port and bit. */
+  private wireOn = noWires();
+  /** Changes on pins with nothing on them the circuit has been shown since cycle `since`; and whether one hasn't been. */
+  private readonly bare = { since: 0, shown: 0, kept: false };
   /** Circuit time at the processor's cycle 0. */
   private start = NaN;
   /** The program waits for this cycle: the circuit is still to answer its last change. */
@@ -213,12 +237,13 @@ export class AvrFirmwareRun implements AvrRun {
       ain1: at('d', 7),
     };
     const touch = (): void => {
-      // An instruction changes them as it ends, a timer in the middle of one.
-      const at = this.timers?.find((t) => t.moment !== null)?.moment ?? cpu.cycles;
-      this.changed = Math.min(this.changed ?? Infinity, at);
+      this.changed = Math.min(this.changed ?? Infinity, this.moment);
       this.halt = true;
     };
-    for (const port of Object.values(this.ports)) port.addListener(touch);
+    for (const name of ['b', 'c', 'd'] as const)
+      this.ports[name].addListener((now, was) => {
+        if (!this.hand(name, now ^ was)) touch();
+      });
     this.timers = [timer0Config, timer1Config, timer2Config].map((config) => avrTimer(cpu, config));
     new AVRWatchdog(cpu, watchdogConfig, new AVRClock(cpu, CPU_HZ, clockConfig));
     // A reset by the watchdog puts every peripheral back as it was at power-on, which avr8js leaves to us: only the
@@ -257,7 +282,7 @@ export class AvrFirmwareRun implements AvrRun {
         const pin = pins.adc[channel];
         const volts = io.volts(pin);
         // Reading a pin that has nothing on it is how a sketch gets a random number, so that's no mistake.
-        if (io.connected?.(pin)) this.open.note(pin, volts, io.now);
+        if (io.connected?.(pin, 'parts')) this.open.note(pin, volts, io.now);
         return Number.isNaN(volts) ? openVolts(channel, io.now, io.vcc) : volts;
       },
       avcc: () => this.io.vcc,
@@ -364,6 +389,7 @@ export class AvrFirmwareRun implements AvrRun {
     this.io = io;
     const { cpu } = this;
     if (Number.isNaN(this.start)) this.start = io.now;
+    if (io.links !== this.links) this.rewire();
     const now = (io.now - this.start) * CPU_HZ + ROUNDING;
     const before = this.lines;
     this.look(now);
@@ -441,6 +467,95 @@ export class AvrFirmwareRun implements AvrRun {
       if (!looks[cpu.pc] || !this.readsPins()) return false;
       return cpu.cycles >= next || !(cpu.cycles - lookedAt.get(cpu.pc)! < NOTE_EVERY * CPU_HZ);
     });
+    // The circuit has only to know where it left a wire it handed over.
+    const { shown } = this;
+    if (this.bare.kept || this.wires.some((w) => !w.link.bare)) {
+      if (this.wires.some((w) => shown && !this.lineOn(w) && levelOf(shown.states[w.at]) !== w.level))
+        this.changed ??= cpu.cycles;
+      this.bare.kept = false;
+    }
+  }
+
+  /** The cycle its pins are changing at: an instruction changes them as it ends, a timer in the middle of one. */
+  private get moment(): number {
+    return this.timers?.find((t) => t.moment !== null)?.moment ?? this.cpu.cycles;
+  }
+
+  /** Which of the part's pins a port's bit is on, by its place among them. */
+  private at(port: PortName, bit: number): number {
+    return this.pins.ports.findIndex((p) => p.port === port && p.bit === bit);
+  }
+
+  /** The circuit has been put together again, or somebody has started or stopped looking at a wire. */
+  private rewire(): void {
+    const { links = [] } = this.io;
+    this.links = this.io.links;
+    const had = this.wires;
+    this.wires = links.flatMap((link) => {
+      const on = link.mode === 'wire' && this.pins.ports.find((p) => p.pin === link.data);
+      if (!on) return [];
+      const { port, bit, pin } = on;
+      return [{ port, bit, pin, at: this.at(port, bit), link, level: levelOf(this.ports[port].pinState(bit)) }];
+    });
+    this.wireOn = noWires();
+    for (const wire of this.wires) this.wireOn[wire.port][wire.bit] = wire;
+    // The circuit is still to be shown the change it has stopped at, and whoever reads the wire won't look there.
+    for (const { port, bit, link, level } of this.wires)
+      if (!had.some((w) => w.port === port && w.bit === bit))
+        link.deliver(level, 0, 1, Math.max(this.io.now, this.start + (this.changed ?? 0) / CPU_HZ));
+    // What went by on a wire it had handed over the circuit doesn't know of.
+    if (had.length) this.changed ??= this.cpu.cycles;
+  }
+
+  /**
+   * Pins `moved` of a port have changed: says so on those whose wire is handed over. True if that's all of them,
+   * so there's nothing for the circuit to answer.
+   */
+  private hand(port: PortName, moved: number): boolean {
+    let rest = moved;
+    for (let left = moved; left; left &= left - 1) {
+      const bit = 31 - Math.clz32(left & -left);
+      const wire = this.wireOn[port][bit];
+      if (!wire) continue;
+      const line = this.lineOn(wire);
+      if (!line) this.tell(wire, levelOf(this.ports[port].pinState(bit)), this.start + this.moment / CPU_HZ);
+      if (!wire.link.bare || (!line && this.keeps(wire))) rest &= ~(1 << bit);
+    }
+    return moved !== 0 && !rest;
+  }
+
+  /**
+   * Whether the circuit needn't be shown this change of a pin with nothing on it. It's shown them all till there are
+   * more than anybody could follow, as when a sketch sends colours to a pin no strip is on.
+   */
+  private keeps({ port, bit, pin }: Wire): boolean {
+    const { bare, cpu, pinOf } = this;
+    const { data } = cpu;
+    if (cpu.cycles - bare.since > AHEAD_CYCLES) Object.assign(bare, { since: cpu.cycles, shown: 0 });
+    if (++bare.shown <= BARE_SHOWN || !(data[DDR[port]] & (1 << bit))) return false;
+    // Some of what's in the chip goes by the voltage on its pins, even one it drives itself.
+    if (
+      this.spiSlave.on ||
+      (data[EICRA] && (pin === pinOf.int0 || pin === pinOf.int1)) ||
+      (this.catching && pin === pinOf.icp) ||
+      (this.comparator.on && (pin === pinOf.ain0 || pin === pinOf.ain1))
+    )
+      return false;
+    return (bare.kept = true);
+  }
+
+  private tell(wire: Wire, level: 0 | 1, at: number): void {
+    if (level === wire.level) return;
+    wire.level = level;
+    wire.link.deliver(level, 0, 1, at);
+  }
+
+  /** What a port's own hardware, and not the program, has a pin on: its serial or its SPI. */
+  private lineOn({ pin }: Wire): 'tx' | 'mosi' | 'sck' | null {
+    const { shown, pinOf } = this;
+    if (shown?.tx && pin === pinOf.tx) return 'tx';
+    if (shown?.mosi && pin === pinOf.mosi) return 'mosi';
+    return shown?.sck && pin === pinOf.sck ? 'sck' : null;
   }
 
   /** Whether timer 1 is to note when D8 changes, and the program to know. */
@@ -628,6 +743,10 @@ export class AvrFirmwareRun implements AvrRun {
       io.set(pinOf.sda, line.sda && i2cSlave.sda ? null : 0);
       io.set(pinOf.scl, line.scl && i2cSlave.scl ? null : 0);
     }
+    for (const wire of this.wires) {
+      const on = this.lineOn(wire);
+      if (on) this.tell(wire, on === 'sck' && !this.spiActive ? shown.idle : line[on], io.now);
+    }
   }
 
   /** What the ports' hardware is sending, as one number, to tell when it changes. */
@@ -648,7 +767,9 @@ export class AvrFirmwareRun implements AvrRun {
   }
 
   private play(steps: Wave, at = this.cpu.cycles): void {
-    this.waves.push({ at, steps });
+    // The program can be a few cycles behind the circuit, which takes this up at its next cycle: any earlier, and what's
+    // played would all come at once.
+    this.waves.push({ at: Math.max(at, (this.io.now - this.start) * CPU_HZ + 1), steps });
     this.halt = true;
   }
 

@@ -955,24 +955,29 @@ export class Inspector {
     if (sense.choices) {
       card.row(
         sense.label,
-        choice(sense.choices, now(), (v) => sim.setAround(id, sense.key, v)),
+        choice(sense.choices, now(), (v) => sim.setAround(id, { [sense.key]: v })),
       );
       return;
     }
     const pair = el('div', 'pair');
     const slider = el('input', 'rng');
     slider.type = 'range';
-    slider.min = String(sense.min);
-    slider.max = String(sense.max);
-    slider.step = String(sense.step);
+    // One that goes by ratios slides along the powers of ten, and stops at two figures.
+    const { byRatio } = sense;
+    const place = (v: number): number => (byRatio ? Math.log10(v) : v);
+    const value = (at: number): number => (byRatio ? Number((10 ** at).toPrecision(2)) : at);
+    slider.min = String(place(sense.min));
+    slider.max = String(place(sense.max));
+    slider.step = byRatio ? 'any' : String(sense.step);
     slider.setAttribute('aria-label', sense.label);
-    slider.addEventListener('input', () => sim.setAround(id, sense.key, Number(slider.value)));
+    slider.addEventListener('input', () => sim.setAround(id, { [sense.key]: value(Number(slider.value)) }));
     const reads = el('span', 'unit w');
     pair.append(slider, reads);
     card.row(sense.label, pair);
     card.live(() => {
-      if (document.activeElement !== slider) slider.value = String(now());
-      setText(reads, `${Number(now().toFixed(2))} ${sense.unit}`);
+      if (document.activeElement !== slider) slider.value = String(place(now()));
+      setText(reads, `${Number(now().toFixed(2)).toLocaleString('en')} ${sense.unit}`);
+      if (byRatio) slider.setAttribute('aria-valuetext', reads.textContent);
     });
   }
 

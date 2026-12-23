@@ -65,6 +65,7 @@ import { writeFlag } from '../../ui/settings';
 import type { ScreenTag } from '../../ui/tags';
 import { buildPart, buttonCapAt, potKnobAt, powerJumperAt, pushKnobAt, slideLeverAt } from '../../view/components';
 import { facingOf } from '../../view/facing';
+import { STICK } from '../../engine/sim/modules/joystick';
 import { moduleControlAt } from '../../view/modules';
 import { owned, tube } from '../../view/geometry';
 import { Markers, MAX_PROBES, ProbePins, type MarkerTone } from '../../view/markers';
@@ -240,6 +241,17 @@ type Gesture =
   | { kind: 'span'; from: HoleHit; active: boolean }
   /** A push button held down while the circuit runs. */
   | { kind: 'button'; id: Id }
+  /**
+   * A joystick's stick, `control` as Simulation.press takes it. Dragged, it leans that way till it's let go; held still
+   * for a moment, or clicked, it's pushed down.
+   */
+  | (Pressed & {
+      kind: 'stick';
+      id: Id;
+      control: string;
+      down: ReturnType<typeof setTimeout>;
+      does: 'nothing' | 'leans' | 'pressed';
+    })
   /** A multimeter's RANGE button held down: a short press steps the range, holding it goes back to auto. */
   | { kind: 'range'; id: Id; timer: ReturnType<typeof setTimeout>; fired: boolean }
   /** On a bench instrument's terminal, dial or button: nothing moves, and letting go is a click. */
@@ -311,6 +323,11 @@ const NUMPAD_SIDES: Readonly<Record<string, THREE.Vector3>> = {
 };
 
 const PLAY_KEYS = new Set([' ', 'p', 'k', '.', 't', 'h', 'home']);
+
+/** How far a joystick's stick is dragged to lean all the way, px, and how long it's held still to be pushed down, ms. */
+const STICK_PIXELS = 55;
+const STICK_HOLD_MS = 220;
+const STICK_CLICK_MS = 120;
 
 /** How much nearer than a hole (mm) a thing has to be to be in front of it, not only plugged in beside it. */
 const IN_FRONT = 5;
@@ -1809,6 +1826,8 @@ export class Tools {
         if (!g.moved && !movedFrom(g, e)) return;
         this.moveInstrument(g);
         return;
+      case 'stick':
+        return this.leanStick(g, e);
       case 'knob':
         this.sim.setKnob(g.id, g.was + (e.clientX - g.x - (e.clientY - g.y)) * KNOB_PER_PIXEL);
         return;
@@ -1948,6 +1967,7 @@ export class Tools {
     if (control) {
       if (this.sim.isHeld(control)) this.sim.unhold(control);
       else if (e.shiftKey) this.sim.hold(control);
+      else if (control.endsWith(`:${STICK}`)) this.takeStick(item.id, control, at, capture);
       else {
         this.gesture = { kind: 'button', id: control };
         this.sim.press(control);
@@ -2018,8 +2038,53 @@ export class Tools {
     slide(this.sync.supply(item.id));
   }
 
-  /** A push button let go of. True if one was down. */
+  private takeStick(id: Id, control: string, at: Pressed, capture: (g: Gesture) => void): void {
+    const g: GestureOf<'stick'> = {
+      kind: 'stick',
+      ...at,
+      id,
+      control,
+      does: 'nothing',
+      down: setTimeout(() => {
+        g.does = 'pressed';
+        this.sim.press(control);
+      }, STICK_HOLD_MS),
+    };
+    capture(g);
+  }
+
+  /** Leans a joystick's stick the way the pointer has gone on the screen, whichever side the desk is seen from. */
+  private leanStick(g: GestureOf<'stick'>, e: PointerEvent): void {
+    if (g.does === 'pressed' || (g.does === 'nothing' && !movedFrom(g, e))) return;
+    clearTimeout(g.down);
+    g.does = 'leans';
+    const across = new THREE.Vector3().setFromMatrixColumn(this.view.camera.matrixWorld, 0).setY(0).normalize();
+    const [dx, dy] = [(e.clientX - g.x) / STICK_PIXELS, (e.clientY - g.y) / STICK_PIXELS];
+    const far = Math.max(1, Math.hypot(dx, dy));
+    this.sim.setAround(g.id, {
+      x: Math.round((100 * (across.x * dx - across.z * dy)) / far),
+      y: Math.round((100 * (across.z * dx + across.x * dy)) / far),
+    });
+  }
+
+  private releaseStick(): boolean {
+    const g = this.gestureOf('stick');
+    if (!g) return false;
+    this.gesture = null;
+    clearTimeout(g.down);
+    if (g.does === 'leans') this.sim.setAround(g.id, { x: 0, y: 0 });
+    else if (g.does === 'pressed') this.sim.release(g.control);
+    else {
+      // A click: down for long enough to be noticed.
+      this.sim.press(g.control);
+      setTimeout(() => this.sim.release(g.control), STICK_CLICK_MS);
+    }
+    return true;
+  }
+
+  /** A push button let go of, or a stick. True if one was down. */
   private releaseButton(): boolean {
+    if (this.releaseStick()) return true;
     const g = this.gestureOf('button');
     if (!g) return false;
     this.gesture = null;
@@ -3484,6 +3549,7 @@ export class Tools {
     if (this.spaceHeld) return 'grab';
     const grabbing =
       (g?.kind === 'pan' && g.active) ||
+      g?.kind === 'stick' ||
       g?.kind === 'drag' ||
       g?.kind === 'bend' ||
       g?.kind === 'group' ||
@@ -3871,6 +3937,11 @@ export class Tools {
   private selectHint(): Hint[] {
     const item = this.hoverItem;
     if (this.benchTerminal()) return [['Click', 'Start a wire']];
+    if (item?.kind === 'part' && this.moduleControl(item.id)?.endsWith(`:${STICK}`))
+      return [
+        ['Drag', 'Lean it'],
+        ['Click', 'Press it'],
+      ];
     if (item?.kind === 'meter' && item.dial)
       return [
         ['Click', 'Turn'],

@@ -11,16 +11,29 @@ import { boxObstacle, type Obstacle } from '../routing';
 import { cached, centroid, placement } from '../solids';
 import { BME280 } from './bme280';
 import { ACTIVE_BUZZER, PASSIVE_BUZZER } from './buzzer';
+import { DHT11, DHT22 } from './dht';
 import { DS3231 } from './ds3231';
+import { HCSR04 } from './hcsr04';
+import { IR_REMOTE } from './ir';
+import { JOYSTICK } from './joystick';
+import { KEYPAD } from './keypad';
 import type { Going, LensLed, Lie, Live, ModuleModel, Room, Shape } from './kit';
 import { LCD_1602_I2C } from './lcd-1602-i2c';
+import { MATRIX } from './max7219';
 import { MPU6050 } from './mpu6050';
 import { DC_MOTOR } from './motor';
 import { OLED } from './oled';
+import { PHOTORESISTOR } from './photoresistor';
+import { PIR } from './pir';
+import { PIXEL_RING, PIXEL_STICK } from './pixels';
 import { RELAY } from './relay';
+import { RGB_LED } from './rgb-led';
 import { SERVO } from './servo';
 import { STEPPER } from './stepper';
+import { THERMISTOR } from './thermistor';
 import { to220 } from './to220';
+import { to92 } from './to92';
+import { CLOCK_DISPLAY } from './tm1637';
 
 export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'oled-ssd1306': OLED,
@@ -28,6 +41,14 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'sensor-mpu6050': MPU6050,
   'sensor-bme280': BME280,
   'sensor-ds3231': DS3231,
+  'sensor-hcsr04': HCSR04,
+  'sensor-dht22': DHT22,
+  'sensor-dht11': DHT11,
+  'sensor-ds18b20': to92('18B20', '2034C4', '+817AB'),
+  'sensor-tmp36': to92('TMP36', 'GT9Z', '#2218'),
+  'sensor-thermistor': THERMISTOR,
+  'sensor-light': PHOTORESISTOR,
+  'sensor-pir': PIR,
   IRLZ44N: to220('IRLZ44N'),
   L7805: to220('L7805'),
   LD1117V33: to220('LD1117', 'V33'),
@@ -37,6 +58,15 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'relay-5v': RELAY,
   'buzzer-active': ACTIVE_BUZZER,
   'buzzer-passive': PASSIVE_BUZZER,
+  'pixels-ws2812-8': PIXEL_STICK,
+  'pixels-ws2812-16': PIXEL_RING,
+  'rgb-led': RGB_LED,
+  'rgb-led-ca': RGB_LED,
+  'matrix-max7219': MATRIX,
+  tm1637: CLOCK_DISPLAY,
+  'keypad-4x4': KEYPAD,
+  'joystick-ky023': JOYSTICK,
+  'sensor-ir': IR_REMOTE,
 };
 
 /** Off row a of a full breadboard, for one beside the board whose board isn't known. */
@@ -120,10 +150,10 @@ export function modulePieces(def: ModuleDef, pins: readonly THREE.Vector3[], fac
   return [...own, ...pieces(lead.shapes(lie), standing(def, pins, facing), `-${lie.out}${lie.crossed ? '-x' : ''}`)];
 }
 
-/** What turns on one that lies beside the board, at rest, for the preview of one that isn't on the desk yet. */
+/** What turns on one, at rest, for the preview of one that isn't on the desk yet. */
 export function moduleAtRest(def: ModuleDef, pins: readonly THREE.Vector3[], facing?: number): THREE.Object3D | null {
-  const { lead, live } = lookOf(def, facing);
-  if (!lead || !live) return null;
+  const { lead, live, solid } = lookOf(def, facing);
+  if (!live || !(lead || solid)) return null;
   const still = live();
   still.update({ state: null, around: {}, lights: [], pressed: new Set() });
   const { object } = still;

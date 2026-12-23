@@ -226,6 +226,16 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     poweroff: Switch it off
     poweron: And on again
   `),
+  Matrix8x8: list(`
+    show: Send the picture to the matrix
+    brightness: 0 to 15
+    fill: All on or off
+    text: Text, 8 dots high
+    pixel: One dot
+    line: A line
+    rect: A rectangle; filled if asked
+    scroll: Move it all
+  `),
   FrameBuffer: list(`
     fill: All one colour
     pixel: One pixel
@@ -240,7 +250,19 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
   `),
 };
 /** Classes of objects people make; what's made from each one is found in the code. */
-const CLASSES = new Set(['Pin', 'PWM', 'ADC', 'UART', 'SPI', 'I2C', 'I2S', 'Timer', 'FrameBuffer', 'SSD1306_I2C']);
+const CLASSES = new Set([
+  'Pin',
+  'PWM',
+  'ADC',
+  'UART',
+  'SPI',
+  'I2C',
+  'I2S',
+  'Timer',
+  'FrameBuffer',
+  'SSD1306_I2C',
+  'Matrix8x8',
+]);
 
 const GLOBAL: readonly Suggestion[] = [...BUILTINS, ...WORDS, ...MODULES];
 const KNOWN = new Set(GLOBAL.map((s) => s.label));

@@ -121,6 +121,7 @@ export class View {
   private lamp = 1;
   private lampTo = 1;
   private lampAt = 0;
+  private readonly lampListeners = new Set<(on: boolean) => void>();
   /** While a picture is being taken from above: the camera moves, but nothing is told. */
   private capturing = false;
   /** While a picture is being framed: the area to frame is the 4:3 middle of the canvas, with no panels over it. */
@@ -262,12 +263,18 @@ export class View {
     return this.lampTo === 1;
   }
 
+  /** Called when the desk lamp is switched on or off, with which. */
+  onLamp(fn: (on: boolean) => void): void {
+    this.lampListeners.add(fn);
+  }
+
   /** Switches the desk lamp. It fades, unless `now` or the reader has asked for less motion. */
   setLamp(on: boolean, now = false): void {
     this.lampTo = on ? 1 : 0;
     this.lampAt = performance.now();
     if (now || matchMedia('(prefers-reduced-motion: reduce)').matches) this.lamp = this.lampTo;
     this.light();
+    for (const fn of this.lampListeners) fn(on);
   }
 
   /** Sets every light in the scene for how far on the lamp is. */

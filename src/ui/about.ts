@@ -268,6 +268,69 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'Keeps the time and date to a few seconds a month, and goes on keeping them from its coin cell when the power is off. The clock is at I2C address 0x68, and 4 KB of memory on the same board at 0x57. SQW goes low for an alarm, or can beat once a second.',
     datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/ds3231.pdf',
   },
+  'sensor-hcsr04': {
+    text: 'Measures how far off something is, from 2 cm to 4 m, by how long a click too high to hear takes to come back. A 10 µs pulse on TRIG starts it, and ECHO is then high for 58 µs for each centimetre, or 38 ms if nothing answers. It needs 5 V, and gives 5 V on ECHO: into a Pico, bring that down with two equal resistors.',
+    datasheet: 'https://cdn.sparkfun.com/datasheets/Sensors/Proximity/HCSR04.pdf',
+  },
+  'sensor-dht22': {
+    text: 'Measures temperature, from −40 to 80 °C, and humidity, both to a tenth, and sends them over one wire, OUT. Holding OUT low for a millisecond asks for a reading. It measures once in two seconds, and only when it is asked, so what it sends is the reading from the time before. It takes a second to wake up. + can be 3.3 V or 5 V; beside a Pico give it 3.3 V, since its board pulls OUT up to whatever it gets.',
+    datasheet: 'https://cdn.sparkfun.com/assets/f/7/d/9/c/DHT22.pdf',
+  },
+  'pixels-ws2812-8': {
+    text: 'Eight WS2812B LEDs, each any colour you like, on one data wire. Each keeps the first colour it is sent on DIN and passes the rest along, so DOUT can go to the DIN of another. They take 5 V, and 0.4 A with all of them at full white, so give a second stick a supply of its own, with its ground joined to the board’s. The 3.3 V of a Pico’s pin is a little under what they ask for on DIN, and nearly always works.',
+    datasheet: 'https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf',
+  },
+  'sensor-dht11': {
+    text: 'Measures temperature, from 0 to 50 °C, and humidity, from 20 to 90 %, in whole numbers, and sends them over one wire, OUT. Holding OUT low for 18 ms asks for a reading. It measures once a second, and only when it is asked, so what it sends is the reading from the time before. + can be 3.3 V or 5 V; beside a Pico give it 3.3 V, since its board pulls OUT up to whatever it gets.',
+    datasheet: 'https://ece-classes.usc.edu/ee459/library/datasheets/DHT11.pdf',
+  },
+  'sensor-ds18b20': {
+    text: 'A thermometer from −55 to 125 °C, to a sixteenth of a degree, on 1-Wire: DQ carries everything both ways, and needs a 4.7 kΩ resistor up to VDD. Each has a number of its own, so many can share that wire and resistor. Measuring takes three quarters of a second after it is told to; before the first time it says 85 °C. VDD can be 3.3 V or 5 V, and here it has to be connected.',
+    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/ds18b20.pdf',
+  },
+  'sensor-tmp36': {
+    text: 'A thermometer from −40 to 125 °C whose VOUT is a voltage: half a volt at 0 °C, and a hundredth more for each degree, whatever it is powered from. An analog pin reads it straight. It takes 2.7 to 5.5 V, and with +VS and GND swapped a real one gets hot enough to burn.',
+    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/tmp35_36_37.pdf',
+  },
+  'sensor-thermistor': {
+    text: 'A resistor that changes with the warmth: 10 kΩ at 25 °C, about 32 kΩ at 0 °C and 1.6 kΩ at 75 °C. Put it in a row with a 10 kΩ resistor between the supply and ground, and an analog pin between the two reads a voltage that says how warm it is. Either way round will do.',
+  },
+  'sensor-light': {
+    text: 'A resistor that changes with the light on it: about 1 MΩ in the dark, 10 kΩ in a dim room and under 1 kΩ by a lamp. Put it in a row with a 10 kΩ resistor between the supply and ground, and an analog pin between the two reads a voltage that says how bright it is. Either way round will do. Here it sees the desk lamp too: turn that off and it is nearly in the dark.',
+  },
+  'sensor-pir': {
+    text: 'Notices people and animals by the warmth of them moving, up to 7 m off, and holds OUT high for as long as its delay knob says. With the jumper at H each movement starts that time over; at L it runs out and OUT goes low whatever happens. For its first minute it can go off by itself. VCC takes 4.5 to 20 V, and OUT gives 3.3 V, so a Pico can read it straight.',
+    datasheet:
+      'https://components101.com/sites/default/files/component_datasheet/HC%20SR501%20PIR%20Sensor%20Datasheet.pdf',
+  },
+  'pixels-ws2812-16': {
+    text: 'Sixteen WS2812B LEDs in a circle, each any colour you like, on one data wire. The first is by DIN and the rest follow clockwise, each keeping the first colour it is sent and passing the others along, and DOUT carries on to another ring or stick. They take 5 V, and 0.8 A with all of them at full white: more than a board’s 5V pin should give, so keep them dimmer or give them a supply of their own, with its ground joined to the board’s.',
+    datasheet: 'https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf',
+  },
+  'matrix-max7219': {
+    text: 'Sixty-four red LEDs in 8 rows of 8, and a MAX7219 that keeps them lit on three wires. An address and a value go in at DIN a bit at a time, one for each tick of CLK, and are taken as CS goes high: a row of dots, or how bright they are. It starts shut down, so a program has to wake it. DOUT to the DIN of another makes the two one long display. It takes 5 V and up to 0.33 A; a Pico’s 3.3 V on DIN is a little under what it asks for, and usually works.',
+    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/max7219-max7221.pdf',
+  },
+  'keypad-4x4': {
+    text: 'Sixteen keys on eight wires: a key joins the wire of its row, R1 to R4, to that of its column, C1 to C4. A program pulls one column low at a time and sees which row goes low with it. Click a key to press it, or hold Shift to keep it down.',
+  },
+  'joystick-ky023': {
+    text: 'Two 10 kΩ potentiometers that the stick turns, and a switch that pushing it down closes. VRx goes from 0 V at the left to +5V at the right, VRy from 0 V at the top, and both rest near the middle. SW joins to GND, so give its pin a pull-up. Drag the stick to lean it, and click it to press it. Beside a Pico, +5V goes to 3V3.',
+  },
+  'sensor-ir': {
+    text: 'A receiver that sees the infrared flashes of a remote control, and the remote. Each key sends its own number, 38 000 flashes a second in short and long gaps, the way most remotes do: NEC. OUT goes low for as long as each burst lasts. Click a key to press it; held, it says it is still down nine times a second. VCC takes 2.7 to 5.5 V.',
+    datasheet: 'https://www.elecrow.com/download/Infrared%20receiver%20vs1838b.pdf',
+  },
+  tm1637: {
+    text: 'Four digits with a colon between them, and a TM1637 that keeps them lit on two wires, CLK and DIO. A program sends which bars to light in each digit, and how bright they all are. The wires look like I2C and are not, so any two pins will do, and it cannot share them with anything. VCC takes 3.3 V or 5 V; beside a Pico give it 3.3 V, since the board pulls both wires up to whatever it gets.',
+    datasheet: 'https://www.makerguides.com/wp-content/uploads/2019/08/TM1637-Datasheet.pdf',
+  },
+  'rgb-led': {
+    text: 'A red, a green and a blue LED in one body, which mix to any colour. They share a cathode, the longest leg, which goes to ground, so a colour lights when its leg is high. Each of the other three needs a resistor of its own, 220 Ω to 1 kΩ from 5 V. PWM on the three sets how much of each there is.',
+  },
+  'rgb-led-ca': {
+    text: 'A red, a green and a blue LED in one body, which mix to any colour. They share an anode, the longest leg, which goes to the supply, so a colour lights when its leg is low: PWM works upside down, with 0 for full. Each of the other three needs a resistor of its own, 220 Ω to 1 kΩ from 5 V.',
+  },
   'i2s-amp': {
     text: 'A MAX98357A amplifier with a small speaker. Sound arrives as numbers over I2S: BCLK ticks once a bit, DIN carries the bits, and LRC says whether they are for the left or the right. Left open, SD plays both sides together and GAIN is 9 dB; SD to GND turns it off.',
     datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/max98357a-max98357b.pdf',

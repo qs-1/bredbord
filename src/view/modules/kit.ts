@@ -81,6 +81,8 @@ export interface ModuleModel {
   /** What can be pressed on it, by the name its chip knows it by (`ChipIO.pressed`): held down while the mouse is. */
   controls?: readonly { name: string; room: Room }[];
   live?: () => Live;
+  /** Some of what's live is there with the power off too, like a knob that turns. All of it is taken to be with a lead. */
+  solid?: true;
   /**
    * For one that lies on the desk beside the board (`ModuleDef.beside`): its lead, with the plug on its pins, in the
    * usual frame. All the rest is then measured from the board's edge and the desk: z from that edge, y from the desk.
@@ -151,6 +153,8 @@ export interface BoardSpec {
   holes?: readonly (readonly [number, number])[];
   hole?: number;
   corner?: number;
+  /** Its outline, for one that isn't a box: drawn as it's seen from above, so what's towards you is down (−z is y). */
+  shape?: () => THREE.Shape;
   /** For one lying on the desk: how high its underside is there, on the ends of what's soldered through it. */
   desk?: number;
   print?(p: Print): void;
@@ -165,7 +169,9 @@ export function board(spec: BoardSpec): Shape[] {
   const under = desk ?? SPACER;
   const [w, d] = [x1 - x0, z1 - z0];
   const [cx, cz] = [(x0 + x1) / 2, (z0 + z1) / 2];
+  const round = spec.shape ? 48 : 10;
   const outline = (): THREE.Shape => {
+    if (spec.shape) return spec.shape();
     const s = new THREE.Shape();
     const r = Math.min(corner, w / 2, d / 2);
     s.moveTo(x0 + r, -z0);
@@ -220,7 +226,7 @@ export function board(spec: BoardSpec): Shape[] {
       name: 'pcb',
       material: plain(PCB_COLORS[spec.color], 0.4, 0, desk === undefined ? 'part' : 'foot'),
       geometry: () =>
-        new THREE.ExtrudeGeometry(outline(), { depth: PCB, bevelEnabled: false, curveSegments: 10 })
+        new THREE.ExtrudeGeometry(outline(), { depth: PCB, bevelEnabled: false, curveSegments: round })
           .rotateX(-Math.PI / 2)
           .translate(0, under, 0),
     },
@@ -228,7 +234,9 @@ export function board(spec: BoardSpec): Shape[] {
       name: 'print',
       material: once(printed),
       geometry: () => {
-        const top = new THREE.ShapeGeometry(outline(), 10).rotateX(-Math.PI / 2).translate(0, under + PCB + 0.015, 0);
+        const top = new THREE.ShapeGeometry(outline(), round)
+          .rotateX(-Math.PI / 2)
+          .translate(0, under + PCB + 0.015, 0);
         // The picture goes across the whole board, whatever its outline.
         const [at, uv] = [top.getAttribute('position'), top.getAttribute('uv')];
         for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.getX(i) - cx) / w + 0.5, 0.5 - (at.getZ(i) - cz) / d);

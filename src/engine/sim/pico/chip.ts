@@ -55,6 +55,9 @@ const OPEN_EVERY = 1e-4;
 const AHEAD = 2000;
 /** Two moments this close are the same one, µs (a cycle is 8 ns). */
 const SAME = 1e-4;
+/** How far two that are wired together may be apart when nothing has passed between them for a while, µs; and for how long. */
+const SLACK = 3;
+const CALM = 2000;
 /** While its program is still being fetched, or it's on its own thread, it looks again this often, seconds. */
 const POLL = 0.005;
 
@@ -184,7 +187,18 @@ export class PicoRun {
   /** GPIOs wired to something, and of those, ones it reads or watches: as masks. */
   private wired = -1;
   private tapped = 0;
+  /** When a change on one of the pins the circuit sees last landed, µs. */
+  private landed = -1;
+  /** Pins another chip can hear or answer on, as a mask; when one last changed, µs, and how soon after the one before. */
+  private shared = 0;
+  private stirred = -Infinity;
+  private apace = Infinity;
+  /** When it last changed one that had been still for a while: see `ChipState.spoke`. */
+  spoke = -Infinity;
   private links: readonly BusLink[] = [];
+  /** Those of them that are a wire read by its pulses: the GPIO each is on, and all of those as a mask. */
+  private wires: { gpio: number; link: BusLink }[] = [];
+  private handed = 0;
   private i2c: readonly I2cBus[] = [];
   private buses: OwnBus[] = [];
   /** The GPIOs of those buses, as a mask, and the levels on them. */
@@ -283,6 +297,8 @@ export class PicoRun {
     if (this.land(now)) return this.next(now, true);
     // Still ahead of the circuit: wait for the next change it has, or its own time.
     if (x.rp_now_us() > now + SAME) return this.next(now, false);
+    // What's on the pin it has just changed hasn't had its say yet: what it answers, or when it's going to.
+    if (now === this.landed) return this.next(now, true);
     // Caught up with the circuit: on from here, with what the circuit has on its pins now.
     this.read();
     this.talk(now);
@@ -375,6 +391,7 @@ export class PicoRun {
 
   private setInputs(v: number): void {
     if (v === this.inputs) return;
+    if ((v ^ this.inputs) & this.shared) this.stir((this.io.now - this.start) * 1e6, false);
     this.inputs = v;
     if (this.x) this.x.rp_set_inputs(v >>> 0);
     else this.tell.inputs = v;
@@ -402,6 +419,22 @@ export class PicoRun {
     const picture = this.pictures.length ? this.pictures[0].t : Infinity;
     const t = Math.min(due, picture, this.x ? (due < Infinity ? due : this.x.rp_now_us()) : now + POLL * 1e6);
     return Math.max(t - now, changed ? 0.008 : 0) / 1e6;
+  }
+
+  /** A pin it shares with another chip has changed, by its `own` doing or the other's. */
+  private stir(now: number, own: boolean): void {
+    const since = now - this.stirred;
+    if (since < SAME) return;
+    if (since > CALM && own) this.spoke = this.io.now;
+    this.apace = since > CALM ? Infinity : Math.min(since, this.apace * 1.1);
+    this.stirred = now;
+  }
+
+  /** See `ChipState.slack`: a small part of the time between two changes, while there are any. */
+  slack(at: number): number {
+    if (!this.x || this.queue.length || this.pictures.length) return 0;
+    const calm = (at - this.start) * 1e6 - this.stirred > CALM;
+    return (calm ? SLACK : Math.max(SLACK / 50, Math.min(SLACK, this.apace / 8))) / 1e6;
   }
 
   private load(): void {
@@ -510,6 +543,7 @@ export class PicoRun {
   private forget(): void {
     this.queue.length = this.head = this.pictures.length = 0;
     this.reached = this.asked = 0;
+    this.landed = -1;
     this.pins = { out: 0, oe: 0, up: 0, down: 0, led: false };
   }
 
@@ -527,10 +561,13 @@ export class PicoRun {
     const gpio = (pin: number): number => PICO_GPIO_PIN.indexOf(pin);
     const taps = links.map(({ mode, clock, data, select }): PicoTap => {
       const tap = { mode, clock: gpio(clock), data: gpio(data), select: select ? gpio(select) : 31 };
+      if (mode === 'wire') return tap;
       tapped |= (1 << tap.clock) | (1 << tap.data) | (mode === 'i2s' && select ? 1 << tap.select : 0);
       return tap;
     });
     tapped &= wired;
+    this.wires = links.flatMap((link) => (link.mode === 'wire' ? [{ gpio: gpio(link.data), link }] : []));
+    this.handed = this.wires.reduce((mask, w) => mask | (1 << w.gpio), 0);
     const was = this.buses;
     this.buses = i2c.map((bus) => {
       const [sda, scl] = [gpio(bus.sda), gpio(bus.scl)];
@@ -564,7 +601,9 @@ export class PicoRun {
     if (x) {
       // It stops where a change could come back to it, so it reads the answer.
       let stop = 0;
-      for (const g of HEADER_GPIOS) if ((seen >> g) & 1 && io.answers?.(PICO_GPIO_PIN[g]) !== false) stop |= 1 << g;
+      for (const g of HEADER_GPIOS)
+        if (((seen & ~this.handed) >> g) & 1 && io.answers?.(PICO_GPIO_PIN[g]) !== false) stop |= 1 << g;
+      this.shared = stop;
       watchPico(x, taps, seen | this.own, stop | this.own);
       x.rp_pins_ext((wired | (1 << VBUS_SENSE)) >>> 0);
       // It's ahead of the circuit, which goes on from the last change that has landed unless the wires are others.
@@ -661,7 +700,10 @@ export class PicoRun {
       const r = this.head * 8;
       const at = t[this.head];
       const kind = words[r + 5];
-      const word = kind === BYTE || kind === SAMPLE;
+      const { pins } = this;
+      let moved = (pins.out ^ words[r + 3]) | (pins.oe ^ words[r + 4]);
+      const onWire = kind === PINS && !!(moved & this.handed) && !(moved & this.wired & ~this.handed);
+      const word = kind === BYTE || kind === SAMPLE || onWire;
       // Words on a bus handed over go to their reader as soon as they're due, with the ones after them up to
       // the next change on another pin: nothing else sees those wires, so only their order with the pins counts.
       if (!(word && any) && at > now + SAME) break;
@@ -671,6 +713,13 @@ export class PicoRun {
         this.head = 0;
       }
       any = true;
+      if (onWire) {
+        pins.out = words[r + 3];
+        pins.oe = words[r + 4];
+        this.hand(this.start + at / 1e6);
+        this.drive(false);
+        continue;
+      }
       if (word) {
         // Which bus it was on is only known by how it was wired then.
         if (wirings !== this.wirings) continue;
@@ -681,17 +730,26 @@ export class PicoRun {
         else link?.deliver(b, (a >> 8) & 0xff, a >>> 16, when);
         continue;
       }
-      const { pins } = this;
       pins.out = words[r + 3];
       pins.oe = words[r + 4];
       if (kind === PULLS) {
+        moved |= (pins.up ^ words[r + 6]) | (pins.down ^ words[r + 7]);
         pins.up = words[r + 6];
         pins.down = words[r + 7];
       }
+      if (moved & this.wired & ~this.handed) this.landed = now;
+      if (moved & this.shared) this.stir(now, true);
+      if (this.handed) this.hand(this.start + at / 1e6);
       this.drive(kind === PULLS);
       break;
     }
     return this.show(now) || any;
+  }
+
+  /** Says what level it has each wire at that's read by its pulses, from `at` on: one that stays as it is isn't heard. */
+  private hand(at: number): void {
+    const { out, oe, up } = this.pins;
+    for (const { gpio, link } of this.wires) link.deliver((((oe >> gpio) & 1 ? out : up) >> gpio) & 1, 0, 1, at);
   }
 
   /** Gives its screens the pictures that may be shown; true if there were any. */
@@ -795,6 +853,7 @@ export const PICO_MODEL: ChipModel = {
   bias: [{ pin: RUN, volts: () => 3.3, g: 1 / 50000 }],
   clocked: true,
   taps: true,
+  ahead: true,
   eval(io, s) {
     const key = imageKey(io.part);
     if (s.pico?.key !== key) {
@@ -802,5 +861,7 @@ export const PICO_MODEL: ChipModel = {
       s.pico = new PicoRun(key, io.part);
     }
     s.wake = io.now + s.pico.step(io);
+    s.slack = s.pico.slack(io.now);
+    s.spoke = s.pico.spoke;
   },
 };

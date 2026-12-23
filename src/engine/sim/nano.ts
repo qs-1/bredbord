@@ -288,6 +288,8 @@ export const NANO_MODEL: ChipModel = {
   outputs: HEADER,
   clocked: true,
   taps: true,
+  bares: HEADER.slice(0, 14),
+  ahead: true,
   eeprom: EEPROM_BYTES,
   crossings: (pin, s) => s.avr?.crossings(pin) ?? [],
   eval(io, s) {

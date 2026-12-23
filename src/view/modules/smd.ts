@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { canvasFont } from '../../fonts';
+import { grounded } from '../grounding';
 import { tinMaterial } from '../materials';
 import { block, mergeGeometries, turned } from '../solids';
 import { board, PCB, SPACER, type BoardSpec, type Live, type Print, type Shape } from './kit';
@@ -371,16 +372,24 @@ export function populated(spec: BoardSpec, parts: readonly Smd[]): Shape[] {
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.getX(i) - x0) / (x1 - x0), 1 - (at.getZ(i) - z0) / (z1 - z0));
     return g;
   };
+  // What lies on the desk is shaded as things there are.
+  const lies = spec.desk !== undefined;
   return [
-    ...shapes.map((s) => (s.name === 'pcb' ? { ...s, material: EDGE } : s)),
-    { name: 'smd-bodies', material: bodies, geometry: () => collect('body') },
-    { name: 'smd-metal', material: tinMaterial, geometry: () => collect('metal') },
+    ...shapes.map((s) => (s.name === 'pcb' ? { ...s, material: lies ? LYING.edge : EDGE } : s)),
+    { name: 'smd-bodies', material: lies ? LYING.bodies : bodies, geometry: () => collect('body') },
+    { name: 'smd-metal', material: lies ? LYING.metal : tinMaterial, geometry: () => collect('metal') },
     { name: 'smd-faces', material: shapes.find((s) => s.name === 'print')!.material, geometry: () => collect('face') },
   ];
 }
 
 /** What a circuit board is made of, seen where it's cut: pale resin and glass, whatever colour it's painted. */
 const EDGE = new THREE.MeshStandardMaterial({ color: 0xcccbb8, roughness: 0.6 });
+/** The same three for a board that lies on the desk. */
+const LYING = {
+  edge: grounded(EDGE.clone(), 'foot'),
+  bodies: grounded(bodies.clone(), 'foot'),
+  metal: grounded(tinMaterial.clone(), 'foot'),
+};
 
 /** Shapes made in one place, moved to another. */
 export const moved = (shapes: readonly Shape[], matrix: THREE.Matrix4): Shape[] =>
