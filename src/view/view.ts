@@ -169,6 +169,16 @@ export function loupeSpot(
   return { left: x - half, top: Math.max(desk.top, y - half) };
 }
 
+/**
+ * Calls `draw` each time the page is back in sight. Android throws away what was drawn once its app has been
+ * out of sight for ten seconds or so, and the view only draws when asked: the desk stayed blank until touched.
+ */
+export function whenBackInSight(draw: () => void): void {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) draw();
+  });
+}
+
 export class View {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -270,6 +280,7 @@ export class View {
     if (!transparent) s.background = this.background;
     s.fog = new THREE.Fog(this.background, 1500, 4500);
     this.bakeEnvironment();
+    whenBackInSight(() => this.invalidate());
     // A phone takes the graphics card's memory back from an app left in the background. three.js
     // rebuilds what it can on its own; what was drawn on the card itself (the room's reflections, the
     // desk's light and shadows) has to be drawn again, and the view only draws when asked.
