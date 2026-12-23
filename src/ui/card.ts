@@ -66,25 +66,22 @@ export class Card {
     return n;
   }
 
-  /** A problem the simulator found with this part. */
-  warn(text: string): void {
-    this.body.append(warning(text));
-  }
-
-  /** Problems that come and go as the circuit is put right. */
+  /** Problems, which come and go as the circuit is put right: at once, but the numbers in them only now and then. */
   warnings(read: () => string[]): void {
     const list = el('div', 'warns');
     let shown: string | null = null;
-    const update = (): void => {
+    const update = (key: (lines: string) => string) => (): void => {
       const lines = read();
       const now = lines.join('\n');
-      if (now === shown) return;
+      if (shown !== null && key(now) === key(shown)) return;
       shown = now;
       list.hidden = !now;
       list.replaceChildren(...lines.map(warning));
     };
-    update();
-    this.live(update);
+    const besidesNumbers = update((lines) => lines.replace(/[\d.]+/g, '#'));
+    besidesNumbers();
+    this.live(besidesNumbers);
+    this.slow(update((lines) => lines));
     this.body.append(list);
   }
 

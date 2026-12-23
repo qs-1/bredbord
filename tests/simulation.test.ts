@@ -139,6 +139,44 @@ describe('the running circuit on the desk', () => {
       expect(played({ hz: 0.5, wave: 'triangle', offset: 2 }).read('dcv').volts).not.toBeCloseTo(2, 1);
     });
 
+    it('says a pin switches or doesn’t, not first one and then the other, however fast it is', () => {
+      for (const hz of [0.5, 1.5, 3, 5, 8, 12, 17, 30]) {
+        const { sim } = played({ wave: 'square', volts: 5, offset: 2.5, hz });
+        wait(1.2);
+        const said: boolean[] = [];
+        for (let i = 0; i < 20; i++) {
+          wait(0.13);
+          said.push(sim.switching(h('a10')) !== null);
+        }
+        expect(new Set(said).size, `${hz} Hz: ${said}`).toBe(1);
+        expect(said[0], `${hz} Hz`).toBe(hz > 2);
+      }
+    });
+
+    it('lists what’s wrong at the top of every wave all the while, and not once that’s put right', () => {
+      const { store, sim } = played({ hz: 2, volts: 4, offset: 2 });
+      // An amplifier following it, asked for more current than it has.
+      const more = new Bench()
+        .part('u', 'LM358', ['e30', 'e31', 'e32', 'e33', 'f33', 'f32', 'f31', 'f30'])
+        .part('r', 'resistor', ['b30', 'b40'], { value: 47 })
+        .wire('a30', 'a31')
+        .wire('c10', 'a32');
+      for (const hole of ['a33', 'c20', 'a40']) more.toRail(hole, 'T-', 20);
+      more.toRail('j30', 'T+');
+      store.update((d) => {
+        d.parts.push(...more.doc.parts);
+        d.wires.push(...more.doc.wires);
+      });
+      const listed = (): boolean => sim.result.problems.some((p) => p.partId === 'u');
+      wait(1);
+      for (let i = 0; i < 15; i++) {
+        wait(0.1);
+        expect(listed()).toBe(true);
+      }
+      store.update((d) => (d.parts.find((p) => p.id === 'r')!.value = 1e5));
+      expect(listed()).toBe(false);
+    });
+
     it('stops where a breakpoint’s level is reached, on a wave', () => {
       const { store, sim } = played({ hz: 100 });
       store.update((d) => (d.probes = [{ id: 'p', at: h('c10'), break: 'rise' }]));

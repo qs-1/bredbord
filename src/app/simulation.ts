@@ -54,8 +54,15 @@ import { ohmmeterVolts } from '../engine/sim/simulator';
 const BUDGET = { start: 9, least: 3, step: 0.25, back: 0.8, share: 0.8, resting: 0.95 };
 /** Readouts around the 3D view update this often while the circuit runs. */
 const READOUT_MS = 120;
-/** A net that goes high at least this often in one readout counts as switching faster than the screen shows. */
+/**
+ * A net that goes high at least this often in this long, ms, counts as switching faster than the eye follows. It
+ * does till it hasn't gone high for that long, so one that's about as fast as that isn't called first one thing
+ * and then the other.
+ */
 const SWITCHING_RISES = 2;
+const SWITCHING_MS = 480;
+/** A problem that comes and goes stays listed this long after it was last there, ms: long enough to read. */
+const PROBLEM_MS = 1200;
 /** Circuit time a step covers when nothing is due to switch by itself, seconds. */
 const STEP_FALLBACK = 0.001;
 
@@ -114,7 +121,7 @@ export interface Switching {
   swing?: { low: number; high: number };
 }
 
-/** Each net's edge count where the current readout began, to tell how it switched over the readout. */
+/** Each net's edge count at one readout, to tell how it has switched since. */
 interface EdgeBase {
   generation: number;
   /** performance.now() and circuit time when it was taken. */
@@ -134,9 +141,14 @@ export class Simulation {
   /** Wires show the level they carry (instead of their own colours) while the circuit runs. */
   wireLevels = false;
   private readonly sim = new Simulator();
-  /** Per net, how it switched over the last readout: null if it went high fewer than SWITCHING_RISES times. */
+  /** Per net, how it has switched lately: null if it hardly did (see SWITCHING_RISES). */
   private switchingNets: (Switching | null)[] = [];
-  private edgeBase: EdgeBase | null = null;
+  /** The last readouts' counts, oldest first. */
+  private edgeBases: EdgeBase[] = [];
+  /** Problems that come and go: when each was last there, by what it's about and what it says. */
+  private readonly passing = new Map<string, { problem: Problem; seen: number }>();
+  private passingIn = -1;
+  private passingTimer = 0;
   private readonly glow = new Glow();
   private readonly screens = new LcdScreens();
   private readonly tftScreens = new TftScreens();
@@ -958,16 +970,17 @@ export class Simulation {
   }
 
   /**
-   * Once a readout's time has passed, works out how each net switched over it. A rebuild restarts
-   * the count, keeping what was found till the next readout says otherwise, so turning a knob
+   * Once a readout's time has passed, works out how each net has switched over the last few. A rebuild
+   * restarts the count, keeping what was found till the next readout says otherwise, so turning a knob
    * doesn't make a switching pin flicker.
    */
   private rollSwitching(now: number): void {
     const sim = this.sim;
     const count = sim.edgeNets;
-    const base = this.edgeBase;
-    const same = !!base && base.generation === sim.generation && base.rises.length === count;
-    if (same && now - base.at < READOUT_MS) return;
+    const last = this.edgeBases.at(-1);
+    const same = !!last && last.generation === sim.generation && last.rises.length === count;
+    if (same && now - last.at < READOUT_MS) return;
+    if (!same) this.edgeBases = [];
     const next: EdgeBase = {
       generation: sim.generation,
       at: now,
@@ -983,14 +996,18 @@ export class Simulation {
       next.high[n] = e.high;
     }
     if (same) {
+      while (this.edgeBases.length > 1 && now - this.edgeBases[1].at >= SWITCHING_MS) this.edgeBases.shift();
+      const base = this.edgeBases[0];
       const dt = next.time - base.time;
+      const was = this.switchingNets;
       this.switchingNets = Array.from({ length: count }, (_, n) => {
+        const enough = was[n] ? 1 : SWITCHING_RISES;
         const wave = sim.netCurve(n);
         const turned = wave && wave.until === Infinity && wave.reach > 0.01 ? wave.turns / (2 * Math.PI) : 0;
-        if (wave && turned * dt >= SWITCHING_RISES)
+        if (wave && turned * dt >= enough)
           return { hz: turned, duty: 0.5, swing: { low: wave.middle - wave.reach, high: wave.middle + wave.reach } };
         const rises = next.rises[n] - base.rises[n];
-        if (rises < SWITCHING_RISES || !(dt > 0)) return null;
+        if (rises < enough || !(dt > 0)) return null;
         // From one rising edge to another is whole periods, so a steady clock reads exactly.
         const span = next.lastRise[n] - base.lastRise[n];
         const hz = span > 0 ? rises / span : rises / dt;
@@ -998,7 +1015,7 @@ export class Simulation {
         return { hz, duty };
       });
     } else if (this.switchingNets.length !== count) this.switchingNets = [];
-    this.edgeBase = next;
+    this.edgeBases.push(next);
   }
 
   /** Looks for why the circuit might be doing nothing, and again when a hint that has to wait is due. */
@@ -1018,12 +1035,29 @@ export class Simulation {
     if (next < Infinity) this.hintTimer = window.setTimeout(() => this.refresh(true), next - now + 1);
   }
 
-  /** What's listed: what harms a part first, then what else is wrong, then the hints. */
+  /**
+   * What's listed: what harms a part first, then what else is wrong, then the hints. Something wrong only half
+   * of the time (an amplifier at its limit at the top of a wave) stays listed in between, till the circuit's changed.
+   */
   private listed(problems: readonly Problem[]): Problem[] {
     const harm = (p: Problem): boolean => p.keep !== undefined;
+    const now = performance.now();
+    const what = (p: Problem): string => `${p.partId ?? ''}|${p.wireId ?? ''}|${p.message.replace(/[\d.]+/g, '#')}`;
+    if (!this.started || this.passingIn !== this.sim.generation) this.passing.clear();
+    this.passingIn = this.sim.generation;
+    for (const problem of problems) if (!harm(problem)) this.passing.set(what(problem), { problem, seen: now });
+    window.clearTimeout(this.passingTimer);
+    if (!this.paused) {
+      let next = Infinity;
+      for (const [key, { seen }] of this.passing)
+        if (now - seen >= PROBLEM_MS) this.passing.delete(key);
+        else if (seen < now) next = Math.min(next, seen + PROBLEM_MS);
+      // A circuit with nothing ticking isn't read again by itself.
+      if (next < Infinity) this.passingTimer = window.setTimeout(() => this.refresh(true), next - now + 1);
+    }
     return [
       ...problems.filter(harm),
-      ...problems.filter((p) => !harm(p)),
+      ...[...this.passing.values()].map((p) => p.problem),
       ...(this.started && !this.carrying ? this.tips : []),
     ];
   }

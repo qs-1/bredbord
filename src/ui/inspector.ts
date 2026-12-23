@@ -3,7 +3,7 @@
 // while the circuit runs, live readings. Several things selected at once get no card.
 
 import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
-import { WIRE_COLORS, type Id, type PartDoc } from '../engine/circuit';
+import { WIRE_COLORS, type HoleRef, type Id, type PartDoc } from '../engine/circuit';
 import { GENERATOR_RANGE, GENERATOR_USUAL, WAVE_NAMES, WAVES } from '../engine/generator';
 import { meterDisplay, METER_MODES, MODE_NAMES } from '../engine/meter';
 import { formatVolts } from '../engine/scope';
@@ -33,6 +33,7 @@ import { CUSTOM_IMAGE, IMAGES, sketchOf } from '../engine/sim/nano';
 import { bounces, encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
 import { programmable } from '../code/programs';
+import type { Switching } from '../app/simulation';
 import { describeSwitching } from '../app/tools/describe';
 import { Card, READING_MS, checkbox, choice, numberField, select, valueSelect, type InspectorDeps } from './card';
 import {
@@ -261,7 +262,7 @@ export class Inspector {
       case 'supply': {
         const supply = doc.supplies?.find((x) => x.id === sel.id);
         if (!supply) return '';
-        return `supply|${sel.id}|${!!supply.off}|${JSON.stringify(result.problems.filter((p) => p.partId === sel.id))}`;
+        return `supply|${sel.id}|${!!supply.off}`;
       }
       case 'meter': {
         const meter = doc.meters?.find((x) => x.id === sel.id);
@@ -289,13 +290,10 @@ export class Inspector {
           source: undefined,
           ...(PARTS[part.def]?.kind === 'pot' ? { state: undefined } : {}),
         };
-        const status = result.live
-          ? JSON.stringify(result.problems.filter((p) => p.partId === sel.id).map((p) => p.message))
-          : 'off';
         // What a Pico runs isn't in the document, and Doom's details come once it's loaded.
         const runs =
           PARTS[part.def]?.kind === 'pico' ? `${sim.picoFirmwareName(part.id)}|${sim.picoProgram(part.id)?.name}` : '';
-        return `part|${JSON.stringify(shape)}|${status}|${sim.isOn}|${runs}`;
+        return `part|${JSON.stringify(shape)}|${live}|${sim.isOn}|${runs}`;
       }
     }
   }
@@ -369,8 +367,7 @@ export class Inspector {
           this.header(partTitle(def), partRef(doc, part.id), { rotate: turns(def), del: true });
           this.codeButton(part, card);
           size = this.partBody(def, part, card);
-          for (const p of this.deps.sim.result.live ? this.deps.sim.result.problems : [])
-            if (p.partId === part.id) card.warn(p.message);
+          this.troubles(part.id, card);
           aboutFold(def, card);
           break;
         }
@@ -533,7 +530,15 @@ export class Inspector {
       const amps = r.amps < 1 ? `${(r.amps * 1000).toFixed(0)} mA` : `${r.amps.toFixed(2)} A`;
       return `${r.volts.toFixed(2)} V, ${amps}`;
     });
-    for (const p of sim.result.problems) if (p.partId === id) card.warn(p.message);
+    this.troubles(id, card);
+  }
+
+  /** What the simulator finds wrong with a part or a bench supply. */
+  private troubles(id: Id, card: Card): void {
+    const { sim } = this.deps;
+    card.warnings(() =>
+      sim.result.live ? sim.result.problems.filter((p) => p.partId === id).map((p) => p.message) : [],
+    );
   }
 
   private generatorCard(id: Id, card: Card): void {
@@ -1405,22 +1410,37 @@ function pinList(
     }
   if (part) {
     const { sim } = deps;
+    const changed = names.map(() => -Infinity);
+    const swingOf = (ref: HoleRef): Switching | null => (sim.result.live ? sim.switching(ref) : null);
+    card.slow(() => {
+      // Said when it's pointed at, so it needn't keep up with every change.
+      part.pins.forEach((ref, i) => {
+        const m = marks[i];
+        const v = sim.result.live ? sim.result.volts(ref) : null;
+        if (!m || v === null) return;
+        const sw = swingOf(ref);
+        const says = sw ? describeSwitching(sw) : !Number.isFinite(v) ? 'Floating' : `${v.toFixed(2)} V`;
+        if (m.title !== says) m.title = says;
+      });
+    });
     card.live(() => {
       // The pin the pointer is on, on the desk, is lit here too.
       const at = deps.tools.pointedPin;
       rows.forEach((row, i) => row.classList.toggle('hot', at?.id === part.id && at.pin === i));
       const live = sim.result.live;
+      const now = performance.now();
       part.pins.forEach((ref, i) => {
         const m = marks[i];
         if (!m) return;
         const v = live ? sim.result.volts(ref) : null;
         m.hidden = v === null;
         if (v === null) return;
-        const sw = live ? sim.switching(ref) : null;
-        const lvl = sw ? 'sw' : levelOf(v).cls;
+        const lvl = swingOf(ref) ? 'sw' : levelOf(v).cls;
         const cls = `lv${lvl ? ` ${lvl}` : ''}`;
-        if (m.className !== cls) m.className = cls;
-        m.title = sw ? describeSwitching(sw) : !Number.isFinite(v) ? 'Floating' : `${v.toFixed(2)} V`;
+        // One right at the edge of a level is over it and back all the time: each mark holds long enough to be seen.
+        if (m.className === cls || (sim.isOn && !sim.isPaused && now - changed[i] < READING_MS)) return;
+        changed[i] = now;
+        m.className = cls;
       });
     });
   }
