@@ -122,6 +122,12 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
   }
 }
 
+/** Sensors that are only a resistor, by what to call them: they need another to make a voltage of it. */
+const BARE_SENSORS: Readonly<Record<string, string>> = {
+  'sensor-light': 'light sensor',
+  'sensor-thermistor': 'thermistor',
+};
+
 /** The lights in a part, as its anode and cathode pins. */
 function lampsOf(def: PartDef): [number, number][] {
   if (def.kind === 'led') return [[0, 1]];
@@ -221,7 +227,8 @@ export class Checker {
     // A part that has a problem of its own needs no hint too.
     const told = new Set(result.problems.map((p) => p.partId));
     const found = this.found.filter((p) => !p.partId || !told.has(p.partId));
-    if (this.rails.size) found.push(...this.dimLeds(result, told), ...this.unheldInputs(result));
+    if (this.rails.size)
+      found.push(...this.dimLeds(result, told), ...this.unheldInputs(result), ...this.noDivider(result));
     return found;
   }
 
@@ -752,6 +759,38 @@ export class Checker {
       }
     }
     return best;
+  }
+
+  /**
+   * A light sensor or thermistor from a rail straight to an analog pin. Each is only a resistor: with no second one
+   * to share the voltage with, the pin is at the rail whatever the sensor feels, and the reading never moves.
+   */
+  private noDivider(result: SimResult): Problem[] {
+    const out: Problem[] = [];
+    for (const part of this.doc.parts) {
+      const name = BARE_SENSORS[part.def];
+      if (!name) continue;
+      const nets = part.pins.map((ref) => this.conn.netOf(ref));
+      for (const i of [0, 1]) {
+        const rail = this.rails.get(nets[1 - i]);
+        const others = (this.pins.get(nets[i]) ?? []).filter((p) => p.part !== part && p.def.kind !== 'capacitor');
+        const [mcu] = others;
+        if (!rail || this.rails.has(nets[i]) || others.length !== 1) continue;
+        if (mcu.def.kind !== 'nano' && mcu.def.kind !== 'pico') continue;
+        const pico = mcu.def.kind === 'pico';
+        const pin = (pico ? PICO_PIN_NAMES : NANO_PIN_NAMES)[mcu.i];
+        // A pin's own pull-up, or one it drives, isn't at the rail.
+        const off = (result.volts(part.pins[i]) ?? NaN) - rail.volts;
+        if (!(pico ? /^GP2[678]\b/ : /^A\d/).test(pin) || !(Math.abs(off) < 0.005)) continue;
+        const to = rail.volts > 0 ? 'GND' : pico ? '3V3' : '5V';
+        out.push({
+          partId: part.id,
+          message: `${pin} has only the ${name} on it, so it reads the same whatever happens. Add a 10 kΩ resistor from ${pin} to ${to}.`,
+          hint: true,
+        });
+      }
+    }
+    return out;
   }
 
   /** Inputs a microcontroller's program reads with nothing holding them: a button with no pull-up, mostly. */

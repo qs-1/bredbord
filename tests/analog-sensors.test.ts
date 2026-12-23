@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDoc } from '../src/engine/circuit';
+import { Checker } from '../src/engine/check';
 import { Connectivity } from '../src/engine/netlist';
 import { setDeskLamp } from '../src/engine/sim/modules/photoresistor';
 import { ohmmeterVolts } from '../src/engine/sim/simulator';
@@ -149,5 +150,30 @@ describe('their programs for a Pico', () => {
     setDeskLamp(false);
     rig.changed().run(0.3);
     expect(last(rig)).toBeLessThan(20_000);
+  }, 60_000);
+});
+
+describe('a sensor straight to an analog pin', () => {
+  const READ = 'void setup() {}\nvoid loop() { analogRead(A0); }';
+  const hints = (rig: Rig): string[] =>
+    new Checker(rig.doc, new Connectivity(rig.doc)).hints(rig.run(0.05).now).map((p) => p.message);
+  const alone = (def: string, top: string, pin: string): OnBoard[] => [
+    { def, holes: ['a50', 'a51'], to: { 1: top, 2: pin } },
+  ];
+
+  it('is told it needs a resistor beside it, whichever way round it is', async () => {
+    expect(hints(await onNano(READ, alone('sensor-light', '5V', 'A0')))).toEqual([
+      'A0 has only the light sensor on it, so it reads the same whatever happens. Add a 10 kΩ resistor from A0 to GND.',
+    ]);
+    expect(hints(await onNano(READ, alone('sensor-thermistor', 'GND', 'A0')))).toEqual([
+      'A0 has only the thermistor on it, so it reads the same whatever happens. Add a 10 kΩ resistor from A0 to 5V.',
+    ]);
+  }, 60_000);
+
+  it('and isn’t with one there, the pin’s own pull-up, or a pin that isn’t analog', async () => {
+    expect(hints(await onNano(READ, divider('sensor-light', ['5V', 'A0', 'GND'])))).toEqual([]);
+    const pulled = 'void setup() { pinMode(A0, INPUT_PULLUP); }\nvoid loop() { analogRead(A0); }';
+    expect(hints(await onNano(pulled, alone('sensor-light', 'GND', 'A0')))).toEqual([]);
+    expect(hints(await onNano(READ, alone('sensor-light', '5V', 'D7')))).toEqual([]);
   }, 60_000);
 });
