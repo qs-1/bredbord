@@ -62,6 +62,7 @@ const CLOCK_RUNS = [0, 1];
 /** The analog comparator's register, which says which of two pins is higher, and timer 1's for when a pin changed. */
 const ACSR = 0x50;
 const ICR1 = [0x86, 0x87];
+const TIFR1 = 0x36;
 /** Registers: PINB, PINC and PIND, and after them ACSR, which goes by the pins too; which pins can interrupt. */
 const PIN_REGISTERS = [portBConfig.PIN, portCConfig.PIN, portDConfig.PIN, ACSR];
 const EIFR = 0x3c;
@@ -121,7 +122,6 @@ type Wave = Generator<number, void, void>;
 
 const bitAt = (value: number, bit: number): 0 | 1 => ((value >> bit) & 1) as 0 | 1;
 
-/** What a pin like that comes to on a wire nothing else drives. */
 /** A pin whose changes something is told of as they come: `at` is its place among the pins. */
 interface Wire {
   port: PortName;
@@ -133,6 +133,7 @@ interface Wire {
 }
 const noWires = (): Record<PortName, (Wire | undefined)[]> => ({ b: [], c: [], d: [] });
 
+/** What a pin like that comes to on a wire nothing else drives. */
 const levelOf = (state: PinState): 0 | 1 => (state === PinState.High || state === PinState.InputPullUp ? 1 : 0);
 
 /** The bits of register `from` that instruction `code` picks out, or 0 if it does something else. */
@@ -191,6 +192,8 @@ export class AvrFirmwareRun implements AvrRun {
   private mastering = false;
   /** The program reads somewhere when timer 1 caught a pin changing. */
   private readonly asksWhen: boolean;
+  /** Or looks at timer 1's flags, one of which says whether it did. */
+  private readonly asksWhether: boolean;
   /** Asleep: what starts its timers again, if they've stopped. */
   private asleep: (() => void)[] | null = null;
   /** For each instruction that reads pins, the cycle it was last noted what holds them. */
@@ -293,6 +296,14 @@ export class AvrFirmwareRun implements AvrRun {
     const loads = (registers: readonly number[]): boolean =>
       words.some((code, i) => (code & 0xfe0f) === 0x9000 && registers.includes(words[i + 1]));
     this.asksWhen = loads(ICR1);
+    // IN; SBIC and SBIS; LDS.
+    this.asksWhether =
+      loads([TIFR1]) ||
+      words.some(
+        (code) =>
+          ((code & 0xf800) === 0xb000 && (((code >> 5) & 0x30) | (code & 15)) + 0x20 === TIFR1) ||
+          ((code & 0xfd00) === 0x9900 && ((code >> 3) & 31) + 0x20 === TIFR1),
+      );
     // An IN from ACSR, or an LDS.
     const looksAtAcsr = words.some((code) => (code & 0xfe0f) === 0xb600) || loads([ACSR]);
     this.comparator = new Comparator(cpu, looksAtAcsr, () =>
@@ -305,6 +316,14 @@ export class AvrFirmwareRun implements AvrRun {
       this.serial = text.length > SERIAL_KEEP ? text.slice(-SERIAL_KEEP) : text;
       this.txUntil = this.io.now + 0.04;
       this.play(this.sendSerial(value));
+    };
+    // Of the port's register for how it's doing, most is only its own to write: avr8js forgets there that it's ready for
+    // a byte, and a sketch that calls Serial.begin again waits for that for ever.
+    const doing = cpu.writeHooks[usart0Config.UCSRA];
+    cpu.writeHooks[usart0Config.UCSRA] = (value, was, ...rest) => {
+      const done = doing(value, was, ...rest);
+      cpu.data[usart0Config.UCSRA] |= was & 0xfc & ~(value & 0x40);
+      return done;
     };
     this.spi = new AVRSPI(cpu, spiConfig, CPU_HZ);
     this.spiSlave = new SpiSlave(cpu, (byte) => this.spi.completeTransfer(byte));
@@ -444,9 +463,11 @@ export class AvrFirmwareRun implements AvrRun {
         ? LISTENING.i2c[i2cSlave.engaged ? 'called' : 'quiet']
         : 0;
     const hearing = usart.rxEnable && (this.typed.length > 0 || this.receiving || usart.rxBusy);
+    // Another chip can start sending at any moment, and its first byte has to find the program there to take it.
+    const called = usart.rxEnable && !hearing && this.io.connected?.(this.pinOf.rx, 'parts');
     const until = Math.min(
       from + AHEAD_CYCLES,
-      hearing ? from + this.bitCycles * 5 : Infinity,
+      hearing ? from + this.bitCycles * 5 : called ? Math.max(from, next) + this.bitCycles * 9 : Infinity,
       watching || listening ? Math.max(from + (watching ? 1 : listening), next) : Infinity,
       ...this.waves.map((w) => w.at),
     );
@@ -537,7 +558,7 @@ export class AvrFirmwareRun implements AvrRun {
     if (
       this.spiSlave.on ||
       (data[EICRA] && (pin === pinOf.int0 || pin === pinOf.int1)) ||
-      (this.catching && pin === pinOf.icp) ||
+      (pin === pinOf.icp && (this.catching || (this.asksWhether && this.timers[1].catches))) ||
       (this.comparator.on && (pin === pinOf.ain0 || pin === pinOf.ain1))
     )
       return false;

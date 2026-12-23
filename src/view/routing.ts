@@ -52,6 +52,8 @@ const SAME = 1e-3;
 const RING = 5;
 /** Most times over the wires' heights are worked out. They settle in a few, or about a dozen in the thick of a big circuit. */
 const PASSES = 24;
+/** Most times over one wire is raised over what it still runs into: often, where tall parts stand close together. */
+const CLIMBS = 24;
 /** Points per chunk of a plan, for finding the stretches of two wires that come near each other. */
 const CHUNK = 16;
 
@@ -1127,7 +1129,7 @@ function heights(plan: Plan, hops: readonly Under[], unders: readonly (Route | u
   // of everything.
   let lids: Lid[] = [];
   let h = settle(need, plan.step);
-  for (let pass = 0; pass < 8; pass++) {
+  for (let pass = 0; pass < CLIMBS; pass++) {
     let raised = false;
     for (const { o, points } of near) {
       const lid = o.bottom - GAP - WIRE_RADIUS;
