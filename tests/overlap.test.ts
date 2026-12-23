@@ -6,6 +6,7 @@ import { holeKey, type CircuitDoc } from '../src/engine/circuit';
 import { PARTS } from '../src/engine/parts';
 import { partObstacles } from '../src/view/components';
 import { coveredHoles } from '../src/view/covered';
+import { facingOf } from '../src/view/facing';
 import { obstaclesMeet, type Obstacle } from '../src/view/routing';
 
 const at = (col: number, row: number): THREE.Vector3 => new THREE.Vector3(col * PITCH, H, row * PITCH);
@@ -19,14 +20,12 @@ function clashes(doc: CircuitDoc): string[] {
     const hole = boardSpec(b.type).hole(r.hole)!;
     return new THREE.Vector3(b.x + hole.x, H, b.z + hole.z);
   };
-  const solids = doc.parts.map((p) => ({
-    id: p.id,
-    solid: partObstacles(PARTS[p.def], p.pins.map(world), {
-      value: p.value,
-      state: p.state,
-      facing: p.pins[0]?.hole === 'T+1' ? -1 : 1,
-    }),
-  }));
+  const solids = doc.parts.map((p) => {
+    const def = PARTS[p.def];
+    const pins = p.pins.map(world);
+    const facing = facingOf(def, p.pins, pins, doc.boards);
+    return { id: p.id, solid: partObstacles(def, pins, { value: p.value, state: p.state, facing }) };
+  });
   const out: string[] = [];
   for (let i = 0; i < solids.length; i++) {
     for (let j = i + 1; j < solids.length; j++)

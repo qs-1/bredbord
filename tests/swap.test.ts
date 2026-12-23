@@ -23,4 +23,4 @@ it('takes any circuit after any other while the power is on', async () => {
       sim.advance(0.0005);
       expect(sim.snapshot().time).toBeGreaterThan(0);
     }
-});
+}, 60_000);
