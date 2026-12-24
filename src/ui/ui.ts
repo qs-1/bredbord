@@ -39,6 +39,7 @@ import {
   whenOwnerChanges,
   whenSyncFails,
 } from '../community/sync';
+import { whenCopiedDropped } from '../app/copied';
 import { DeskKeeper } from '../app/desk-keeper';
 import { Settle } from '../app/settle';
 import { SaveNote } from './save-note';
@@ -138,7 +139,7 @@ export class UI {
     this.tagLayer = new TagLayer($('#tags'), view);
     this.notes = new NoteLayer($('#tags').parentElement!, view, store, sync);
     this.library = earlyLibrary();
-    this.library.attach(tools);
+    this.library.attach(tools, store, sim);
     this.code = new CodePanel(
       store,
       sim,
@@ -385,6 +386,9 @@ export class UI {
     });
     whenSyncFails((text) => this.toast(text, 9000));
     whenKeptAsCopy((name) => this.toast(`Also changed on another device. That version is kept as “${name}”`, 9000));
+    whenCopiedDropped(() =>
+      this.toast('The browser is full, so what you copied is kept only until Bredbord is closed', 9000),
+    );
     const note = document.getElementById('saved');
     if (note)
       this.saveNote = new SaveNote(
@@ -791,6 +795,7 @@ export class UI {
     $('#t-note').addEventListener('click', () => this.tools.toggleNoteTool());
     $('#hide-notes').addEventListener('click', () => this.notes.toggle());
     $('#t-select').addEventListener('click', () => (this.tools.selecting = !this.tools.selecting));
+    $('#t-paste').addEventListener('click', () => this.tools.paste());
     $('#snap').addEventListener('click', () => {
       this.tools.snapping = !this.tools.snapping;
       writeFlag('snapping', this.tools.snapping);
@@ -1002,7 +1007,8 @@ export class UI {
         else $<HTMLInputElement>('#import-file').click();
         return;
       }
-      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      // A program that takes the keyboard (Tools.onKeyDown) has S and D for itself.
+      if (typing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       if (k === 's' && !e.shiftKey) {
         e.preventDefault();
         this.schematic.toggle();
@@ -1013,6 +1019,12 @@ export class UI {
         if (this.code.isOpen) this.code.close();
         $('#work').classList.remove('collapsed');
         this.library.focusSearch();
+      } else if (k === 'd' && !e.shiftKey) {
+        // Shut away or under Code, it comes out with the list; there already, it goes from one list to the other.
+        const hidden = this.code.isOpen || $('#work').classList.contains('collapsed');
+        if (this.code.isOpen) this.code.close();
+        $('#work').classList.remove('collapsed');
+        this.library.toggleDesk(hidden || undefined);
       } else if (e.key === '?') {
         closeMenus();
         $('#menu-main').classList.add('open');
@@ -1501,6 +1513,7 @@ export class UI {
     const selectBtn = $('#t-select');
     selectBtn.classList.toggle('on', t.selecting);
     selectBtn.setAttribute('aria-pressed', String(t.selecting));
+    for (const b of ['#t-paste', '[data-more="t-paste"]']) $<HTMLButtonElement>(b).disabled = !t.canPaste;
     if (PHONE) $('[data-more="snap"]').setAttribute('aria-checked', String(t.snapping));
     const wireBtn = $('#t-wire');
     wireBtn.classList.toggle('on', t.mode === 'wire');
@@ -1579,6 +1592,8 @@ export class UI {
     hint.classList.toggle('show', !!text);
     // On a phone the card steps aside while something is being put down, so the hint and its Cancel show.
     $('#work').classList.toggle('tasking', !!t.task);
+    // Unless the card is where it's said how many of it there are.
+    $('#work').classList.toggle('copying', t.puttingCopies);
     if (text) setText($('#hint-t'), text);
   }
 
@@ -1594,7 +1609,8 @@ export class UI {
     });
   }
 
-  toast(message: string, ms = 2400): void {
+  /** Says something for a moment, a longer one for as long as it takes to read. */
+  toast(message: string, ms = Math.max(2400, 50 * message.length)): void {
     const node = $('#toast');
     node.textContent = message;
     node.classList.add('show');

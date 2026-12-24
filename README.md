@@ -28,7 +28,7 @@ On a phone, the site opens the app's own screens in the browser.
 - LM358, MCP6002, TL072 and LM741 op-amps, LM393 comparator
 - 28C16 and AT28C256 EEPROMs, 62256 RAM, W65C02S CPU, W65C22 VIA, W65C51 ACIA, crystals, clock oscillators and a USB serial adapter with a terminal to type into
 - Arduino Nano (Arduino C++ compiled in the browser, or ATmega328P `.hex` files), with the libraries people use for these parts: Adafruit's, FastLED, NewPing, IRremote, Keypad, MD_Parola and more
-- A bench supply, a signal generator that can also play a guitar, drums, a sound file, or your own guitar or microphone live, a multimeter, a two-channel oscilloscope and logic probes
+- A bench supply, a signal generator that can also play a guitar, drums, a sound file, or your own guitar or microphone live, a multimeter, an oscilloscope with two or four channels that also shows the frequencies in a signal, and logic probes
 - Raspberry Pi Pico (MicroPython, or any RP2040 `.uf2`; Doom comes with it)
 - ESP32 (a NodeMCU-32S with MicroPython), on a WiFi network of its own: the web page it serves opens beside the desk
 

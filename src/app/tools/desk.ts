@@ -102,6 +102,8 @@ export function deskSpot(
 
 /** Things that sit on the desk by themselves, rather than in a board's holes. */
 export type DeskKind = 'board' | 'supply' | 'meter' | 'scope' | 'generator';
+/** What a tile brings to the desk: a scope comes with two channels or with four. */
+export type DeskTile = DeskKind | 'scope4';
 
 /** Clear gap between desk objects, so cases never visually intersect. */
 export const DESK_GAP = 5;

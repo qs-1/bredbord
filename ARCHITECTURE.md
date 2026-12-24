@@ -83,6 +83,9 @@ this version doesn't know can be looked at and run, but is never saved over.
   don't stop it.
 - The scope and the bench supply (`scope.ts`, `supply.ts`) are built from the same pieces
   (`instrument.ts`) and follow real ones. A control on their front panels has to do something.
+- The scope comes with two or four channels: the same instrument with another front. What its channels are set to is
+  only read and changed through `channelOf` and `channelChange` (`src/engine/scope.ts`). Its frequencies are worked out
+  in `src/engine/spectrum.ts` from the same recording its waves are drawn from.
 - What's in the way of the hole you're aiming at fades round the pointer (`lens.ts`): the boards alone are drawn again
   round that spot and laid over what's nearer. The little model of the desk in the corner (`src/ui/gizmo.ts`) turns
   with the view and turns it.
@@ -110,6 +113,7 @@ functions beside it, most of them testable without a browser:
 | `placement.ts`  | where a part's legs go with the pointer over a hole, and whether it fits                 |
 | `fit.ts`        | free holes, room for a part's body, where pins land when shifted                         |
 | `group.ts`      | moving several parts and wires by whole holes; copy and paste                            |
+| `copies.ts`     | several copies at once, in a row or a grid: where each goes, which fit, how many at most |
 | `desk.ts`       | where a board or instrument lands on the desk: snapped into line, pushed clear of others |
 | `edits.ts`      | the document changes themselves: add, move, delete, resize rails, instrument settings    |
 | `describe.ts`   | the status bar's words and the labels drawn over the view                                |
@@ -121,8 +125,15 @@ On a touch screen one finger works like the mouse button. Two fingers move the v
 magnified circle of the spot, which the finger itself hides. On phones (`.phone` on `<html>`, set
 before the first paint) the CSS moves the tools to a bottom bar of equal tiles and the parts list
 and card into sheets from the bottom, as the phone app has them; `src/ui/selection-bar.ts` puts
-Rotate, Duplicate and Delete in a column at the right edge after a touch. Placing a part, a finger
+Rotate, Duplicate, Cut and Delete in a column at the right edge after a touch. Placing a part, a finger
 that lands off the holes moves the view. On Android, the first visit offers the app (`src/main.ts`).
+
+What's copied (`src/app/copied.ts`) is kept in the browser as a small circuit of its own and read back
+through `readDoc`, so it's there after a reload, on another circuit and in another tab. It makes way
+when the browser has no room for a circuit.
+
+The parts panel can also list what's on the desk (`src/ui/desk-list.ts`). What's in the list and how
+it's searched is in `src/shared/on-desk.ts`, which the app's list is made from too.
 
 `Tools.playOnly` makes the desk run only: power, buttons, switches, knobs and the view work, and
 nothing can be picked, moved, wired or deleted. A circuit's page uses it (see Play below).

@@ -3,10 +3,13 @@
 // dragging a tile out drops it where it's let go. The panel is drawn before the desk is built (early.ts),
 // and its tiles start working once the desk's tools are attached.
 
+import type { Simulation } from '../app/simulation';
+import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import type { BoardType } from '../engine/breadboard';
 import { PARTS, RESISTOR_SIZES, type LedColor, type PartDef } from '../engine/parts';
-import { CATALOGUE, SECTIONS, type Section } from './catalogue';
+import { CATALOGUE, SECTIONS, type InstrumentTile, type Section } from './catalogue';
+import { DeskList } from './desk-list';
 import { colorIn, searchParts } from './part-search';
 import { $ } from './dom';
 import { closeMenus } from './menus';
@@ -19,7 +22,7 @@ const RECENT_MAX = 6;
 type Pick =
   | { kind: 'part'; def: () => PartDef }
   | { kind: 'board'; type: BoardType }
-  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' | 'generator' }
+  | { kind: 'desk'; what: InstrumentTile }
   | { kind: 'probe' };
 
 interface Entry {
@@ -32,14 +35,21 @@ interface Entry {
   pick: Pick;
 }
 
+/** The list of what's on the desk, among the sections of parts to put there. */
+const ON_DESK = 'On this desk';
+
 export class Library {
   /** The colour the LED tile places; it follows the last colour picked for an LED. */
   ledColor: LedColor = 'red';
 
   private readonly list = $('#plist');
+  private readonly deskBox = $('#dlist');
+  private deskList: DeskList | null = null;
   private readonly search = $<HTMLInputElement>('#q');
   private readonly entries: Entry[] = [];
-  private section: 'All parts' | Section = 'All parts';
+  private section: 'All parts' | Section | typeof ON_DESK = 'All parts';
+  /** The section to go back to from the list of what's on the desk. */
+  private before: 'All parts' | Section = 'All parts';
   private recent: string[] = [];
   private activeKey = '';
   /** A drag just ended on a tile: its click isn't a pick. */
@@ -56,6 +66,9 @@ export class Library {
     this.search.addEventListener('input', () => this.render());
     this.search.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.search.blur();
+      if (this.section !== ON_DESK || (e.key !== 'Enter' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      this.deskList?.enter(e.key === 'Enter');
     });
     this.list.addEventListener('click', (e) => {
       const tile = (e.target as Element).closest<HTMLElement>('.tile');
@@ -72,22 +85,40 @@ export class Library {
     $('#menu-cat').addEventListener('click', (e) => {
       const b = (e.target as Element).closest<HTMLElement>('[data-cat]');
       if (!b) return;
-      this.section = b.dataset.cat as Section;
-      $('#cat-l').textContent = this.section;
-      this.search.value = '';
-      this.renderSections();
-      this.render();
-      this.list.scrollTop = 0;
+      this.show(b.dataset.cat as Section);
       closeMenus();
     });
   }
 
-  attach(tools: Tools): void {
+  attach(tools: Tools, store: Store, sim: Simulation): void {
     this.tools = tools;
+    this.deskList = new DeskList(this.deskBox, store, tools, sim);
+    this.deskList.onPick = () => this.onPick();
+    this.render();
   }
 
-  /** Lights the tile of whatever is being placed or carried. */
+  private show(section: typeof this.section): void {
+    if (section !== ON_DESK) this.before = section;
+    this.section = section;
+    $('#cat-l').textContent = section;
+    this.search.value = '';
+    this.renderSections();
+    this.render();
+    this.list.scrollTop = 0;
+  }
+
+  get showsDesk(): boolean {
+    return this.section === ON_DESK;
+  }
+
+  /** The D key: the list of what's on the desk, or back to the parts. */
+  toggleDesk(on = !this.showsDesk): void {
+    if (on !== this.showsDesk) this.show(on ? ON_DESK : this.before);
+  }
+
+  /** Lights the tile of whatever is being placed or carried, or brings the list of what's on the desk up to date. */
   refresh(): void {
+    this.deskList?.refresh();
     const key = this.entries.find((x) => this.isActive(x))?.id ?? '';
     if (key === this.activeKey) return;
     this.activeKey = key;
@@ -166,9 +197,10 @@ export class Library {
   }
 
   private renderSections(): void {
-    $('#menu-cat').innerHTML = ['All parts', ...SECTIONS]
-      .map((n) => `<button class="mi${n === this.section ? ' cur' : ''}" data-cat="${n}">${n}</button>`)
-      .join('');
+    const item = (n: string, key = ''): string =>
+      `<button class="mi${n === this.section ? ' cur' : ''}" data-cat="${n}">${n}${key && `<kbd>${key}</kbd>`}</button>`;
+    $('#menu-cat').innerHTML =
+      `${item(ON_DESK, 'D')}<div class="msep"></div>${['All parts', ...SECTIONS].map((n) => item(n)).join('')}`;
   }
 
   private tileHTML(e: Entry): string {
@@ -176,6 +208,10 @@ export class Library {
   }
 
   private render(): void {
+    const desk = this.showsDesk;
+    this.list.hidden = desk;
+    this.deskBox.hidden = !desk;
+    if (desk) return this.deskList?.search(this.search.value);
     const q = this.search.value.trim().toLowerCase();
     const found = searchParts(this.entries, q);
     // "Blue LED" brings out a blue one.

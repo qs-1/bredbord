@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { BOARD_HEIGHT as H } from '../src/engine/breadboard';
 import { GENERATOR_SIZE, GENERATOR_TERMINALS } from '../src/engine/generator';
-import { SCOPE_SIZE, SCOPE_TERMINALS } from '../src/engine/scope';
+import { SCOPE4_TERMINALS, SCOPE_SIZE, SCOPE_TERMINALS } from '../src/engine/scope';
 import { SUPPLY_SIZE, SUPPLY_TERMINALS } from '../src/engine/supply';
 import { generatorObstacles } from '../src/view/generator';
 import { Leads, onPost } from '../src/view/leads';
@@ -14,6 +14,7 @@ import { wireShape } from '../src/view/wires';
 const at = { x: 40, z: -120 };
 const KINDS = [
   { name: 'scope', size: SCOPE_SIZE, posts: SCOPE_TERMINALS, solid: () => [scopeObstacle(at, true)] },
+  { name: 'scope with four', size: SCOPE_SIZE, posts: SCOPE4_TERMINALS, solid: () => [scopeObstacle(at, true)] },
   { name: 'supply', size: SUPPLY_SIZE, posts: SUPPLY_TERMINALS, solid: () => supplyObstacles(at, true) },
   { name: 'generator', size: GENERATOR_SIZE, posts: GENERATOR_TERMINALS, solid: () => generatorObstacles(at, true) },
 ];

@@ -251,6 +251,8 @@
                       <dd>Mute, or let it be heard</dd>
                       <dt><span class="keycap">C</span></dt>
                       <dd>Fold the card to its name, or open it</dd>
+                      <dt><span class="keycap">D</span></dt>
+                      <dd>List what's on this desk</dd>
                     </dl>
                     <h5>Running</h5>
                     <dl class="keys">
@@ -289,8 +291,12 @@
                       <dd>Select several</dd>
                       <dt><span class="keycap">Ctrl</span> <span class="keycap">C</span></dt>
                       <dd>Copy</dd>
+                      <dt><span class="keycap">Ctrl</span> <span class="keycap">X</span></dt>
+                      <dd>Cut</dd>
                       <dt><span class="keycap">Ctrl</span> <span class="keycap">V</span></dt>
                       <dd>Paste</dd>
+                      <dt><span class="keycap">[</span> <span class="keycap">]</span></dt>
+                      <dd>Fewer or more copies while pasting</dd>
                       <dt><span class="keycap">Ctrl</span> <span class="keycap">D</span></dt>
                       <dd>Duplicate</dd>
                       <dt><span class="keycap">Del</span></dt>
@@ -358,6 +364,9 @@
           <button class="w" id="t-select" aria-pressed="false" data-tip="Select several">
             <span class="ic" data-ic="marquee"></span>Select
           </button>
+          <button class="w no-phone" id="t-paste" data-tip="Paste" data-key="Ctrl V" disabled>
+            <span class="ic" data-ic="paste"></span>Paste
+          </button>
         </div>
         <div class="grp no-phone">
           <button class="w" id="t-rotate" data-tip="Rotate" data-key="R" disabled>
@@ -398,6 +407,9 @@
               </button>
               <button class="mi chk" role="menuitemcheckbox" data-more="set-magnifier" aria-checked="true">
                 <span class="ic sm" data-ic="check"></span>Magnifier
+              </button>
+              <button class="mi" role="menuitem" data-more="t-paste">
+                <span class="ic sm" data-ic="paste"></span>Paste
               </button>
               <button class="mi" role="menuitem" data-more="t-note">
                 <span class="ic sm" data-ic="note"></span>Note on a hole
@@ -473,6 +485,7 @@
             <div class="grp selbar" id="selbar" role="toolbar" aria-label="Selection" hidden>
               <button class="w" id="sb-rotate"><span class="ic" data-ic="rotate"></span>Rotate</button>
               <button class="w" id="sb-duplicate"><span class="ic" data-ic="duplicate"></span>Duplicate</button>
+              <button class="w" id="sb-cut"><span class="ic" data-ic="cut"></span>Cut</button>
               <button class="w" id="sb-delete"><span class="ic" data-ic="trash"></span>Delete</button>
             </div>
             <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -498,7 +511,7 @@
           </button>
           <div class="phead">
             <div class="mw">
-              <button class="catbtn" data-menu="cat" aria-expanded="false">
+              <button class="catbtn" data-menu="cat" aria-expanded="false" data-tip="What’s on this desk" data-key="D">
                 <span id="cat-l">All parts</span><span class="ic sm" data-ic="chev"></span>
               </button>
               <div class="menu" id="menu-cat"></div>
@@ -509,6 +522,7 @@
             /></label>
           </div>
           <div class="plist" id="plist"></div>
+          <div class="plist" id="dlist" role="group" aria-label="On this desk" hidden></div>
         </aside>
 
         <aside class="codep" id="codep" aria-label="Code"></aside>

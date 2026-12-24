@@ -274,6 +274,48 @@ export function checkbox(on: boolean, label: string | HTMLElement, toggle: (on: 
   return b;
 }
 
+/** A whole number to type in, with a button either side of it for one less and one more. */
+export function stepper(
+  live: Live,
+  read: () => number,
+  range: {
+    readonly max: number;
+    readonly label: string;
+    readonly less: string;
+    readonly more: string;
+    /** The keys that do the same, less and more. */
+    readonly keys?: readonly [string, string];
+    /** It makes no difference as things are. */
+    readonly off?: boolean;
+  },
+  set: (v: number) => void,
+): HTMLElement {
+  const box = numberField(live, read, { min: 1, step: 1, unit: '', label: range.label, max: Infinity }, set);
+  box.classList.add('steps');
+  const step = (by: 1 | -1): HTMLButtonElement => {
+    const b = el('button');
+    b.append(icon(by > 0 ? 'plus' : 'minus', true));
+    b.dataset.tip = by > 0 ? range.more : range.less;
+    if (range.keys) b.dataset.key = range.keys[by > 0 ? 1 : 0];
+    b.setAttribute('aria-label', b.dataset.tip);
+    b.addEventListener('click', () => set(read() + by));
+    return b;
+  };
+  const [less, more] = [step(-1), step(1)];
+  const buttons = el('div', 'grp cardgrp');
+  buttons.append(less, more);
+  box.append(buttons);
+  const input = box.querySelector('input')!;
+  const update = (): void => {
+    input.disabled = !!range.off;
+    less.disabled = !!range.off || read() <= 1;
+    more.disabled = !!range.off || read() >= range.max;
+  };
+  update();
+  live(update);
+  return box;
+}
+
 /** A number box with its unit, kept in step with the value while it isn't being typed in. */
 export function numberField(
   live: Live,

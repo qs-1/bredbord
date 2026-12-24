@@ -57,8 +57,9 @@ import { Input } from './input';
 import { Pace } from './pace';
 import type { Store } from './store';
 import type { BusRecord } from '../engine/sim/chips';
-import { Recording } from '../engine/recording';
-import { measureTurns, type ScopeTerminalName } from '../engine/scope';
+import { Recording, SCOPE_KEPT } from '../engine/recording';
+import { channelsOf, measureTurns, type ScopeChannel, type ScopeTerminalName } from '../engine/scope';
+import { spectrumWindow } from '../engine/spectrum';
 import { AC_WINDOW, isOhmsMode, MODE_JACK, SHUNT_A, SHUNT_MA, testSource, type MeterInputs } from '../engine/meter';
 import { ohmmeterVolts } from '../engine/sim/simulator';
 
@@ -90,11 +91,8 @@ const DC_WINDOW = 0.25;
 /** What one probe has seen: times and voltages of each change, oldest first. */
 export type Trace = Recording;
 
-/** The differential traces shown by one physical two-channel scope. */
-export interface ScopeTrace {
-  ch1: Trace;
-  ch2: Trace;
-}
+/** What a scope shows: each of its channels, against its ground. */
+export type ScopeTrace = Partial<Record<ScopeChannel, Trace>>;
 
 /** A breakpoint that stopped the circuit: which probe, which way it went, and when. */
 export interface BreakHit {
@@ -121,11 +119,14 @@ interface MeterWatch {
 
 interface ScopeWatch {
   id: Id;
-  /** Its two channels, against its ground. */
+  /** Its channels, against its ground. */
   inputs: readonly Input[];
-  wired: Readonly<Record<ScopeTerminalName, boolean>>;
+  /** Which of its sockets have a wire to something in the circuit. */
+  wired: Partial<Record<ScopeTerminalName, boolean>>;
   /** How far back from now its screen may reach, seconds. */
   look: number;
+  /** The channel whose frequencies it shows, and how much of it they take, seconds. */
+  fft?: { recording: Recording; window: number };
 }
 
 /** A net switching faster than the screen can show: how often it goes high, and the share of the time it's high. */
@@ -838,7 +839,7 @@ export class Simulation {
     // What's being watched shows every edge, even on a bus a microcontroller could work by itself.
     this.sim.lookAt([
       ...this.probes.map((p) => p.at),
-      ...(this.store.doc.scopes ?? []).flatMap((s) => ['CH1', 'CH2'].map((hole) => ({ board: s.id, hole }))),
+      ...(this.store.doc.scopes ?? []).flatMap((s) => channelsOf(s).map((hole) => ({ board: s.id, hole }))),
     ]);
     this.watchProbes();
     this.watchScopes();
@@ -933,14 +934,21 @@ export class Simulation {
     for (const id of this.scopeTraces.keys()) if (!ids.has(id)) this.scopeTraces.delete(id);
     this.scopeNets = scopes.map((scope) => {
       let trace = this.scopeTraces.get(scope.id);
-      if (!trace) this.scopeTraces.set(scope.id, (trace = { ch1: new Recording(), ch2: new Recording() }));
-      const [ground, ch1, ch2] = ['GND', 'CH1', 'CH2'].map((hole) => this.sim.netOf({ board: scope.id, hole }));
+      if (!trace) this.scopeTraces.set(scope.id, (trace = {}));
+      const netOf = (hole: ScopeTerminalName): number => this.sim.netOf({ board: scope.id, hole });
+      const ground = netOf('GND');
+      const { timebase, fft } = scope;
+      const window = fft ? spectrumWindow(fft.top) : 0;
+      const inputs = channelsOf(scope).map(
+        (name) => new Input(this.sim, (trace[name] ??= new Recording(SCOPE_KEPT)), netOf(name), ground),
+      );
       return {
         id: scope.id,
-        inputs: [new Input(this.sim, trace.ch1, ch1, ground), new Input(this.sim, trace.ch2, ch2, ground)],
-        wired: { GND: ground >= 0, CH1: ch1 >= 0, CH2: ch2 >= 0 },
+        inputs,
+        wired: Object.fromEntries(['GND' as const, ...channelsOf(scope)].map((name) => [name, netOf(name) >= 0])),
         // A screen is a whole span, and may end half of one ago to have the trigger in the middle of it.
-        look: scope.timebase * 2,
+        look: timebase + Math.max(timebase, window),
+        fft: fft && { recording: trace[fft.source]!, window },
       };
     });
   }
@@ -1068,7 +1076,8 @@ export class Simulation {
   private settleTraces(): void {
     const time = this.sim.time;
     for (const { input } of this.probeNets) input.recording.settle(time, PROBE_LOOK);
-    for (const { inputs, look } of this.scopeNets) for (const { recording } of inputs) recording.settle(time, look);
+    for (const { inputs, look, fft } of this.scopeNets)
+      for (const { recording } of inputs) recording.settle(time, look, recording === fft?.recording ? fft.window : 0);
     for (const { input } of this.meterNets) input.recording.settle(time, 0);
     const old = performance.now() - WATCH_MS;
     const gone = [...this.between].filter(([, { asked }]) => asked < old);
@@ -1201,15 +1210,12 @@ export class Simulation {
     }
     for (const m of this.store.doc.meters ?? []) this.sync.meters.show(m.id, this.meterInputs(m));
     for (const scope of this.store.doc.scopes ?? []) {
-      const trace = this.scopeTraces.get(scope.id);
-      const wired = this.scopeNets.find((w) => w.id === scope.id)?.wired ?? { GND: false, CH1: false, CH2: false };
       this.sync.scopes.show(scope.id, {
         on: this.started,
         paused: this.paused,
         time: this.sim.time,
-        ch1: trace?.ch1,
-        ch2: trace?.ch2,
-        wired,
+        traces: this.scopeTraces.get(scope.id) ?? {},
+        wired: this.scopeNets.find((w) => w.id === scope.id)?.wired ?? {},
       });
     }
     this.view.invalidate();

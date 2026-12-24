@@ -1235,6 +1235,9 @@ select[data-dd] {
   flex: 1;
   min-width: 0;
 }
+.pair .inp:disabled {
+  color: var(--ink-3);
+}
 .pair .sel {
   width: 72px;
   flex: none;
@@ -2129,6 +2132,63 @@ a.primary {
   color: var(--ink-3);
   max-width: 100%;
   text-wrap: balance;
+}
+/* What's on the desk: a line each, its name as on the schematic, what it is and its value. */
+#dlist {
+  position: relative;
+  padding-top: 8px;
+  /* It keeps its own place as lines come and go (desk-list.ts). */
+  overflow-anchor: none;
+}
+#dlist h3 {
+  margin: 12px 8px 4px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.dline {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  text-align: left;
+  line-height: 18px;
+}
+.dline:hover,
+.dline:focus-visible {
+  background: var(--raised);
+}
+/* Quieter than a tile's: a whole group can be selected at once. */
+.dline.on {
+  background: var(--card);
+  border-color: var(--line-2);
+}
+.dline .r {
+  font: 400 12px/18px var(--mono);
+  color: var(--ink-2);
+}
+.dline .v {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.dline .p {
+  grid-column: 2 / -1;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.dline .p > span {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+.dline .p .ic {
+  flex: none;
+  margin-top: 1px;
 }
 .none {
   padding: 32px 12px;
@@ -3072,7 +3132,7 @@ a.primary {
   border-bottom: 0;
 }
 /* While a part or wire is being put down the card steps aside for the hint. */
-.phone .work.tasking .card {
+.phone .work.tasking:not(.copying) .card {
   display: none;
 }
 .phone .card .hd {

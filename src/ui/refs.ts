@@ -47,6 +47,24 @@ export function refPrefix(def: PartDef): string {
 
 const numberIn = (ids: readonly string[], id: string): number => ids.indexOf(id) + 1;
 
+/** Every reference name at once, by id: a list of a big circuit's parts asks for them all. */
+export function allRefs(doc: CircuitDoc): Map<string, string> {
+  const refs = new Map<string, string>();
+  const counts = new Map<string, number>();
+  const count = (prefix: string, id: string): void => {
+    const n = (counts.get(prefix) ?? 0) + 1;
+    counts.set(prefix, n);
+    refs.set(id, `${prefix}${n}`);
+  };
+  for (const p of doc.parts) if (PARTS[p.def]) count(refPrefix(PARTS[p.def]), p.id);
+  for (const s of doc.supplies ?? []) count('PS', s.id);
+  for (const m of doc.meters ?? []) count('M', m.id);
+  for (const s of doc.scopes ?? []) count('OS', s.id);
+  for (const g of doc.generators ?? []) count('FG', g.id);
+  for (const w of doc.wires) count('W', w.id);
+  return refs;
+}
+
 /** A part's reference name, from its place among the parts with the same letters. */
 export function partRef(doc: CircuitDoc, id: string): string {
   const part = doc.parts.find((p) => p.id === id);

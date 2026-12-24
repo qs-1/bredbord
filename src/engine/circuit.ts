@@ -1,7 +1,7 @@
 // The saved document: boards on the desk, wires and components plugged into holes.
 
 import type { BoardType } from './breadboard';
-import type { ScopeTrigger } from './scope';
+import type { ScopeChannel, ScopeFft, ScopeTrigger } from './scope';
 import type { MeterMode } from './meter';
 
 export type Id = string;
@@ -123,29 +123,56 @@ export interface MeterDoc {
   mode: MeterMode;
 }
 
-/** A two-channel, high-impedance oscilloscope standing on the desk. */
+/**
+ * A high-impedance oscilloscope standing on the desk. Its channels' settings lie side by side under names of their own
+ * (`channelOf` and `channelChange` in scope.ts read and write them), because older versions look for them there.
+ */
 export interface ScopeDoc {
   id: Id;
   /** Centre on the desk, mm. */
   x: number;
   z: number;
+  /** One with four channels. Unset, it has two. */
+  channels?: 4;
   /** Seconds across the screen (ten divisions), one of SCOPE_TIMEBASES. */
   timebase: number;
   /** CH1's volts per division, one of SCOPE_VOLTS_PER_DIV. */
   voltsPerDiv: number;
   /** CH2's volts per division; CH1's when unset (older saves had one knob for both). */
   voltsPerDiv2?: number;
+  voltsPerDiv3?: number;
+  voltsPerDiv4?: number;
+  /** 20 V a division. The setting itself says 10, the most an older version knows: it would keep a 20 as a 10. */
+  wide1?: boolean;
+  wide2?: boolean;
+  wide3?: boolean;
+  wide4?: boolean;
   /** Where each channel's 0 V line sits, in divisions above the middle of the screen. */
   offset1?: number;
   offset2?: number;
+  offset3?: number;
+  offset4?: number;
   /** A channel switched off the screen. */
   off1?: boolean;
   off2?: boolean;
+  off3?: boolean;
+  off4?: boolean;
   /** AC coupling: the channel's average is taken off, so a small ripple on a steady voltage shows. */
   ac1?: boolean;
   ac2?: boolean;
+  ac3?: boolean;
+  ac4?: boolean;
+  /** A channel shown upside down. */
+  flip1?: boolean;
+  flip2?: boolean;
+  flip3?: boolean;
+  flip4?: boolean;
+  /** With four channels, the one the vertical knobs turn; CH1 when unset. */
+  chosen?: ScopeChannel;
   /** What the picture locks onto; the default is CH1 rising through the middle of its swing. */
   trigger?: ScopeTrigger;
+  /** The screen shows a signal's frequencies in place of the waves. */
+  fft?: ScopeFft;
 }
 
 /** Which way a probe's level has to go to pause the circuit. */

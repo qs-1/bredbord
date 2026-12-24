@@ -2,6 +2,7 @@
 // keys), copied, and pasted somewhere else. Wire ends on a bench instrument stay on it.
 
 import * as THREE from 'three';
+import { BOARD_HEIGHT as H, holeOnDesk } from '../../engine/breadboard';
 import {
   allocId,
   sameHole,
@@ -12,6 +13,7 @@ import {
   type PartDoc,
   type WireColor,
 } from '../../engine/circuit';
+import { partsAlone } from '../../engine/merge';
 import { PARTS, type PartDef } from '../../engine/parts';
 import type { ItemRef } from '../scene-sync';
 import { MISSES_BOARD, type Fit } from './fit';
@@ -126,33 +128,51 @@ export function applyShift(doc: CircuitDoc, from: GroupAsIs, to: Shifted, dx: nu
 }
 
 /** The parts and wires named, as they are, ready to paste; null if none of them can be. */
-export function clipGroup(fit: Fit, ids: ReadonlySet<Id>): GroupClip | null {
-  const { sync, store } = fit;
-  const doc = store.doc;
+export function clipGroup(doc: CircuitDoc, ids: ReadonlySet<Id>): GroupClip | null {
+  return clipOf(partsAlone(doc, ids));
+}
+
+/** Copied parts and wires (partsAlone), from this circuit or another, ready to paste; null if none of them can be. */
+export function clipOf(copied: CircuitDoc): GroupClip | null {
+  const boards = new Map(copied.boards.map((b) => [b.id, b]));
+  const place = (r: HoleRef): THREE.Vector3 | null => {
+    const board = boards.get(r.board);
+    const at = board && holeOnDesk(board, r.hole);
+    return at ? new THREE.Vector3(at.x, H, at.z) : null;
+  };
   const parts: GroupClip['parts'] = [];
-  for (const p of doc.parts) {
+  for (const p of copied.parts) {
     const def = PARTS[p.def];
-    const at = p.pins.map((r) => sync.holeWorld(r));
-    if (!ids.has(p.id) || !def || at.some((v) => !v)) continue;
+    const at = p.pins.map(place);
+    if (!def || at.some((v) => !v)) continue;
     const { id: _id, pins: _pins, ...rest } = structuredClone(p);
     parts.push({
       doc: rest,
       def,
       at: at as THREE.Vector3[],
-      rows: p.pins.map((r) => sync.rowSeen(r)),
+      rows: p.pins.map((r) => holeOnDesk(boards.get(r.board)!, r.hole)!.row),
       keepRows: straddles(def),
     });
   }
-  const wires: GroupClip['wires'] = [];
-  for (const w of doc.wires) {
-    if (!ids.has(w.id)) continue;
-    const ends = [w.a, w.b].map((r) => (fit.onBench(r) ? { ...r } : sync.holeWorld(r)));
-    if (ends.some((e) => !e)) continue;
-    wires.push({ color: w.color, ends: ends as (THREE.Vector3 | HoleRef)[], points: w.points?.map((p) => ({ ...p })) });
-  }
+  const wires: GroupClip['wires'] = copied.wires.map((w) => ({
+    color: w.color,
+    ends: [w.a, w.b].map((r) => place(r) ?? { ...r }),
+    points: w.points?.map((p) => ({ ...p })),
+  }));
   const anchor =
     parts[0]?.at[0] ?? wires.flatMap((w) => w.ends).find((e): e is THREE.Vector3 => e instanceof THREE.Vector3);
   return anchor ? { parts, wires, anchor: anchor.clone() } : null;
+}
+
+/** Why the bodies of pasted parts, their legs in the holes `pins`, can't go there: something stands in the way. */
+export function bodiesReason(fit: Fit, clip: GroupClip, pins: readonly HoleRef[][]): string | undefined {
+  const none = new Set<Id>();
+  for (const [k, p] of clip.parts.entries()) {
+    const world = pins[k].map((r) => fit.sync.holeWorld(r)!);
+    const reason = fit.bodyReason(p.def, world, none, p.doc.value, pins[k]);
+    if (reason) return reason;
+  }
+  return undefined;
 }
 
 /** Where a pasted group goes with its anchor in the hole at `to`. */
@@ -176,6 +196,7 @@ export function pasteTarget(fit: Fit, clip: GroupClip, to: THREE.Vector3): Paste
     (w) => w.ends.map((e) => (e instanceof THREE.Vector3 ? land(e) : e)) as [HoleRef, HoleRef],
   );
   if (!reason && wires.some(([a, b]) => sameHole(a, b))) reason = 'A wire would have both ends in one hole';
+  reason ??= bodiesReason(fit, clip, parts);
   return { dx, dz, parts, wires, reason };
 }
 

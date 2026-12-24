@@ -10,6 +10,7 @@ import type { Tools } from '../app/tools/tools';
 import { describePin, describeSwitching } from '../app/tools/describe';
 import { boardSpec } from '../engine/breadboard';
 import { holeKey, sameHole } from '../engine/circuit';
+import { scopeName } from '../engine/scope';
 import { READING_MS } from './card';
 import { $, barred, el } from './dom';
 import { partRef, probeRef, wireRef } from './refs';
@@ -141,7 +142,7 @@ export class HoverCard {
       const meter = this.sync.meter(h.ref.board);
       const scope = this.sync.scope(h.ref.board);
       const generator = this.sync.generator(h.ref.board);
-      const what = meter ? 'Multimeter' : scope ? 'Oscilloscope' : generator ? 'Signal generator' : 'Bench supply';
+      const what = meter ? 'Multimeter' : scope ? scopeName(scope) : generator ? 'Signal generator' : 'Bench supply';
       return `${what}, ${h.ref.hole} terminal`;
     }
     const doc = this.store.doc;

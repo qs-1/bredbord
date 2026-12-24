@@ -12,13 +12,24 @@ import { GENERATOR_RANGE, isRecorded, isSound, WAVE_NAMES, WAVES, wavesOf } from
 import { generatorWave } from './app/tools/edits';
 import { isMeterMode, meterDisplay, METER_MODES, MODE_NAMES } from './engine/meter';
 import {
+  channelChange,
+  channelNumber,
+  channelOf,
+  channelsOf,
   DEFAULT_TRIGGER,
   formatFrequency,
   formatTime,
   formatVolts,
+  SCOPE_LEVEL_MAX,
+  SCOPE_SPANS,
   SCOPE_TIMEBASES,
   SCOPE_VOLTS_PER_DIV,
+  scopeName,
+  usualFft,
+  type ChannelSet,
+  type ScopeChannel,
 } from './engine/scope';
+import { formatStrength } from './engine/spectrum';
 import type { DeskOption } from './embed-options';
 import { generatorRef, meterRef, scopeRef, supplyRef, wireRef } from './ui/refs';
 
@@ -163,28 +174,34 @@ export function benchOf(kind: string, id: Id, deps: BenchDeps): BenchCard | null
       const state = sync.scopes.runState(id);
       const running = state === 'run';
       const trigger = s.trigger ?? DEFAULT_TRIGGER;
-      const measured = sim.isOn ? sync.scopes.measurements(id) : null;
-      const f = measured?.CH1?.frequency;
-      const reading =
-        state === 'stop'
-          ? 'Stopped'
-          : state === 'single'
-            ? 'Waiting for a trigger'
-            : f && Number.isFinite(f) && f > 0
-              ? formatFrequency(f)
-              : '';
-      const channel = (ch: 1 | 2): DeskOption => {
-        const off = ch === 1 ? s.off1 : s.off2;
-        const perDiv = ch === 1 ? s.voltsPerDiv : (s.voltsPerDiv2 ?? s.voltsPerDiv);
-        return {
-          id: ch === 1 ? 'ch1' : 'ch2',
-          label: `Channel ${ch}`,
-          choices: [{ value: 'off', label: 'Off' }, ...choices(SCOPE_VOLTS_PER_DIV, (v) => `${formatVolts(v)}/div`)],
-          current: off ? 'off' : String(perDiv),
-        };
+      const { fft } = s;
+      const channels = channelsOf(s);
+      const names = channels.map((name) => ({ value: name, label: `Channel ${channelNumber(name)}` }));
+      /** What's on its screen in a line: the wave its trigger is on, or the strongest frequency. */
+      const seen = (): string => {
+        if (!sim.isOn) return '';
+        const peak = fft && sync.scopes.peak(id);
+        if (fft) return peak ? `${formatFrequency(peak.hz)}, ${formatStrength(peak.rms, !!fft.volts)}` : '';
+        const m = sync.scopes.measurements(id)?.[trigger.source];
+        if (!m) return '';
+        return `${Number.isFinite(m.frequency) ? `${formatFrequency(m.frequency)}, ` : ''}${formatVolts(m.rms)} RMS`;
       };
+      const reading = state === 'stop' ? 'Stopped' : state === 'single' ? 'Waiting for a trigger' : seen();
+      const pick = (option: string, label: string, choices: DeskOption['choices'], current: string): DeskOption => ({
+        id: option,
+        label,
+        choices,
+        current,
+      });
+      /** One thing that each channel has or hasn't: a row of its own for each would fill the card. */
+      const each = (option: string, label: string, has: (c: ChannelSet) => boolean): DeskOption => ({
+        ...pick(option, label, [], ''),
+        look: 'toggles',
+        choices: channels.map((name, i) => ({ value: String(i), label: String(channelNumber(name)) })),
+        current: String(channels.reduce((bits, name, i) => bits + (has(channelOf(s, name)) ? 1 << i : 0), 0)),
+      });
       return {
-        title: 'Oscilloscope',
+        title: scopeName(s),
         ref: scopeRef(doc, id),
         reading,
         rotate: false,
@@ -200,58 +217,91 @@ export function benchOf(kind: string, id: Id, deps: BenchDeps): BenchCard | null
             ],
             current: '',
           },
-          {
-            id: 'timebase',
-            label: 'Time',
-            choices: choices(SCOPE_TIMEBASES, (v) => `${formatTime(v / 10)}/div`),
-            current: String(s.timebase),
-          },
-          channel(1),
-          channel(2),
-          {
-            id: 'source',
-            label: 'Trigger on',
-            choices: [
-              { value: 'CH1', label: 'Channel 1' },
-              { value: 'CH2', label: 'Channel 2' },
+          pick(
+            'shows',
+            'Screen shows',
+            [
+              { value: 'waves', label: 'Waves' },
+              { value: 'fft', label: 'Frequencies' },
             ],
-            current: trigger.source,
-          },
-          {
-            id: 'edge',
-            label: 'Edge',
-            choices: [
+            fft ? 'fft' : 'waves',
+          ),
+          ...(fft
+            ? [
+                pick('fftsource', 'Signal from', names, fft.source),
+                pick('ffttop', 'Up to', choices(SCOPE_SPANS, formatFrequency), String(fft.top)),
+                pick(
+                  'fftaxis',
+                  'Across',
+                  [
+                    { value: 'linear', label: 'Linear' },
+                    { value: 'log', label: 'Log' },
+                  ],
+                  fft.log ? 'log' : 'linear',
+                ),
+                pick(
+                  'fftheight',
+                  'Height',
+                  [
+                    { value: 'db', label: 'dBV' },
+                    { value: 'volts', label: 'Volts' },
+                  ],
+                  fft.volts ? 'volts' : 'db',
+                ),
+              ]
+            : [
+                pick(
+                  'timebase',
+                  'Time',
+                  choices(SCOPE_TIMEBASES, (v) => `${formatTime(v / 10)}/div`),
+                  String(s.timebase),
+                ),
+              ]),
+          ...channels.map((name) => {
+            const { on, voltsPerDiv } = channelOf(s, name);
+            return pick(
+              `ch${channelNumber(name)}`,
+              `Channel ${channelNumber(name)}`,
+              [{ value: 'off', label: 'Off' }, ...choices(SCOPE_VOLTS_PER_DIV, (v) => `${formatVolts(v)}/div`)],
+              on ? String(voltsPerDiv) : 'off',
+            );
+          }),
+          pick('source', 'Trigger on', names, trigger.source),
+          pick(
+            'edge',
+            'Edge',
+            [
               { value: 'rise', label: 'Rising' },
               { value: 'fall', label: 'Falling' },
             ],
-            current: trigger.edge,
-          },
+            trigger.edge,
+          ),
           {
             id: 'level',
             label: 'Level',
             look: 'number',
-            number: { value: deps.tools.scopeLevel(id), min: -40, max: 40, step: 0.1, unit: 'V', reset: 'Middle' },
+            number: {
+              value: deps.tools.scopeLevel(id),
+              min: -SCOPE_LEVEL_MAX,
+              max: SCOPE_LEVEL_MAX,
+              step: 0.1,
+              unit: 'V',
+              reset: 'Middle',
+            },
             choices: [],
             current: '',
           },
-          {
-            id: 'trigmode',
-            label: 'No trigger',
-            choices: [
+          pick(
+            'trigmode',
+            'No trigger',
+            [
               { value: 'auto', label: 'Keep drawing' },
               { value: 'normal', label: 'Wait' },
             ],
-            current: trigger.mode === 'normal' ? 'normal' : 'auto',
-          },
-          ...([1, 2] as const).map((ch): DeskOption => ({
-            id: ch === 1 ? 'ac1' : 'ac2',
-            label: `Coupling ${ch}`,
-            choices: [
-              { value: '0', label: 'DC' },
-              { value: '1', label: 'AC' },
-            ],
-            current: (ch === 1 ? s.ac1 : s.ac2) ? '1' : '0',
-          })),
+            trigger.mode === 'normal' ? 'normal' : 'auto',
+          ),
+          each('ac', 'AC coupling', (c) => c.ac),
+          each('flip', 'Upside down', (c) => c.flipped),
         ],
       };
     }
@@ -340,29 +390,52 @@ export function applyBench(kind: string, id: Id, option: string, value: string, 
     case 'scope:timebase':
       if (num) t.setScope(id, { timebase: n });
       return;
+    case 'scope:shows': {
+      const s = deps.store.doc.scopes?.find((x) => x.id === id);
+      if (s) t.setScope(id, { fft: value === 'fft' ? usualFft(s) : undefined });
+      return;
+    }
+    case 'scope:ffttop':
+      if (num) t.setScope(id, { fft: { top: n } });
+      return;
+    case 'scope:fftaxis':
+      return t.setScope(id, { fft: { log: value === 'log' } });
+    case 'scope:fftheight':
+      return t.setScope(id, { fft: { volts: value === 'volts' } });
     case 'scope:ch1':
-    case 'scope:ch2': {
-      const one = option === 'ch1';
-      if (value === 'off') return t.setScope(id, one ? { off1: true } : { off2: true });
-      if (!num) return;
-      return t.setScope(id, one ? { off1: false, voltsPerDiv: n } : { off2: false, voltsPerDiv2: n });
+    case 'scope:ch2':
+    case 'scope:ch3':
+    case 'scope:ch4': {
+      const name = option.toUpperCase() as ScopeChannel;
+      if (value === 'off') return t.setScope(id, channelChange(name, { on: false }));
+      if (num) t.setScope(id, channelChange(name, { on: true, voltsPerDiv: n }));
+      return;
     }
     case 'scope:source':
-      if (value === 'CH1' || value === 'CH2') t.setScope(id, { trigger: { source: value } });
+    case 'scope:fftsource':
+    case 'scope:ac':
+    case 'scope:flip': {
+      const s = deps.store.doc.scopes?.find((x) => x.id === id);
+      const names = s ? channelsOf(s) : [];
+      const source = names.find((name) => name === value);
+      if (option === 'source' && source) t.setScope(id, { trigger: { source } });
+      if (option === 'fftsource' && source) t.setScope(id, { fft: { source } });
+      const name = names[n];
+      if (!s || !name) return;
+      const { ac, flipped } = channelOf(s, name);
+      if (option === 'ac') t.setScope(id, channelChange(name, { ac: !ac }));
+      if (option === 'flip') t.setScope(id, channelChange(name, { flipped: !flipped }));
       return;
+    }
     case 'scope:edge':
       if (value === 'rise' || value === 'fall') t.setScope(id, { trigger: { edge: value } });
       return;
     case 'scope:level':
       if (value === 'reset') return t.pressScope(id, 'level');
-      if (num) t.setScope(id, { trigger: { level: Math.min(40, Math.max(-40, n)) } });
+      if (num) t.setScope(id, { trigger: { level: Math.min(SCOPE_LEVEL_MAX, Math.max(-SCOPE_LEVEL_MAX, n)) } });
       return;
     case 'scope:trigmode':
       if (value === 'auto' || value === 'normal') t.setScope(id, { trigger: { mode: value } });
       return;
-    case 'scope:ac1':
-      return t.setScope(id, { ac1: value === '1' });
-    case 'scope:ac2':
-      return t.setScope(id, { ac2: value === '1' });
   }
 }

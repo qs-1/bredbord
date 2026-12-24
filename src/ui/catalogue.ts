@@ -1,6 +1,7 @@
 // What the parts panel offers, in its sections: plain data, so the phone app's parts sheet is made from
 // the same list (scripts/build-embed.mjs writes it into the app).
 
+import type { DeskTile } from '../app/tools/desk';
 import type { BoardType } from '../engine/breadboard';
 import { PART_LIST, PARTS, type PartDef } from '../engine/parts';
 import type { ModulePictureName } from './module-pictures';
@@ -64,6 +65,9 @@ const CHIP_SUB: Record<string, string> = {
 };
 const MEMORY_ORDER = ['W65C02S', 'AT28C256', '62256', 'W65C22', 'W65C51', '28C16', '74LS189'];
 
+/** Something for the desk that isn't a board. */
+export type InstrumentTile = Exclude<DeskTile, 'board'>;
+
 /**
  * What picking a tile brings out: a part by its id ('led' is the LED in the last colour picked), a
  * board, something for the desk, or the probe.
@@ -72,7 +76,7 @@ export type CataloguePick =
   | { kind: 'part'; part: string }
   | { kind: 'led' }
   | { kind: 'board'; type: BoardType }
-  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' | 'generator' }
+  | { kind: 'desk'; what: InstrumentTile }
   | { kind: 'probe' };
 
 export interface CatalogueEntry {
@@ -93,7 +97,7 @@ function build(): CatalogueEntry[] {
   const board = (id: string, type: BoardType, name: string, sub: string, pic: PictureName, keywords: string) =>
     out.push({ id, name, sub, section: 'Boards and power', pic, keywords, pick: { kind: 'board', type } });
   const desk = (
-    what: 'supply' | 'meter' | 'scope' | 'generator',
+    what: InstrumentTile,
     name: string,
     sub: string,
     section: Section,
@@ -142,7 +146,9 @@ function build(): CatalogueEntry[] {
     pick: { kind: 'probe' },
   });
   desk('meter', 'Multimeter', 'Volts, ohms, amps', 'Instruments', 'meter', 'voltmeter ammeter dmm continuity');
-  desk('scope', 'Oscilloscope', '2 channels', 'Instruments', 'scope', 'scope');
+  const looks = 'scope fft spectrum analyser analyzer frequency frequencies dso';
+  desk('scope', 'Oscilloscope', '2 channels', 'Instruments', 'scope', looks);
+  desk('scope4', 'Four-channel oscilloscope', '4 channels', 'Instruments', 'scope4', `${looks} 4-channel quad`);
   desk(
     'generator',
     'Signal generator',

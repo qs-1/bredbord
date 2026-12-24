@@ -5,14 +5,15 @@ import { Input } from '../src/app/input';
 import type { GeneratorDoc } from '../src/engine/circuit';
 import { GENERATOR_USUAL } from '../src/engine/generator';
 import { Connectivity } from '../src/engine/netlist';
-import { momentsOf, Recording, type Kept } from '../src/engine/recording';
-import { extremes, findTrigger, measure, measureTurns, valueAt } from '../src/engine/scope';
+import { momentsOf, Recording, SCOPE_KEPT, type Curve, type Kept } from '../src/engine/recording';
+import { extremes, findTrigger, measure, measureScreen, measureTurns, valueAt } from '../src/engine/scope';
+import { spectrum, spectrumWindow, strongest } from '../src/engine/spectrum';
 import { Bench, h } from './helpers/bench';
 
 const FRAME = 1 / 60;
 
 /** A generator into an RC filter, or straight into column 10, recorded for `frames` frames. */
-function recorded(set: Partial<GeneratorDoc>, kept: Kept, look: number, frames: number) {
+function recorded(set: Partial<GeneratorDoc>, kept: Kept, look: number, frames: number, closely?: number) {
   const b = new Bench(false);
   b.doc.parts = [];
   b.doc.generators = [{ id: 'g1', x: -150, z: 0, ...GENERATOR_USUAL, wave: 'sine', volts: 4, offset: 1, ...set }];
@@ -28,7 +29,7 @@ function recorded(set: Partial<GeneratorDoc>, kept: Kept, look: number, frames: 
   for (let k = 0; k < frames; k++) {
     b.sim.advance(FRAME);
     input.read(b.sim.time);
-    all.settle(b.sim.time, look);
+    all.settle(b.sim.time, look, closely);
   }
   return { all, now: b.sim.time, took: performance.now() - began };
 }
@@ -59,6 +60,132 @@ describe('recording a wave', () => {
         expect(max).toBeGreaterThan(2.7);
       }
     }
+  });
+
+  it('is measured by a scope to a part in a thousand, and small ones by no less', () => {
+    const kept = SCOPE_KEPT;
+    for (const hz of [50, 1000, 250_000]) {
+      const { all, now } = recorded({ hz, volts: 2 * Math.SQRT2, offset: 0 }, kept, 0.02, 30);
+      const m = measureTurns(all, 0.02, now)!;
+      expect(Math.abs(m.rms - 1)).toBeLessThan(0.001);
+    }
+    // 10 mV RMS: steps of 5 mV, which is what a probe is read in, would be half of it.
+    const { all, now } = recorded({ hz: 1000, volts: 0.02 * Math.SQRT2, offset: 0 }, kept, 0.2, 30);
+    const found = strongest(spectrum(all, now, 5000))!;
+    expect(Math.abs(20 * Math.log10(found.rms / 0.01))).toBeLessThan(0.1);
+    expect(found.hz).toBeCloseTo(1000, 1);
+  });
+
+  it('counts a wave as read closely from as early on, however many readings a turn there might be', () => {
+    for (const hz of [1000, 4000, 10_000, 100_000, 1e6]) {
+      const [plain, close] = [{}, SCOPE_KEPT].map((kept) => recorded({ hz, volts: 4 }, kept, 0.02, 6).all.closeFrom);
+      expect(close).toBeLessThanOrEqual(plain + 1e-12);
+    }
+  });
+
+  it('reads as much of a wave as a spectrum needs, when it’s asked for one', () => {
+    const waves = { hz: 100_000, volts: 4, offset: 0 };
+    const look = spectrumWindow(500_000);
+    // However long a stretch is looked at besides, for the wave or for what's measured of it.
+    for (const wider of [look, 0.1, 2]) {
+      const { all, now } = recorded(waves, SCOPE_KEPT, wider, 6, look);
+      expect(now - all.closeFrom).toBeGreaterThan(look * 0.999);
+      const s = spectrum(all, now, 500_000)!;
+      expect(s.hz).toBeCloseTo(625, 0);
+      expect(strongest(s)!.hz / 1e5).toBeCloseTo(1, 5);
+      expect(strongest(s)!.rms / Math.SQRT2).toBeCloseTo(1, 2);
+    }
+    const { all, now } = recorded(waves, SCOPE_KEPT, 0.1, 6);
+    expect(now - all.closeFrom).toBeLessThan(look / 2);
+  });
+
+  it('has room for all of a screen, however fast a wave is on however slow a time base', () => {
+    for (const [timebase, hzs] of [
+      [0.1, [2000, 20_000]],
+      [1, [5000]],
+      [2, [2000]],
+      [5, [1000]],
+    ] as const)
+      for (const hz of hzs) {
+        const turns = 2 * Math.PI * hz;
+        const wave: Curve = { at: (t) => 1 + Math.sin(turns * t), turns, until: Infinity, rate: 0 };
+        const all = new Recording(SCOPE_KEPT);
+        const frames = Math.ceil(Math.max(0.5, timebase * 1.7) / FRAME);
+        for (let k = 0; k < frames; k++) {
+          all.follow(wave, k * FRAME, (k + 1) * FRAME);
+          all.settle((k + 1) * FRAME, timebase * 2);
+        }
+        const now = frames * FRAME;
+        const says = `${hz} Hz on ${timebase} s`;
+        // Half a screen before the trigger and half after it.
+        const end = findTrigger(all, now, timebase, 'rise', 1);
+        expect(end, says).not.toBeNull();
+        const m = measureScreen(all, end! - timebase, end!)!;
+        expect(m.frequency / hz, says).toBeCloseTo(1, 3);
+        expect(m.rms / Math.sqrt(1.5), says).toBeCloseTo(1, 2);
+        expect(m.pp, says).toBeCloseTo(2, 1);
+      }
+  });
+
+  it('lets the smallest changes go rather than the beginning of a slow screen', () => {
+    // Sound as an amplifier has it: read as it comes, 50 000 times a second, and never twice the same.
+    const heard = (look: number): Recording => {
+      const all = new Recording(SCOPE_KEPT);
+      for (let k = 0; k <= 5 * 50_000; k++) {
+        all.read(k / 50_000, 0.1 * Math.sin(k / 40) + 0.002 * Math.sin(k * 2.4));
+        if (k % 800 === 0) all.settle(k / 50_000, look);
+      }
+      return all;
+    };
+    const all = heard(6);
+    expect(all.t[0]).toBeLessThan(0.1);
+    expect(extremes(all, 0.2, 4.9)).toEqual({ min: expect.closeTo(-0.1, 2), max: expect.closeTo(0.1, 2) });
+    expect(all.t.every((t, i) => i === 0 || t >= all.t[i - 1])).toBe(true);
+    // With less than that looked at, there's no need to.
+    expect(heard(0.5).t[0]).toBeGreaterThan(1);
+  });
+
+  it('keeps what’s read in place of the end of it when something else comes after', () => {
+    const turns = 2 * Math.PI * 20_000;
+    const wave: Curve = { at: (t) => Math.sin(turns * t), turns, until: Infinity, rate: 0 };
+    const all = new Recording(SCOPE_KEPT);
+    const settle = (t: number): void => all.settle(t, 2);
+    all.follow(wave, 0, 0.05);
+    settle(0.05);
+    // It stops at 3 V, is steady for a while, and goes on.
+    all.read(0.05, 3);
+    all.read(0.08, 3);
+    settle(0.08);
+    all.follow(wave, 0.08, 0.1);
+    all.read(0.1, 3);
+    settle(0.1);
+    all.follow(wave, 0.1, 0.12);
+    settle(0.12);
+    expect(all.t.every((t, i) => i === 0 || t >= all.t[i - 1])).toBe(true);
+    expect(all.t).toHaveLength(all.v.length);
+    for (const t of [0.0501, 0.065, 0.0799]) expect(valueAt(all, t)).toBe(3);
+    for (const [from, to] of [
+      [0.01, 0.05],
+      [0.081, 0.099],
+      [0.101, 0.12],
+    ])
+      expect(extremes(all, from, to - 1e-6)).toEqual({ min: expect.closeTo(-1, 1), max: expect.closeTo(1, 1) });
+  });
+
+  it('says nothing of how fast a wave is where it was read too thinly to tell', () => {
+    const turns = 2 * Math.PI * 100_000;
+    const wave: Curve = { at: (t) => Math.SQRT2 * Math.sin(turns * t), turns, until: Infinity, rate: 0 };
+    const all = new Recording(SCOPE_KEPT);
+    for (let k = 0; k < 30; k++) {
+      all.follow(wave, k * FRAME, (k + 1) * FRAME);
+      all.settle((k + 1) * FRAME, 0.2);
+    }
+    // A screen that ends a while ago, as a slower channel's trigger has it.
+    const m = measureScreen(all, 0.3, 0.4)!;
+    expect(m.frequency).toBeNaN();
+    expect(m.duty).toBeNaN();
+    expect(m.rms).toBeCloseTo(1, 1);
+    expect(m.pp).toBeCloseTo(2 * Math.SQRT2, 1);
   });
 
   it('is measured by a meter to a part in a thousand', () => {

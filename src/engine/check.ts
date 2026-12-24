@@ -27,6 +27,7 @@ import {
   SEGMENT_PINS,
   windingOhms,
 } from './parts';
+import { terminalsOf } from './scope';
 import { CHIP_MODELS } from './sim/chips';
 import { circuitsOf, levelsOf, sourcesOf } from './sources';
 import { MODULE_MODELS } from './sim/modules';
@@ -211,7 +212,7 @@ export class Checker {
       this.join(com, a, null, 0);
     }
     for (const scope of doc.scopes ?? [])
-      for (const hole of ['GND', 'CH1', 'CH2']) this.meant.add(conn.netOf({ board: scope.id, hole }));
+      for (const hole of Object.keys(terminalsOf(scope))) this.meant.add(conn.netOf({ board: scope.id, hole }));
     // A bench supply's leads feed whatever column they're in, with no rail in between.
     for (const generator of doc.generators ?? [])
       for (const hole of ['OUT', 'GND']) this.meant.add(conn.netOf({ board: generator.id, hole }));

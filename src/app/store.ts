@@ -2,6 +2,7 @@
 
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
+import { dropCopied } from './copied';
 import { Settle } from './settle';
 
 const STORAGE_KEY = 'breadboard-sim/doc';
@@ -223,7 +224,7 @@ function save(text: string): boolean {
     localStorage.setItem(STORAGE_KEY, text);
     return true;
   } catch {
-    // Storage blocked or full: keep working, just without autosave.
-    return false;
+    // Storage blocked or full: keep working, just without autosave, once what's been copied has made way.
+    return dropCopied() && save(text);
   }
 }

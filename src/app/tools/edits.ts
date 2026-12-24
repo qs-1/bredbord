@@ -24,10 +24,22 @@ import {
 } from '../../engine/circuit';
 import { clippedTo, clipTarget, pieceAcross, rejoinRails } from '../../engine/rails';
 import { GENERATOR_USUAL, isRecorded, isSound, SOUND_USUAL, withinReach, type WaveShape } from '../../engine/generator';
-import { DEFAULT_TRIGGER, type ScopeTrigger } from '../../engine/scope';
+import {
+  channelChange,
+  channelOf,
+  channelsOf,
+  chosenOf,
+  DEFAULT_TRIGGER,
+  usualFft,
+  type ScopeChange,
+  type ScopeChannel,
+  type ScopeKey,
+  type ScopeSet,
+  type ScopeTrigger,
+} from '../../engine/scope';
 import { SUPPLY_MAX_AMPS, SUPPLY_MAX_VOLTS, SUPPLY_MIN_AMPS } from '../../engine/supply';
 import type { ItemRef } from '../scene-sync';
-import type { DeskKind } from './desk';
+import type { DeskTile } from './desk';
 
 const round1 = (v: number): number => Math.round(v * 10) / 10;
 const round2 = (v: number): number => Math.round(v * 100) / 100;
@@ -35,7 +47,7 @@ const round2 = (v: number): number => Math.round(v * 100) / 100;
 /** Puts a new board or bench instrument on the desk with its middle at `at`. Returns the instrument, to select. */
 export function addDeskItem(
   doc: CircuitDoc,
-  kind: DeskKind,
+  kind: DeskTile,
   at: { x: number; z: number },
   type: BoardType = 'bb830',
 ): ItemRef | null {
@@ -59,8 +71,9 @@ export function addDeskItem(
     return { kind, id };
   }
   const id = allocId(doc, 'o');
-  (doc.scopes ??= []).push({ id, x: at.x, z: at.z, timebase: 0.1, voltsPerDiv: 2 });
-  return { kind, id };
+  const usual = { timebase: 0.1, voltsPerDiv: 2 };
+  (doc.scopes ??= []).push({ id, x: at.x, z: at.z, ...(kind === 'scope4' ? { channels: 4 } : {}), ...usual });
+  return { kind: 'scope', id };
 }
 
 /** A bench supply put down at `at` with its red lead into `red` and its black lead into `black`. Returns its id. */
@@ -301,36 +314,70 @@ export function generatorNotched(knob: GeneratorKnob, was: number, by: number, c
   return was + by * digit * (coarse ? 1 : 0.1);
 }
 
-export type ScopeChange = Partial<Omit<ScopeDoc, 'id' | 'x' | 'z' | 'trigger'>> & { trigger?: Partial<ScopeTrigger> };
+const next = <T>(list: readonly T[], now: T): T => list[(list.indexOf(now) + 1) % list.length];
 
-/** The scope's keys that change its settings: one for each channel, and the soft keys under its screen. */
-export type ScopeKey = 'channel1' | 'channel2' | 'source' | 'slope' | 'mode' | 'coupling1' | 'coupling2';
-
-/** What pressing one of them changes: each goes to the other of its two settings. */
-export function scopeKeyChange(s: Omit<ScopeDoc, 'id' | 'x' | 'z'> | undefined, key: ScopeKey): ScopeChange {
-  const trigger = s?.trigger ?? DEFAULT_TRIGGER;
+/**
+ * What pressing one of a scope's keys changes: each goes to the other of its two settings, or on to the next channel.
+ * `level` is where its trigger's level is now, for the key that holds it there.
+ */
+export function scopeKeyChange(s: ScopeSet, key: ScopeKey, level = 0): ScopeChange {
+  const { trigger = DEFAULT_TRIGGER, fft } = s;
   switch (key) {
     case 'channel1':
-      return { off1: !s?.off1 };
     case 'channel2':
-      return { off2: !s?.off2 };
+    case 'channel3':
+    case 'channel4': {
+      const name = `CH${key[7]}` as ScopeChannel;
+      const { on } = channelOf(s, name);
+      // Where one pair of knobs turns them all, a channel that's on is picked first, and only then turned off.
+      if (s.channels !== 4 || (on && chosenOf(s) === name)) return channelChange(name, { on: !on });
+      return { ...channelChange(name, { on: true }), chosen: name === 'CH1' ? undefined : name };
+    }
+    case 'coupling1':
+    case 'coupling2':
+    case 'coupling3':
+    case 'coupling4': {
+      const name = `CH${key[8]}` as ScopeChannel;
+      return channelChange(name, { ac: !channelOf(s, name).ac });
+    }
+    case 'flip1':
+    case 'flip2':
+    case 'flip3':
+    case 'flip4': {
+      const name = `CH${key[4]}` as ScopeChannel;
+      return channelChange(name, { flipped: !channelOf(s, name).flipped });
+    }
     case 'source':
-      return { trigger: { source: trigger.source === 'CH1' ? 'CH2' : 'CH1' } };
+      return { trigger: { source: next(channelsOf(s), trigger.source) } };
     case 'slope':
       return { trigger: { edge: trigger.edge === 'rise' ? 'fall' : 'rise' } };
     case 'mode':
       return { trigger: { mode: trigger.mode === 'normal' ? 'auto' : 'normal' } };
-    case 'coupling1':
-      return { ac1: !s?.ac1 };
-    case 'coupling2':
-      return { ac2: !s?.ac2 };
+    case 'modeAuto':
+      return { trigger: { mode: 'auto' } };
+    case 'modeNormal':
+      return { trigger: { mode: 'normal' } };
+    case 'hold':
+      return { trigger: { level: trigger.level === undefined ? Math.round(level * 1000) / 1000 : undefined } };
+    case 'fft':
+      return { fft: fft ? undefined : usualFft(s) };
+    case 'fftSource':
+      return { fft: { source: next(channelsOf(s), fft?.source ?? usualFft(s).source) } };
+    case 'fftAxis':
+      return { fft: { log: !fft?.log } };
+    case 'fftScale':
+      return { fft: { volts: !fft?.volts } };
   }
 }
 
-/** Changes a scope's settings. Defaults aren't saved: a channel on, DC, its 0 V line in the middle. */
+/** Changes a scope's settings. Defaults aren't saved: a channel on, DC, the right way up, its 0 V line in the middle. */
 export function setScopeSettings(s: ScopeDoc, change: ScopeChange): void {
-  const { trigger, ...rest } = change;
+  const { trigger, fft, ...rest } = change;
+  const { source } = s.trigger ?? DEFAULT_TRIGGER;
+  const was = channelOf(s, source).flipped;
   Object.assign(s, rest);
+  // The level is as the screen has it: turned over with its channel, it stays on the same spot of the wave.
+  if (s.trigger?.level && channelOf(s, source).flipped !== was) s.trigger = { ...s.trigger, level: -s.trigger.level };
   const saved = s as unknown as Record<string, unknown>;
   for (const [k, v] of Object.entries(rest))
     if (v === undefined || v === false || (k.startsWith('offset') && v === 0)) delete saved[k];
@@ -339,4 +386,8 @@ export function setScopeSettings(s: ScopeDoc, change: ScopeChange): void {
     if ('level' in trigger && trigger.level === undefined) delete t.level;
     s.trigger = t;
   }
+  if (fft) {
+    const { log, volts, ...now } = { ...(s.fft ?? usualFft(s)), ...fft };
+    s.fft = { ...now, ...(log ? { log } : {}), ...(volts ? { volts } : {}) };
+  } else if ('fft' in change) delete s.fft;
 }

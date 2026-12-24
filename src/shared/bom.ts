@@ -12,30 +12,49 @@ import { partName } from '../ui/part-picture';
 import { PICTURES } from '../ui/pictures';
 import { partRef } from '../ui/refs';
 
+/** A part's value as it's bought and written: 4.7 kΩ, 100 nF, 1 MHz. '' for one that hasn't any. */
+export function partValue(p: Pick<PartDoc, 'def' | 'value'>): string {
+  const def = PARTS[p.def];
+  switch (def?.kind) {
+    case 'resistor':
+      // Everyone means ¼ W by a resistor; a bigger one has to be asked for.
+      return `${formatOhms(p.value ?? 470)}${def.watts > 0.25 ? ` ${formatWatts(def.watts)}` : ''}`;
+    case 'network':
+      return formatOhms(p.value ?? 1000);
+    case 'pot':
+      return formatOhms(p.value ?? 1e6);
+    case 'capacitor':
+      return formatFarads(p.value ?? 1e-6);
+    case 'inductor':
+      return formatHenries(p.value ?? 10e-3);
+    case 'module':
+      // An oscillator or a crystal is bought for its frequency; an adapter goes at any speed.
+      return def.speed?.unit === 'Hz' ? formatSpeed(speedOf(p), 'Hz') : '';
+    default:
+      return '';
+  }
+}
+
 /** What to ask a shop for: the value first where there is one. */
 function partLabel(p: PartDoc): string | null {
   const def = PARTS[p.def];
   if (!def) return null;
+  const value = partValue(p);
   switch (def.kind) {
     case 'resistor':
-      // Everyone means ¼ W by a resistor; a bigger one has to be asked for.
-      return `${formatOhms(p.value ?? 470)}${def.watts > 0.25 ? ` ${formatWatts(def.watts)}` : ''} resistor`;
+      return `${value} resistor`;
     case 'network':
-      return `${formatOhms(p.value ?? 1000)} resistor network`;
+      return `${value} resistor network`;
     case 'pot':
-      return `${formatOhms(p.value ?? 1e6)} potentiometer`;
+      return `${value} potentiometer`;
     case 'capacitor':
-      return `${formatFarads(p.value ?? 1e-6)} ${def.style === 'electrolytic' ? 'electrolytic' : 'ceramic'} capacitor`;
+      return `${value} ${def.style === 'electrolytic' ? 'electrolytic' : 'ceramic'} capacitor`;
     case 'inductor':
-      return `${formatHenries(p.value ?? 10e-3)} inductor`;
-    case 'module': {
-      // An oscillator or a crystal is bought for its frequency; an adapter goes at any speed.
-      if (def.speed?.unit !== 'Hz') return partName(p.def);
+      return `${value} inductor`;
+    default: {
       const name = partName(p.def);
-      return `${formatSpeed(speedOf(p), 'Hz')} ${name[0].toLowerCase()}${name.slice(1)}`;
+      return value ? `${value} ${name[0].toLowerCase()}${name.slice(1)}` : name;
     }
-    default:
-      return partName(p.def);
   }
 }
 
@@ -134,7 +153,7 @@ export function boardsOf(boards: readonly Boardish[]): { name: string; picture: 
 const aboutPart = (id: string): string => (PARTS[id].kind === 'pot' ? '' : PARTS[id].subtitle);
 
 /** R2 before R10: by letters, then by number. */
-function byRef(a: string, b: string): number {
+export function byRef(a: string, b: string): number {
   const [, pa, na] = /^([A-Z]+)(\d+)$/.exec(a) ?? ['', a, '0'];
   const [, pb, nb] = /^([A-Z]+)(\d+)$/.exec(b) ?? ['', b, '0'];
   return pa.localeCompare(pb) || Number(na) - Number(nb);

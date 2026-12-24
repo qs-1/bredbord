@@ -2,11 +2,11 @@
 // about to be placed. Its title and reference name, Rotate and Delete, then rows of settings and,
 // while the circuit runs, live readings. Several things selected at once get no card.
 
-import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
+import { canTurn, isRailStrip, pieceOf, RAIL_HOLES, railStrip } from '../engine/breadboard';
 import { WIRE_COLORS, type GeneratorDoc, type HoleRef, type Id, type PartDoc } from '../engine/circuit';
 import { GENERATOR_RANGE, GENERATOR_USUAL, isRecorded, isSound, WAVE_NAMES, WAVES } from '../engine/generator';
 import { meterDisplay, METER_MODES, MODE_NAMES } from '../engine/meter';
-import { formatFrequency, formatVolts } from '../engine/scope';
+import { formatFrequency, formatVolts, scopeName } from '../engine/scope';
 import {
   buttonPairs,
   type CapacitorDef,
@@ -77,6 +77,8 @@ import { still } from './motion';
 import { icon, paintIcons, WIRE_CSS } from './px';
 import { levelOf } from './hover';
 import { readFlag, writeFlag } from '../app/settings';
+import { BOARD_TITLE } from '../shared/on-desk';
+import { copiesRows, groupTitle } from './copies-card';
 import { generatorRef, meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
 import { aboutPart } from './about';
@@ -196,14 +198,6 @@ function partTitle(def: PartDef): string {
   }
 }
 
-const BOARD_TITLE: Partial<Record<BoardType, string>> = {
-  bb830: 'Full breadboard',
-  'core-bb830': 'Full breadboard, no rails',
-  bb400: 'Half breadboard',
-  'core-bb400': 'Half breadboard, no rails',
-  mini: 'Mini breadboard',
-};
-
 /** The phone layout is on (see app/index.html). */
 const PHONE = document.documentElement.classList.contains('phone');
 
@@ -289,10 +283,13 @@ export class Inspector {
     const { tools: t, store, sim } = this.deps;
     const doc = store.doc;
     const result = sim.result;
+    // How many copies, and how far apart, change in place on it.
+    const copies = t.puttingCopies ? `|copies ${t.copying.serial}` : '';
     if (t.mode === 'place' && t.placing)
-      return CARD_WHILE_PLACING.has(t.placing.kind)
-        ? `place|${t.placing.id}|${t.valueFor(t.placing)}|${doc.parts.length}`
+      return copies || CARD_WHILE_PLACING.has(t.placing.kind)
+        ? `place|${t.placing.id}|${t.valueFor(t.placing)}|${doc.parts.length}${copies}`
         : '';
+    if (copies) return copies;
     if (t.group.length) return '';
     const sel = t.selection;
     if (!sel) return '';
@@ -367,8 +364,19 @@ export class Inspector {
     if (t.mode === 'place' && t.placing) {
       const def = t.placing;
       this.header(partTitle(def), nextRef(doc, def), { rotate: turns(def), del: false });
-      size = this.partBody(def, null, card);
-      aboutFold(def, card);
+      if (t.puttingCopies) copiesRows(t, card);
+      if (CARD_WHILE_PLACING.has(def.kind)) {
+        size = this.partBody(def, null, card);
+        aboutFold(def, card);
+      }
+    } else if (t.puttingCopies && t.copying.what) {
+      const { what } = t.copying;
+      const [only] = what.parts;
+      const alone = only && what.parts.length === 1 && !what.wires.length;
+      const buttons = { rotate: false, del: false };
+      if (alone) this.header(partTitle(only.def), nextRef(doc, only.def), buttons);
+      else this.header(groupTitle(what), '', buttons);
+      copiesRows(t, card);
     } else {
       const sel = t.selection!;
       switch (sel.kind) {
@@ -388,13 +396,10 @@ export class Inspector {
           this.meterCard(sel.id, card);
           break;
         case 'scope': {
-          this.header('Oscilloscope', scopeRef(doc, sel.id), { rotate: false, del: true });
+          const scope = doc.scopes!.find((s) => s.id === sel.id)!;
+          this.header(scopeName(scope), scopeRef(doc, sel.id), { rotate: false, del: true });
           size = 'xwide';
-          this.stopScope = scopeCard(
-            this.deps,
-            doc.scopes!.find((s) => s.id === sel.id)!,
-            card,
-          );
+          this.stopScope = scopeCard(this.deps, scope, card);
           break;
         }
         case 'wire': {

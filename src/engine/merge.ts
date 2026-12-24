@@ -84,13 +84,12 @@ export function mergeInto(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: num
 }
 
 /**
- * A board with everything on it, as a circuit of its own: the rails clipped to it, the parts with
- * every leg in it, the wires with both ends in it, and its probes and notes. Wires off to other boards stay behind.
+ * A board with everything on it, or several, as a circuit of its own: the rails clipped to them, the parts with
+ * every leg in them, the wires with both ends in them, and their probes and notes. Wires off to other boards stay behind.
  */
-export function boardWithParts(doc: CircuitDoc, id: Id): CircuitDoc | null {
-  const board = doc.boards.find((b) => b.id === id);
-  if (!board) return null;
-  const boards = [board, ...doc.boards.filter((b) => b.on === id)];
+export function boardWithParts(doc: CircuitDoc, ...which: Id[]): CircuitDoc | null {
+  const boards = doc.boards.filter((b) => which.includes(b.id) || (b.on && which.includes(b.on)));
+  if (!boards.length) return null;
   const ids = new Set(boards.map((b) => b.id));
   const on = (r: HoleRef): boolean => ids.has(r.board);
   return structuredClone({
@@ -102,4 +101,48 @@ export function boardWithParts(doc: CircuitDoc, id: Id): CircuitDoc | null {
     ...(doc.notes?.some((n) => on(n.at)) ? { notes: doc.notes.filter((n) => on(n.at)) } : {}),
     nextId: 1,
   });
+}
+
+/** The instruments in a circuit, by kind. */
+const INSTRUMENTS = ['supplies', 'meters', 'scopes', 'generators'] as const;
+
+/**
+ * Some parts and wires as a circuit of their own. The boards and instruments they're plugged into come with them, only
+ * to say where they were.
+ */
+export function partsAlone(doc: CircuitDoc, ids: ReadonlySet<Id>): CircuitDoc {
+  const parts = doc.parts.filter((p) => ids.has(p.id));
+  const wires = doc.wires.filter((w) => ids.has(w.id));
+  const on = new Set([...parts.flatMap((p) => p.pins), ...wires.flatMap((w) => [w.a, w.b])].map((r) => r.board));
+  const out: CircuitDoc = {
+    version: doc.version,
+    boards: doc.boards.filter((b) => on.has(b.id)).map(({ on: _on, ...b }) => b),
+    parts,
+    wires,
+    nextId: 1,
+  };
+  for (const kind of INSTRUMENTS) {
+    const used = (doc[kind] ?? []).filter((o) => on.has(o.id));
+    // A sound a generator plays is far bigger than all the rest, and says nothing about where it stands.
+    if (used.length) Object.assign(out, { [kind]: used.map((o) => ({ ...o, sound: undefined })) });
+  }
+  return structuredClone(out);
+}
+
+/** Another circuit's may go by the same id, and with other sockets it can't be the same one. */
+const sameInstrument = (a: { id: Id; channels?: 4 }, b: { id: Id; channels?: 4 }): boolean =>
+  a.id === b.id && a.channels === b.channels;
+
+/**
+ * Copied parts and wires (partsAlone) without the wires to an instrument that isn't in `doc`, and how many those were:
+ * they may have been copied from another circuit.
+ */
+export function withoutLostLeads(copied: CircuitDoc, doc: CircuitDoc): { doc: CircuitDoc; lost: number } {
+  const lost = new Set(
+    INSTRUMENTS.flatMap((kind) =>
+      (copied[kind] ?? []).filter((o) => !doc[kind]?.some((x) => sameInstrument(x, o))).map((o) => o.id),
+    ),
+  );
+  const wires = copied.wires.filter((w) => !lost.has(w.a.board) && !lost.has(w.b.board));
+  return { doc: { ...copied, wires }, lost: copied.wires.length - wires.length };
 }

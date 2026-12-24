@@ -891,6 +891,12 @@ export class View {
     }
   }
 
+  /** Goes to where `at` is in the middle of what's not behind a panel, seen from the same side and as far away as now. */
+  centreOn(at: THREE.Vector3): void {
+    const { dir, distance } = this.heading();
+    this.lookFrom(at, dir, distance, !lessMotion());
+  }
+
   /** Moves the camera towards (factor < 1) or away from (factor > 1) what it's looking at, or on its way to. */
   zoom(factor: number): void {
     const { target, dir, distance } = this.heading();

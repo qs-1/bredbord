@@ -18,7 +18,6 @@ import {
   setGeneratorSettings,
   setScopeSettings,
   setSupplySettings,
-  type ScopeKey,
 } from '../src/app/tools/edits';
 import { Tools } from '../src/app/tools/tools';
 import { boardSpec } from '../src/engine/breadboard';
@@ -26,7 +25,7 @@ import { createDoc, type CircuitDoc, type HoleRef, type ScopeDoc } from '../src/
 import { GENERATOR_SIZE } from '../src/engine/generator';
 import { METER_SIZE } from '../src/engine/meter';
 import { PARTS, type DipDef } from '../src/engine/parts';
-import { SCOPE_SIZE } from '../src/engine/scope';
+import { channelChange, SCOPE_SIZE, softKeys, type ScopeKey } from '../src/engine/scope';
 import { SUPPLY_SIZE } from '../src/engine/supply';
 import { detachRails } from '../src/engine/rails';
 
@@ -52,7 +51,10 @@ describe('document edits', () => {
     expect(meter?.kind).toBe('meter');
     expect(doc.meters?.[0]).toMatchObject({ id: meter?.id, mode: 'dcv' });
     const scope = addDeskItem(doc, 'scope', { x: 0, z: -100 });
-    expect(doc.scopes?.[0]).toMatchObject({ id: scope?.id, timebase: 0.1, voltsPerDiv: 2 });
+    expect(doc.scopes?.[0]).toEqual({ id: scope?.id, x: 0, z: -100, timebase: 0.1, voltsPerDiv: 2 });
+    const four = addDeskItem(doc, 'scope4', { x: 200, z: -100 });
+    expect(four).toEqual({ kind: 'scope', id: doc.scopes?.[1].id });
+    expect(doc.scopes?.[1]).toEqual({ id: four?.id, x: 200, z: -100, channels: 4, timebase: 0.1, voltsPerDiv: 2 });
   });
 
   it('puts a bench supply down with red on + and black on −', () => {
@@ -196,6 +198,97 @@ describe('document edits', () => {
       voltsPerDiv: 2,
       trigger: { source: 'CH1', edge: 'rise', mode: 'auto' },
     });
+  });
+
+  it('keeps nothing of a scope’s that’s back as it came', () => {
+    const plain = { id: 'o', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2 };
+    const s: ScopeDoc = { ...plain };
+    setScopeSettings(s, channelChange('CH1', { flipped: true, ac: true, on: false, offset: 1, voltsPerDiv: 20 }));
+    setScopeSettings(s, { fft: { log: true, volts: true } });
+    expect(s).toEqual({
+      ...{ ...plain, voltsPerDiv: 10, wide1: true, flip1: true, ac1: true, off1: true, offset1: 1 },
+      fft: { source: 'CH1', top: 200, log: true, volts: true },
+    });
+    setScopeSettings(s, channelChange('CH1', { flipped: false, ac: false, on: true, offset: 0, voltsPerDiv: 2 }));
+    setScopeSettings(s, { fft: { log: false, volts: false, top: 5000 } });
+    expect(s).toEqual({ ...plain, fft: { source: 'CH1', top: 5000 } });
+    setScopeSettings(s, { fft: undefined });
+    expect(s).toEqual(plain);
+  });
+
+  it('turns the trigger’s level over with its channel, so it stays on the same spot of the wave', () => {
+    const plain = { id: 'o', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2 };
+    const trigger = { source: 'CH2', edge: 'rise', mode: 'normal' } as const;
+    const s: ScopeDoc = { ...plain, trigger: { ...trigger, level: 3 } };
+    setScopeSettings(s, channelChange('CH2', { flipped: true }));
+    expect(s).toEqual({ ...plain, flip2: true, trigger: { ...trigger, level: -3 } });
+    // Said again it changes nothing, and nor does another channel.
+    setScopeSettings(s, channelChange('CH2', { flipped: true }));
+    setScopeSettings(s, channelChange('CH1', { flipped: true }));
+    expect(s.trigger!.level).toBe(-3);
+    setScopeSettings(s, channelChange('CH2', { flipped: false }));
+    expect(s.trigger!.level).toBe(3);
+    // The middle of the signal is that either way up.
+    setScopeSettings(s, { trigger: { level: undefined } });
+    setScopeSettings(s, channelChange('CH2', { flipped: true }));
+    expect(s.trigger).toEqual(trigger);
+  });
+
+  it('has every key under a scope’s screen change what the menu says over it', () => {
+    const sets: Omit<ScopeDoc, 'id' | 'x' | 'z'>[] = [
+      { timebase: 0.1, voltsPerDiv: 2 },
+      { timebase: 0.1, voltsPerDiv: 2, fft: { source: 'CH2', top: 1000 } },
+      { timebase: 0.1, voltsPerDiv: 2, channels: 4 },
+      {
+        timebase: 0.1,
+        voltsPerDiv: 2,
+        channels: 4,
+        chosen: 'CH3',
+        trigger: { source: 'CH4', edge: 'fall', mode: 'auto' },
+      },
+      { timebase: 0.1, voltsPerDiv: 2, channels: 4, fft: { source: 'CH4', top: 1000, log: true } },
+    ];
+    for (const set of sets)
+      for (const k of [0, 1, 2, 3, 4]) {
+        const s: ScopeDoc = { id: 'o', x: 0, z: 0, ...structuredClone(set) };
+        expect(softKeys(s)).toHaveLength(5);
+        const { key, name, value } = softKeys(s)[k];
+        setScopeSettings(s, scopeKeyChange(s, key, 1.23456));
+        expect(softKeys(s)[k], `${name} on ${JSON.stringify(set)}`).not.toEqual({ key, name, value });
+      }
+  });
+
+  it('takes the trigger round all four channels, and holds its level where it is', () => {
+    const s: ScopeDoc = { id: 'o', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2, channels: 4 };
+    const seen = [1, 2, 3, 4].map(() => {
+      setScopeSettings(s, scopeKeyChange(s, 'source'));
+      return s.trigger!.source;
+    });
+    expect(seen).toEqual(['CH2', 'CH3', 'CH4', 'CH1']);
+    setScopeSettings(s, scopeKeyChange(s, 'hold', 1.23456));
+    expect(s.trigger!.level).toBe(1.235);
+    setScopeSettings(s, scopeKeyChange(s, 'hold', 1.23456));
+    expect(s.trigger).not.toHaveProperty('level');
+    setScopeSettings(s, scopeKeyChange(s, 'modeNormal'));
+    setScopeSettings(s, scopeKeyChange(s, 'modeNormal'));
+    expect(s.trigger!.mode).toBe('normal');
+    setScopeSettings(s, scopeKeyChange(s, 'modeAuto'));
+    expect(s.trigger!.mode).toBe('auto');
+  });
+
+  it('picks one of four channels with its key, turns it off once it’s picked, and on again', () => {
+    const plain = { id: 'o', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2, channels: 4 as const };
+    const s: ScopeDoc = { ...plain };
+    const press = (key: ScopeKey): ScopeDoc => {
+      setScopeSettings(s, scopeKeyChange(s, key));
+      return s;
+    };
+    expect(press('channel3')).toEqual({ ...plain, chosen: 'CH3' });
+    expect(press('channel3')).toEqual({ ...plain, chosen: 'CH3', off3: true });
+    // The knobs turn CH1 now, so its key turns it off.
+    expect(press('channel1')).toEqual({ ...plain, chosen: 'CH3', off3: true, off1: true });
+    expect(press('channel3')).toEqual({ ...plain, chosen: 'CH3', off1: true });
+    expect(press('channel1')).toEqual(plain);
   });
 });
 

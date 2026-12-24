@@ -115,7 +115,7 @@ const svg = (body) =>
 // The app shows the PNGs made from these below, so the drawings themselves aren't written.
 const noSvg = (key, value) => (key === 'svg' ? undefined : value);
 const tiles = Object.fromEntries(
-  ['bb', 'core', 'half', 'halfCore', 'mini', 'rail', 'bench', 'probe', 'meter', 'scope'].map((k) => [
+  ['bb', 'core', 'half', 'halfCore', 'mini', 'rail', 'bench', 'probe', 'meter', 'scope', 'scope4'].map((k) => [
     k,
     svg(PICTURES[k]),
   ]),

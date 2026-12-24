@@ -761,7 +761,7 @@ export function electricalKey(doc: CircuitDoc): string {
     ),
     (doc.supplies ?? []).map((s) => [s.id, s.volts, s.limit, !!s.off]),
     (doc.meters ?? []).map((m) => m.id),
-    (doc.scopes ?? []).map((s) => s.id),
+    (doc.scopes ?? []).map((s) => [s.id, s.channels]),
     (doc.generators ?? []).map((g) => [
       ...[g.id, g.wave, g.hz, g.volts, g.offset, !!g.off],
       ...(isSound(g.wave) ? [g.speed, g.wave === 'file' && soundKey(g.sound)] : []),

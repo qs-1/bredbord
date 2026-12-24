@@ -538,6 +538,21 @@ export function specOf(board: { readonly type: BoardType; readonly turned?: true
   return spec;
 }
 
+/** Rows a to j, counted from 0 with the channel between them. */
+const ROWS_ACROSS = TERMINAL_GRID_ROW.j;
+
+/**
+ * Where a hole of a board is on the desk, mm, and the row it's in as the board lies there, counted from the back:
+ * on a turned board, a is where j was.
+ */
+export function holeOnDesk(
+  board: { readonly type: BoardType; readonly turned?: true; readonly x: number; readonly z: number },
+  name: string,
+): { x: number; z: number; row: number } | undefined {
+  const hole = specOf(board).hole(name);
+  return hole && { x: board.x + hole.x, z: board.z + hole.z, row: board.turned ? ROWS_ACROSS - hole.row : hole.row };
+}
+
 /** Whether a board can be turned half way round: any but the old one-off buses, and rails that turn upright instead. */
 export const canTurn = (type: BoardType): boolean => !railStrip(type) && type !== 'power-rail' && type !== 'data-bus';
 

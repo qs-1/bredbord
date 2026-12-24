@@ -29,6 +29,8 @@ describe('searching the parts panel', () => {
     expect(find('arduino')).toContain('nano');
     expect(find('leds')).toContain('led');
     expect(find('proximity')).toEqual(['sensor-hcsr04']);
+    for (const q of ['fft', 'spectrum analyzer', 'dso', 'frequencies']) expect(find(q)).toEqual(['scope', 'scope4']);
+    for (const q of ['four channel scope', '4 channel oscilloscope', 'fft 4']) expect(find(q)).toEqual(['scope4']);
     for (const q of ['pixels', 'sk6812']) expect(find(q)).toEqual(['pixels-ws2812-8', 'pixels-ws2812-16']);
     for (const q of ['8x8', 'led display']) expect(find(q)).toContain('matrix-max7219');
   });

@@ -131,6 +131,7 @@ export function owned<T extends THREE.BufferGeometry | THREE.Material>(resource:
 export function disposeOwned(obj: THREE.Object3D): void {
   obj.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
+    if (o instanceof THREE.InstancedMesh) o.dispose();
     if (o.geometry.userData.owned) o.geometry.dispose();
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     for (const m of mats) if (m.userData.owned) m.dispose();

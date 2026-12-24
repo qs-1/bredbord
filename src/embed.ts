@@ -43,6 +43,9 @@ import { snapPixels } from './ui/px';
 import { NoteLayer } from './ui/notes';
 import { aboutPart } from './ui/about';
 import { READING_MS } from './ui/card';
+import type { InstrumentTile } from './ui/catalogue';
+import type { Grid } from './app/tools/copies';
+import { deskLines, itemsOf, shownLines, type DeskLine } from './shared/on-desk';
 
 export type ToDesk =
   /**
@@ -59,7 +62,7 @@ export type ToDesk =
   | { type: 'example'; index: number }
   | { type: 'place'; part: string }
   | { type: 'board'; board: BoardType }
-  | { type: 'carry'; what: 'supply' | 'meter' | 'scope' | 'generator' }
+  | { type: 'carry'; what: InstrumentTile }
   | { type: 'probe' }
   /** Note mode: the next tap on a hole starts a note there. */
   | { type: 'note' }
@@ -68,6 +71,14 @@ export type ToDesk =
   | { type: 'wire' }
   | { type: 'color'; color: WireColor }
   | { type: 'rotate' | 'duplicate' | 'delete' | 'deselect' | 'cancel' | 'undo' | 'redo' | 'power' | 'fit' }
+  /** What's selected copied and taken off; and what was copied last, put on the finger to put down. */
+  | { type: 'cut' | 'paste' }
+  /** One of the numbers of `copies` in the last 'state': how many go down, or how far apart. */
+  | { type: 'copies'; which: keyof Grid; n: number }
+  /** What's on the desk, listed: what fits `query`, or all of it for ''. Kept up to date with 'list' until null. */
+  | { type: 'list'; query: string | null }
+  /** One of `lines` from the last 'list' tapped: it's selected, and gone to if it's out of sight. */
+  | { type: 'pick'; index: number }
   /** Pause or carry on, run on to the next change while paused, and how fast circuit time runs (1 is real time). */
   | { type: 'pause' | 'step' }
   /** Select several: drags on the desk draw a box instead of moving the view. */
@@ -179,6 +190,10 @@ export type FromDesk =
       problems: { text: string; owner: string }[];
       /** Select several is on. */
       selecting: boolean;
+      /** There's something to paste. */
+      canPaste: boolean;
+      /** How many copies go down with the next tap and how far apart, and how far each number goes; null for none. */
+      copies: { grid: Grid; most: Grid } | null;
       /**
        * Set when the one selected part is a Pico that draws on a screen, or that screen, so there's something
        * to show big (game): what its program is called, and the keys it says it takes, for `key`.
@@ -220,6 +235,8 @@ export type FromDesk =
         heard: 'no' | 'yes' | 'slow' | 'muted';
       }[];
     }
+  /** What's on the desk, while the app asks for it: a line each, in the order they're shown. */
+  | { type: 'list'; lines: Pick<DeskLine, 'section' | 'ref' | 'name' | 'value' | 'problems'>[] }
   /** The circuit just changed by the user's hand; the app may give a light vibration. */
   | { type: 'bump' }
   /** The picture asked for, with which kind it is. */
@@ -416,6 +433,8 @@ async function start(): Promise<void> {
           : '',
       problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p) })),
       selecting: tools.selecting,
+      canPaste: tools.canPaste,
+      copies: tools.puttingCopies ? { grid: tools.copying.grid, most: tools.copying.most } : null,
       play: many === 1 && part ? playOf(part.id) : null,
       wifi: many === 1 && part && PARTS[part.def]?.kind === 'esp32' ? { text: wifiSays(sim, part.id) } : null,
       page: page.isOpen,
@@ -426,6 +445,21 @@ async function start(): Promise<void> {
     send(json);
   };
   tools.onChange(state);
+  // What's on the desk, for the app's list of it.
+  let listed: { query: string; lines: DeskLine[]; sent: string } | null = null;
+  const list = (): void => {
+    if (!listed || hushed) return;
+    listed.lines = shownLines(store.doc, deskLines(store.doc), listed.query, problemsNow());
+    const lines = listed.lines.map(({ section, ref, name, value, problems }) => ({
+      section,
+      ref,
+      name,
+      value,
+      problems,
+    }));
+    const json = JSON.stringify({ type: 'list', lines } satisfies FromDesk);
+    if (json !== listed.sent) send((listed.sent = json));
+  };
   const code = new CodeSession(store, sim, (shown) => post({ type: 'code', state: shown }));
   // Power, pause and the speed change in the simulation, not only through the tools.
   sim.onChange(state);
@@ -477,6 +511,7 @@ async function start(): Promise<void> {
   window.setInterval(() => {
     // Readings (a meter's, a supply's, an LED's current) and problems change as it runs; only a change is sent.
     if (tools.selection || sim.isOn) state();
+    if (sim.isOn) list();
     code.refresh();
     page.refresh();
   }, 200);
@@ -499,6 +534,7 @@ async function start(): Promise<void> {
     // midway would light Undo for a moment. load() sends the state once it's done.
     if (loading) return;
     state();
+    list();
     code.refresh();
     // Not for every word typed.
     if (!code.isOpen) post({ type: 'bump' });
@@ -639,6 +675,20 @@ async function start(): Promise<void> {
         return tools.rotate();
       case 'duplicate':
         return tools.duplicate();
+      case 'cut':
+        return tools.cut();
+      case 'paste':
+        return tools.paste();
+      case 'copies':
+        return tools.setCopies(m.which, m.n);
+      case 'list':
+        listed = m.query === null ? null : { query: m.query, lines: [], sent: '' };
+        return list();
+      case 'pick': {
+        const line = listed?.lines[m.index];
+        if (line) tools.pick(itemsOf(store.doc, line));
+        return;
+      }
       case 'delete':
         return tools.deleteSelection();
       case 'deselect':

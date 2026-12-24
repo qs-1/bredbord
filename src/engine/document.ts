@@ -34,12 +34,17 @@ import { OWN_LENGTH } from './sounds';
 import { SUPPLY_HOLES, SUPPLY_MAX_AMPS, SUPPLY_MAX_VOLTS, SUPPLY_MIN_AMPS } from './supply';
 import { isMeterMode, METER_HOLES } from './meter';
 import {
-  isScopeTimebase,
-  isScopeVoltsPerDiv,
+  channelNumber,
+  channelsOf,
+  holesOf,
   nearestStep,
-  SCOPE_HOLES,
+  SCOPE_SPANS,
   SCOPE_TIMEBASES,
   SCOPE_VOLTS_PER_DIV,
+  SCOPE_VOLTS_SAVED,
+  usualFft,
+  type ScopeChannel,
+  type ScopeFft,
   type ScopeTrigger,
 } from './scope';
 
@@ -127,17 +132,38 @@ const KNOWN = {
     id: true,
     x: true,
     z: true,
+    channels: true,
     timebase: true,
     voltsPerDiv: true,
     voltsPerDiv2: true,
+    voltsPerDiv3: true,
+    voltsPerDiv4: true,
+    wide1: true,
+    wide2: true,
+    wide3: true,
+    wide4: true,
     offset1: true,
     offset2: true,
+    offset3: true,
+    offset4: true,
     off1: true,
     off2: true,
+    off3: true,
+    off4: true,
     ac1: true,
     ac2: true,
+    ac3: true,
+    ac4: true,
+    flip1: true,
+    flip2: true,
+    flip3: true,
+    flip4: true,
+    chosen: true,
     trigger: true,
+    fft: true,
   } satisfies Fields<ScopeDoc>,
+  trigger: { source: true, edge: true, level: true, mode: true } satisfies Fields<ScopeTrigger>,
+  fft: { source: true, top: true, log: true, volts: true } satisfies Fields<ScopeFft>,
   generator: {
     id: true,
     x: true,
@@ -161,28 +187,73 @@ function carryOver<T extends object>(to: T, from: Loose, known: object): T {
   return to;
 }
 
-/** A saved scope's settings, each put back on one of its knob's steps; anything unreadable is left at its default. */
-function readScope(s: Loose, id: string, x: number, z: number): ScopeDoc {
-  const out: ScopeDoc = {
-    id,
-    x,
-    z,
-    timebase: isScopeTimebase(s.timebase) ? nearestStep(SCOPE_TIMEBASES, s.timebase) : 0.1,
-    voltsPerDiv: isScopeVoltsPerDiv(s.voltsPerDiv) ? nearestStep(SCOPE_VOLTS_PER_DIV, s.voltsPerDiv) : 2,
+/** The steps a channel's scale is saved on: 20 V a division is a 10 with `wideN` beside it. */
+const SAVED_VOLTS = SCOPE_VOLTS_PER_DIV.filter((v) => v <= SCOPE_VOLTS_SAVED);
+
+/**
+ * A saved scope's settings, each put back on one of its knob's steps; anything unreadable is left at its default.
+ * `knows` hears of each word that may be a newer version's, and `beyond` of a number none of our knobs goes to.
+ */
+function readScope(
+  s: Loose,
+  at: Pick<ScopeDoc, 'id' | 'x' | 'z'>,
+  knows: (x: unknown, words: readonly string[]) => boolean,
+  beyond: () => void,
+): ScopeDoc {
+  const step = (x: unknown, steps: readonly number[]): number | undefined => {
+    if (!isNumber(x) || x <= 0) return undefined;
+    // Older versions had steps of their own, so one between ours is nothing newer.
+    if (x < steps[0] * 0.999 || x > steps[steps.length - 1] * 1.001) beyond();
+    return nearestStep(steps, x);
   };
-  if (isScopeVoltsPerDiv(s.voltsPerDiv2)) out.voltsPerDiv2 = nearestStep(SCOPE_VOLTS_PER_DIV, s.voltsPerDiv2);
-  for (const k of ['offset1', 'offset2'] as const)
-    if (isNumber(s[k]) && s[k] !== 0) out[k] = Math.max(-4, Math.min(4, s[k]));
-  for (const k of ['off1', 'off2', 'ac1', 'ac2'] as const) if (s[k] === true) out[k] = true;
+  const four = isNumber(s.channels) && s.channels > 2;
+  if (s.channels !== undefined && s.channels !== 2 && s.channels !== 4) beyond();
+  const out: ScopeDoc = {
+    ...at,
+    ...(four ? { channels: 4 } : {}),
+    timebase: step(s.timebase, SCOPE_TIMEBASES) ?? 0.1,
+    voltsPerDiv: step(s.voltsPerDiv, SAVED_VOLTS) ?? 2,
+  };
+  const names = channelsOf(out);
+  const numbers = names.map(channelNumber);
+  for (const n of numbers) {
+    const volts = n === 1 ? 'voltsPerDiv' : (`voltsPerDiv${n}` as const);
+    const own = step(s[volts], SAVED_VOLTS);
+    if (own !== undefined) out[volts] = own;
+    // An older version keeps it by whatever it sets the scale to, where it means nothing.
+    if (own === SCOPE_VOLTS_SAVED && s[`wide${n}`] === true) out[`wide${n}` as const] = true;
+  }
+  for (const n of numbers) {
+    const [k, up] = [`offset${n}` as const, s[`offset${n}`]];
+    if (isNumber(up) && up !== 0) out[k] = clamp(up, -4, 4);
+  }
+  for (const what of ['off', 'ac', 'flip'] as const)
+    for (const n of numbers) if (s[`${what}${n}`] === true) out[`${what}${n}` as const] = true;
+  /** One of its channels: any other is some newer scope's. */
+  const channel = (x: unknown): ScopeChannel | undefined => (knows(x, names) ? (x as ScopeChannel) : undefined);
+  if (four && s.chosen !== undefined) out.chosen = channel(s.chosen) ?? 'CH1';
   const t = s.trigger;
   if (isObject(t)) {
+    knows(t.edge, ['rise', 'fall']);
+    knows(t.mode, ['auto', 'normal', 'single']);
     const trigger: ScopeTrigger = {
-      source: t.source === 'CH2' ? 'CH2' : 'CH1',
+      source: channel(t.source) ?? 'CH1',
       edge: t.edge === 'fall' ? 'fall' : 'rise',
       mode: t.mode === 'normal' || t.mode === 'single' ? t.mode : 'auto',
     };
     if (isNumber(t.level)) trigger.level = clamp(t.level, -100, 100);
-    out.trigger = trigger;
+    out.trigger = carryOver(trigger, t, KNOWN.trigger);
+  }
+  const f = s.fft;
+  if (isObject(f)) {
+    const usual = usualFft(out);
+    const fft: ScopeFft = {
+      source: channel(f.source) ?? usual.source,
+      top: step(f.top, SCOPE_SPANS) ?? usual.top,
+      ...(f.log === true ? { log: true } : {}),
+      ...(f.volts === true ? { volts: true } : {}),
+    };
+    out.fft = carryOver(fft, f, KNOWN.fft);
   }
   return out;
 }
@@ -281,11 +352,8 @@ export function readDoc(raw: unknown): ReadResult {
   const scopes: ScopeDoc[] = [];
   for (const s of upTo(doc.scopes, MAX.instruments, 'other')) {
     if (isObject(s) && fresh(s.id) && isPlace(s.x) && isPlace(s.z)) {
-      scopes.push(carryOver(readScope(s, s.id, s.x, s.z), s, KNOWN.scope));
-      const t = isObject(s.trigger) ? s.trigger : {};
-      knows(t.source, ['CH1', 'CH2']);
-      knows(t.edge, ['rise', 'fall']);
-      knows(t.mode, ['auto', 'normal', 'single']);
+      const read = readScope(s, { id: s.id, x: s.x, z: s.z }, knows, () => (misread = true));
+      scopes.push(carryOver(read, s, KNOWN.scope));
     } else dropped.other++;
   }
   const generators: GeneratorDoc[] = [];
@@ -320,7 +388,7 @@ export function readDoc(raw: unknown): ReadResult {
   const boardTypes = new Map(boards.map((b) => [b.id, b.type]));
   const supplyIds = new Set(supplies.map((s) => s.id));
   const meterIds = new Set(meters.map((m) => m.id));
-  const scopeIds = new Set(scopes.map((s) => s.id));
+  const scopeHoles = new Map(scopes.map((s) => [s.id, holesOf(s)]));
   const generatorIds = new Set(generators.map((g) => g.id));
   const hole = (r: unknown): HoleRef | null => {
     if (!isObject(r) || typeof r.board !== 'string' || typeof r.hole !== 'string') return null;
@@ -331,8 +399,8 @@ export function readDoc(raw: unknown): ReadResult {
         ? !!SUPPLY_HOLES.hole(r.hole)
         : meterIds.has(r.board)
           ? !!METER_HOLES.hole(r.hole)
-          : scopeIds.has(r.board)
-            ? !!SCOPE_HOLES.hole(r.hole)
+          : scopeHoles.has(r.board)
+            ? !!scopeHoles.get(r.board)!.hole(r.hole)
             : generatorIds.has(r.board) && !!GENERATOR_HOLES.hole(r.hole);
     return real ? { board: r.board, hole: r.hole } : null;
   };

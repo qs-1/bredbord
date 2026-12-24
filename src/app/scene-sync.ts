@@ -1,7 +1,7 @@
 // Keeps the 3D scene in step with the document, and answers "what's under the cursor?".
 
 import * as THREE from 'three';
-import { BOARD_HEIGHT as H, boardSpec, specOf, TERMINAL_GRID_ROW, type Hole } from '../engine/breadboard';
+import { BOARD_HEIGHT as H, boardSpec, holeOnDesk, specOf, type Hole } from '../engine/breadboard';
 import {
   occupancy,
   type BoardDoc,
@@ -28,14 +28,14 @@ import {
   meterTerminalPos,
   meterToDesk,
 } from '../engine/meter';
-import { isScopeTerminal, SCOPE_HOLES, SCOPE_SIZE } from '../engine/scope';
+import { holesOf, isScopeTerminal, SCOPE_SIZE, type ScopeControl } from '../engine/scope';
 import { InstanceBatcher, piecesBounds, type Piece } from '../view/batcher';
 import { boardPiece } from '../view/board';
 import { partObstacles, partPieces } from '../view/components';
 import type { View } from '../view/view';
 import { SupplyLayer, supplyObstacles, type SupplyKnob } from '../view/supply';
 import { MeterLayer, meterObstacles } from '../view/meter';
-import { ScopeLayer, scopeObstacle, type ScopeControl } from '../view/scope';
+import { ScopeLayer, scopeObstacle } from '../view/scope';
 import { GeneratorLayer, generatorObstacles, type GeneratorControl } from '../view/generator';
 import { DressThread } from '../view/dress-thread';
 import DressWorker from '../view/dress-worker?worker&inline';
@@ -75,9 +75,6 @@ export interface ItemRef {
   /** A signal generator's knob or key, if that's what's under the ray. */
   setting?: GeneratorControl;
 }
-
-/** Rows a to j, counted from 0 with the channel between them. */
-const ROWS_ACROSS = TERMINAL_GRID_ROW.j;
 
 interface PartEntry {
   signature: string;
@@ -398,8 +395,8 @@ export class SceneSync {
       return isGeneratorTerminal(ref.hole) ? this.generators.post(generator, ref.hole, tipped) : null;
     }
     const board = this.boards.get(ref.board);
-    const hole = board && specOf(board).hole(ref.hole);
-    return board && hole ? new THREE.Vector3(board.x + hole.x, H, board.z + hole.z) : null;
+    const at = board && holeOnDesk(board, ref.hole);
+    return at ? new THREE.Vector3(at.x, H, at.z) : null;
   }
 
   /** Redraws push buttons that are pressed, and marks the ones held down. */
@@ -454,8 +451,8 @@ export class SceneSync {
 
   /** The row a hole is in as the board lies on the desk, counted from the back: on a turned board, a is where j was. */
   rowSeen(ref: HoleRef): number | undefined {
-    const row = this.hole(ref)?.row;
-    return row !== undefined && this.boards.get(ref.board)?.turned ? ROWS_ACROSS - row : row;
+    const board = this.boards.get(ref.board);
+    return board ? holeOnDesk(board, ref.hole)?.row : this.hole(ref)?.row;
   }
 
   /** A part's placement in the world (its pieces share it). */
@@ -556,7 +553,7 @@ export class SceneSync {
     };
     for (const supply of this.supplyDocs.values()) consider(supply.id, supply.x, supply.z, SUPPLY_HOLES.holes);
     for (const meter of this.meterDocs.values()) consider(meter.id, meter.x, meter.z, METER_HOLES.holes);
-    for (const scope of this.scopeDocs.values()) consider(scope.id, scope.x, scope.z, SCOPE_HOLES.holes);
+    for (const scope of this.scopeDocs.values()) consider(scope.id, scope.x, scope.z, holesOf(scope).holes);
     for (const g of this.generatorDocs.values()) consider(g.id, g.x, g.z, GENERATOR_HOLES.holes);
     return candidate.value?.hit ?? null;
   }

@@ -49,6 +49,78 @@ describe('reading saved circuits', () => {
     expect(notes).toHaveLength(1);
   });
 
+  describe('with a four-channel scope', () => {
+    const scoped = (set: object, hole = 'CH3'): Record<string, unknown> => ({
+      ...createDoc(),
+      scopes: [{ id: 'o1', x: 0, z: -90, timebase: 0.5, voltsPerDiv: 1, ...set }],
+      wires: [{ id: 'w1', a: { board: 'o1', hole }, b: { board: 'b1', hole: 'a1' }, color: 'blue' }],
+    });
+    const back = (raw: unknown) => {
+      const r = readDoc(JSON.parse(JSON.stringify(raw)));
+      if ('error' in r) throw new Error(r.error);
+      return r;
+    };
+
+    it('reads it back exactly as saved, with everything on it set', () => {
+      const set = {
+        ...{ channels: 4, voltsPerDiv: 10, voltsPerDiv2: 0.05, voltsPerDiv3: 10, voltsPerDiv4: 2 },
+        ...{ wide1: true, wide3: true, offset3: -1.4, offset4: 3, off2: true, off4: true },
+        ...{ ac3: true, ac4: true, flip1: true, flip3: true, chosen: 'CH3' },
+        trigger: { source: 'CH4', edge: 'fall', mode: 'normal', level: -72 },
+        fft: { source: 'CH3', top: 5000, log: true, volts: true },
+      };
+      for (const hole of ['CH3', 'CH4']) {
+        const doc = scoped(set, hole);
+        const r = back(doc);
+        expect(r.doc.scopes).toEqual(doc.scopes);
+        expect(r.doc.wires).toEqual(doc.wires);
+        expect(r).toMatchObject({ notes: [], whole: true });
+      }
+    });
+
+    it('has no third socket on one with two', () => {
+      const r = back(scoped({}));
+      expect(r.doc.wires).toEqual([]);
+      expect(r.whole).toBe(false);
+      expect(back(scoped({}, 'CH2')).whole).toBe(true);
+    });
+
+    it('never writes over a newer version’s settings it can only come near', () => {
+      const trigger = { source: 'CH1', edge: 'rise', mode: 'auto' };
+      const fft = { source: 'CH1', top: 5000 };
+      for (const beyond of [
+        { channels: 8 },
+        { channels: 'four' },
+        { voltsPerDiv: 50 },
+        { voltsPerDiv: 20 },
+        { voltsPerDiv2: 0.001 },
+        { timebase: 1e-7 },
+        { trigger: { ...trigger, source: 'CH3' } },
+        { channels: 4, trigger: { ...trigger, source: 'CH9' } },
+        { channels: 4, chosen: 'CH9' },
+        { fft: { ...fft, source: 'CH3' } },
+        { fft: { ...fft, top: 1e9 } },
+      ])
+        expect(back(scoped(beyond, 'CH1')).whole, JSON.stringify(beyond)).toBe(false);
+      // Older versions had steps between ours.
+      expect(back(scoped({ voltsPerDiv: 3, timebase: 0.03, trigger, fft }, 'CH1')).whole).toBe(true);
+    });
+
+    it('hands back what it doesn’t know inside the trigger and the frequencies', () => {
+      const trigger = { source: 'CH1', edge: 'rise', mode: 'auto', holdoff: 0.1 };
+      const fft = { source: 'CH2', top: 5000, window: 'flat top' };
+      const r = back(scoped({ trigger, fft, invert: 'soon' }, 'CH1'));
+      expect(r.doc.scopes![0]).toMatchObject({ trigger, fft, invert: 'soon' });
+      expect(r.whole).toBe(true);
+    });
+
+    it('forgets 20 V a division where an older version has turned it to something else since', () => {
+      const r = back(scoped({ voltsPerDiv: 5, wide1: true, wide2: true }, 'CH1'));
+      expect(r.doc.scopes).toEqual([{ id: 'o1', x: 0, z: -90, timebase: 0.5, voltsPerDiv: 5 }]);
+      expect(r.whole).toBe(true);
+    });
+  });
+
   it('turns away things that aren’t circuits, and circuits from a newer version', () => {
     for (const junk of [null, 42, 'circuit', [], {}, { version: 1 }, { version: '1', boards: [] }])
       expect('error' in readDoc(junk)).toBe(true);
