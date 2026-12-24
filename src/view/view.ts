@@ -12,7 +12,7 @@ import { holeFlat, setHoleDepth } from './holes';
 import { BOARD_LAYER, Lens } from './lens';
 import { LIGHT_DIRECTION } from './materials';
 import { disposeStudio, studio } from './studio';
-import { setMaxAnisotropy } from './textures';
+import { setTextureLimits } from './textures';
 import { meet } from './warm';
 
 const ANGLED = new THREE.Vector3(0, 0.82, 0.57).normalize();
@@ -253,7 +253,7 @@ export class View {
     // The light never moves, so shadows only need redrawing when the circuit changes.
     r.shadowMap.autoUpdate = false;
     this.renderer = r;
-    setMaxAnisotropy(r.capabilities.getMaxAnisotropy());
+    setTextureLimits(r.capabilities.getMaxAnisotropy(), r.capabilities.maxTextureSize);
 
     const s = this.scene;
     if (!transparent) s.background = this.background;
@@ -422,11 +422,14 @@ export class View {
   }
 
   /**
-   * The same picture, but of `box` (the boards) seen from straight above and as large as fits, whatever
-   * the camera is looking at. The camera goes back to where it was, and nothing else hears of the move.
+   * The same picture, but of what's in `area` (the boards) in 2D and as large as fits, whatever the camera is
+   * looking at: from straight above in 3D there'd be nothing of the instruments but their lids. `area` is asked
+   * once they lie as they do there. The view goes back to how it was.
    */
-  pictureAbove(box: THREE.Box3): string {
-    if (box.isEmpty()) return this.picture();
+  pictureAbove(area: () => THREE.Box3): string {
+    if (area().isEmpty()) return this.picture();
+    this.turnTo(1);
+    const { flat } = this;
     const position = this.camera.position.clone();
     const target = this.controls.target.clone();
     const tween = this.tween;
@@ -438,9 +441,11 @@ export class View {
     this.capturing = true;
     this.framing = true;
     try {
-      this.fit(box, false, true);
+      this.setMode(true, false);
+      this.fit(area(), false);
       return this.picture();
     } finally {
+      this.setMode(flat, false);
       this.framing = false;
       this.lamp = lamp;
       this.light();

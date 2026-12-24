@@ -37,8 +37,11 @@ function drawBreadboardHole(g: CanvasRenderingContext2D, cx: number, cy: number,
 }
 
 let maxAnisotropy = 1;
-export function setMaxAnisotropy(n: number): void {
-  maxAnisotropy = n;
+let maxSize = 4096;
+/** What the graphics card can do: how sharp a print stays at a slant, and how long a texture can be. */
+export function setTextureLimits(anisotropy: number, size: number): void {
+  maxAnisotropy = anisotropy;
+  maxSize = size;
 }
 
 export function canvas2d(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -79,9 +82,10 @@ export function boardTopTexture(spec: BoardSpec): THREE.CanvasTexture {
   const cached = boardTextures.get(spec.type);
   if (cached) return cached;
 
-  const PX = 20;
   const L = spec.length;
   const W = spec.width;
+  // The longest rails would be 6,000 pixels, more than many phones' graphics cards take.
+  const PX = Math.min(20, maxSize / Math.max(L, W));
   const [canvas, g] = canvas2d(L * PX, W * PX);
   const X = (x: number): number => (x + L / 2) * PX;
   const Z = (z: number): number => (z + W / 2) * PX;

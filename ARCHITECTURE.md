@@ -377,7 +377,7 @@ The parts list is shared too: `src/ui/catalogue.ts` is the one list of parts and
 site's Library builds from it, and `build:desk` writes it into the app as
 `mobile/src/generated/catalogue.ts`. It also draws every part picture to a PNG in
 `mobile/assets/parts/` (listed in `mobile/src/generated/images.ts`), so the phone shows images rather
-than building SVGs.
+than building SVGs, and copies the examples' pictures (`public/examples/`) into `mobile/assets/examples/`.
 
 ### The phone site
 
@@ -408,10 +408,10 @@ A circuit row has a visibility: `private` (only its owner can read it), `link` (
 link code, through `circuit_by_link`) or `public` (in Community). The phone keeps every circuit of
 a signed-in account in that account, private ones too, so signing in elsewhere brings them back:
 changes go up a few seconds after they're made, and the account's copies come down on sign-in and
-when the app returns to the front, newest edit winning. Pictures are JPEGs in a public storage
+when the app returns to the front. Pictures are JPEGs in a public storage
 bucket, each person writing only their own folder. On the website, a shared circuit open on the desk
-gets a picture from straight above, with its boards framed, each time a change of it is saved
-(`View.pictureAbove`). A picture framed by hand in the app (`picture_custom`) is never replaced; a
+gets a picture in 2D, with everything on it framed and the bench tools face up, each time a change of it is
+saved (`View.pictureAbove`). A picture framed by hand in the app (`picture_custom`) is never replaced; a
 shared circuit not opened on the desk since keeps whatever picture it had (or the drawing of its
 biggest part).
 
@@ -498,7 +498,7 @@ the phone's `mobile/src/community.ts`.
   them all, private ones too, to open, edit, share or delete, signed in or not. Signed in, its Liked
   filter shows the public circuits you've liked, the last liked first. Each tab has its own
   circuit on the desk, and the list is read again when another tab changes it. Each card shows the circuit's
-  picture: the desk takes one from straight above a few seconds after the circuit settles (and when
+  picture: the desk takes one in 2D a few seconds after the circuit settles (and when
   it's switched away from or the tab is left), kept in IndexedDB (`src/app/pictures.ts`) and sent up
   to the account, private circuits too, as the phone does. A circuit never yet open on the desk shows
   the account's picture, or else its biggest part. Circuits kept aside by the first version of shared links join the

@@ -587,7 +587,10 @@ export class UI {
     // One that can't all be shown keeps the picture it has.
     if (!isWhole(id)) return;
     if (c.picture && c.picture >= c.changed) return;
-    void setLocalPicture(id, this.view.pictureAbove(this.sync.boardsBox()));
+    void setLocalPicture(
+      id,
+      this.view.pictureAbove(() => this.sync.boardsBox()),
+    );
   }
 
   /** Puts one of My circuits on the desk. Settles once it's there, or once it's asked about this one. */
