@@ -11,6 +11,7 @@ export function refPrefix(def: PartDef): string {
     case 'nano':
     case 'lcd':
     case 'pico':
+    case 'esp32':
     case 'tft':
     case 'amp':
       return 'U';

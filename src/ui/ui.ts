@@ -69,6 +69,7 @@ const accountReady = (): Promise<Account> =>
   });
 import { programmable } from '../code/programs';
 import { CodePanel } from './codepanel';
+import { PageWindow } from './page-window';
 import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
 import { whileBusy } from '../loading';
@@ -108,6 +109,7 @@ export class UI {
   private readonly selectionBar: SelectionBar;
   private readonly dock: Dock;
   private readonly code: CodePanel;
+  private readonly page: PageWindow;
   private readonly schematic: SchematicView;
   private toastTimer = 0;
   private wiresHidden = false;
@@ -143,6 +145,7 @@ export class UI {
       (text) => this.toast(text),
       () => this.refresh(),
     );
+    this.page = new PageWindow($('#desk'), sim, PHONE);
     this.dock = new Dock(store, sync, sim, tools);
     let wasPlayOnly = false;
     this.schematic = new SchematicView(
@@ -168,6 +171,7 @@ export class UI {
         sync,
         toast: (m, ms) => this.toast(m, ms),
         openCode: (id) => this.code.open(id),
+        openPage: (id) => this.page.open(id),
         showBus: () => this.dock.show('bus'),
       },
       (color) => (this.library.ledColor = color),
@@ -1456,6 +1460,7 @@ export class UI {
     this.issues.refresh();
     this.hover.refresh();
     this.code.refresh();
+    this.page.refresh();
     $('#code').classList.toggle('on', this.code.isOpen);
     const name = $<HTMLInputElement>('#name');
     if (document.activeElement !== name) {

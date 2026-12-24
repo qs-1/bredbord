@@ -1,12 +1,15 @@
-// A Nano or a Pico at one end of a breadboard running a program, and parts from column 34 on wired to it by the
+// A Nano, a Pico or an ESP32 at one end of a breadboard running a program, and parts from column 34 on wired to it by the
 // names of their pins: what a person would build to try a part.
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { gunzipSync } from 'node:zlib';
 import { driversFor } from '../../src/code/pico/drivers';
 import { createDoc, type CircuitDoc, type PartDoc } from '../../src/engine/circuit';
 import { Connectivity } from '../../src/engine/netlist';
-import { NANO_PIN_NAMES, PARTS, PICO_PIN_NAMES } from '../../src/engine/parts';
+import { BOARDS, type BoardKind } from '../../src/engine/boards';
+import { dipFootprint, dipPinHoles, PARTS } from '../../src/engine/parts';
+import { setEsp32Files } from '../../src/engine/sim/esp32/chip';
 import { setPicoFiles } from '../../src/engine/sim/pico/chip';
 import { Simulator, type SimResult } from '../../src/engine/sim/simulator';
 import { h } from './bench';
@@ -23,6 +26,18 @@ export function usePico(): void {
   });
 }
 
+/** The ESP32's files, unpacked as the app has them. */
+export function useEsp32(): void {
+  const file = (name: string): Uint8Array => new Uint8Array(gunzipSync(readFileSync(`public/esp32/${name}.gzip`)));
+  const core = WebAssembly.compile(file('core.wasm') as Uint8Array<ArrayBuffer>);
+  setEsp32Files({
+    core: () => core,
+    rom: async () => file('rom.elf'),
+    firmware: async () => file('micropython.bin'),
+    drivers: driversFor,
+  });
+}
+
 /** A part to put on the board: its pins go in row a, side by side from its own column, unless said otherwise. */
 export interface OnBoard extends Partial<Omit<PartDoc, 'pins'>> {
   def: string;
@@ -32,12 +47,16 @@ export interface OnBoard extends Partial<Omit<PartDoc, 'pins'>> {
 }
 
 /** Where each of the board's pins can be wired to, on a strip with three holes to spare. */
-const holesOf = (board: 'nano' | 'pico'): Map<string, string[]> => {
+const holesOf = (board: BoardKind): Map<string, string[]> => {
   const spare = (rows: string, col: number): string[] => [...rows].map((row) => `${row}${col}`);
   const all = new Map<string, string[]>();
   const add = (name: string, holes: string[]): void => void all.set(name, [...(all.get(name) ?? []), ...holes]);
-  if (board === 'nano') NANO_PIN_NAMES.forEach((name, i) => add(name, spare('bcde', i + 1)));
-  else PICO_PIN_NAMES.forEach((name, i) => add(name, i < 20 ? spare('ij', i + 1) : spare('ab', 40 - i)));
+  const { pins } = BOARDS[board];
+  const half = pins.length / 2;
+  // An ESP32 board leaves one hole free by each pin.
+  const [near, far] = board === 'esp32' ? ['j', 'a'] : ['ij', 'ab'];
+  if (board === 'nano') pins.forEach((name, i) => add(name, spare('bcde', i + 1)));
+  else pins.forEach((name, i) => add(name, i < half ? spare(near, i + 1) : spare(far, 2 * half - i)));
   return all;
 };
 
@@ -49,15 +68,15 @@ export class Rig {
   private pressed: ReadonlySet<string> = new Set();
 
   constructor(
-    readonly board: 'nano' | 'pico',
+    readonly board: BoardKind,
     program: string,
     parts: readonly OnBoard[],
   ) {
     this.free = holesOf(board);
     const pins =
       board === 'nano'
-        ? NANO_PIN_NAMES.map((_, i) => h(`a${i + 1}`))
-        : PICO_PIN_NAMES.map((_, i) => h(i < 20 ? `h${i + 1}` : `c${40 - i}`));
+        ? BOARDS.nano.pins.map((_, i) => h(`a${i + 1}`))
+        : dipPinHoles(dipFootprint(PARTS[board])!, 1, false).map(({ row, col }) => h(`${row}${col}`));
     this.doc.parts.push({
       id: 'mcu',
       def: board,
@@ -89,12 +108,16 @@ export class Rig {
     return this;
   }
 
+  /** A hole joined to a pin of the board's, one nothing is in yet. */
+  hole(name: string): string {
+    return this.free.get(name)!.shift()!;
+  }
+
   /** The column a pin of the board's is in, by name. */
   column(name: string): number {
-    const i = (this.board === 'nano' ? NANO_PIN_NAMES : PICO_PIN_NAMES).findIndex(
-      (pin) => pin === name || pin.startsWith(`${name}/`),
-    );
-    return this.board === 'nano' ? i + 1 : i < 20 ? i + 1 : 40 - i;
+    const { pins } = BOARDS[this.board];
+    const i = pins.findIndex((pin) => pin === name || pin.startsWith(`${name}/`));
+    return this.board === 'nano' || i < pins.length / 2 ? i + 1 : pins.length - i;
   }
 
   start(): this {
@@ -128,7 +151,7 @@ export class Rig {
   async until(what: string | (() => boolean), seconds = 2): Promise<this> {
     const there = typeof what === 'string' ? () => this.serial.includes(what) : what;
     // A Pico's program loads by itself, in real time.
-    for (let i = 0; this.board === 'pico' && !this.now.mcus.get('mcu')?.serial && i < 100 && !there(); i++) {
+    for (let i = 0; this.board !== 'nano' && !this.now.mcus.get('mcu')?.serial && i < 100 && !there(); i++) {
       this.sim.advance(0.002);
       await new Promise((r) => setTimeout(r, 5));
     }

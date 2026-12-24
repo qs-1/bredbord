@@ -883,7 +883,7 @@ export class View {
     // A picture keeps the 4:3 middle of the canvas (see `picture`), whatever panels the app has up.
     if (this.framing) return { aspect: 4 / 3, covered: 0, below: 0, visible: Math.min(1, (w * 3) / 4 / h) };
     const covered = THREE.MathUtils.clamp(this.coveredRight(), 0, w / 2);
-    const below = THREE.MathUtils.clamp(this.coveredBottom(), 0, h / 2);
+    const below = THREE.MathUtils.clamp(this.coveredBottom(), 0, h * 0.6);
     return { aspect: (w - covered) / (h - below), covered, below, visible: (h - below) / h };
   }
 

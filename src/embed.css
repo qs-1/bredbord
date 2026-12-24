@@ -3,6 +3,15 @@
 
 :root {
   --ink: #1f1d1a;
+  --ink-2: #57524a;
+  --line: rgba(31, 29, 26, 0.1);
+  --bar: #fbfaf7;
+  --raised: #f0eee9;
+  --r: 6px;
+  --r-card: 10px;
+  --dh: 0px;
+  --pw: 0px;
+  --u: 2px;
   --line-2: rgba(31, 29, 26, 0.2);
   --card: #ffffff;
   --desk: #e9e7e1;

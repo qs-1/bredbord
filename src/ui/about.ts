@@ -266,6 +266,10 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'A Raspberry Pi board around the RP2040: two Arm Cortex-M0+ cores, 264 KB of RAM and 2 MB of flash. Here it runs Doom, or any .uf2 you load, with a TFT screen on its SPI pins and an I2S amplifier for the sound.',
     datasheet: 'https://datasheets.raspberrypi.com/pico/pico-datasheet.pdf',
   },
+  esp32: {
+    text: 'A NodeMCU-32S: an ESP32 with two cores at up to 240 MHz, 520 KB of RAM, 4 MB of flash and WiFi. Here it runs MicroPython, and there’s a network for it to join, “Bredbord” with the password “breadboard”; the pages it serves open beside the desk. Its pins take 3.3 V. P34 to P39 only read, and with WiFi on, voltages can be read on P32 to P39 only.',
+    datasheet: 'https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf',
+  },
   'tft-st7735': {
     text: 'A 1.8" colour screen of 160 × 128 pixels, run by an ST7735 controller. Pixels arrive over SPI (SCL and SDA) while CS is low; DC says whether a byte is a command or data, and BL lights it.',
     datasheet: 'https://www.displayfuture.com/Display/datasheet/controller/ST7735.pdf',

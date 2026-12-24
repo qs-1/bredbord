@@ -17,12 +17,14 @@ import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/part
 import { MODULE_MODELS, type ModuleState } from '../engine/sim/modules';
 import { UsbSerial } from '../engine/sim/modules/usb-serial';
 import { setWallClock } from '../engine/sim/modules/ds3231';
+import { isBoard } from '../engine/boards';
 import { setDeskLamp } from '../engine/sim/modules/photoresistor';
 import { setRun } from '../engine/sim/open-pin';
 import type { Cpu65 } from '../engine/sim/cpu65';
 import { Ear, headphones } from '../engine/sim/ear';
 import { soundSince, type Sounding } from '../engine/sim/sound';
 import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pico/chip';
+import type { BoardWeb } from '../engine/sim/esp32/web';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
 import { Checker, Hints } from '../engine/check';
@@ -34,12 +36,10 @@ import {
   barMatrix,
   DISPLAY_CENTER,
   ledDome,
-  NANO_LED_COLORS,
-  NANO_LEDS,
-  nanoLedMatrix,
+  boardLedMatrix,
+  boardLights,
   partPieces,
   POWER_LED,
-  type NanoLed,
 } from '../view/components';
 import { Glow, type GlowItem } from '../view/glow';
 import { LcdScreens, type ScreenItem } from '../view/lcd-screen';
@@ -48,6 +48,7 @@ import { ModuleViews, type ModuleItem } from '../view/modules';
 import { TftScreens, type TftItem } from '../view/tft-screen';
 import { liveIn } from '../engine/live-in';
 import type { LiveSound } from './live/live';
+import './esp32/host';
 import { AmpSound, isMuted, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
 import { LED_HEX } from '../view/materials';
 import type { View } from '../view/view';
@@ -375,18 +376,17 @@ export class Simulation {
     return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'power');
   }
 
-  /** Arduino Nanos, which power the board over USB. */
-  get nanos(): PartDoc[] {
-    return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'nano');
+  /** Microcontroller boards, which power the circuit over their USB. */
+  get mcuBoards(): PartDoc[] {
+    return this.store.doc.parts.filter((p) => isBoard(PARTS[p.def]?.kind));
   }
 
-  /** Raspberry Pi Picos, which power the board over USB like a Nano. */
   get picoParts(): PartDoc[] {
     return this.store.doc.parts.filter((p) => PARTS[p.def]?.kind === 'pico');
   }
 
-  /** What Pico `id` is doing, while the simulation runs. */
-  picoStatus(id: Id): string {
+  /** What a Pico or an ESP32 is doing, while the simulation runs. */
+  boardStatus(id: Id): string {
     if (!this.started || !this.result.live) return '';
     const mcu = this.result.mcus.get(id);
     if (!mcu) return 'Starting';
@@ -397,6 +397,11 @@ export class Simulation {
     const speed = this.speed * pace;
     if (speed < 0.95) return `Running at ${speed.toFixed(2)}× real time`;
     return cpu < 0.97 ? `Running, its processor at ${Math.round(cpu * 100)}%` : 'Running';
+  }
+
+  /** The network a board with WiFi is on, for a browser on it; null while it isn't running. */
+  webOf(id: Id): BoardWeb | null {
+    return this.started && this.result.live ? this.sim.webOf(id) : null;
   }
 
   picoFirmwareName(id: Id): string | null {
@@ -523,6 +528,10 @@ export class Simulation {
     return own ? this.moduleFaults(own.id).join('. ') : 'It needs a TFT screen wired to it';
   }
 
+  /** Whether part `id` is still on the desk. */
+  hasPart(id: Id): boolean {
+    return !!this.partOf(id);
+  }
   private partOf(id: Id): PartDoc | undefined {
     return this.store.doc.parts.find((p) => p.id === id);
   }
@@ -618,7 +627,7 @@ export class Simulation {
     }
     const plays = [
       ...[started, !paused, !this.stillHeld, !isMuted(), this.timeScale === 1, this.result.live],
-      ...[!this.nanos.length, !this.picoParts.length, gives.some((g) => !g.off)],
+      ...[!this.mcuBoards.length, gives.some((g) => !g.off)],
       ...[!!listening || doc.parts.some((p) => MODULE_MODELS[p.def]?.hears || p.def.startsWith('buzzer'))],
     ].every(Boolean);
     const at = this.probes.find((p) => p.id === listening?.probe)?.at ?? null;
@@ -647,8 +656,7 @@ export class Simulation {
     if (
       on &&
       !this.powerModules.length &&
-      !this.nanos.length &&
-      !this.picoParts.length &&
+      !this.mcuBoards.length &&
       !this.store.doc.supplies?.length &&
       !this.store.doc.generators?.length
     )
@@ -1352,21 +1360,20 @@ export class Simulation {
           center: POWER_LED.clone().applyMatrix4(matrix),
         });
         key += `${part.id};`;
-      } else if (def.kind === 'nano') {
+      } else if (isBoard(def.kind)) {
         const mcu = this.result.live ? this.result.mcus.get(part.id) : undefined;
         if (!mcu) continue;
-        const on: Record<NanoLed, boolean> = { pwr: true, l: mcu.led, tx: mcu.tx, rx: false };
-        for (const led of Object.keys(on) as NanoLed[]) {
-          if (!on[led]) continue;
+        boardLights(def.kind, mcu).forEach(({ at, color, on }, i) => {
+          if (!on) return;
           items.push({
             kind: 'small',
-            matrix: nanoLedMatrix(matrix, led),
-            color: LED_HEX[NANO_LED_COLORS[led]],
+            matrix: boardLedMatrix(matrix, at),
+            color: LED_HEX[color],
             level: 1,
-            center: NANO_LEDS[led].clone().applyMatrix4(matrix),
+            center: at.clone().applyMatrix4(matrix),
           });
-          key += `${part.id}.${led};`;
-        }
+          key += `${part.id}.${i};`;
+        });
       } else if (def.kind === 'module') {
         // Its LEDs are drawn with it, so they go away with it while it's carried.
         if (this.sync.isHidden(part.id)) continue;

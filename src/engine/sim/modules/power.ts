@@ -186,7 +186,9 @@ export function regulator(pins: Pins, volts: number, drop: number, limit: number
       if (state === 'low') io.join!(PASS, 2, least);
       else if (state === 'full') io.join!(PASS, limit / Math.max(NEARLY, vin - vout - least), least);
       else io.join!(PASS, 0);
-      io.join!(OUT, state === 'even' ? (r.held ? TINY : OUT_G) : 0, volts);
+      // Short of input it still draws a little from its output, which with nothing on it would be nowhere otherwise.
+      if (state === 'low') io.join!(OUT, TINY, 0);
+      else io.join!(OUT, state === 'even' ? (r.held ? TINY : OUT_G) : 0, volts);
       // What it gives out comes in at its input.
       const taken = boosts ? (r.amps * volts) / (vin * SWITCHER) : r.amps;
       const from = boosts ? 0 : least;

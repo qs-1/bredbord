@@ -41,6 +41,8 @@ import {
   resistorTexture,
   transistorTexture,
 } from './textures';
+import type { BoardKind } from '../engine/boards';
+import { ESP32_LIGHTS, esp32Obstacles, esp32Pieces } from './esp32';
 import { moduleAtRest, modulePieces, moduleObstacles } from './modules';
 import { boxObstacle, capsuleObstacle, discObstacle, LEG_REACH, type Obstacle } from './routing';
 import { block, cached, centroid, HOLE_DEPTH, mergeGeometries, midpoint, placement, turned } from './solids';
@@ -1765,9 +1767,32 @@ function nanoPieces(pins: readonly V[]): Piece[] {
   return pieces;
 }
 
-/** Where to draw a Nano's lit LED: the power module's LED shape, shrunk and moved onto the Nano. */
-export function nanoLedMatrix(part: THREE.Matrix4, led: NanoLed): THREE.Matrix4 {
-  const at = NANO_LEDS[led];
+/** The lights on a microcontroller board: where, what colour, and whether they're on while it runs so. */
+export function boardLights(
+  kind: BoardKind,
+  mcu: { led: boolean; tx: boolean },
+): readonly { at: V; color: LedColor; on: boolean }[] {
+  switch (kind) {
+    case 'nano': {
+      const on: Record<NanoLed, boolean> = { pwr: true, l: mcu.led, tx: mcu.tx, rx: false };
+      return (Object.keys(on) as NanoLed[]).map((led) => ({
+        at: NANO_LEDS[led],
+        color: NANO_LED_COLORS[led],
+        on: on[led],
+      }));
+    }
+    case 'pico':
+      return [{ at: PICO_LED, color: 'green', on: mcu.led }];
+    case 'esp32':
+      return [
+        { at: ESP32_LIGHTS.power, color: 'red', on: true },
+        { at: ESP32_LIGHTS.led, color: 'blue', on: mcu.led },
+      ];
+  }
+}
+
+/** Where to draw a board's lit LED, `at` in its frame: the power module's LED shape, shrunk and moved there. */
+export function boardLedMatrix(part: THREE.Matrix4, at: V): THREE.Matrix4 {
   return part
     .clone()
     .multiply(new THREE.Matrix4().makeTranslation(at.x, at.y - 0.3, at.z))
@@ -2132,6 +2157,8 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
       return lcdPieces(pins);
     case 'pico':
       return picoPieces(pins);
+    case 'esp32':
+      return esp32Pieces(pins);
     case 'tft':
       return tftPieces(pins);
     case 'amp':
@@ -2426,6 +2453,8 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
         boxObstacle(c.x - 3.5 * PITCH, c.x + 3.5 * PITCH, c.z - 1.25, c.z + 1.25, H + AMP.spacer),
       ];
     }
+    case 'esp32':
+      return esp32Obstacles(pins);
     case 'pico': {
       const c = centroid(pins);
       const half = PICO.length / 2 + 1;

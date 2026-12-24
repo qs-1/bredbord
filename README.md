@@ -30,6 +30,7 @@ On a phone, the site opens the app's own screens in the browser.
 - Arduino Nano (Arduino C++ compiled in the browser, or ATmega328P `.hex` files), with the libraries people use for these parts: Adafruit's, FastLED, NewPing, IRremote, Keypad, MD_Parola and more
 - A bench supply, a signal generator that can also play a guitar, drums, a sound file, or your own guitar or microphone live, a multimeter, a two-channel oscilloscope and logic probes
 - Raspberry Pi Pico (MicroPython, or any RP2040 `.uf2`; Doom comes with it)
+- ESP32 (a NodeMCU-32S with MicroPython), on a WiFi network of its own: the web page it serves opens beside the desk
 
 Probes read I2C, SPI, serial and LED data off the wires, and can be listened to: play a guitar into the [fuzz pedal](https://bredbord.vercel.app/app/?example=12) and hear what each part of it does. Any circuit can be seen as a schematic, and common wiring mistakes are pointed out.
 
@@ -38,6 +39,8 @@ Probes read I2C, SPI, serial and LED data off the wires, and can be listened to:
 The [6502 with BASIC](https://bredbord.vercel.app/app/?example=13) example is a whole computer: 32K of ROM, 16K of RAM, a serial port and eight lights, running Microsoft's own BASIC from 1978. Type a program into its terminal and it runs on the chips on the breadboards.
 
 ![Typing a BASIC program into the 6502 computer's terminal: it prints square roots while a light runs along the bar graph](media/basic.gif)
+
+The [WiFi lamp](https://bredbord.vercel.app/app/?example=14) is an ESP32 with a ring of lights and a web page to set them from, served by the program on the board.
 
 ## Accuracy
 
@@ -60,4 +63,4 @@ Issues and pull requests are welcome!
 
 ## License
 
-MIT. Third-party libraries, fonts and the firmware the Pico runs are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT. Third-party libraries, fonts and the firmware the Pico and the ESP32 run are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

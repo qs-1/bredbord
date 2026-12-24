@@ -736,6 +736,25 @@ function pico(def: PartDef & { kind: 'pico' }): Sym {
   );
 }
 
+function esp32(def: PartDef & { kind: 'esp32' }): Sym {
+  const names = pinNames(def);
+  const at = (i: number): BoxPin => ({ pins: [i], name: names[i] });
+  const all = names.map((_, i) => i);
+  const gpio = all.filter((i) => /^P\d/.test(names[i])).sort((a, b) => num(names[a]) - num(names[b]));
+  const half = Math.ceil(gpio.length / 2);
+  // The ones its own memory is on go last, out of the way.
+  const own = all.filter((i) => /^(SD\d|CMD|CLK)$/.test(names[i]));
+  return box(
+    {
+      left: [...gpio.slice(0, half), ...own.slice(0, 3)].map(at),
+      right: [...gpio.slice(half), names.indexOf('EN'), ...own.slice(3)].map(at),
+      top: ['5V', '3V3'].map((n) => at(names.indexOf(n))),
+      bottom: [{ pins: all.filter((i) => names[i] === 'GND'), name: 'GND' }],
+    },
+    'ESP32',
+  );
+}
+
 function tft(def: PartDef & { kind: 'tft' }): Sym {
   const names = pinNames(def);
   const at = (n: string): BoxPin => ({ pins: [names.indexOf(n)], name: n });
@@ -827,6 +846,8 @@ export function partSymbol(part: PartDoc): Sym | null {
       return lcd(def);
     case 'pico':
       return pico(def);
+    case 'esp32':
+      return esp32(def);
     case 'tft':
       return tft(def);
     case 'amp':

@@ -266,6 +266,20 @@ pins and keys in its binary info, read from the .uf2 (`src/engine/sim/pico/progr
 (`src/engine/sim/pico/wiring.ts`) and the keys, which reach it over USB serial while the Pico or its
 screen is selected or the screen is shown big (`src/ui/pico-screen.ts`).
 
+**The ESP32** (`src/engine/sim/esp32/`) is a NodeMCU-32S: [esp32sim](https://github.com/mikroverk/esp32sim), built to
+WebAssembly with a layer of our own (`native/esp32/`), running Espressif's boot ROM and the official MicroPython. What
+it shares with the Pico is in `src/engine/sim/board/`: `BoardRun` runs a chip ahead of the circuit, lands its changes at
+their moments and hands whole buses over, `core.ts` is what a chip has to offer for that, and the Code panel's side of
+MicroPython is the same for both. An I2C bus with only parts that take whole bytes goes a byte at a time, each part
+still seeing every bit (`BoardRun.wholeStep`).
+
+Its WiFi has one access point, "Bredbord", and nobody on it but the board and us. `BoardWeb` (`esp32/web.ts`) makes a
+TCP connection to the board and asks for a page as a browser would, in circuit time. `src/ui/page-window.ts` shows it: a
+sandboxed frame made from the answer (`board-page.ts`), its scripts, styles and pictures fetched from the board first,
+and its links, forms and `fetch` calls sent back out to be asked of the board. The frame has no origin and a policy
+that lets it fetch nothing, so a page can reach the board and nothing else. The app shows the same window over its desk
+(message `page`).
+
 **Problems.** The simulator also reports: a chip with no power, outputs fighting, too much current
 through an LED, a transistor or a chip's output pin, a chip's supply above its absolute maximum, an
 electrolytic capacitor in backwards, a short across the supply, a bench supply at its current limit,

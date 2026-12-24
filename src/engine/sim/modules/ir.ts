@@ -51,6 +51,8 @@ function message(command: number): number[] {
 }
 const STILL = [LEAD, STILL_GAP, BURST];
 
+/** What the remote takes to be sure a key is down. A chip that runs ahead of the circuit hears the first burst on time. */
+const NOTICE = 5e-3;
 /** The least time between the end of one key's message and the start of another's, seconds. */
 const APART = 0.02;
 
@@ -77,7 +79,7 @@ export class IrReceiver implements ModuleState {
     while (this.next < this.edges.length && this.edges[this.next] <= now) this.next++;
     if (this.next === this.edges.length) {
       if (this.due) {
-        this.send(message(REMOTE_KEYS[this.due]), Math.max(io.now, (this.edges.at(-1) ?? -Infinity) + APART));
+        this.send(message(REMOTE_KEYS[this.due]), Math.max(io.now + NOTICE, (this.edges.at(-1) ?? -Infinity) + APART));
         this.due = null;
       } else if (this.key && now >= this.began + EVERY) this.send(STILL, this.began + EVERY);
     }

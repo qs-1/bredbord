@@ -238,6 +238,15 @@ export const PICTURES = {
   pico:
     `<rect x="4" y="14" width="56" height="20" rx="1.5" fill="#2a8a4a"/><rect x="1" y="20" width="7" height="8" rx="1" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="27" y="19" width="10" height="10" rx=".8" fill="#262422"/>` +
     many(20, (i) => sq(8 + i * 2.6, 15.6, 1.1, '#e5c86b') + sq(8 + i * 2.6, 31.2, 1.1, '#e5c86b')),
+  // An ESP32 board: black, its radio module with the aerial at the left, its USB socket at the right.
+  esp32:
+    `<rect x="4" y="11" width="56" height="26" rx="1.5" fill="#26282b"/><rect x="4.5" y="14.5" width="29" height="19" rx=".6" fill="#121315"/>` +
+    `<path d="M9.8 17H6.2v3h2.6v3H6.2v3h2.6v3H6.2v2.4h3.6" fill="none" stroke="#d8b45a" stroke-width=".9"/>` +
+    `<rect x="11.5" y="16" width="20.5" height="16" rx=".9" fill="#c9ccd0" stroke="#8d9197" stroke-width=".5"/>` +
+    `<rect x="54.5" y="20" width="7.5" height="8" rx="1" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="44.5" y="21" width="6" height="6" rx=".5" fill="#121315"/>` +
+    sq(39.5, 16.5, 1.9, '#d8362c') +
+    sq(43.5, 16.5, 1.9, '#3f8cff') +
+    many(19, (i) => sq(5.6 + i * 2.83, 12.3, 1.2, '#e5c86b') + sq(5.6 + i * 2.83, 34.5, 1.2, '#e5c86b')),
   // A 1.8" TFT module as it's sold: a blue board, its 8 pins down the right edge, the screen in a white frame.
   tft:
     `<rect x="5" y="5" width="54" height="38" rx="1.8" fill="#1f4c86"/><rect x="7" y="16" width="2" height="16" fill="#c9772a"/>` +

@@ -370,6 +370,7 @@ function build(): CatalogueEntry[] {
   module('crystal', 'Crystal', 'Sets a chip’s speed', 'Memory and CPU', 'quartz xtal 1.8432 mhz hc-49 hc49');
   part('nano', 'Arduino Nano', 'Runs sketches', 'Memory and CPU', 'nano', 'atmega328 arduino');
   part('pico', 'Raspberry Pi Pico', 'RP2040', 'Memory and CPU', 'pico', 'rp2040 raspberry uf2 doom');
+  part('esp32', 'ESP32', 'With WiFi', 'Memory and CPU', 'esp32', 'nodemcu wroom espressif wifi web server iot devkit');
   return out;
 }
 

@@ -22,7 +22,7 @@ const SAME: readonly (readonly string[])[] = [
   ['scope', 'oscilloscope'],
   ['speaker', 'buzzer', 'piezo', 'sound'],
   ['cpu', 'processor', 'microprocessor'],
-  ['microcontroller', 'mcu', 'arduino', 'pico'],
+  ['microcontroller', 'mcu', 'arduino', 'pico', 'esp32'],
   ['memory', 'ram', 'eeprom', 'rom'],
   ['inverter', 'inverters', 'not'],
   ['switches', 'multiplexer', 'mux', 'selector'],

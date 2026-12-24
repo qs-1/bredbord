@@ -7,6 +7,7 @@
 // that way makes the result not `whole`: saving it over the original would lose something, so My
 // circuits keeps changes to it as a copy (app/desk-keeper.ts).
 
+import { isBoard } from './boards';
 import { boardSpec, canTurn, isBoardType, type BoardType } from './breadboard';
 import {
   NOTE_MAX,
@@ -382,7 +383,7 @@ export function readDoc(raw: unknown): ReadResult {
       }
       if (Object.keys(around).length) part.around = around;
     }
-    if (p.unplugged === true && (def.kind === 'nano' || def.kind === 'pico')) part.unplugged = true;
+    if (p.unplugged === true && isBoard(def.kind)) part.unplugged = true;
     parts.push(carryOver(part, p, KNOWN.part));
   }
 

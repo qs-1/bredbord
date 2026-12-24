@@ -10,6 +10,7 @@
 // Most of it is in the wiring, looked over once per circuit (the constructor). `hints` adds what only shows as
 // it runs. `Hints` decides when they're shown.
 
+import { BOARDS, boardOf, pinOf } from './boards';
 import { boardSpec, describeHole, type Hole, type TerminalRow } from './breadboard';
 import { holeKey, type CircuitDoc, type HoleRef, type Id, type PartDoc, type WireDoc } from './circuit';
 import type { Connectivity } from './netlist';
@@ -19,8 +20,6 @@ import {
   LED_VF,
   NANO_PIN_NAMES,
   PARTS,
-  PICO_PIN_NAMES,
-  PICO_POWER,
   powerSideVolts,
   RESISTOR_VALUES,
   SEGMENT_PINS,
@@ -29,7 +28,6 @@ import {
 import { CHIP_MODELS } from './sim/chips';
 import { levelsOf, sourcesOf } from './sources';
 import { MODULE_MODELS } from './sim/modules';
-import { NANO_POWER } from './sim/nano';
 import type { Problem, SimResult } from './sim/simulator';
 
 /** Under this an LED is as good as off, amps. */
@@ -148,9 +146,9 @@ function lampsOf(def: PartDef): [number, number][] {
 /** Whether a pin can drive its net: a chip's output, or a microcontroller's I/O pin. */
 function drives({ def, i }: Pin): boolean {
   if (def.kind === 'dip') return !!CHIP_MODELS[def.id]?.outputs.includes(i + 1);
-  if (def.kind === 'nano') return /^[DA]\d/.test(NANO_PIN_NAMES[i]);
   if (def.kind === 'module') return !!MODULE_MODELS[def.id]?.outputs.includes(i + 1);
-  return def.kind === 'pico' && PICO_PIN_NAMES[i].startsWith('GP');
+  const board = boardOf(def);
+  return !!board?.io.test(board.pins[i]);
 }
 
 const list = (names: readonly string[]): string => {
@@ -317,9 +315,9 @@ export class Checker {
     const supply = this.doc.supplies?.[0];
     const board = this.doc.parts.find((p) => p.unplugged);
     if (board && !supply) {
-      const nano = PARTS[board.def]?.kind === 'nano';
+      const facts = boardOf(PARTS[board.def])!;
       return this.say(
-        `The ${nano ? 'Nano' : 'Pico'}’s USB is unplugged, so nothing gets power. Plug it in, or wire a bench supply to its ${nano ? 'VIN' : 'VSYS'} and GND.`,
+        `The ${facts.name}’s USB is unplugged, so nothing gets power. Plug it in, or wire a bench supply to its ${pinOf(facts, facts.feed.pin)} and GND.`,
         { partId: board.id },
       );
     }
@@ -382,12 +380,9 @@ export class Checker {
         if (rail && (hole.rail![1] === '+') === plus && rail.volts > 0 === plus)
           return `Join it to the ${this.railName(at)} with a wire.`;
       }
-    for (const [kind, name, volts] of [
-      ['nano', 'Nano', '5V'],
-      ['pico', 'Pico', '3V3'],
-    ])
+    for (const [kind, board] of Object.entries(BOARDS))
       if (this.doc.parts.some((p) => PARTS[p.def]?.kind === kind))
-        return `Wire it to the ${name}’s ${plus ? volts : 'GND'} pin.`;
+        return `Wire it to the ${board.name}’s ${plus ? pinOf(board, board.plus) : 'GND'} pin.`;
     return `Wire it to the bench supply’s ${plus ? '+' : '−'}.`;
   }
 
@@ -573,8 +568,8 @@ export class Checker {
           at: { partId: part.id },
         });
       const kind = PARTS[part.def]?.kind;
-      if (kind === 'nano') add('the Nano', 'the Nano’s GND', NANO_POWER.gnd);
-      if (kind === 'pico') add('the Pico', 'the Pico’s GND', PICO_POWER.gnd);
+      const board = boardOf(PARTS[part.def]);
+      if (board) add(`the ${board.name}`, `the ${board.name}’s GND`, board.gnd);
       if (kind === 'power') add('the power module', 'the − rail', [2, 4]);
     }
     for (const supply of doc.supplies ?? []) {
@@ -781,13 +776,13 @@ export class Checker {
         const others = (this.pins.get(nets[i]) ?? []).filter((p) => p.part !== part && p.def.kind !== 'capacitor');
         const [mcu] = others;
         if (!rail || this.rails.has(nets[i]) || others.length !== 1) continue;
-        if (mcu.def.kind !== 'nano' && mcu.def.kind !== 'pico') continue;
-        const pico = mcu.def.kind === 'pico';
-        const pin = (pico ? PICO_PIN_NAMES : NANO_PIN_NAMES)[mcu.i];
+        const board = boardOf(mcu.def);
+        if (!board?.analog.test(board.pins[mcu.i])) continue;
+        const pin = pinOf(board, mcu.i + 1);
         // A pin's own pull-up, or one it drives, isn't at the rail.
         const off = (result.volts(part.pins[i]) ?? NaN) - rail.volts;
-        if (!(pico ? /^GP2[678]\b/ : /^A\d/).test(pin) || !(Math.abs(off) < 0.005)) continue;
-        const to = rail.volts > 0 ? 'GND' : pico ? '3V3' : '5V';
+        if (!(Math.abs(off) < 0.005)) continue;
+        const to = rail.volts > 0 ? 'GND' : pinOf(board, board.plus);
         out.push({
           partId: part.id,
           message: `${pin} has only the ${name} on it, so it reads the same whatever happens. Add a 10 kΩ resistor from ${pin} to ${to}.`,
@@ -803,16 +798,16 @@ export class Checker {
     const out: Problem[] = [];
     for (const [id, { unheld }] of result.mcus) {
       const part = this.doc.parts.find((p) => p.id === id);
-      const kind = part && PARTS[part.def]?.kind;
-      if (!part || !unheld?.length) continue;
+      const board = part && boardOf(PARTS[part.def]);
+      if (!board || !unheld?.length) continue;
       const pins = unheld.filter((pin) => !this.dangling.has(this.conn.netOf(part.pins[pin - 1])));
       const tell = (names: string[], what: (names: string, it: string) => string): void => {
         if (names.length)
           out.push({ partId: id, message: what(list(names), names.length > 1 ? 'them' : 'it'), hint: true });
       };
-      if (kind === 'pico')
+      if (board !== BOARDS.nano)
         tell(
-          pins.map((pin) => PICO_PIN_NAMES[pin - 1]),
+          pins.map((pin) => pinOf(board, pin)),
           (names, it) =>
             `The code has ${names} as ${it === 'it' ? 'an input' : 'inputs'}, but nothing holds ${it} high or low. Use Pin.PULL_UP in the code, or a 10 kΩ resistor to 3V3 or GND.`,
         );

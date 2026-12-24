@@ -17,4 +17,5 @@ export const EXAMPLE_LIST: readonly { title: string }[] = [
   { title: 'Low-pass filter' },
   { title: 'Fuzz pedal' },
   { title: '6502 with BASIC' },
+  { title: 'WiFi lamp' },
 ];

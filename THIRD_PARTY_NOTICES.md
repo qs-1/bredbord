@@ -71,3 +71,13 @@ README has the exact commit and the steps; those, with the links here, are its s
 Its game data, at 0x10040000 in the same file, is the Doom shareware episode (`DOOM1.WAD`, © id Software)
 as converted by RP2040 Doom's tools (`doom1.whx`). The shareware episode may be shared freely but is not
 open source.
+
+## ESP32
+
+What an ESP32 runs on is in `public/esp32/`, built by `native/esp32/`:
+
+| Work | License | Copyright |
+| ---- | ------- | --------- |
+| [esp32sim](https://github.com/mikroverk/esp32sim) v0.5.0, the emulator, with the changes in `native/esp32/esp32sim.patch`, in `core.wasm.gzip` | MIT, its text [here](https://github.com/mikroverk/esp32sim/blob/458f461d3ac5a7b7b91a54ca6d6ca82326ffcbb7/LICENSE) | © 2026 Joakim Eriksson (@joakimeriksson), Alice (@aliceisjustplaying) and Mattia Fiumara (@mfiumara) |
+| [ESP32 boot ROM](https://github.com/espressif/esp-rom-elfs), revision 3, in `rom.elf.gzip` | Apache-2.0 | © Espressif Systems |
+| [MicroPython](https://micropython.org/download/ESP32_GENERIC/) v1.29.0 for the ESP32, the official build, in `micropython.bin.gzip` | MIT, with the licenses of what it bundles ([list](https://github.com/micropython/micropython/blob/master/LICENSE)), Espressif's ESP-IDF (Apache-2.0) among them | © Damien P. George and contributors; © Espressif Systems |

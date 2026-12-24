@@ -1,0 +1,287 @@
+{
+  "version": 1,
+  "name": "Example: WiFi lamp",
+  "boards": [
+    {
+      "id": "b1",
+      "type": "bb830",
+      "x": 0,
+      "z": 0
+    }
+  ],
+  "wires": [
+    {
+      "id": "w3",
+      "a": {
+        "board": "b1",
+        "hole": "i34"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j16"
+      },
+      "color": "green",
+      "points": [
+        {
+          "x": -27.94,
+          "z": 11.43
+        },
+        {
+          "x": -27.94,
+          "z": 13.97
+        }
+      ]
+    },
+    {
+      "id": "w4",
+      "a": {
+        "board": "b1",
+        "hole": "h33"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-30"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 12.7,
+          "z": 8.89
+        }
+      ]
+    },
+    {
+      "id": "w5",
+      "a": {
+        "board": "b1",
+        "hole": "g35"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+31"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": 17.78,
+          "z": 6.35
+        }
+      ]
+    },
+    {
+      "id": "w6",
+      "a": {
+        "board": "b1",
+        "hole": "j20"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+16"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": -30.48,
+          "z": 21.59
+        }
+      ]
+    },
+    {
+      "id": "w7",
+      "a": {
+        "board": "b1",
+        "hole": "j15"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-11"
+      },
+      "color": "black"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "def": "esp32",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "i2"
+        },
+        {
+          "board": "b1",
+          "hole": "i3"
+        },
+        {
+          "board": "b1",
+          "hole": "i4"
+        },
+        {
+          "board": "b1",
+          "hole": "i5"
+        },
+        {
+          "board": "b1",
+          "hole": "i6"
+        },
+        {
+          "board": "b1",
+          "hole": "i7"
+        },
+        {
+          "board": "b1",
+          "hole": "i8"
+        },
+        {
+          "board": "b1",
+          "hole": "i9"
+        },
+        {
+          "board": "b1",
+          "hole": "i10"
+        },
+        {
+          "board": "b1",
+          "hole": "i11"
+        },
+        {
+          "board": "b1",
+          "hole": "i12"
+        },
+        {
+          "board": "b1",
+          "hole": "i13"
+        },
+        {
+          "board": "b1",
+          "hole": "i14"
+        },
+        {
+          "board": "b1",
+          "hole": "i15"
+        },
+        {
+          "board": "b1",
+          "hole": "i16"
+        },
+        {
+          "board": "b1",
+          "hole": "i17"
+        },
+        {
+          "board": "b1",
+          "hole": "i18"
+        },
+        {
+          "board": "b1",
+          "hole": "i19"
+        },
+        {
+          "board": "b1",
+          "hole": "i20"
+        },
+        {
+          "board": "b1",
+          "hole": "b20"
+        },
+        {
+          "board": "b1",
+          "hole": "b19"
+        },
+        {
+          "board": "b1",
+          "hole": "b18"
+        },
+        {
+          "board": "b1",
+          "hole": "b17"
+        },
+        {
+          "board": "b1",
+          "hole": "b16"
+        },
+        {
+          "board": "b1",
+          "hole": "b15"
+        },
+        {
+          "board": "b1",
+          "hole": "b14"
+        },
+        {
+          "board": "b1",
+          "hole": "b13"
+        },
+        {
+          "board": "b1",
+          "hole": "b12"
+        },
+        {
+          "board": "b1",
+          "hole": "b11"
+        },
+        {
+          "board": "b1",
+          "hole": "b10"
+        },
+        {
+          "board": "b1",
+          "hole": "b9"
+        },
+        {
+          "board": "b1",
+          "hole": "b8"
+        },
+        {
+          "board": "b1",
+          "hole": "b7"
+        },
+        {
+          "board": "b1",
+          "hole": "b6"
+        },
+        {
+          "board": "b1",
+          "hole": "b5"
+        },
+        {
+          "board": "b1",
+          "hole": "b4"
+        },
+        {
+          "board": "b1",
+          "hole": "b3"
+        },
+        {
+          "board": "b1",
+          "hole": "b2"
+        }
+      ],
+      "source": "# A lamp to set from a web page. Click the ESP32, then Open its web page, and pick a colour.\nfrom machine import Pin\nimport neopixel\nimport network\nimport socket\n\nLEDS = 16\nring = neopixel.NeoPixel(Pin(13), LEDS)\ncolour = (255, 120, 20)\nbright = 40  # percent\non = True\n\n\ndef show():\n    level = bright if on else 0\n    ring.fill(tuple(c * level // 100 for c in colour))\n    ring.write()\n\n\nPAGE = \"\"\"<!doctype html>\n<meta name=\"viewport\" content=\"width=device-width\">\n<title>Lamp</title>\n<style>\nbody { font: 17px sans-serif; max-width: 260px; margin: 24px auto; text-align: center }\ninput, button { width: 100%; height: 44px; margin: 6px 0 18px; font: inherit }\n</style>\n<h1>Lamp</h1>\n<label>Colour <input type=\"color\" id=\"colour\" value=\"#ff7814\"></label>\n<label>Brightness <input type=\"range\" id=\"bright\" value=\"40\"></label>\n<button id=\"on\">On or off</button>\n<p id=\"says\"></p>\n<script>\nconst $ = (id) => document.getElementById(id);\nasync function set(what) {\n  $(\"says\").textContent = await (await fetch(\"/set?\" + what)).text();\n}\n$(\"colour\").onchange = () => set(\"colour=\" + $(\"colour\").value.slice(1));\n$(\"bright\").onchange = () => set(\"bright=\" + $(\"bright\").value);\n$(\"on\").onclick = () => set(\"on=other\");\n</script>\n\"\"\"\n\n\ndef change(name, value):\n    global colour, bright, on\n    if name == \"colour\":\n        colour = tuple(int(value[i : i + 2], 16) for i in (0, 2, 4))\n        on = True\n    elif name == \"bright\":\n        bright = max(0, min(100, int(value)))\n    elif name == \"on\":\n        on = not on\n    show()\n\n\nshow()\nwifi = network.WLAN(network.STA_IF)\nwifi.active(True)\nwifi.connect(\"Bredbord\", \"breadboard\")\nwhile not wifi.isconnected():\n    pass\nprint(\"The lamp is at http://\" + wifi.ifconfig()[0])\n\nserver = socket.socket()\nserver.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\nserver.bind((\"\", 80))\nserver.listen(5)\nwhile True:\n    client, address = server.accept()\n    # \"GET /set?bright=70 HTTP/1.1\" and so on.\n    path = client.recv(1024).decode().split(\" \")[1]\n    if path.startswith(\"/set?\"):\n        name, value = path[5:].split(\"=\")\n        change(name, value)\n        kind, answer = \"text/plain\", \"On, at %d%%\" % bright if on else \"Off\"\n    else:\n        kind, answer = \"text/html\", PAGE\n    client.send(\"HTTP/1.0 200 OK\\r\\nContent-Type: %s\\r\\n\\r\\n\" % kind)\n    client.sendall(answer)\n    client.close()\n",
+      "data": "IyBBIGxhbXAgdG8gc2V0IGZyb20gYSB3ZWIgcGFnZS4gQ2xpY2sgdGhlIEVTUDMyLCB0aGVuIE9wZW4gaXRzIHdlYiBwYWdlLCBhbmQgcGljayBhIGNvbG91ci4KZnJvbSBtYWNoaW5lIGltcG9ydCBQaW4KaW1wb3J0IG5lb3BpeGVsCmltcG9ydCBuZXR3b3JrCmltcG9ydCBzb2NrZXQKCkxFRFMgPSAxNgpyaW5nID0gbmVvcGl4ZWwuTmVvUGl4ZWwoUGluKDEzKSwgTEVEUykKY29sb3VyID0gKDI1NSwgMTIwLCAyMCkKYnJpZ2h0ID0gNDAgICMgcGVyY2VudApvbiA9IFRydWUKCgpkZWYgc2hvdygpOgogICAgbGV2ZWwgPSBicmlnaHQgaWYgb24gZWxzZSAwCiAgICByaW5nLmZpbGwodHVwbGUoYyAqIGxldmVsIC8vIDEwMCBmb3IgYyBpbiBjb2xvdXIpKQogICAgcmluZy53cml0ZSgpCgoKUEFHRSA9ICIiIjwhZG9jdHlwZSBodG1sPgo8bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoIj4KPHRpdGxlPkxhbXA8L3RpdGxlPgo8c3R5bGU+CmJvZHkgeyBmb250OiAxN3B4IHNhbnMtc2VyaWY7IG1heC13aWR0aDogMjYwcHg7IG1hcmdpbjogMjRweCBhdXRvOyB0ZXh0LWFsaWduOiBjZW50ZXIgfQppbnB1dCwgYnV0dG9uIHsgd2lkdGg6IDEwMCU7IGhlaWdodDogNDRweDsgbWFyZ2luOiA2cHggMCAxOHB4OyBmb250OiBpbmhlcml0IH0KPC9zdHlsZT4KPGgxPkxhbXA8L2gxPgo8bGFiZWw+Q29sb3VyIDxpbnB1dCB0eXBlPSJjb2xvciIgaWQ9ImNvbG91ciIgdmFsdWU9IiNmZjc4MTQiPjwvbGFiZWw+CjxsYWJlbD5CcmlnaHRuZXNzIDxpbnB1dCB0eXBlPSJyYW5nZSIgaWQ9ImJyaWdodCIgdmFsdWU9IjQwIj48L2xhYmVsPgo8YnV0dG9uIGlkPSJvbiI+T24gb3Igb2ZmPC9idXR0b24+CjxwIGlkPSJzYXlzIj48L3A+CjxzY3JpcHQ+CmNvbnN0ICQgPSAoaWQpID0+IGRvY3VtZW50LmdldEVsZW1lbnRCeUlkKGlkKTsKYXN5bmMgZnVuY3Rpb24gc2V0KHdoYXQpIHsKICAkKCJzYXlzIikudGV4dENvbnRlbnQgPSBhd2FpdCAoYXdhaXQgZmV0Y2goIi9zZXQ/IiArIHdoYXQpKS50ZXh0KCk7Cn0KJCgiY29sb3VyIikub25jaGFuZ2UgPSAoKSA9PiBzZXQoImNvbG91cj0iICsgJCgiY29sb3VyIikudmFsdWUuc2xpY2UoMSkpOwokKCJicmlnaHQiKS5vbmNoYW5nZSA9ICgpID0+IHNldCgiYnJpZ2h0PSIgKyAkKCJicmlnaHQiKS52YWx1ZSk7CiQoIm9uIikub25jbGljayA9ICgpID0+IHNldCgib249b3RoZXIiKTsKPC9zY3JpcHQ+CiIiIgoKCmRlZiBjaGFuZ2UobmFtZSwgdmFsdWUpOgogICAgZ2xvYmFsIGNvbG91ciwgYnJpZ2h0LCBvbgogICAgaWYgbmFtZSA9PSAiY29sb3VyIjoKICAgICAgICBjb2xvdXIgPSB0dXBsZShpbnQodmFsdWVbaSA6IGkgKyAyXSwgMTYpIGZvciBpIGluICgwLCAyLCA0KSkKICAgICAgICBvbiA9IFRydWUKICAgIGVsaWYgbmFtZSA9PSAiYnJpZ2h0IjoKICAgICAgICBicmlnaHQgPSBtYXgoMCwgbWluKDEwMCwgaW50KHZhbHVlKSkpCiAgICBlbGlmIG5hbWUgPT0gIm9uIjoKICAgICAgICBvbiA9IG5vdCBvbgogICAgc2hvdygpCgoKc2hvdygpCndpZmkgPSBuZXR3b3JrLldMQU4obmV0d29yay5TVEFfSUYpCndpZmkuYWN0aXZlKFRydWUpCndpZmkuY29ubmVjdCgiQnJlZGJvcmQiLCAiYnJlYWRib2FyZCIpCndoaWxlIG5vdCB3aWZpLmlzY29ubmVjdGVkKCk6CiAgICBwYXNzCnByaW50KCJUaGUgbGFtcCBpcyBhdCBodHRwOi8vIiArIHdpZmkuaWZjb25maWcoKVswXSkKCnNlcnZlciA9IHNvY2tldC5zb2NrZXQoKQpzZXJ2ZXIuc2V0c29ja29wdChzb2NrZXQuU09MX1NPQ0tFVCwgc29ja2V0LlNPX1JFVVNFQUREUiwgMSkKc2VydmVyLmJpbmQoKCIiLCA4MCkpCnNlcnZlci5saXN0ZW4oNSkKd2hpbGUgVHJ1ZToKICAgIGNsaWVudCwgYWRkcmVzcyA9IHNlcnZlci5hY2NlcHQoKQogICAgIyAiR0VUIC9zZXQ/YnJpZ2h0PTcwIEhUVFAvMS4xIiBhbmQgc28gb24uCiAgICBwYXRoID0gY2xpZW50LnJlY3YoMTAyNCkuZGVjb2RlKCkuc3BsaXQoIiAiKVsxXQogICAgaWYgcGF0aC5zdGFydHN3aXRoKCIvc2V0PyIpOgogICAgICAgIG5hbWUsIHZhbHVlID0gcGF0aFs1Ol0uc3BsaXQoIj0iKQogICAgICAgIGNoYW5nZShuYW1lLCB2YWx1ZSkKICAgICAgICBraW5kLCBhbnN3ZXIgPSAidGV4dC9wbGFpbiIsICJPbiwgYXQgJWQlJSIgJSBicmlnaHQgaWYgb24gZWxzZSAiT2ZmIgogICAgZWxzZToKICAgICAgICBraW5kLCBhbnN3ZXIgPSAidGV4dC9odG1sIiwgUEFHRQogICAgY2xpZW50LnNlbmQoIkhUVFAvMS4wIDIwMCBPS1xyXG5Db250ZW50LVR5cGU6ICVzXHJcblxyXG4iICUga2luZCkKICAgIGNsaWVudC5zZW5kYWxsKGFuc3dlcikKICAgIGNsaWVudC5jbG9zZSgpCg=="
+    },
+    {
+      "id": "p2",
+      "def": "pixels-ws2812-16",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j33"
+        },
+        {
+          "board": "b1",
+          "hole": "j34"
+        },
+        {
+          "board": "b1",
+          "hole": "j35"
+        },
+        {
+          "board": "b1",
+          "hole": "j36"
+        }
+      ]
+    }
+  ],
+  "nextId": 8
+}

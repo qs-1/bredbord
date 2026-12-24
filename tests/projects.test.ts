@@ -13,10 +13,10 @@ import type { Pixels } from '../src/engine/sim/modules/pixels';
 import type { Ssd1306 } from '../src/engine/sim/modules/ssd1306';
 import { Simulator } from '../src/engine/sim/simulator';
 import { soundSince } from '../src/engine/sim/sound';
-import { usePico } from './helpers/rig';
+import { useEsp32, usePico } from './helpers/rig';
 import { firmware } from './helpers/sketch';
 
-const PROGRAMS = ['parking-sensor', 'keypad-lock', 'led-ring', 'weather-station'] as const;
+const PROGRAMS = ['parking-sensor', 'keypad-lock', 'led-ring', 'weather-station', 'wifi-lamp'] as const;
 const FILES = [...PROGRAMS, 'low-pass-filter', 'fuzz-pedal'] as const;
 const path = (file: string): string => `src/app/examples/${file}`;
 const text = (file: string): string => readFileSync(path(`make/${file}`), 'utf8').replaceAll('\r\n', '\n');
@@ -27,12 +27,16 @@ const sketch = async (name: string): Promise<make.Program> => {
 
 // MAKE_EXAMPLES=1 npx vitest run tests/projects.test.ts writes them to their files.
 if (process.env.MAKE_EXAMPLES) {
-  const program = text('weather-station.py');
+  const python = (name: string): make.Program => {
+    const source = text(`${name}.py`);
+    return { source, data: btoa(source) };
+  };
   const made: Record<(typeof FILES)[number], CircuitDoc> = {
     'parking-sensor': make.parkingSensor(await sketch('parking-sensor')),
     'keypad-lock': make.keypadLock(await sketch('keypad-lock')),
     'led-ring': make.ledRing(await sketch('led-ring')),
-    'weather-station': make.weatherStation({ source: program, data: btoa(program) }),
+    'weather-station': make.weatherStation(python('weather-station')),
+    'wifi-lamp': make.wifiLamp(python('wifi-lamp')),
     'low-pass-filter': make.lowPassFilter(),
     'fuzz-pedal': make.fuzzPedal(),
   };
@@ -103,6 +107,7 @@ describe('the examples with a program', () => {
     }
     const pico = saved('weather-station').parts.find((p) => p.def === 'pico')!;
     expect(pico.source).toBe(text('weather-station.py'));
+    expect(saved('wifi-lamp').parts.find((p) => p.def === 'esp32')!.source).toBe(text('wifi-lamp.py'));
     expect(atob(pico.data!)).toBe(pico.source);
     expect(saved('low-pass-filter')).toEqual(JSON.parse(JSON.stringify(make.lowPassFilter())));
     expect(saved('fuzz-pedal')).toEqual(JSON.parse(JSON.stringify(make.fuzzPedal())));
@@ -193,6 +198,43 @@ describe('the examples with a program', () => {
     expect(pico.serial).not.toContain('Traceback');
     expect(r.quiet).toBe(true);
   }, 60_000);
+
+  it('is a lamp that its web page sets', async () => {
+    useEsp32();
+    const r = new Running(saved('wifi-lamp'));
+    const board = r.part('esp32').id;
+    const serial = (): string => r.sim.snapshot().mcus.get(board)?.serial ?? '';
+    const lit = (): Uint8Array | undefined => r.module<Pixels>('pixels-ws2812-16')?.colors;
+    /** Runs till `done`, letting what's promised happen. */
+    const until = async (done: () => boolean, seconds: number): Promise<void> => {
+      for (const end = r.sim.time + seconds; !done() && r.sim.time < end;) {
+        r.run(0.004);
+        await new Promise((next) => setTimeout(next));
+      }
+    };
+    const get = async (path: string): Promise<string> => {
+      let said = '';
+      void r.sim
+        .webOf(board)!
+        .ask({ method: 'GET', path })
+        .then((a) => (said = new TextDecoder().decode(a.body)));
+      await until(() => said !== '', 20);
+      return said;
+    };
+    await until(() => serial().includes('The lamp is at http://10.0.2.15'), 20);
+    const first = [...lit()!];
+    expect(first[0]).toBeGreaterThan(0);
+    expect(await get('/')).toContain('<h1>Lamp</h1>');
+    expect(await get('/set?bright=100')).toBe('On, at 100%');
+    expect(await get('/set?colour=0000ff')).toBe('On, at 100%');
+    r.run(0.05);
+    expect([...lit()!]).toEqual(Array(16).fill([0, 0, 255]).flat());
+    expect(await get('/set?on=other')).toBe('Off');
+    r.run(0.05);
+    expect([...lit()!]).toEqual(Array(48).fill(0));
+    expect(serial()).not.toContain('Traceback');
+    expect(r.quiet).toBe(true);
+  }, 120_000);
 
   it('lets a wave at its corner through at 70 %, and one ten times as fast at a tenth', () => {
     const swing = (hz: number): number => {

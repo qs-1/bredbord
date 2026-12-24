@@ -12,7 +12,9 @@ import { encodeBytes } from '../engine/roms';
 import { buildRom, COUNTER_SOURCE } from '../engine/roms6502';
 import { CHIP_MODELS } from '../engine/sim/chips';
 import { checkMicroPython } from '../engine/sim/pico/check';
-import { ownUf2, PICO_FIRMWARE, picoFirmware, picoMain, setOwnUf2, type PicoFirmware } from '../engine/sim/pico/chip';
+import { ESP32_WIFI } from '../engine/sim/esp32/core';
+import { mainOf } from '../engine/sim/board/run';
+import { ownUf2, PICO_FIRMWARE, picoFirmware, setOwnUf2, type PicoFirmware } from '../engine/sim/pico/chip';
 import { keyName, uf2Blocks } from '../engine/sim/pico/program';
 import { parseFirmwareHex, sketchImage, sketchOf } from '../engine/sim/nano';
 import { ARDUINO } from './arduino/arduino';
@@ -20,7 +22,7 @@ import { compileSketch } from './arduino/compiler';
 import { EXAMPLES, programmer } from './arduino/examples';
 import { ASM6502 } from './asm6502';
 import type { Language } from './language';
-import { PYTHON } from './python';
+import { ESP32_PYTHON, PYTHON } from './python';
 import type { Choice, Fact, Problem } from './protocol';
 
 /** A part on the desk, and what its program can be read from and put into. */
@@ -200,32 +202,52 @@ const NANO: Programmable = {
   type: ({ sim, part }, text) => sim.typeSerial(part.id, text),
 };
 
+/** MicroPython on a board called `name`: main.py is what's kept in the circuit. */
+const micropython = (language: Language, name: string): NonNullable<Programmable['code']> => ({
+  language,
+  starter: (part) => mainOf(part) ?? language.examples![0].source,
+  on: name,
+  action: `Save to ${name}`,
+  async build(source, _part, progress) {
+    progress('Checking');
+    const problems = await checkMicroPython(source);
+    const bytes = new TextEncoder().encode(source);
+    return {
+      problems,
+      image: problems.length ? null : encodeBytes(bytes),
+      about: `main.py, ${bytes.length.toLocaleString('en')} bytes`,
+    };
+  },
+  holds: (part, image) => part.data === image,
+  write: (part, image) => void (part.data = image),
+  stopped: ({ sim, part }) => (sim.isOn ? (sim.result.mcus.get(part.id)?.error ?? null) : null),
+});
+
+const ESP32: Programmable = {
+  runs: () => ESP32_PYTHON.name,
+  code: micropython(ESP32_PYTHON, 'ESP32'),
+  facts: () => [
+    {
+      title: 'WiFi',
+      rows: [
+        ['Name', ESP32_WIFI.ssid],
+        ['Password', ESP32_WIFI.password],
+      ],
+    },
+  ],
+  serial: ({ sim, part }) => (sim.isOn ? (sim.result.mcus.get(part.id)?.serial ?? '') : null),
+  type: ({ sim, part }, text) => sim.typeSerial(part.id, text),
+};
+
 const PICO: Programmable = {
   runs: ({ sim, part }) => sim.picoFirmwareName(part.id) ?? (sim.picoProgram(part.id)?.name || PYTHON.name),
   code: {
-    language: PYTHON,
-    starter: (part) => picoMain(part) ?? PYTHON.examples![0].source,
-    on: 'Pico',
-    action: 'Save to Pico',
-    async build(source, _part, progress) {
-      progress('Checking');
-      const problems = await checkMicroPython(source);
-      const bytes = new TextEncoder().encode(source);
-      return {
-        problems,
-        image: problems.length ? null : encodeBytes(bytes),
-        about: `main.py, ${bytes.length.toLocaleString('en')} bytes`,
-      };
-    },
+    ...micropython(PYTHON, 'Pico'),
     runsCode: (part) => picoFirmware(part) === 'micropython' && !ownUf2(part.id),
-    holds: (part, image) => part.data === image,
     write(part, image) {
       part.data = image;
       delete part.state;
       setOwnUf2(part.id, null);
-    },
-    stopped({ sim, part }) {
-      return sim.isOn ? (sim.result.mcus.get(part.id)?.error ?? null) : null;
     },
   },
   choices: {
@@ -284,5 +306,6 @@ export function programmable(part: PartDoc): Programmable | null {
   const kind = PARTS[part.def]?.kind;
   if (kind === 'nano') return NANO;
   if (kind === 'pico') return PICO;
+  if (kind === 'esp32') return ESP32;
   return (CHIP_MODELS[part.def]?.nonvolatile ?? 0) >= 8192 ? EEPROM : null;
 }
