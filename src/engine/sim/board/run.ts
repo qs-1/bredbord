@@ -14,6 +14,11 @@ import type { I2cTarget } from '../i2c';
 import { openVolts } from '../open-pin';
 import {
   BYTE,
+  I2C,
+  I2C_READ,
+  I2C_START,
+  I2C_STOP,
+  I2C_WRITE,
   NO_VOLTS,
   PINS,
   PULLS,
@@ -78,6 +83,8 @@ interface OwnBus {
   since: [number, number];
   rises: [number, number];
   low: [number, number];
+  /** Lines the chip holds low between bytes it hands over whole, and when it last did something there, µs. */
+  holds: { scl: boolean; at: number };
 }
 
 export abstract class BoardRun {
@@ -268,6 +275,10 @@ export abstract class BoardRun {
     let alone = true;
     for (let r = from; r < from + n * 8; r += 8) {
       const [out, oe, kind] = [words[r + 3], words[r + 4], words[r + 5]];
+      if (kind === I2C) {
+        this.wholeStep(words[r + 6], words[r + 7]);
+        continue;
+      }
       if (kind === BYTE || kind === SAMPLE || kind === VOLTS) {
         alone = false;
         continue;
@@ -289,30 +300,75 @@ export abstract class BoardRun {
     const now = this.start + t / 1e6;
     let levels = 0;
     for (const b of this.buses) {
-      const { ports } = b;
       const held = (g: number): boolean => !!((oe >> g) & 1) && !((out >> g) & 1);
-      const scl = held(b.scl) ? 0 : 1;
-      let sda = 0;
-      // A part's answer changes SDA, which the others hear too.
-      for (let i = 0; i < 3; i++) {
-        const next = held(b.sda) || ports.some((p) => p.low) ? 0 : 1;
-        if (i && next === sda) break;
-        sda = next;
-        for (const p of ports) p.step(sda, scl, now);
-      }
-      [sda, scl].forEach((level, line) => {
-        if (level === b.levels[line]) return;
-        if (level) {
-          b.rises[line]++;
-          b.low[line] += (t - b.since[line]) / 1e6;
-        }
-        b.levels[line] = level;
-        b.since[line] = t;
-      });
+      const scl = held(b.scl) || b.holds.scl ? 0 : 1;
+      const sda = this.lines(b, !held(b.sda), scl, now, t);
       levels |= (sda << b.sda) | (scl << b.scl);
     }
     this.ownLevels = levels;
     this.setInputs((this.inputs & ~this.own) | levels);
+  }
+
+  /** One of its own buses, with the chip letting SDA go or not and SCL at a level, at `t` µs: the level of SDA. */
+  private lines(b: OwnBus, free: boolean, scl: number, now: number, t: number): number {
+    const { ports } = b;
+    let sda = 0;
+    // A part's answer changes SDA, which the others hear too.
+    for (let i = 0; i < 3; i++) {
+      const next = !free || ports.some((p) => p.low) ? 0 : 1;
+      if (i && next === sda) break;
+      sda = next;
+      for (const p of ports) p.step(sda, scl, now);
+    }
+    for (let line = 0; line < 2; line++) {
+      const level = line ? scl : sda;
+      if (level === b.levels[line]) continue;
+      if (level) {
+        b.rises[line]++;
+        b.low[line] += (t - b.since[line]) / 1e6;
+      }
+      b.levels[line] = level;
+      b.since[line] = t;
+    }
+    return sda;
+  }
+
+  /** The chip has done something whole on one of its own buses, up to now: the parts there answer it bit by bit. */
+  private wholeStep(what: number, value: number): void {
+    const x = this.x!;
+    const b = this.buses.find(({ scl, sda }) => scl === ((what >> 8) & 0xff) && sda === what >> 16);
+    if (!b) return;
+    const act = what & 0xff;
+    const end = x.now();
+    const from = Math.max(b.holds.at, end - 1000);
+    const steps = act === I2C_START ? 4 : act === I2C_STOP ? 3 : 27;
+    let n = 0;
+    const line = (free: boolean, scl: number): number => {
+      const t = from + ((end - from) * ++n) / steps;
+      return this.lines(b, free, scl, this.start + t / 1e6, t);
+    };
+    const clock = (free: boolean): number => {
+      line(free, 0);
+      const bit = line(free, 1);
+      line(free, 0);
+      return bit;
+    };
+    if (act === I2C_START) {
+      if (b.holds.scl) line(true, 0);
+      line(true, 1);
+      line(false, 1);
+      line(false, 0);
+    } else if (act === I2C_STOP) {
+      line(false, 0);
+      line(false, 1);
+      line(true, 1);
+    } else {
+      let got = 0;
+      for (let i = 7; i >= 0; i--) got = (got << 1) | clock(act === I2C_READ || !!((value >> i) & 1));
+      const nack = clock(act === I2C_WRITE || !value);
+      x.heard?.(act === I2C_READ ? got : nack ? 256 : 1);
+    }
+    b.holds = { scl: act !== I2C_STOP, at: end };
   }
 
   private tallyOwn(): void {
@@ -436,6 +492,7 @@ export abstract class BoardRun {
         since: [0, 0],
         rises: [0, 0],
         low: [0, 0],
+        holds: { scl: false, at: 0 },
         ...before,
         bus,
         sda,
@@ -462,7 +519,7 @@ export abstract class BoardRun {
       for (const bit of this.bits)
         if (((seen & ~this.handed) >> bit) & 1 && io.answers?.(this.board.pins[bit]) !== false) stop |= 1 << bit;
       this.shared = stop;
-      x.watch(taps, seen | this.own, stop | this.own, wired);
+      x.watch(taps, seen | this.own, stop | this.own, wired, this.buses);
       // It's ahead of the circuit, which goes on from the last change that has landed unless the wires are others.
       if (!same) this.pins = { ...x.pins() };
     }
@@ -576,6 +633,7 @@ export abstract class BoardRun {
         pins.up = words[r + 6];
         pins.down = words[r + 7];
       }
+      if (kind === I2C) continue;
       if (kind === VOLTS) this.volt(words[r + 6], words[r + 7] === NO_VOLTS ? NaN : words[r + 7] / 1000);
       if (kind === VOLTS || moved & this.wired & ~this.handed) this.landed = now;
       if (moved & this.shared) this.stir(now, true);

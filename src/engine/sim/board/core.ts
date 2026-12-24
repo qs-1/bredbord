@@ -18,7 +18,8 @@ export interface BusTap {
  * which 3 on are used): what it drives, where it drives, the kind, and two more. Kind 0 is a change on the pins, 2 one
  * of their pulls too (up, down); 1 is a serial byte on a tap (a: the tap, b: the byte), 3 an I2S sample (a: the tap, the
  * channel above it and the bits above that, b: the sample); 4 a voltage it puts on a pin (a: the pin, b: millivolts, or
- * NO_VOLTS once it lets go).
+ * NO_VOLTS once it lets go). 5 is something done on an I2C bus worked by the board (a: `I2C_START` and so on, SCL's bit
+ * above it and SDA's above that; b: the byte, or whether it ACKs what it reads), which waits for `heard`.
  */
 export interface BoardChanges {
   t: Float64Array;
@@ -29,6 +30,8 @@ export const BYTE = 1;
 export const PULLS = 2;
 export const SAMPLE = 3;
 export const VOLTS = 4;
+export const I2C = 5;
+export const [I2C_START, I2C_WRITE, I2C_READ, I2C_STOP] = [0, 1, 2, 3];
 export const NO_VOLTS = 0xffffffff;
 
 /** Its pins as masks: the level it drives, where it does, and its pulls. */
@@ -47,8 +50,19 @@ export interface BoardCore {
   now(): number;
   /** Goes on for `us` more, or till a change on a pin it stops at. */
   run(us: number): void;
-  /** The buses it hands over (up to four), the pins whose changes are noted, of those the ones it stops at, and all with something on them. */
-  watch(taps: readonly BusTap[], seen: number, stop: number, wired: number): void;
+  /**
+   * The buses it hands over (up to four), the pins whose changes are noted, of those the ones it stops at, all with
+   * something on them, and the I2C buses the board works by itself: it may hand those over a byte at a time.
+   */
+  watch(
+    taps: readonly BusTap[],
+    seen: number,
+    stop: number,
+    wired: number,
+    own: readonly { scl: number; sda: number }[],
+  ): void;
+  /** The answer to a byte on one of those: 1 for an ACK and 256 for none, or the byte that was read. */
+  heard?(value: number): void;
   /** The levels on its pins. */
   inputs(levels: number): void;
   /** What's at one of its analog inputs: volts now, where they're heading, and with what time constant, µs. */

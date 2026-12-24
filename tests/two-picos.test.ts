@@ -8,9 +8,9 @@ import { PICO_PIN_NAMES } from '../src/engine/parts';
 vi.setConfig({ testTimeout: 90_000 });
 
 const serialOf = (rig: Rig, id: string): string =>
-  (rig.sim as unknown as { chips: { part: { id: string }; state?: { pico?: { serial: string } } }[] }).chips.find(
+  (rig.sim as unknown as { chips: { part: { id: string }; state?: { board?: { serial: string } } }[] }).chips.find(
     (c) => c.part.id === id,
-  )?.state?.pico?.serial ?? '';
+  )?.state?.board?.serial ?? '';
 
 /** A second Pico beside the rig's, 30 columns along, with a wire from each of its pins to one of the first's. */
 async function beside(rig: Rig, program: string, wires: Record<string, string>): Promise<Rig> {

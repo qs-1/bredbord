@@ -1,6 +1,7 @@
 // A part's picture and short name by its id ('NE555', 'led-red', 'resistor'): the same drawings as the
 // parts panel's tiles. Used by the shared-circuit page, and by build-embed for the phone app's copy.
 
+import { isBoard } from '../engine/boards';
 import { PARTS, type PartDef } from '../engine/parts';
 import { MODULE_PICTURES } from './module-pictures';
 import { chipPicture, PICTURES } from './pictures';
@@ -28,6 +29,7 @@ const BY_KIND: Partial<Record<PartDef['kind'], string>> = {
   nano: PICTURES.nano,
   lcd: PICTURES.lcd,
   pico: PICTURES.pico,
+  esp32: PICTURES.esp32,
   tft: PICTURES.tft,
   amp: PICTURES.amp,
 };
@@ -84,7 +86,7 @@ export function partName(id: string): string {
 
 /** Chips first, then the most used. Unknown ids (from a newer version) are left out. */
 export function partsInOrder(parts: Record<string, number>): { id: string; count: number }[] {
-  const chip = (id: string): number => (PARTS[id]?.kind === 'dip' || id === 'nano' || id === 'pico' ? 0 : 1);
+  const chip = (id: string): number => (PARTS[id]?.kind === 'dip' || isBoard(PARTS[id]?.kind) ? 0 : 1);
   return Object.entries(parts)
     .filter(([id, n]) => PARTS[id] && Number.isFinite(n) && n > 0)
     .sort(([a, x], [b, y]) => chip(a) - chip(b) || y - x || a.localeCompare(b))

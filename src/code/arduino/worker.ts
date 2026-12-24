@@ -4,6 +4,7 @@ import makeAs from './kit/as.mjs';
 import makeCc1plus from './kit/cc1plus.mjs';
 import makeLd from './kit/ld.mjs';
 import kit from './kit/kit.json';
+import { kept, unpacked as unpack } from '../kept';
 import { libraryFiles } from './libraries';
 import { SKETCH, toCpp } from './sketch';
 import { compile, type Compiled, type Tool, type Toolchain, type ToolName } from './toolchain';
@@ -22,27 +23,11 @@ export type Answer =
 const TOOLS = { cc1plus: makeCc1plus, as: makeAs, ld: makeLd };
 const KEPT = 'arduino-compiler';
 
-/** A file of the compiler, from the browser's store if it's been here before. */
-async function get(url: string): Promise<Response> {
-  // Only pages from a server have the store; the phone app's has to rely on the browser's own cache.
-  const store = 'caches' in self ? await caches.open(KEPT).catch(() => null) : null;
-  const kept = await store?.match(url);
-  if (kept) return kept;
-  const fresh = await fetch(url);
-  if (!fresh.ok) throw new Error(`${fresh.status}`);
-  if (store) {
-    // An older compiler's files are no use any more.
-    for (const old of await store.keys()) if (!old.url.includes(kit.version)) void store.delete(old);
-    await store.put(url, fresh.clone()).catch(() => {});
-  }
-  return fresh;
-}
-
 async function load(base: string, progress: (got: number) => void): Promise<Toolchain> {
   const total = Object.values(kit.sizes).reduce((a, b) => a + b, 0);
   let got = 0;
   const unpacked = async (name: string): Promise<ArrayBuffer> => {
-    const { body } = await get(`${base}${name}.gzip?${kit.version}`);
+    const { body } = await kept(KEPT, `${base}${name}.gzip?${kit.version}`, kit.version);
     const counted = body!.pipeThrough(
       new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
         transform(chunk, out) {
@@ -52,7 +37,7 @@ async function load(base: string, progress: (got: number) => void): Promise<Tool
         },
       }),
     );
-    return new Response(counted.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    return unpack(counted);
   };
   const tool = async (name: ToolName): Promise<WebAssembly.Module> =>
     WebAssembly.compile(await unpacked(`${name}.wasm`));

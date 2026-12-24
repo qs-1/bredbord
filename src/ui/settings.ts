@@ -31,6 +31,7 @@ const KEYS = {
   cardMin: 'bredbord/card-min',
   codeTheme: 'bredbord/code-theme',
   codeWidth: 'bredbord/code-width',
+  pageWindow: 'bredbord/page-window',
 } as const;
 
 export type Setting = keyof typeof KEYS;

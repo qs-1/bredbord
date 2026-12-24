@@ -208,6 +208,16 @@ export interface PicoDef extends PartBase {
 }
 
 /**
+ * A NodeMCU-32S: an ESP32 module on a board that leaves one row of holes free on either side (its header rows are
+ * 0.9" apart, rows b and i), the antenna end at pin 1 and USB at the other. It runs MicroPython.
+ */
+export interface Esp32Def extends PartBase {
+  readonly kind: 'esp32';
+  readonly pins: number;
+  readonly pinNames: readonly string[];
+}
+
+/**
  * A 1.8" 160 × 128 colour TFT module (ST7735 controller) on a single row of 8 header pins. Like the
  * character LCD it rides on its header above the board, the screen on the side away from the pins.
  */
@@ -341,6 +351,18 @@ export const PICO_PIN_NAMES: readonly string[] = [
 /** Pico pins of VBUS (5 V from USB), the 3.3 V output and the grounds, and VSYS, which is where to power it without USB. */
 export const PICO_POWER = { vbus: 40, vsys: 39, v3: 36, gnd: [3, 8, 13, 18, 23, 28, 33, 38] } as const;
 
+/** The ESP32 board's pins 1–38 as its maker numbers them, from the antenna end down one side and back up the other. */
+export const ESP32_PIN_NAMES: readonly string[] = [
+  ...['3V3', 'EN', 'P36/SVP', 'P39/SVN', 'P34', 'P35', 'P32', 'P33', 'P25', 'P26', 'P27', 'P14', 'P12', 'GND', 'P13'],
+  ...['SD2', 'SD3', 'CMD', '5V'],
+  ...['CLK', 'SD0', 'SD1', 'P15', 'P2', 'P0', 'P4', 'P16', 'P17', 'P5', 'P18', 'P19', 'GND', 'P21'],
+  ...['P3/RX', 'P1/TX', 'P22', 'P23', 'GND'],
+];
+/** ESP32 board pins of the 5 V from USB (which is where to power it without), the 3.3 V output and the grounds. */
+export const ESP32_POWER = { v5: 19, v3: 1, gnd: [14, 32, 38] } as const;
+/** Those the chip's own memory is on, with its program in it: nothing else can go there. */
+export const ESP32_FLASH_PINS: readonly number[] = [16, 17, 18, 20, 21, 22];
+
 /** TFT header pins 1–8, as printed on the common red 1.8" module. */
 export const TFT_PIN_NAMES: readonly string[] = ['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL'];
 export const TFT_PINS = { gnd: 1, vcc: 2, sck: 3, sda: 4, reset: 5, dc: 6, cs: 7, led: 8 } as const;
@@ -399,6 +421,7 @@ export type PartDef =
   | NetworkDef
   | LcdDef
   | PicoDef
+  | Esp32Def
   | TftDef
   | AmpDef
   | ModuleDef;
@@ -1128,6 +1151,14 @@ export const PART_LIST: readonly PartDef[] = [
     pinNames: LCD_PIN_NAMES,
   },
   { kind: 'pico', id: 'pico', title: 'Raspberry Pi Pico', subtitle: 'RP2040', pins: 40, pinNames: PICO_PIN_NAMES },
+  {
+    kind: 'esp32',
+    id: 'esp32',
+    title: 'ESP32',
+    subtitle: 'NodeMCU-32S, with WiFi',
+    pins: 38,
+    pinNames: ESP32_PIN_NAMES,
+  },
   { kind: 'tft', id: 'tft-st7735', title: 'TFT screen', subtitle: '1.8" 160 × 128, ST7735', pinNames: TFT_PIN_NAMES },
   {
     kind: 'amp',
@@ -1546,6 +1577,7 @@ export function pinCount(def: PartDef): number {
     case 'dip':
     case 'nano':
     case 'pico':
+    case 'esp32':
     case 'network':
       return def.pins;
     case 'bargraph':
@@ -1592,6 +1624,7 @@ export function dipFootprint(def: PartDef): DipFootprint | null {
   if (def.kind === 'bargraph') return { pins: def.segments * 2, wide: false };
   if (def.kind === 'nano') return { pins: def.pins, wide: true };
   if (def.kind === 'pico') return { pins: def.pins, wide: true, rows: ['h', 'c'] };
+  if (def.kind === 'esp32') return { pins: def.pins, wide: true, rows: ['i', 'b'] };
   if (def.kind === 'module') return def.across ?? null;
   return null;
 }

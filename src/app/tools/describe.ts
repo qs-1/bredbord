@@ -105,6 +105,8 @@ export function describePin(part: PartDoc, pin: number): string {
       return `LCD pin ${pin + 1} (${def.pinNames[pin]})`;
     case 'pico':
       return `Pico pin ${pin + 1} (${def.pinNames[pin]})`;
+    case 'esp32':
+      return `ESP32 pin ${pin + 1} (${def.pinNames[pin]})`;
     case 'tft':
       return `TFT pin ${pin + 1} (${def.pinNames[pin]})`;
     case 'amp':
@@ -309,7 +311,8 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
     case 'lcd':
       return ['LCD', `${def.cols} × ${def.rows} characters`];
     case 'pico':
-      return ['Raspberry Pi Pico', ...(live && sim.picoStatus(p.id) ? [sim.picoStatus(p.id)] : [])];
+    case 'esp32':
+      return [def.title, ...(live && sim.boardStatus(p.id) ? [sim.boardStatus(p.id)] : [])];
     case 'tft':
     case 'amp':
       return [def.title, def.subtitle, ...(live ? sim.moduleFaults(p.id).slice(0, 1) : [])];

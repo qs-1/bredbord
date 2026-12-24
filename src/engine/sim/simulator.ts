@@ -11,8 +11,6 @@ import {
   buttonPairs,
   LED_VF,
   PARTS,
-  PICO_PIN_NAMES,
-  PICO_POWER,
   powerSideVolts,
   SEGMENT_PINS,
   speedOf,
@@ -22,7 +20,7 @@ import {
 } from '../parts';
 import { decodeBytes, encodeBytes } from '../roms';
 import { soundKey } from '../sounds';
-import { BOARD_VOLTS, levelsOf, sourcesOf, type Source } from '../sources';
+import { levelsOf, sourcesOf, type Source } from '../sources';
 import type { Cpu65 } from './cpu65';
 import {
   CHIP_MODELS,
@@ -49,8 +47,11 @@ import { Network, type NetCurve } from './electrical';
 import { Computer, readLog, type Fitted } from './machine';
 import { OSCILLATOR_MODEL, OSCILLATOR_OUT, type Oscillator } from './oscillator';
 import { AMP_MODEL, type AmpState } from './amp';
-import { NANO_REGULATORS, PICO_REGULATORS } from './board-power';
-import { NANO_LED_HEADER, NANO_MODEL, NANO_POWER } from './nano';
+import { boardOf, BOARDS, isBoard, pinOf } from '../boards';
+import { BOARD_REGULATORS } from './board-power';
+import { ESP32_MODEL, Esp32Run } from './esp32/chip';
+import type { BoardWeb } from './esp32/web';
+import { NANO_LED_HEADER, NANO_MODEL } from './nano';
 import { PICO_MODEL } from './pico/chip';
 import { TFT_MODEL, type TftState } from './tft';
 import { MODULE_MODELS, type ModuleState } from './modules';
@@ -303,8 +304,8 @@ const POT_END = 0.002;
  * so it isn't said before that.
  */
 const RESISTOR_WATTS = 0.5;
-/** The most a board gives out on its power pins, amps: a USB port, and the regulators on the boards. */
-const RAIL_AMPS = { usb: 0.5, nano3: 0.05, pico3: 0.3, module: 0.7 };
+/** The most a USB port and a power module give out, amps. */
+const RAIL_AMPS = { usb: 0.5, module: 0.7 };
 /** A motor starting or a capacitor filling takes more for a moment: it counts once it has lasted this long, seconds. */
 const OVERLOAD_AFTER = 0.3;
 /** A Zener diode's resistance once it gives way, ohms. */
@@ -322,6 +323,7 @@ const MAX_VCC: Record<Family, number> = {
   AVR: 6,
   C02: 7,
   RP2040: 3.63,
+  ESP32: 3.6,
   ANALOG: 32,
 };
 /**
@@ -337,6 +339,7 @@ const MAX_OUT_AMPS: Record<Family, number> = {
   AVR: 0.04,
   C02: 0.1,
   RP2040: 0.05,
+  ESP32: 0.04,
   // They hold their current themselves.
   ANALOG: Infinity,
 };
@@ -349,14 +352,9 @@ const IDLE_AMPS: Record<Family, number> = {
   AVR: 0.02,
   C02: 0.004,
   RP2040: 0.025,
+  ESP32: 0.05,
   ANALOG: 0.001,
 };
-/** What a Nano's 3.3 V pin puts out. */
-const NANO_3V3 = BOARD_VOLTS.v3;
-/** A Pico's pins that take 3.3 V at most: its GPIOs and RUN. */
-const PICO_3V3_PINS = PICO_PIN_NAMES.flatMap((name, i) => (/^(GP\d+|RUN)$/.test(name) ? [i + 1] : []));
-/** Above this a pin is being harmed: the RP2040 stands half a volt more than its 3.3 V supply. */
-const PICO_PIN_MAX = NANO_3V3 + 0.5;
 /** More events than this within a microsecond of circuit time means it's switching too fast to follow. */
 const ZENO_EVENTS = 20000;
 const noop = (): void => {};
@@ -411,9 +409,9 @@ interface SupplyRun {
 
 /** What to say when a source is wired so it's held at two voltages at once. */
 function shortOf(source: Source, doc: CircuitDoc): string {
-  if (source.kind === 'nano') return 'Short circuit on the 5V, 3V3 or GND pin. Power cut.';
   if (source.kind === 'serial') return 'Short circuit on the VCC or GND pin. Power cut.';
-  if (source.kind === 'pico') return 'Short circuit on the VBUS, 3V3 or GND pin. Power cut.';
+  const board = isBoard(source.kind) && BOARDS[source.kind];
+  if (board) return `Short circuit on the ${pinOf(board, board.v5)}, ${pinOf(board, board.v3)} or GND pin. Power cut.`;
   if (source.kind === 'supply') return 'Short circuit: + is wired to another supply. Power cut.';
   const state = doc.parts.find((p) => p.id === source.id)?.state;
   const [a, b] = ([0, 1] as const).map((side) => powerSideVolts(state, side));
@@ -706,6 +704,7 @@ interface Light {
 const BOARD_MODELS: Partial<Record<PartDef['kind'], ChipModel>> = {
   nano: NANO_MODEL,
   pico: PICO_MODEL,
+  esp32: ESP32_MODEL,
   tft: TFT_MODEL,
   amp: AMP_MODEL,
 };
@@ -1003,21 +1002,17 @@ export class Simulator {
           break;
         }
         case 'nano':
-          if (part.unplugged) this.addRegulators(part, NANO_REGULATORS, NANO_POWER.gnd, nets);
-          else {
-            feed(NANO_POWER.v5, 'the Nano’s 5V pin', RAIL_AMPS.usb);
-            feed(NANO_POWER.v3, 'the Nano’s 3V3 pin', RAIL_AMPS.nano3);
-          }
-          this.addChip(part, NANO_MODEL, nets);
-          break;
         case 'pico':
-          if (part.unplugged) this.addRegulators(part, PICO_REGULATORS, PICO_POWER.gnd, nets);
+        case 'esp32': {
+          const board = BOARDS[def.kind];
+          if (part.unplugged) this.addRegulators(part, BOARD_REGULATORS[def.kind], board.gnd, nets);
           else {
-            feed(PICO_POWER.vbus, 'the Pico’s VBUS pin', RAIL_AMPS.usb);
-            feed(PICO_POWER.v3, 'the Pico’s 3V3 pin', RAIL_AMPS.pico3);
+            feed(board.v5, `the ${board.name}’s ${pinOf(board, board.v5)} pin`, RAIL_AMPS.usb);
+            feed(board.v3, `the ${board.name}’s ${pinOf(board, board.v3)} pin`, board.amps3);
           }
-          this.addChip(part, PICO_MODEL, nets);
+          this.addChip(part, BOARD_MODELS[def.kind]!, nets);
           break;
+        }
         case 'amp':
           this.addChip(part, AMP_MODEL, nets);
           break;
@@ -1334,6 +1329,12 @@ export class Simulator {
     }
   }
 
+  /** The network a board with WiFi is on, while it runs. */
+  webOf(id: Id): BoardWeb | null {
+    const board = this.chips.find((c) => c.part.id === id)?.state?.board;
+    return board instanceof Esp32Run ? board.web : null;
+  }
+
   /** Ends a frame: lights show how bright they were on average since the last one. */
   frame(): void {
     const net = this.net;
@@ -1449,18 +1450,21 @@ export class Simulator {
           });
         }
       }
-      // A Pico's pins aren't 5 V tolerant. Only a real voltage counts: a pin joined to nothing has none.
+      // Some boards' pins aren't 5 V tolerant. Only a real voltage counts: a pin joined to nothing has none.
       for (const chip of this.chips) {
-        if (!chip.powered || chip.model !== PICO_MODEL) continue;
-        let worst = { pin: 0, volts: PICO_PIN_MAX };
-        for (const pin of PICO_3V3_PINS) {
+        const board = boardOf(PARTS[chip.part.def]);
+        if (!chip.powered || !board?.most || chip.model === NANO_MODEL) continue;
+        let worst = { pin: 0, volts: board.most };
+        for (const [i, name] of board.pins.entries()) {
+          if (!board.io.test(name) && !board.reset?.test(name)) continue;
+          const pin = i + 1;
           const volts = net.volts[chip.nets[pin]] - chip.gnd;
           if (volts > worst.volts) worst = { pin, volts };
         }
         if (worst.pin)
           problems.push({
             partId: chip.part.id,
-            message: `Too much voltage: ${worst.volts.toFixed(1)} V on ${PICO_PIN_NAMES[worst.pin - 1]}, limit 3.3 V.`,
+            message: `Too much voltage: ${worst.volts.toFixed(1)} V on ${pinOf(board, worst.pin)}, limit 3.3 V.`,
             keep: worst.volts,
           });
       }
@@ -1898,7 +1902,7 @@ export class Simulator {
       if (!wire && taps >= 4) continue;
       // A Pico's go too fast to follow at all; a Nano's can be, for someone who wants to see them, and any such wire.
       const ends = [reader.nets[reads.clock], reader.nets[reads.data], net(reads.data)];
-      if ((mcu.model !== PICO_MODEL || wire) && ends.some((n) => watched.has(n))) continue;
+      if ((!mcu.model.rushes || wire) && ends.some((n) => watched.has(n))) continue;
       // What's high for one is only high for the other if they stand on the same ground.
       const [here, there] = [reader, mcu].map(({ nets, model }) => this.fixed.get(nets[model.gnd]));
       if (wire && (here === undefined || here !== there)) continue;
@@ -2444,12 +2448,12 @@ export class Simulator {
       const def = PARTS[chip.part.def];
       const reading = readings.get(chip.part.id);
       if (!reading) continue;
-      if (!chip.powered && chip.part.unplugged && (def?.kind === 'nano' || def?.kind === 'pico')) {
+      const board = boardOf(def);
+      if (!chip.powered && chip.part.unplugged && board) {
         // What's wrong with what it's given has been said.
         if (problems.some((p) => p.partId === chip.part.id)) continue;
-        const nano = def.kind === 'nano';
-        const pin = nano ? NANO_POWER.vin : PICO_POWER.vsys;
-        const msg = `No power: its USB is unplugged. Plug it in, or wire ${nano ? '7 to 12 V' : '1.8 to 5.5 V'} to ${def.pinNames[pin - 1]} (pin ${pin}).`;
+        const { pin, volts } = board.feed;
+        const msg = `No power: its USB is unplugged. Plug it in, or wire ${volts} to ${pinOf(board, pin)} (pin ${pin}).`;
         reading.problems.push(msg);
         problems.push({ partId: chip.part.id, message: msg });
         continue;

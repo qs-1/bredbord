@@ -30,6 +30,7 @@ import {
 } from '../engine/parts';
 import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
+import { ESP32_WIFI } from '../engine/sim/esp32/core';
 import { CUSTOM_IMAGE, IMAGES, sketchOf } from '../engine/sim/nano';
 import { bounces, encodeBytes } from '../engine/sim/simulator';
 import type { Store } from '../app/store';
@@ -61,6 +62,7 @@ import {
   type BlockLayout,
 } from './gates';
 import { BLOCK_LAYOUTS, boardLayout, NETWORK_LAYOUT, NPN_LAYOUT, PNP_LAYOUT, rowOfPads } from './chip-drawings';
+import { wifiSays } from './page-window';
 import { openPicoScreen } from './pico-screen';
 import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText } from './dom';
 import { syncSelect } from './menus';
@@ -92,6 +94,7 @@ const CARD_WHILE_PLACING: ReadonlySet<PartDef['kind']> = new Set([
   'network',
   'lcd',
   'pico',
+  'esp32',
   'tft',
   'amp',
   'module',
@@ -1025,6 +1028,16 @@ export class Inspector {
           into.append(pinList(def.pinNames, part, this.deps, card, false, boardLayout(20, 'top'))),
         );
         return '';
+      case 'esp32':
+        if (part) {
+          this.cable(part, card, '5 V on its 5V pin');
+          this.doing(part.id, card);
+          this.wifi(part.id, card);
+        }
+        card.fold('Pins', (into) =>
+          into.append(pinList(def.pinNames, part, this.deps, card, false, boardLayout(19, 'bottom'))),
+        );
+        return '';
       case 'tft':
       case 'amp':
         if (part) {
@@ -1347,12 +1360,29 @@ export class Inspector {
     const { sim } = this.deps;
     const program = sim.picoProgram(part.id);
     this.cable(part, card, '1.8 to 5.5 V on VSYS');
-    card.reading('Doing', () => (sim.isOn ? sim.picoStatus(part.id) || 'Starting' : 'Nothing, the power is off'));
+    this.doing(part.id, card);
     this.playButton(part.id, card);
     if (program?.pins.length)
       card.fold('Wiring', (into) => {
         for (const { gpio, label } of program.pins) card.row(`GP${gpio}`, label, into);
       });
+  }
+
+  private doing(id: Id, card: Card): void {
+    const { sim } = this.deps;
+    card.reading('Doing', () => (sim.isOn ? sim.boardStatus(id) || 'Starting' : 'Nothing, the power is off'));
+  }
+
+  /** The network it can join, and the page it serves there. */
+  private wifi(id: Id, card: Card): void {
+    const { sim, openPage } = this.deps;
+    card.reading('WiFi', () => wifiSays(sim, id));
+    card.note(`The network here is ${ESP32_WIFI.ssid}. Its password is ${ESP32_WIFI.password}.`);
+    const acts = el('div', 'grp cardgrp');
+    const open = el('button', '', 'Open its web page');
+    open.addEventListener('click', () => openPage(id));
+    acts.append(open);
+    card.body.append(acts);
   }
 
   /** Opens what the Pico behind part `id` draws, big, with the keyboard going to it. */

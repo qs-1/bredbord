@@ -20,6 +20,8 @@ export interface InspectorDeps {
   pickFile(id: Id): void;
   /** Opens the Code panel on this part. */
   openCode(id: Id): void;
+  /** Shows the web page board `id` serves. */
+  openPage(id: Id): void;
   /** Shows the dock's bus trace. */
   showBus(): void;
 }

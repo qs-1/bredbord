@@ -424,7 +424,7 @@ function placingName(def: PartDef): string {
   if (def.kind === 'led') return 'LED';
   if (def.kind === 'nano') return 'Arduino Nano';
   if (def.kind === 'lcd') return 'LCD';
-  if (def.kind === 'pico') return 'Raspberry Pi Pico';
+  if (def.kind === 'pico' || def.kind === 'esp32') return def.title;
   if (def.kind === 'tft' || def.kind === 'amp' || def.kind === 'module') return def.title;
   if (def.kind === 'display') return '7-segment display';
   if (def.kind === 'diode' || def.kind === 'transistor') return def.title;

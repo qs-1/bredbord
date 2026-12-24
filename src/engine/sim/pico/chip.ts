@@ -314,6 +314,7 @@ export const PICO_MODEL: ChipModel = {
   bias: [{ pin: RUN, volts: () => 3.3, g: 1 / 50000 }],
   clocked: true,
   taps: true,
+  rushes: true,
   ahead: true,
   eval(io, s) {
     const key = imageKey(io.part);

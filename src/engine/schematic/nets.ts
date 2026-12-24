@@ -5,7 +5,8 @@
 import { specOf } from '../breadboard';
 import type { CircuitDoc, HoleRef } from '../circuit';
 import { Connectivity } from '../netlist';
-import { buttonPairs, PARTS, PICO_POWER, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
+import { BOARDS } from '../boards';
+import { buttonPairs, PARTS, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
 import { CHIP_MODELS } from '../sim/chips';
 import { NANO_POWER } from '../sim/nano';
 import { levelsOf, sourcesOf } from '../sources';
@@ -35,6 +36,7 @@ export function pinNames(def: PartDef): string[] {
     case 'nano':
     case 'lcd':
     case 'pico':
+    case 'esp32':
     case 'tft':
     case 'amp':
     case 'module':
@@ -87,8 +89,11 @@ function insideJoins(def: PartDef, pins: readonly HoleRef[]): [number, number][]
         [2, 27],
       ];
     case 'pico':
+    case 'esp32': {
       // Every GND pin is the one ground.
-      return PICO_POWER.gnd.slice(1).map((pin) => [PICO_POWER.gnd[0] - 1, pin - 1]);
+      const [first, ...rest] = BOARDS[def.kind].gnd;
+      return rest.map((pin) => [first - 1, pin - 1]);
+    }
     case 'power':
       // The module's two − pins are one ground.
       return [[1, 3]];

@@ -111,6 +111,7 @@ const RULES: [RegExp, string][] = [
   [/^(AT28|28C|62256)/, 'Memory'],
   [/^nano$/, 'Arduino'],
   [/^pico$/, 'Raspberry Pi'],
+  [/^esp32$/, 'ESP32'],
   [/^(lcd|7seg|tft|oled|matrix|tm1637)/, 'Displays'],
   [/^(buzzer|speaker|i2s-amp)/, 'Sound'],
   [/^sensor/, 'Sensors'],

@@ -18,7 +18,7 @@ import { W65C51_MODEL } from './w65c51';
 export type Bit = 0 | 1;
 /** What an output pin is doing: driving low, driving high, or letting go (high impedance). */
 export type Drive = Bit | null;
-export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040' | 'ANALOG';
+export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040' | 'ESP32' | 'ANALOG';
 
 export interface FamilyTraits {
   /** High output level for a given supply voltage, and its source resistance. */
@@ -121,6 +121,17 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
     threshold: at(1.65),
     pull: 50000,
     supply: { min: 1.8, off: 1.8 },
+  },
+  // The ESP32's pads, on 3.3 V as well: 20 mA drive unless a program asks for another, 45 kΩ pulls.
+  ESP32: {
+    voh: () => 3.3,
+    roh: 33,
+    vol: 0,
+    rol: 25,
+    input: null,
+    threshold: at(1.65),
+    pull: 45000,
+    supply: { min: 3, off: 2.43 },
   },
   // Op-amps and comparators, which have no levels: only their supply counts here (see opamps.ts).
   ANALOG: {
@@ -485,6 +496,8 @@ export interface ChipModel {
   taps?: boolean;
   /** Pins it can keep to itself when they change very fast with nothing on them: it's given links for those too. */
   bares?: readonly number[];
+  /** Its buses go too fast to follow, so they're handed over even while somebody looks at them. */
+  rushes?: boolean;
   /** Runs its program ahead of the circuit, as far as that can't matter. */
   ahead?: boolean;
   /** Its outputs follow from its inputs and nothing else: gates, decoders, buffers. */

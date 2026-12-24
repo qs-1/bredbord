@@ -1,8 +1,10 @@
-// MicroPython for the Pico, for the editor: colours, suggestions and programs to start from. What's wrong in
+// MicroPython for the Pico and the ESP32, for the editor: colours, suggestions and programs to start from. What's wrong in
 // the code is MicroPython's own compiler's to say (engine/sim/pico/check.ts).
 
+import { SCREEN } from './pico/screen';
 import type { StreamParser } from '@codemirror/language';
 import { python } from '@codemirror/legacy-modes/mode/python';
+import { EXAMPLES as ESP32_EXAMPLES } from './esp32/examples';
 import { byName, type Example, type Language, type Suggestion } from './language';
 import { driverNames } from './pico/drivers';
 
@@ -16,10 +18,10 @@ const list = (text: string): Suggestion[] =>
       return { label, detail };
     });
 
-const MODULES = list(`
+/** Those both have. */
+const SHARED = list(`
   machine: Pins and the chip's hardware
   time: Waiting and the time
-  rp2: PIO, DMA and the BOOTSEL button
   framebuf: Drawing into a buffer
   math: Sine, square root and the rest
   random: Random numbers
@@ -31,8 +33,20 @@ const MODULES = list(`
   sys: The system
   json: Text to data and back
   asyncio: Doing things side by side
-  _thread: The second core
+  _thread: Another thread
 `).concat(driverNames().map((label) => ({ label, detail: 'A driver, saved with your program' })));
+const OWN = {
+  pico: list(`
+  rp2: PIO, DMA and the BOOTSEL button
+`),
+  esp32: list(`
+  network: WiFi
+  socket: Connections over the network
+  ntptime: The time from the network
+  esp32: What only an ESP32 has
+  ssl: Connections that are secret
+`),
+};
 const BUILTINS = list(`
   print: Text to the serial monitor
   input: A line from the serial monitor
@@ -106,7 +120,9 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
   machine: list(`
     Pin: A GPIO pin, by number or "LED"
     PWM: Pulses on a pin
-    ADC: A voltage, on GP26–28
+    ADC: A voltage, on the pins that can
+    TouchPad: A finger on a pin, on an ESP32
+    DAC: A voltage out, on an ESP32
     UART: Serial on two pins
     SPI: SPI on its pins
     I2C: I2C on its pins
@@ -140,6 +156,40 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     asm_pio: A PIO program
     DMA: A DMA channel
     bootsel_button: Whether BOOTSEL is held
+  `),
+  network: list(`
+    WLAN: The WiFi
+    STA_IF: Joins a network
+    AP_IF: Makes one of its own
+  `),
+  socket: list(`
+    socket: A connection, or what waits for them
+    getaddrinfo: A name's address
+    AF_INET: Over the internet
+    SOCK_STREAM: TCP
+    SOCK_DGRAM: UDP
+    SOL_SOCKET: For setsockopt
+    SO_REUSEADDR: Take a port again at once
+  `),
+  ntptime: list(`
+    settime: Set the clock, in UTC
+    host: The server it asks
+  `),
+  esp32: list(`
+    NVS: Numbers kept in its flash
+    RMT: Pulses, timed by the chip
+    wake_on_ext0: Wake up by a pin
+    raw_temperature: How hot the chip is, in °F
+  `),
+  WLAN: list(`
+    active: Switch it on or off
+    connect: Join a network: its name and password
+    disconnect: Leave it
+    isconnected: Whether it's on one
+    ifconfig: Its address, and the network's
+    scan: Networks in reach
+    status: How it's going
+    config: Its settings
   `),
   framebuf: list(`
     FrameBuffer: Pixels to draw on
@@ -177,6 +227,8 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
   `),
   ADC: list(`
     read_u16: The voltage, 0–65535 for 0–3.3 V
+    read_uv: The voltage in microvolts
+    ATTN_11DB: Up to 3.1 V, on an ESP32
     CORE_TEMP: The temperature sensor
   `),
   UART: list(`
@@ -252,6 +304,7 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
 /** Classes of objects people make; what's made from each one is found in the code. */
 const CLASSES = new Set([
   'Pin',
+  'WLAN',
   'PWM',
   'ADC',
   'UART',
@@ -264,8 +317,7 @@ const CLASSES = new Set([
   'Matrix8x8',
 ]);
 
-const GLOBAL: readonly Suggestion[] = [...BUILTINS, ...WORDS, ...MODULES];
-const KNOWN = new Set(GLOBAL.map((s) => s.label));
+const KNOWN = new Set([...BUILTINS, ...WORDS, ...SHARED, ...OWN.pico, ...OWN.esp32].map((s) => s.label));
 
 /** Whether the end of `line` is code: not in text or a comment. */
 function inCode(line: string): boolean {
@@ -281,35 +333,37 @@ function inCode(line: string): boolean {
   return !quote;
 }
 
-function suggest(before: string, source: () => string): { word: string; options: readonly Suggestion[] } | null {
-  const imported = /^\s*(?:import|from)\s+(\w*)$/.exec(before);
-  if (imported) return { word: imported[1], options: MODULES };
-  const from = /^\s*from\s+(\w+)\s+import\s+(?:.*,\s*)?(\w*)$/.exec(before);
-  if (from) return MEMBERS[from[1]] ? { word: from[2], options: MEMBERS[from[1]] } : null;
-  if (!inCode(before)) return null;
-  const member = /(?:^|[^\w.])([A-Za-z_]\w*)\.(\w*)$/.exec(before);
-  if (member) {
-    const [, object, word] = member;
-    // A module, a class, or something made from a class: `led = Pin(25, Pin.OUT)`.
-    const made = new RegExp(`\\b${object}\\s*=\\s*(?:\\w+\\.)?(\\w+)\\(`).exec(source())?.[1];
-    const options = MEMBERS[object] ?? (made && CLASSES.has(made) ? MEMBERS[made] : undefined);
-    return options ? { word, options } : null;
-  }
-  const word = /(?:^|[^\w.])([A-Za-z_]\w*)$/.exec(before)?.[1];
-  if (!word) return null;
-  // The word being typed is in the code as well, so it only counts if it's there again.
-  const uses = new Map<string, number>();
-  for (const name of source().match(/[A-Za-z_]\w{2,}/g) ?? []) uses.set(name, (uses.get(name) ?? 0) + 1);
-  const own = [...uses]
-    .filter(([name, n]) => !KNOWN.has(name) && (name !== word || n > 1))
-    .map(([label]) => ({ label }));
-  return { word, options: [...GLOBAL, ...own] };
-}
+const suggest =
+  (modules: readonly Suggestion[]): Language['suggest'] =>
+  (before, source) => {
+    const imported = /^\s*(?:import|from)\s+(\w*)$/.exec(before);
+    if (imported) return { word: imported[1], options: modules };
+    const from = /^\s*from\s+(\w+)\s+import\s+(?:.*,\s*)?(\w*)$/.exec(before);
+    if (from) return MEMBERS[from[1]] ? { word: from[2], options: MEMBERS[from[1]] } : null;
+    if (!inCode(before)) return null;
+    const member = /(?:^|[^\w.])([A-Za-z_]\w*)\.(\w*)$/.exec(before);
+    if (member) {
+      const [, object, word] = member;
+      // A module, a class, or something made from a class: `led = Pin(25, Pin.OUT)`.
+      const made = new RegExp(`\\b${object}\\s*=\\s*(?:\\w+\\.)?(\\w+)\\(`).exec(source())?.[1];
+      const options = MEMBERS[object] ?? (made && CLASSES.has(made) ? MEMBERS[made] : undefined);
+      return options ? { word, options } : null;
+    }
+    const word = /(?:^|[^\w.])([A-Za-z_]\w*)$/.exec(before)?.[1];
+    if (!word) return null;
+    // The word being typed is in the code as well, so it only counts if it's there again.
+    const uses = new Map<string, number>();
+    for (const name of source().match(/[A-Za-z_]\w{2,}/g) ?? []) uses.set(name, (uses.get(name) ?? 0) + 1);
+    const own = [...uses]
+      .filter(([name, n]) => !KNOWN.has(name) && (name !== word || n > 1))
+      .map(([label]) => ({ label }));
+    return { word, options: [...BUILTINS, ...WORDS, ...modules, ...own] };
+  };
 
 // One for each kind of part, named after it.
 const programs = import.meta.glob<string>('./pico/programs/*.py', { query: '?raw', import: 'default', eager: true });
 
-const EXAMPLES: readonly Example[] = [
+const PICO_EXAMPLES: readonly Example[] = [
   {
     title: 'Blink',
     source: `from machine import Pin
@@ -367,63 +421,7 @@ print("Hello,", name)
   },
   {
     title: 'Screen',
-    source: `# A 1.8" ST7735 screen: SCL GP18, SDA GP19, DC GP16, CS GP17, RES GP20, VCC and BL 3V3.
-from machine import Pin, SPI
-import framebuf
-import time
-
-W, H = 160, 128
-spi = SPI(0, baudrate=24_000_000, sck=Pin(18), mosi=Pin(19))
-dc = Pin(16, Pin.OUT)
-cs = Pin(17, Pin.OUT, value=1)
-rst = Pin(20, Pin.OUT, value=1)
-
-
-def command(c, data=b""):
-    cs(0)
-    dc(0)
-    spi.write(bytes([c]))
-    dc(1)
-    if data:
-        spi.write(data)
-    cs(1)
-
-
-rst(0)
-time.sleep_ms(5)
-rst(1)
-time.sleep_ms(5)
-command(0x11)  # wake up
-time.sleep_ms(120)
-command(0x3A, b"\\x05")  # 16-bit colour
-command(0x36, b"\\xA8")  # landscape
-command(0x29)  # on
-
-buffer = bytearray(W * H * 2)
-screen = framebuf.FrameBuffer(buffer, W, H, framebuf.RGB565)
-
-
-def colour(r, g, b):
-    c = (r & 0xF8) << 8 | (g & 0xFC) << 3 | b >> 3
-    return (c & 0xFF) << 8 | c >> 8  # the screen takes the high byte first
-
-
-def show():
-    command(0x2A, bytes([0, 0, 0, W - 1]))
-    command(0x2B, bytes([0, 0, 0, H - 1]))
-    command(0x2C, buffer)
-
-
-x, dx = W // 2, 2
-while True:
-    screen.fill(colour(0, 0, 64))
-    screen.text("Hello, Pico!", 32, 20, colour(255, 255, 255))
-    screen.ellipse(x, 80, 12, 12, colour(255, 200, 0), True)
-    show()
-    x += dx
-    if x <= 12 or x >= W - 12:
-        dx = -dx
-`,
+    source: SCREEN,
   },
   {
     title: 'Sound',
@@ -453,8 +451,12 @@ while True:
 
 const grammar: StreamParser<unknown> = { ...python, name: 'micropython' };
 
-export const PYTHON: Language = {
-  id: 'micropython',
+const micropython = (
+  id: string,
+  own: readonly Suggestion[],
+  examples: readonly Example[],
+): Language & { examples: readonly Example[] } => ({
+  id,
   name: 'MicroPython',
   indent: 4,
   symbols: [
@@ -462,6 +464,9 @@ export const PYTHON: Language = {
     ['{', '}', "'", '+', '-', '*', '/', '<', '>', ','],
   ],
   grammar,
-  suggest,
-  examples: EXAMPLES,
-};
+  suggest: suggest([...SHARED, ...own]),
+  examples,
+});
+
+export const PYTHON = micropython('micropython', OWN.pico, PICO_EXAMPLES);
+export const ESP32_PYTHON = micropython('micropython-esp32', OWN.esp32, ESP32_EXAMPLES);

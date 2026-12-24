@@ -1,0 +1,25 @@
+[package]
+name = "bredbord-esp32"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The ESP32 on Bredbord's desk: esp32sim's chip, run in step with a circuit"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+esp32 = { path = "../esp32sim/esp32" }
+esp-soc = { path = "../esp32sim/esp-soc" }
+esp-periph = { path = "../esp32sim/esp-periph" }
+emu-core = { path = "../esp32sim/emu-core" }
+xtensa-lx7 = { path = "../esp32sim/xtensa-lx7" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+panic = "abort"
+strip = true
+
+[workspace]

@@ -3,7 +3,7 @@
 // talks to the app in messages:
 //
 //   app → desk   window.bredbord.send({ type: 'load', doc }) and the rest of `ToDesk`
-//   desk → app   ReactNativeWebView.postMessage(JSON of `FromDesk`)
+//   desk → app   ReactNativeWebView.postMessage(`pass`, then JSON of `FromDesk`)
 //
 // Opened in a browser on its own it loads an example, which is how it's tried out without the app.
 //
@@ -37,6 +37,8 @@ import { loadFonts } from './fonts';
 import { View } from './view/view';
 import { DeskDocs } from './embed-docs';
 import { GameScreen } from './embed-game';
+import { PageWindow, wifiSays } from './ui/page-window';
+import { snapPixels } from './ui/px';
 import { NoteLayer } from './ui/notes';
 import { aboutPart } from './ui/about';
 import { READING_MS } from './ui/card';
@@ -96,6 +98,8 @@ export type ToDesk =
    * fits above the app's `bottom` pixels, over the desk. Off goes back to the desk.
    */
   | { type: 'game'; on: boolean; bottom?: number }
+  /** The web page the selected board serves, over the lower part of the desk; or closed. */
+  | { type: 'page'; on: boolean }
   | { type: 'top'; on: boolean }
   /** Only the view moves (framing the circuit's picture): taps pan and turn, nothing is picked up. */
   | { type: 'look'; on: boolean }
@@ -179,6 +183,10 @@ export type FromDesk =
        * to show big (game): what its program is called, and the keys it says it takes, for `key`.
        */
       play: { name: string; keys: { code: string; does: string }[] } | null;
+      /** Set when the one selected part is a board with WiFi: how it's doing on it, for a card with a button for `page`. */
+      wifi: { text: string } | null;
+      /** The page is open. */
+      page: boolean;
     }
   /**
    * A circuit was opened: its document as it now stands (how the app learns an example's parts). When
@@ -225,8 +233,13 @@ const host = (window as unknown as { ReactNativeWebView?: { postMessage(data: st
 /** Played on a circuit's page, in a frame: run only, and the page is who it talks to. */
 const playing = new URLSearchParams(location.search).has('play');
 const framed = !host && window.parent !== window;
+/**
+ * Said before every message to the app, which holds the page to the first one it hears: Android gives every frame in
+ * the app's web view a line to it, the page a board serves among them, and that page can't know this.
+ */
+const pass = `~${[...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join('')}~`;
 const send = (json: string): void => {
-  if (host) host.postMessage(json);
+  if (host) host.postMessage(pass + json);
   else if (framed) window.parent.postMessage(json, location.origin);
 };
 /** A probe's colour, as its head on the desk. */
@@ -235,6 +248,7 @@ const probeColor = (i: number): string => `#${PROBE_COLORS[i % PROBE_COLORS.leng
 const post = (message: FromDesk): void => send(JSON.stringify(message));
 
 async function start(): Promise<void> {
+  snapPixels();
   await loadFonts();
   const canvas = document.querySelector<HTMLCanvasElement>('#viewport')!;
   const view = new View(canvas);
@@ -244,6 +258,12 @@ async function start(): Promise<void> {
   const sim = new Simulation(store, sync, view);
   const tools = new Tools(view, store, sync, sim, canvas);
   const game = new GameScreen(sim);
+  const page = new PageWindow(document.body, sim, true, () => {
+    // The circuit stays in view above it.
+    view.fit(sync.boardsBox());
+    state();
+  });
+  view.coveredBottom = () => page.height;
   // In the app every press is a finger's, from the first one. Played on a page, it's whatever it is.
   if (playing) tools.playOnly = true;
   else tools.touching = true;
@@ -272,10 +292,10 @@ async function start(): Promise<void> {
       return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
     }
     if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
-    if (kind === 'pico') return sim.picoStatus(id) || 'Starting';
+    if (kind === 'pico' || kind === 'esp32') return sim.boardStatus(id) || 'Starting';
     if (kind === 'tft' || kind === 'amp') {
       const pico = sim.picoOf(id);
-      return sim.moduleFaults(id).join('. ') || (pico ? sim.picoStatus(pico) : 'On');
+      return sim.moduleFaults(id).join('. ') || (pico ? sim.boardStatus(pico) : 'On');
     }
     if (kind === 'module') return sim.moduleSays(id);
     if (kind === 'nano') {
@@ -395,6 +415,8 @@ async function start(): Promise<void> {
       problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p) })),
       selecting: tools.selecting,
       play: many === 1 && part ? playOf(part.id) : null,
+      wifi: many === 1 && part && PARTS[part.def]?.kind === 'esp32' ? { text: wifiSays(sim, part.id) } : null,
+      page: page.isOpen,
     };
     const json = JSON.stringify(message);
     if (json === last) return;
@@ -454,6 +476,7 @@ async function start(): Promise<void> {
     // Readings (a meter's, a supply's, an LED's current) and problems change as it runs; only a change is sent.
     if (tools.selection || sim.isOn) state();
     code.refresh();
+    page.refresh();
   }, 200);
   // The clock's last digits tick by quickly, so it's sent more often: twenty times a second, only when it changed.
   let clock = '';
@@ -671,6 +694,12 @@ async function start(): Promise<void> {
         const sel = tools.selection;
         game.show(m.on && sel?.kind === 'part' ? sel.id : null, m.bottom);
         view.hush(game.open || hushed);
+        return;
+      }
+      case 'page': {
+        const sel = tools.selection;
+        if (!m.on) page.close();
+        else if (sel?.kind === 'part') page.open(sel.id);
         return;
       }
       case 'key': {

@@ -1,0 +1,1586 @@
+diff --git a/emu-core/src/bus.rs b/emu-core/src/bus.rs
+index 6a370eb..d265f14 100644
+--- a/emu-core/src/bus.rs
++++ b/emu-core/src/bus.rs
+@@ -168,6 +168,9 @@ pub trait Bus {
+     /// multi-quantum run is active. The instruction must not execute in this dispatch.
+     #[inline(always)]
+     fn defer_access(&mut self, addr: u32) -> bool { let _ = addr; false }
++    /// A device register whose value only a store changes, so a load of it needn't wait for the devices' time.
++    #[inline(always)]
++    fn steady(&self, addr: u32) -> bool { let _ = addr; false }
+     /// True when this dispatch stopped in front of a deferred access (not cleared by reading).
+     #[inline(always)]
+     fn deferred(&self) -> bool { false }
+diff --git a/esp-periph/src/analog.rs b/esp-periph/src/analog.rs
+index 6b331f9..6fd5624 100644
+--- a/esp-periph/src/analog.rs
++++ b/esp-periph/src/analog.rs
+@@ -11,6 +11,8 @@ pub use stream::AnalogStream;
+ #[derive(Clone)]
+ pub enum AnalogSource {
+     Const(f32),
++    /// On its way from one voltage to another as a capacitor charges: `tau_cycles` for the first 63 %.
++    Settling { from: f32, to: f32, tau_cycles: f64, start_cycles: u64 },
+     /// `samples` volts at `rate_hz`, starting at `start_cycles`; before the start it reads the first
+     /// sample, after the end it holds the last one.
+     Wave { samples: Arc<Vec<f32>>, rate_hz: f64, start_cycles: u64 },
+@@ -22,6 +24,7 @@ impl std::fmt::Debug for AnalogSource {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+         match self {
+             AnalogSource::Const(v) => write!(f, "Const({v} V)"),
++            AnalogSource::Settling { from, to, .. } => write!(f, "Settling({from} V to {to} V)"),
+             AnalogSource::Wave { samples, rate_hz, .. } => write!(f, "Wave({} samples @ {rate_hz} Hz)", samples.len()),
+             AnalogSource::RawStream(_) => write!(f, "Stream(raw counts)"),
+             AnalogSource::Stream(_) => write!(f, "Stream(volts)"),
+@@ -51,7 +54,7 @@ impl AnalogInputs {
+             match source {
+                 AnalogSource::Stream(stream) => stream.clock_offset = offset,
+                 AnalogSource::RawStream(stream) => stream.clock_offset = offset,
+-                AnalogSource::Const(_) | AnalogSource::Wave { .. } => {}
++                AnalogSource::Const(_) | AnalogSource::Settling { .. } | AnalogSource::Wave { .. } => {}
+             }
+         }
+     }
+@@ -73,6 +76,10 @@ impl AnalogInputs {
+         match source {
+             None | Some(AnalogSource::RawStream(_)) => 0.0,
+             Some(AnalogSource::Const(v)) => *v,
++            Some(AnalogSource::Settling { from, to, tau_cycles, start_cycles }) => {
++                let gone = now_cycles.saturating_sub(*start_cycles) as f64;
++                if *tau_cycles <= 0.0 { *to } else { to + (from - to) * (-gone / tau_cycles).exp() as f32 }
++            }
+             Some(AnalogSource::Stream(stream)) => stream.sample(now_cycles, self.cpu_hz),
+             Some(AnalogSource::Wave { samples, rate_hz, start_cycles }) => {
+                 if samples.is_empty() { return 0.0; }
+diff --git a/esp-periph/src/i2c.rs b/esp-periph/src/i2c.rs
+index efdec51..c4e7102 100644
+--- a/esp-periph/src/i2c.rs
++++ b/esp-periph/src/i2c.rs
+@@ -293,6 +293,19 @@ impl Device for I2c<$n> {
+ i2c_impl!(8);
+ i2c_impl!(16);
+ 
++/// For a master that works the wires itself (`esp32::wires`): the command list, the FIFOs, and how it's going.
++impl I2c<16> {
++    pub fn wire_command(&self, i: usize) -> u32 { self.program.cmd[i] }
++    pub fn wire_done(&mut self, i: usize) { if let Some(command) = self.program.cmd.get_mut(i) { *command |= 1 << 31; } }
++    pub fn wire_take(&mut self) -> u8 { self.tx.pop_front().unwrap_or(0) }
++    pub fn wire_put(&mut self, b: u8) { if self.rx.len() < 32 { self.rx.push_back(b); } }
++    pub fn wire_answered(&mut self, ack: bool) { self.nack = !ack; }
++    pub fn wire_busy(&mut self, busy: bool) {
++        if busy { self.nack = false; self.transactions += 1; }
++        self.remaining = busy.then_some(u64::MAX);
++    }
++}
++
+ impl Default for I2c { fn default() -> Self { Self::new() } }
+ 
+ // ------------------------------------------------------------------ devices
+diff --git a/esp-periph/src/timg.rs b/esp-periph/src/timg.rs
+index 302205b..3b5bb00 100644
+--- a/esp-periph/src/timg.rs
++++ b/esp-periph/src/timg.rs
+@@ -57,6 +57,13 @@ impl Timer {
+             _ => {}
+         }
+     }
++    /// Its count `ticks` of its clock from now, if it only counts up till then.
++    pub fn ahead(&self, ticks: u64) -> Option<u64> {
++        if self.config & (1 << 31) == 0 { return Some(self.count); }
++        if self.config & (1 << 30) == 0 { return None; }
++        let count = self.count.checked_add((self.prescale_acc + ticks) / Self::divisor(self.config))?;
++        (self.config & (1 << 10) == 0 || self.count < self.alarm && count < self.alarm).then_some(count)
++    }
+     /// Advances by `apb_ticks` of APB_CLK, calling `on_alarm` when the alarm fires: for a timer that has no clock select
+     /// (the classic ESP32's), or whose caller hands it ticks of the selected clock (the S31's).
+     #[inline(always)]
+diff --git a/esp-periph/src/uart.rs b/esp-periph/src/uart.rs
+index 57c018f..16febf7 100644
+--- a/esp-periph/src/uart.rs
++++ b/esp-periph/src/uart.rs
+@@ -100,12 +100,12 @@ impl ToutRegs {
+ /// `idle` is the time since the last byte entered the FIFO, in CPU cycles x 8 x baud (eighths of a bit time times the
+ /// CPU clock, so a baud change counts the bits already waited at the old rate), and only advances while
+ /// `tout_counting`: the timeout is enabled, bytes wait and it has not yet expired (`tout_expired`).
+-pub struct Uart { pub tx_out: Vec<u8>, pub int_raw: u32, pub int_ena: u32, layout: UartLayout, rx: VecDeque<u8>, ram: RegRam, edges: u32, queue: VecDeque<u8>, credit: u64, idle: u64, tout_counting: bool, tout_expired: bool }
++pub struct Uart { pub tx_out: Vec<u8>, sending: Option<(usize, bool)>, pub tx_reset: bool, pub int_raw: u32, pub int_ena: u32, layout: UartLayout, rx: VecDeque<u8>, ram: RegRam, edges: u32, queue: VecDeque<u8>, credit: u64, idle: u64, tout_counting: bool, tout_expired: bool }
+ impl Uart {
+     pub fn new(layout: UartLayout) -> Self {
+         let mut ram = RegRam::new();
+         if let Some(t) = layout.rx_tout { ram.write(t.thr.0, t.reset << t.thr.1); }
+-        Uart { tx_out: Vec::new(), int_raw: INT_ALWAYS, int_ena: 0, layout, rx: VecDeque::new(), ram, edges: 0, queue: VecDeque::new(), credit: 0, idle: 0, tout_counting: false, tout_expired: false }
++        Uart { tx_out: Vec::new(), sending: None, tx_reset: false, int_raw: INT_ALWAYS, int_ena: 0, layout, rx: VecDeque::new(), ram, edges: 0, queue: VecDeque::new(), credit: 0, idle: 0, tout_counting: false, tout_expired: false }
+     }
+     /// Bytes from the host into the receive FIFO; what does not fit is dropped and flagged RXFIFO_OVF.
+     pub fn host_input(&mut self, data: &[u8]) {
+@@ -136,6 +136,20 @@ impl Uart {
+     pub fn wire_input(&mut self, data: &[u8]) {
+         if self.queue.is_empty() { self.host_input(data); } else { self.enqueue(data); }
+     }
++    pub fn wired(&self) -> bool { self.sending.is_some() }
++    /// It sends on a wire, which takes time: `waiting` bytes are left in the FIFO, and one is on its way if `busy`.
++    /// Until this is called, all it's given is sent at once.
++    pub fn wire_sending(&mut self, waiting: usize, busy: bool) {
++        if self.sending.is_some_and(|(n, was)| (n != 0 || was) && waiting == 0 && !busy) { self.int_raw |= INT_TX_DONE; }
++        if self.sending.is_none() { self.int_raw &= !INT_TX_DONE; }
++        self.sending = Some((waiting, busy));
++        self.refresh_tx_empty();
++    }
++    /// TXFIFO_EMPTY is up while fewer are left than CONF1's TXFIFO_EMPTY_THRHD (bits 8..14 on the ESP32).
++    fn refresh_tx_empty(&mut self) {
++        let Some((waiting, _)) = self.sending else { return };
++        if waiting < ((self.ram.read(0x24) >> 8) & 0x7f) as usize { self.int_raw |= INT_TXFIFO_EMPTY; }
++    }
+     /// Host bytes `host_input_queued` takes now without dropping any: `HOST_QUEUE_MAX` plus the FIFO, less what both
+     /// already hold. A host that can wait (a socket, a buffering WASM host) sends no more and keeps the rest, as a
+     /// USB-UART bridge's NAKs hold back its host until the bridge has room.
+@@ -283,6 +297,8 @@ impl Uart {
+     /// components/soc/esp32/include/soc/soc.h (APB_CLK_FREQ, REF_CLK_FREQ).
+     /// These fields match v4.4.8, where uart_reg.h is under include/soc/.
+     /// Uses the nominal 80 MHz APB clock.
++    /// CONF0 (0x20): how its bytes are framed.
++    pub fn conf0(&self) -> u32 { self.ram.read(0x20) }
+     pub fn classic_baud(&self) -> Option<u32> {
+         let div = self.ram.read(0x14);
+         let divisor = u64::from(div & 0xfffff) * 16 + u64::from((div >> 20) & 15);
+@@ -316,7 +332,7 @@ impl Uart {
+             0x4 => self.int_raw,
+             0x8 => self.int_raw & self.int_ena,
+             0xc => self.int_ena,
+-            0x1c => 0xe000_c000 | (self.rx.len() as u32 & self.layout.rxfifo_cnt_mask),   // STATUS: rxfifo_cnt, tx count 0, TXD/RTSN/DSRN idle levels as on silicon
++            0x1c => 0xe000_c000 | self.sending.map_or(0, |(waiting, busy)| (waiting.min(255) as u32) << 16 | u32::from(busy) << 24) | (self.rx.len() as u32 & self.layout.rxfifo_cnt_mask),   // STATUS: rxfifo_cnt, tx count 0, TXD/RTSN/DSRN idle levels as on silicon
+             0x98 => 0,                              // REG_UPDATE (C6 and later): the driver sets it and spins until hardware clears it
+             _ => self.ram.read(off),
+         }
+@@ -325,8 +341,13 @@ impl Uart {
+         match off {
+             0x0 => self.tx_out.push(v as u8),
+             0xc => self.int_ena = v,
+-            0x10 => { self.int_raw &= !v | INT_ALWAYS; self.refresh_rx_full(); }
++            0x10 => {
++                self.int_raw &= !v | if self.sending.is_some() { 0 } else { INT_ALWAYS };
++                self.refresh_tx_empty();
++                self.refresh_rx_full();
++            }
+             0x20 => {
++                self.tx_reset |= self.sending.is_some() && v & (1 << 18) != 0;
+                 if v & self.layout.rxfifo_rst != 0 { self.rx.clear(); self.tout_counting = false; }
+                 let ab = self.layout.autobaud_en;
+                 if ab != 0 && v & ab != 0 && self.ram.read(off) & ab == 0 { self.edges = 0; }   // detector restarts
+@@ -335,6 +356,7 @@ impl Uart {
+             }   // CONF0 rxfifo_rst
+             0x24 => {   // CONF1: rxfifo_full_thrhd, and rx_tout_en on the classic chip, the S3 and the C3
+                 self.ram.write(off, v);
++                self.refresh_tx_empty();
+                 if self.layout.rx_tout.is_some() { self.tout_config_written(); }
+                 self.refresh_rx_full();
+             }
+diff --git a/esp-soc/src/wifi.rs b/esp-soc/src/wifi.rs
+index 8a25b76..1e7c7f6 100644
+--- a/esp-soc/src/wifi.rs
++++ b/esp-soc/src/wifi.rs
+@@ -821,6 +821,8 @@ impl StationLink {
+     pub fn ap_mut(&mut self) -> Option<&mut VirtualAp> { self.aps.first_mut() }
+     /// Every joinable access point, the first one first.
+     pub fn aps(&self) -> &[VirtualAp] { &self.aps }
++    /// Whether the station is on an access point's network, with an address there.
++    pub fn joined(&self) -> bool { self.current().is_some() && self.net.as_ref().is_some_and(|n| n.dhcp_acks > 0) }
+     /// The access point the station is associated with, if any.
+     fn current(&self) -> Option<usize> { self.aps.iter().position(|a| a.state == StaState::Associated) }
+     /// The channel and signal a frame from the air arrives with (`VirtualAp::rx_meta`): a further
+diff --git a/esp32/src/adc.rs b/esp32/src/adc.rs
+index c7aa89e..4333c6c 100644
+--- a/esp32/src/adc.rs
++++ b/esp32/src/adc.rs
+@@ -110,6 +110,15 @@ impl ClassicAdc {
+         })
+     }
+ 
++    /// The pads in the RTC_IO register at `off`, each with its pull-up and pull-down. ESP-IDF
++    /// soc/esp32/register/soc/rtc_io_reg.h: RUE is bit 27 and RDE bit 28, but for X32P (GPIO32) 22 and 23.
++    pub(crate) fn rtc_pulls(&self, off: u32) -> impl Iterator<Item = (u8, bool, bool)> + '_ {
++        PADS.iter().filter(move |&&(pin, at, _)| at == off && pin < 34).map(|&(pin, at, _)| {
++            let (reg, up) = (self.rtc_io.read(at), if pin == 32 { 22 } else { 27 });
++            (pin, reg & (1 << up) != 0, reg & (1 << (up + 1)) != 0)
++        })
++    }
++
+     pub fn dac_outputs(&self) -> Vec<(u8, u32)> {
+         (0..2)
+             .filter_map(|channel| {
+diff --git a/esp32/src/bus.rs b/esp32/src/bus.rs
+index fde67b1..7ef2592 100644
+--- a/esp32/src/bus.rs
++++ b/esp32/src/bus.rs
+@@ -4,7 +4,7 @@
+ use crate::periph::{Peripherals, PERIPH_BASE, PERIPH_END};
+ use esp_periph::{Device, Rng};
+ use esp_periph::gdma::{DescriptorWalk, DmaDescriptorFault};
+-use xtensa_lx7::bus::{Bus, Fault};
++use xtensa_lx7::bus::{tlb_index, Bus, Fault, FastMem, TlbEntry, TLB_ENTRIES};
+ 
+ pub const DRAM_LOW: u32 = 0x3ffa_e000;
+ pub const DRAM_HIGH: u32 = 0x4000_0000;
+@@ -46,6 +46,9 @@ fn merge(old: u32, value: u32, addr: u32, size: u32) -> u32 {
+     (old & !(mask << shift)) | ((value & mask) << shift)
+ }
+ 
++/// A generation of its own for every bus, so a block cache never mistakes one for another.
++static BUS_EPOCHS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
++
+ pub struct SocBus {
+     pub dram: Vec<u8>,
+     pub iram: Vec<u8>,
+@@ -76,6 +79,23 @@ pub struct SocBus {
+     pub(crate) ena_hold: u8,
+     /// Unmapped `0x5000_2000..0x6000_0000` PIF reads since boot (first logged under `--log-periph` / `--debug mmio`).
+     pub(crate) pif_zero_reads: u64,
++    /// What each 64 KiB page of ordinary memory is, for generated code and the accessors below.
++    tlb: Vec<TlbEntry>,
++    /// Moves when bytes the IBUS window shows may have changed (`stable_pages`).
++    flash_epoch: u64,
++    defer_mmio: bool,
++    mmio_deferred: bool,
++    /// Something that decides what a pad does was written or moved: whoever watches the pads looks
++    /// again and clears it.
++    pub pads_moved: bool,
++    /// Lets time pile up in `tick` for as long as nothing is due, for a caller that asks `quiet` how long that is.
++    pub lazy: bool,
++    /// The program has asked the 64-bit timer for its count; whoever wants to know clears it.
++    pub asked_time: bool,
++    /// Clocks of the cores the devices haven't been told of yet, and how many there may be of them before something is due; 0 when
++    /// that has to be worked out again.
++    owed: u64,
++    due: u64,
+ }
+ 
+ /// Re-derivations of the interrupt lines (`refresh_irq`) a newly enabled UART interrupt waits for. The first is the
+@@ -120,24 +140,85 @@ impl SocBus {
+             pif_zero_reads: 0,
+             deep_sleep: false,
+             psram: Vec::new(),
++            tlb: vec![TlbEntry::EMPTY; TLB_ENTRIES],
++            flash_epoch: BUS_EPOCHS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 32,
++            defer_mmio: false,
++            mmio_deferred: false,
++            pads_moved: true,
++            lazy: false,
++            asked_time: false,
++            owed: 0,
++            due: 0,
+         }
+     }
++    /// Forget every published mapping: after a flash-MMU write, or when a buffer is replaced.
++    pub(crate) fn invalidate_tlb(&mut self) {
++        self.tlb.fill(TlbEntry::EMPTY);
++        self.flash_epoch += 1;
++    }
++    /// Publish the 64 KiB page holding `addr`, if it is ordinary memory. Peripherals, external RAM
++    /// (each core maps it its own way) and the ROM's payload below documented DRAM are left out.
++    #[cold]
++    fn tlb_fill(&mut self, addr: u32) {
++        let (lo, hi) = match addr {
++            IROM_MASK_LOW..=0x4006_ffff => (IROM_MASK_LOW, IROM_MASK_HIGH),
++            DROM_MASK_LOW..=0x3ff9_ffff => (DROM_MASK_LOW, DROM_MASK_HIGH),
++            DRAM_LOW..=0x3fff_ffff => (DRAM_LOW, DRAM_HIGH),
++            0x4007_0000..=0x4007_ffff => (0x4007_0000, IRAM_LOW),
++            IRAM_LOW..=0x400b_ffff => (IRAM_LOW, IRAM_HIGH),
++            RTC_FAST_D..=0x3ff8_1fff => (RTC_FAST_D, RTC_FAST_D + 0x2000),
++            RTC_FAST_I..=0x400c_1fff => (RTC_FAST_I, RTC_FAST_I + 0x2000),
++            RTC_SLOW..=0x5000_1fff => (RTC_SLOW, RTC_SLOW + 0x2000),
++            DBUS_LOW..=0x3f7f_ffff => (DBUS_LOW, DBUS_HIGH),
++            IBUS_LOW..=0x403f_ffff => (IBUS_LOW, IBUS_HIGH),
++            _ => return,
++        };
++        let page = addr & !0xffff;
++        let (lo, hi) = (page.max(lo), page.saturating_add(PAGE as u32).min(hi));
++        let Some((buffer, off, writable)) = self.memory(lo) else { return };
++        if off + (hi - lo) as usize > buffer.len() { return; }
++        let base = buffer.as_mut_ptr().wrapping_add(off);
++        // `code` stays nonzero: a store always moves its page's version, as `written` does.
++        self.tlb[tlb_index(addr)] = TlbEntry { lo, hi, base, vbase: Self::version_page(lo) as u32, writable: writable as u16, code: 1, off: off as u32, src: 0,
++            #[cfg(target_arch = "wasm32")] span: 0 }.with_span();
++    }
++    pub(crate) fn defer_mmio(&mut self, on: bool) { self.defer_mmio = on; self.mmio_deferred = false; }
++    pub(crate) fn take_mmio_deferred(&mut self) -> bool { std::mem::take(&mut self.mmio_deferred) }
++    /// The published mapping holding all `len` bytes at `a`.
++    #[inline(always)]
++    fn mapped(&self, a: u32, len: u32) -> Option<&TlbEntry> {
++        let e = &self.tlb[tlb_index(a)];
++        (a >= e.lo && a < e.hi && e.hi - a >= len).then_some(e)
++    }
+     fn load<const N: usize>(&mut self, a: u32) -> Result<[u8; N], Fault> {
++        if let Some(e) = self.mapped(a, N as u32) {
++            // SAFETY: `tlb_fill` checked that `[lo, hi)` lies inside a buffer the bus owns, and
++            // `invalidate_tlb` runs before one is replaced or mapped elsewhere.
++            return Ok(unsafe { e.base.add((a - e.lo) as usize).cast::<[u8; N]>().read_unaligned() });
++        }
+         if Self::is_periph(a) {
+             return Ok(self.periph_read(a, N as u32).to_le_bytes()[..N].try_into().unwrap());
+         }
++        self.tlb_fill(a);
+         match self.memory(a) {
+             Some((b, o, _)) if b.len().saturating_sub(o) >= N => Ok(b[o..o + N].try_into().unwrap()),
+             _ => self.load_miss(a),
+         }
+     }
+     fn store(&mut self, a: u32, bytes: &[u8]) -> Result<(), Fault> {
++        if let Some(e) = self.mapped(a, bytes.len() as u32).filter(|e| e.writable != 0) {
++            // SAFETY: as in `load`; the entry says the buffer may be written.
++            unsafe { e.base.add((a - e.lo) as usize).copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()); }
++            self.written(a, bytes.len());
++            return Ok(());
++        }
+         if Self::is_periph(a) {
+             let mut value = [0; 4];
+             value[..bytes.len()].copy_from_slice(bytes);
+             self.periph_write(a, u32::from_le_bytes(value), bytes.len() as u32);
+             return Ok(());
+         }
++        self.tlb_fill(a);
+         match self.memory(a) {
+             Some((b, o, true)) if b.len().saturating_sub(o) >= bytes.len() => {
+                 b[o..o + bytes.len()].copy_from_slice(bytes);
+@@ -198,6 +279,8 @@ impl SocBus {
+         let last = Self::version_page(addr + len as u32 - 1);
+         let first = if addr & 255 < emu_core::bus::PREV_PAGE_BYTES { first.saturating_sub(1) } else { first };
+         for version in &mut self.page_ver[first..=last] { *version = version.wrapping_add(1); }
++        let (lo, hi, _) = Bus::stable_pages(self);
++        if first < hi as usize && last >= lo as usize { self.flash_epoch += 1; }
+     }
+     pub(crate) fn flash_written(&mut self, off: usize, len: usize) {
+         if len == 0 { return; }
+@@ -276,7 +359,30 @@ impl SocBus {
+         }
+         None
+     }
++    /// The devices' clock, with what `tick` still owes them.
++    pub fn now(&self) -> u64 { self.cycles + self.owing() }
++    /// What's owed, in the devices' clocks.
++    fn owing(&self) -> u64 { if self.owed == 0 { 0 } else { (self.owed * self.periph.cpu_scale_half() + self.clock_half) >> 1 } }
++    /// The count of the 64-bit timer now, if it's only counting up.
++    pub fn time(&self) -> Option<u64> { self.periph.time(self.owing()) }
++    /// Brings the devices up to now.
++    pub fn settle(&mut self) {
++        self.due = 0;
++        let owed = std::mem::take(&mut self.owed);
++        if owed != 0 { self.pass(owed as u32); }
++    }
++    /// How many of the cores' clocks go by before a device does something by itself, `most` at the most.
++    pub fn quiet(&mut self, most: u64) -> u64 {
++        if self.due > self.owed { return self.due - self.owed; }
++        self.settle();
++        let room = esp_soc::SocBus::next_deadline(self).map_or(most, |n| n.min(most)).max(1);
++        if self.lazy && !self.pins_active && !self.deep_sleep { self.due = room; }
++        room
++    }
++    /// The 64-bit timer's own registers that only change when it's asked to put its count there.
++    fn time_register(addr: u32) -> bool { (0x3ff5_f070..0x3ff5_f080).contains(&addr) }
+     fn periph_read(&mut self, addr: u32, size: u32) -> u32 {
++        if !Self::time_register(addr) { self.settle(); }
+         if self.pins_active { self.deliver_board_inputs(); }
+         if let Some((cpu, n)) = Self::mmu_slot(addr) {
+             return self.mmu[cpu][n];
+@@ -303,8 +409,12 @@ impl SocBus {
+         }
+     }
+     fn periph_write(&mut self, addr: u32, value: u32, size: u32) {
++        self.asked_time |= addr == 0x3ff5_f080;
++        if addr == 0x3ff5_f080 && self.periph.latch_time(self.owing()) { return; }
++        self.settle();
+         if let Some((cpu, n)) = Self::mmu_slot(addr) {
+-            self.mmu[cpu][n] = value & 0x1ff;
++            let entry = value & 0x1ff;
++            if self.mmu[cpu][n] != entry { self.mmu[cpu][n] = entry; self.invalidate_tlb(); }
+             if cpu == 0 { if let Some(addr) = Self::mmu_address(n) { self.written(addr, PAGE); } }
+             return;
+         }
+@@ -341,6 +451,8 @@ impl SocBus {
+         let ena_port = if a & 0xfff == 0xc { [0x3ff4_000c, 0x3ff5_000c, 0x3ff6_e00c].iter().position(|&r| a == r) } else { None };
+         let old_ena = ena_port.map_or(0, |i| self.periph.uart[i].int_ena);
+         self.periph.write32(a, v);
++        // GPIO, IO_MUX, RTC_IO and SENS (the DACs), LEDC and the two MCPWMs.
++        self.pads_moved |= matches!(a & !0xfff, 0x3ff4_4000 | 0x3ff4_8000 | 0x3ff4_9000 | 0x3ff5_9000 | 0x3ff5_e000 | 0x3ff6_c000);
+         // IDF v5.5.4 esp32/rtc_cntl_reg.h:2017-2039. Only a CRC START write
+         // touches RTC memory; no new state or work in reads, ticks or instruction execution.
+         if a == 0x3ff4_8100 && v & (1 << 8) != 0 {
+@@ -366,6 +478,7 @@ impl SocBus {
+             self.run_spi();
+         }
+         self.run_gp_spi();
++        if self.periph.wires.is_some() { self.wire_uarts(); self.wire_hear(); }
+         self.flush_rmt();
+         self.flush_gpio();
+         // Clock, matrix and SCCB writes can start/stop autonomous sensor inputs
+@@ -395,6 +508,7 @@ impl SocBus {
+     #[inline]
+     fn flush_gpio(&mut self) {
+         if self.periph.gpio.gpio.changes.is_empty() { return; }
++        self.pads_moved = true;
+         let changes = std::mem::take(&mut self.periph.gpio.gpio.changes);
+         if let Some(events) = &mut self.gpio_events {
+             for &(pin, level) in &changes { events.push((self.cycles, pin, level)); }
+@@ -562,9 +676,9 @@ impl SocBus {
+     }
+     fn run_gp_spi(&mut self) {
+         for index in 0..2 {
+-            let Some((dma_len, rx_len, dma_rx)) = self.periph.spi[index]
++            let Some(dma_len) = self.periph.spi[index]
+                 .pending()
+-                .map(|t| (t.dma_tx_len, t.rx_len, t.dma_rx))
++                .map(|t| t.dma_tx_len)
+             else {
+                 continue;
+             };
+@@ -597,6 +711,7 @@ impl SocBus {
+                     .set_output_signal(cs_signals[cs], polarity, true);
+             }
+             self.flush_gpio();
++            if self.periph.wires.is_some() { self.wire_spi(index, transfer, (out_eof, in_link)); continue; }
+             let rx = if self.board.uses_spi_pins() {
+             let gpio = &self.periph.gpio;
+             let pins = esp_soc::board::SpiPins {
+@@ -606,16 +721,22 @@ impl SocBus {
+             };
+             self.board.spi_transfer_pins(host as u8, pins, &transfer.tx, transfer.rx_len)
+             } else { self.board.spi_transfer(host as u8, &transfer.tx, transfer.rx_len) };
++            self.finish_gp_spi(index, transfer, &rx, out_eof, in_link);
++        }
++    }
++    /// What came back goes where the program asked, and the transfer is over.
++    pub(crate) fn finish_gp_spi(&mut self, index: usize, transfer: crate::spi::Transfer, rx: &[u8], out_eof: u32, in_link: u32) {
++            let (_, _, _, cs_signals) = crate::spi::signals(index + 2);
+             let mut in_eof = 0;
+-            if dma_rx && rx_len != 0 {
+-                match self.dma_write_chain(in_link, &rx[..rx.len().min(rx_len)]) {
++            if transfer.dma_rx && transfer.rx_len != 0 {
++                match self.dma_write_chain(in_link, &rx[..rx.len().min(transfer.rx_len)]) {
+                     Some(last) => in_eof = last,
+                     None => self.periph.spi[index].dma_fault(false),
+                 }
+             }
+             let cs = transfer.cs;
+             let keep_cs = transfer.keep_cs;
+-            self.periph.spi[index].finish(transfer, &rx, out_eof, in_eof);
++            self.periph.spi[index].finish(transfer, rx, out_eof, in_eof);
+             if !keep_cs {
+                 if let Some((cs, polarity)) = cs {
+                     self.periph
+@@ -623,7 +744,6 @@ impl SocBus {
+                         .set_output_signal(cs_signals[cs], !polarity, true);
+                 }
+             }
+-        }
+     }
+     pub fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
+         // Bytes under the BLE trampoline go into its copy of the guest's code (`SocBus::write_flash`).
+@@ -657,6 +777,11 @@ impl Bus for SocBus {
+     fn write16(&mut self, a: u32, v: u16) -> Result<(), Fault> { self.store(a, &v.to_le_bytes()) }
+     fn write32(&mut self, a: u32, v: u32) -> Result<(), Fault> { self.store(a, &v.to_le_bytes()) }
+     fn fetch(&mut self, pc: u32) -> Result<[u8; 4], Fault> {
++        if let Some(e) = self.mapped(pc, 4) {
++            // SAFETY: as in `load`.
++            return Ok(unsafe { e.base.add((pc - e.lo) as usize).cast::<[u8; 4]>().read_unaligned() });
++        }
++        self.tlb_fill(pc);
+         match self.memory(pc) {
+             Some((b, o, _)) if o < b.len() => {
+                 let mut out = [0; 4];
+@@ -682,7 +807,37 @@ impl Bus for SocBus {
+     fn block_break(&self) -> bool {
+         self.irq_dirty
+     }
++    /// The IBUS window: its bytes change only through `written` (`flash_written` calls it) and a
++    /// remap, and generated stores never have a writable mapping of it. The first page is left
++    /// out, as a store to the start of a page moves the version of the one before.
++    #[inline(always)]
++    fn stable_pages(&self) -> (u32, u32, u64) { ((IBUS_LOW - DBUS_LOW) / 256 + 1, (IBUS_HIGH - DBUS_LOW) / 256, self.flash_epoch) }
++    fn fast_mem(&mut self) -> Option<FastMem> { Some(FastMem { tlb: self.tlb.as_ptr(), page_ver: self.page_ver.as_mut_ptr() }) }
++    #[inline(always)]
++    fn defer_armed(&self) -> bool { self.defer_mmio }
++    #[inline(always)]
++    fn defer_access(&mut self, addr: u32) -> bool {
++        // MAC16 loads add +/-4 to the address they are asked about: a little room either side.
++        if self.defer_mmio && ((PERIPH_BASE - 128..PERIPH_END + 128).contains(&addr) || (0x6000_0000 - 128..0x6004_0000 + 128).contains(&addr)) {
++            self.mmio_deferred = true; true
++        } else { false }
++    }
++    #[inline(always)]
++    fn deferred(&self) -> bool { self.mmio_deferred }
++    #[inline(always)]
++    fn steady(&self, addr: u32) -> bool { Self::time_register(addr) }
++    #[inline]
+     fn tick(&mut self, cycles: u32) -> u32 {
++        if !self.lazy { self.pass(cycles); return u32::from(self.irq_dirty); }
++        self.owed += u64::from(cycles);
++        if self.owed < self.due { return 0; }
++        self.settle();
++        u32::from(self.irq_dirty)
++    }
++}
++
++impl SocBus {
++    fn pass(&mut self, cycles: u32) {
+         let half = u64::from(cycles) * self.periph.cpu_scale_half() + self.clock_half;
+         self.clock_half = half & 1;
+         let elapsed = half >> 1;
+@@ -693,13 +848,13 @@ impl Bus for SocBus {
+         }
+         let irq_changed = self.periph.tick(elapsed);
+         self.irq_dirty |= irq_changed;
++        if self.periph.wires.is_some() { self.wires_step(elapsed); }
+         if self.deep_sleep { self.timer_wake(); }
+         self.i2s_step(elapsed);
+         self.flush_rmt();
+         self.flush_gpio();
+ 
+         if self.periph.wifi.clock_enabled { self.wifi_step(); }
+-        u32::from(self.irq_dirty)
+     }
+ }
+ 
+diff --git a/esp32/src/lib.rs b/esp32/src/lib.rs
+index f10ad2e..fdb7a49 100644
+--- a/esp32/src/lib.rs
++++ b/esp32/src/lib.rs
+@@ -20,5 +20,6 @@ mod camera_dma;
+ pub mod ledc;
+ pub mod rmt;
+ pub mod spi;
++pub mod wires;
+ 
+ pub mod crypto;
+diff --git a/esp32/src/periph.rs b/esp32/src/periph.rs
+index e47da53..26ed962 100644
+--- a/esp32/src/periph.rs
++++ b/esp32/src/periph.rs
+@@ -46,7 +46,7 @@ const SRC_I2C1: usize = 50;
+ const SRC_RSA: usize = 51;
+ const SRC_SPI2_DMA: usize = 53;
+ const SRC_SPI3_DMA: usize = 54;
+-const I2C_SIGNALS: [(usize, usize); 2] = [(29, 30), (95, 96)];
++pub(crate) const I2C_SIGNALS: [(usize, usize); 2] = [(29, 30), (95, 96)];
+ const SRC_UART0: usize = 34;
+ const SRC_UART1: usize = 35;
+ const SRC_UART2: usize = 36;
+@@ -236,6 +236,8 @@ pub struct ClassicGpio {
+     signal_out: [bool; 256],
+     signal_oe: [bool; 256],
+     rtc_pads: u64,
++    /// Pads whose RTC_IO register the guest has written: their pulls are that register's, up and down.
++    rtc_pulls: [Option<(bool, bool)>; 40],
+     // Derived on pad/configuration changes, never by the IRQ polling path.
+     level_pins: u64,
+     level_status: u64,
+@@ -262,6 +264,7 @@ impl ClassicGpio {
+             signal_out: [false; 256],
+             signal_oe: [false; 256],
+             rtc_pads: 0,
++            rtc_pulls: [None; 40],
+             level_pins: 0,
+             level_status: 0,
+             irq_routes: [0; 4],
+@@ -315,18 +318,33 @@ impl ClassicGpio {
+             _ => return None,
+         })
+     }
++    /// The signal its IO_MUX function puts straight on a pad, out (`true`) or in: SPI's on function 1, and serial
++    /// ports 1 and 2 on function 4 (io_mux_reg.h: U1RXD GPIO9, U1TXD 10, U2RXD 16, U2TXD 17).
++    fn direct(&self, pin: usize, out: bool) -> Option<usize> {
++        match ((self.mux(pin) >> 12) & 7, pin) {
++            (1, _) => Self::direct_signal(pin),
++            (4, 9) if !out => Some(17),
++            (4, 10) if out => Some(17),
++            (4, 16) if !out => Some(198),
++            (4, 17) if out => Some(198),
++            _ => None,
++        }
++    }
+     fn direct_pin(signal: usize) -> Option<usize> {
+         (0..40).find(|&pin| Self::direct_signal(pin) == Some(signal))
+     }
+     fn input_enabled(&self, pin: usize) -> bool {
+         self.rtc_pads & (1 << pin) == 0 && self.mux(pin) & (1 << 9) != 0
+     }
+-    fn driven(&self, pin: usize) -> Option<bool> {
++    /// Whether the program has made the pad a GPIO that reads, which none is after a reset.
++    pub fn chosen_input(&self, pin: usize) -> bool { (self.mux(pin) >> 12) & 7 == 2 && self.input_enabled(pin) }
++    /// What the chip itself does with a pad: a level, or `None` when it lets go of it.
++    pub fn driven(&self, pin: usize) -> Option<bool> {
+         if pin >= 34 || self.rtc_pads & (1 << pin) != 0 {
+             return None;
+         }
+-        if (self.mux(pin) >> 12) & 7 == 1 {
+-            return Self::direct_signal(pin)
++        if matches!((self.mux(pin) >> 12) & 7, 1 | 4) {
++            return self.direct(pin, true)
+                 .filter(|&signal| self.signal_oe[signal])
+                 .map(|signal| self.signal_out[signal]);
+         }
+@@ -350,6 +368,8 @@ impl ClassicGpio {
+         };
+         level ^= cfg & (1 << 9) != 0;
+         oe ^= cfg & (1 << 11) != 0;
++        // GPIO_PINn_PAD_DRIVER (bit 2): an open drain only ever pulls low.
++        if level && self.gpio.pin[pin] & (1 << 2) != 0 { return None; }
+         oe.then_some(level)
+     }
+     fn pad_level(&self, pin: usize) -> bool {
+@@ -436,9 +456,24 @@ impl ClassicGpio {
+     /// (FUN_PU bit 8, FUN_PD bit 7). `None` without a pull, on an RTC pad (whose pulls are
+     /// RTC_IO's, not modelled) and on GPIO 34 and up (no pulls).
+     fn pull_level(&self, pin: usize) -> Option<bool> {
+-        if pin >= 34 || self.rtc_pads & (1 << pin) != 0 { return None; }
++        match self.pulls(pin) { (true, _) => Some(true), (false, true) => Some(false), _ => None }
++    }
++    /// The pulls a pad has on, up and down. A pad the RTC can use takes them from its RTC_IO register
++    /// (ESP-IDF gpio.c `gpio_pullup_en`: `rtc_gpio_pullup_en` for those), once the guest has written it;
++    /// until then the reset's, which IO_MUX shows.
++    pub fn pulls(&self, pin: usize) -> (bool, bool) {
++        if pin >= 34 { return (false, false); }
++        if let Some(pulls) = self.rtc_pulls[pin] { return pulls; }
++        if self.rtc_pads & (1 << pin) != 0 { return (false, false); }
+         let cfg = self.mux(pin);
+-        if cfg & (1 << 8) != 0 { Some(true) } else if cfg & (1 << 7) != 0 { Some(false) } else { None }
++        (cfg & (1 << 8) != 0, cfg & (1 << 7) != 0)
++    }
++    /// The guest wrote the RTC_IO register at `off`: `pads` are the pads in it, with their pulls.
++    fn set_rtc_pulls(&mut self, pads: impl Iterator<Item = (u8, bool, bool)>) {
++        for (pin, up, down) in pads {
++            self.rtc_pulls[pin as usize] = Some((up, down));
++            self.sync_pull(pin as usize);
++        }
+     }
+     /// The pad's IO_MUX pull goes to the GPIO model as a pull, as on the S3, C3 and C6, not as an
+     /// external drive: an undriven pad sits at its pull's level and floats high without one
+@@ -461,6 +496,11 @@ impl ClassicGpio {
+         esp_soc::pins::ChipPins::ESP32.routes(&self.gpio, &self.route_mux).input_pin(signal)
+             .or_else(|| Self::direct_pin(signal).filter(|&pin| (self.mux(pin) >> 12) & 7 == 1 && self.input_enabled(pin)).map(|p| p as u8))
+     }
++    /// Whether a line both ways, as I2C's are, is on this pad and no other.
++    pub(crate) fn only_on(&self, signal: usize, pin: u8) -> bool {
++        let on = |p: usize| self.matrix_pad(p) && self.gpio.func_out_sel[p] & 0xfff == signal as u32;
++        on(pin.into()) && (0..34).filter(|&p| on(p)).count() == 1 && self.input_pin(signal) == Some(pin)
++    }
+     pub(crate) fn low_outputs(&self) -> u64 {
+         (0..34).filter(|&pin| self.driven(pin) == Some(false)).fold(0, |mask, pin| mask | (1 << pin))
+     }
+@@ -468,7 +508,7 @@ impl ClassicGpio {
+         (0..34).filter(|&pin| {
+             let cfg = self.gpio.func_out_sel[pin];
+             (self.matrix_pad(pin) && cfg & 0x3ff == signal as u32 && self.driven(pin).is_some())
+-                || ((self.mux(pin) >> 12) & 7 == 1 && Self::direct_signal(pin) == Some(signal))
++                || self.direct(pin, true) == Some(signal)
+         }).fold(0, |mask, pin| mask | (1 << pin))
+     }
+     /// Resolve a peripheral input routed through GPIO_FUNCm_IN_SEL_CFG.
+@@ -478,6 +518,9 @@ impl ClassicGpio {
+                 return Some(self.pad_level(pin));
+             }
+         }
++        for pin in [9, 16] {
++            if self.direct(pin, false) == Some(signal) && self.input_enabled(pin) { return Some(self.pad_level(pin)); }
++        }
+         let cfg = *self.gpio.func_in_sel.get(signal)?;
+         if cfg & (1 << 7) == 0 {
+             return None;
+@@ -496,10 +539,22 @@ impl ClassicGpio {
+         if signal >= self.signal_out.len() {
+             return;
+         }
+-        let old = self.driven_levels();
++        if self.signal_out[signal] == level && self.signal_oe[signal] == enable { return; }
++        // Only the pads it's routed to can move.
++        let on = |pin: &usize| self.gpio.func_out_sel[*pin] & 0x1ff == signal as u32 || self.direct(*pin, true) == Some(signal);
++        let pins = (0..34).filter(on).fold(0u64, |mask, pin| mask | 1 << pin);
++        let each = || (0..34usize).filter(move |pin| pins >> pin & 1 != 0);
++        let was = each().fold([None; 34], |mut all, pin| { all[pin] = self.driven(pin); all });
+         self.signal_out[signal] = level;
+         self.signal_oe[signal] = enable;
+-        self.note_driven(old);
++        let mut changed = false;
++        for pin in each() {
++            let now = self.driven(pin);
++            if now == was[pin] { continue; }
++            self.gpio.changes.push((pin as u8, now.unwrap_or(false)));
++            changed = true;
++        }
++        if changed { self.refresh_level_status(); }
+     }
+     pub fn output_pin(&self, signal: usize) -> Option<(u8, bool)> {
+         let pins = self.output_pins(signal) | self.output_pins(signal | (1 << 9));
+@@ -611,7 +666,7 @@ impl ClassicUart {
+     // uart_tx_wait_idle clears TX_DONE and then spins `while (INT_RAW & TX_DONE)`, right before the download protocol
+     // jumps into a loaded stub. Here a clear holds TX_DONE down until the next byte is written to the FIFO.
+     const TX_DONE: u32 = 1 << 14;
+-    fn tx_done_mask(&self) -> u32 { if self.2 { !Self::TX_DONE } else { !0 } }
++    fn tx_done_mask(&self) -> u32 { if self.2 && !self.0.wired() { !Self::TX_DONE } else { !0 } }
+     fn autobaud_sampling(&mut self) -> bool {
+         self.0.read(Self::AUTOBAUD) & 1 != 0 && self.1 > 0
+     }
+@@ -874,6 +929,8 @@ pub struct Peripherals {
+     pub timg: [ClassicTimer; 2],
+     pub i2c: [esp_periph::i2c::I2c<16>; 2],
+     pub misc: Misc,
++    /// I2C, SPI and serial ports 1 and 2 bit by bit on the pads (`wires.rs`), if a circuit is there.
++    pub wires: Option<Box<crate::wires::Wires>>,
+     pub spi_exec: bool,
+     /// Either MCPWM group has its clock (DPORT PERIP_CLK_EN), so `tick` looks at them.
+     mcpwm_on: bool,
+@@ -982,7 +1039,7 @@ impl Peripherals {
+             timg: [ClassicTimer::new(0), ClassicTimer::new(1)],
+             i2c: [esp_periph::i2c::I2c::new_classic(), esp_periph::i2c::I2c::new_classic()],
+             misc: Misc::new(),
+-            spi_exec: false, mcpwm_on: false, frc_on: false,
++            wires: None, spi_exec: false, mcpwm_on: false, frc_on: false,
+             clock: Self::new_clock(),
+             apb_phase: 0,
+             aes: ClassicAes::new(),
+@@ -1070,6 +1127,7 @@ impl Peripherals {
+                 let old = self.gpio.driven_levels();
+                 mmio::write32(self, addr, v);
+                 self.gpio.rtc_pads = self.adc.rtc_pad_mask();
++                self.gpio.set_rtc_pulls(self.adc.rtc_pulls(addr & 0xff));
+                 self.gpio.refresh_level_status();
+                 self.gpio.note_driven(old);
+                 return;
+@@ -1084,6 +1142,8 @@ impl Peripherals {
+             0x67 => Some(1),
+             _ => None,
+         };
++        let wired_start = i2c.filter(|_| self.wires.is_some() && addr & 0xfff == 0x04 && v & (1 << 5) != 0);
++        if wired_start.is_some() { v &= !(1 << 5); }
+         if let Some(bus) = i2c.filter(|_| addr & 0xfff == 0x04 && v & (1 << 5) != 0) {
+             let (scl, sda) = I2C_SIGNALS[bus];
+             // Reuse the shared physical route decoder before the synchronous classic
+@@ -1109,7 +1169,28 @@ impl Peripherals {
+             self.spi_exec = true;
+         }
+         if matches!(addr, 0x3ff0_001c | 0x3ff0_0020 | 0x3ff0_0490) { self.sync_crypto(); }
+-        if let Some(bus) = i2c {
++        if let Some(bus) = wired_start {
++            if let Some(wires) = &mut self.wires {
++                let (scl, sda) = I2C_SIGNALS[bus];
++                let whole = wires.whole.iter().copied().find(|w| self.gpio.only_on(scl, w.0) && self.gpio.only_on(sda, w.1));
++                if wires.i2c[bus].begin(&mut self.i2c[bus], whole) {
++                    self.gpio.set_output_signal(scl, wires.i2c[bus].scl, !wires.i2c[bus].scl);
++                    self.gpio.set_output_signal(sda, wires.i2c[bus].sda, !wires.i2c[bus].sda);
++                }
++            }
++        }
++        if let Some(wires) = self.wires.as_mut().filter(|_| addr == 0x3ff0_00c4) {
++            // DPORT_PERIP_RST_EN: the drivers reset a controller to free it.
++            for (bus, bit) in [7, 18].into_iter().enumerate() {
++                if v & (1 << bit) == 0 { continue; }
++                wires.let_go(bus);
++                self.i2c[bus].wire_busy(false);
++                let (scl, sda) = I2C_SIGNALS[bus];
++                self.gpio.set_output_signal(scl, true, false);
++                self.gpio.set_output_signal(sda, true, false);
++            }
++        }
++        if let Some(bus) = i2c.filter(|_| self.wires.is_none()) {
+             let (scl, sda) = I2C_SIGNALS[bus];
+             self.gpio.set_output_signal(scl, true, false);
+             self.gpio.set_output_signal(sda, true, false);
+@@ -1160,6 +1241,14 @@ impl Peripherals {
+         if changed { self.refresh_optional(0x57); }
+         changed
+     }
++    pub(crate) fn time(&self, owed: u64) -> Option<u64> {
++        self.timg[0].count_at((self.apb_phase + owed * (6 / self.apb_divider())) / 6)
++    }
++    /// The 64-bit timer's count, `owed` clocks on from the last tick, goes in its registers. False if that takes a tick.
++    pub(crate) fn latch_time(&mut self, owed: u64) -> bool {
++        let phase = self.apb_phase + owed * (6 / self.apb_divider());
++        self.timg[0].latch(phase / 6)
++    }
+     pub fn tick(&mut self, cycles: u64) -> bool {
+         let gpio_before = self.gpio.raw_status();
+         let mut irq_changed = Dispatch::tick(self, cycles);
+diff --git a/esp32/src/soc.rs b/esp32/src/soc.rs
+index 4310d9d..35b3280 100644
+--- a/esp32/src/soc.rs
++++ b/esp32/src/soc.rs
+@@ -135,7 +135,8 @@ impl esp_soc::SocBus for SocBus {
+             n => Some(self.cpu_cycles_for_bus(u64::from(n)).max(1)),
+         };
+         let uart = self.periph.uart_input_deadline().map(|n| self.cpu_cycles_for_bus(n).max(1));
+-        let timer = timer.into_iter().chain(uart).min();
++        let wires = self.periph.wires.as_ref().and_then(|w| w.next()).map(|n| self.cpu_cycles_for_bus(n).max(1));
++        let timer = timer.into_iter().chain(uart).chain(wires).min();
+         if !self.pins_active { return timer; }
+         timer.into_iter().chain(self.board.next_deadline().map(|n| self.cpu_cycles_for_bus(n.saturating_sub(self.cycles)).max(1))).min()
+     }
+@@ -151,6 +152,10 @@ impl esp_soc::SocBus for SocBus {
+     fn irq_dirty(&mut self) -> &mut bool {
+         &mut self.irq_dirty
+     }
++    // Only the WebAssembly helpers stop before a deferred device access, as on the S3.
++    fn can_defer(&self) -> bool { cfg!(target_arch = "wasm32") }
++    fn set_defer(&mut self, on: bool) { self.defer_mmio(on); }
++    fn take_deferred(&mut self) -> bool { self.take_mmio_deferred() }
+     fn refresh_irq(&mut self) -> bool {
+         // A newly enabled UART interrupt (`ENA_HOLD`): keep the lines dirty, so the next step ends (after one
+         // instruction in the interpreter, at the next load, store or block end in the native JIT) and re-derives them,
+@@ -328,6 +333,7 @@ impl esp_soc::SocBus for SocBus {
+     }
+     fn set_flash_size(&mut self, bytes: usize) {
+         self.flash = vec![0xff; bytes];
++        self.invalidate_tlb();
+         let cap = bytes.trailing_zeros() as u8;
+         self.periph.spi0.0.jedec[2] = cap;
+         self.periph.spi1.0.jedec[2] = cap;
+diff --git a/esp32/src/spi.rs b/esp32/src/spi.rs
+index fbc0e27..51f76af 100644
+--- a/esp32/src/spi.rs
++++ b/esp32/src/spi.rs
+@@ -31,6 +31,8 @@ pub struct ClassicGpSpi {
+     dma_int_raw: u32,
+     pub transfers: u64,
+     log: bool,
++    /// A transfer is on the wires (`wires.rs`).
++    pub(crate) busy: bool,
+ }
+ 
+ impl Default for ClassicGpSpi {
+@@ -51,12 +53,13 @@ impl ClassicGpSpi {
+             dma_int_raw: 0,
+             transfers: 0,
+             log: false,
++            busy: false,
+         }
+     }
+ 
+     pub fn read(&self, off: u32) -> u32 {
+         match off {
+-            0x00 => (self.regs.read(0) & !USR) | if self.pending.is_some() { USR } else { 0 },
++            0x00 => (self.regs.read(0) & !USR) | if self.pending.is_some() || self.busy { USR } else { 0 },
+             0x80..=0xbc => self.w[((off - 0x80) / 4) as usize],
+             0x10c => (self.out_active as u32) << 1 | self.in_active as u32,
+             0x110 => self.dma_int_ena,
+@@ -70,7 +73,7 @@ impl ClassicGpSpi {
+         match off {
+             0x00 => {
+                 self.regs.write(0, v & !USR);
+-                if v & USR != 0 && self.pending.is_none() {
++                if v & USR != 0 && self.pending.is_none() && !self.busy {
+                     self.start();
+                 }
+             }
+@@ -149,6 +152,10 @@ impl ClassicGpSpi {
+         });
+     }
+ 
++    pub(crate) fn wire_setup(&self) -> crate::wires::SpiSetup {
++        crate::wires::SpiSetup { clock: self.regs.read(0x18), pin: self.regs.read(0x34), user: self.regs.read(0x1c), ctrl: self.regs.read(0x08) }
++    }
++
+     pub(crate) fn dma_links(&self) -> (u32, u32) {
+         (
+             0x3ff0_0000 | (self.regs.read(0x104) & 0x000f_ffff),
+diff --git a/esp32/src/timers.rs b/esp32/src/timers.rs
+index 7912cbc..9a7899a 100644
+--- a/esp32/src/timers.rs
++++ b/esp32/src/timers.rs
+@@ -20,6 +20,14 @@ impl ClassicTimer {
+         Self { timer: TimerGroup::new(), lact: Timer::default(), lact_rtc: 0 }
+     }
+ 
++    pub(crate) fn count_at(&self, ticks: u64) -> Option<u64> { self.lact.ahead(ticks) }
++    /// The LACT's update, `ticks` from now: true if all that comes till then is counting up.
++    pub(crate) fn latch(&mut self, ticks: u64) -> bool {
++        let Some(count) = self.lact.ahead(ticks) else { return false };
++        self.lact.latch = count;
++        true
++    }
++
+     // Lines follow INT_RAW and the per-timer EDGE/LEVEL_INT_EN bits; INT_ENA masks only INT_ST.
+     // esp-hal 1.1.2 src/timer/timg.rs:520 says INT_ENA is ineffective on ESP32; a T0 level
+     // interrupt masking test confirms this on silicon (PR #314). Edge lines and LACT extrapolate
+diff --git a/esp32/src/wires.rs b/esp32/src/wires.rs
+new file mode 100644
+index 0000000..0b9901f
+--- /dev/null
++++ b/esp32/src/wires.rs
+@@ -0,0 +1,648 @@
++//! I2C, SPI and the second and third serial port as they are on their wires: bit by bit, each edge at its time. For a
++//! chip whose pads a circuit is on (`Peripherals::wires`); without it those devices finish a transaction at once and
++//! talk to the board model.
++//!
++//! Register fields: ESP-IDF v5.5.4 components/soc/esp32/register/soc/{i2c,spi,uart}_reg.h, and what the drivers make of
++//! them in components/hal/esp32/include/hal/{i2c,spi}_ll.h. Edges within a bit follow the technical reference manual's
++//! timing diagrams (11.3, 7.4); how long the controller takes between commands isn't documented and is left out.
++use crate::periph::{ClassicGpio, CPU_HZ};
++use crate::spi::Transfer;
++use esp_periph::Dispatch;
++use esp_periph::i2c::{I2c, INT_END_DETECT, INT_NACK, INT_TIMEOUT, INT_TRANS_COMPLETE};
++use std::collections::VecDeque;
++
++/// Clocks of `CPU_HZ` in one of the 80 MHz bus.
++const APB: u64 = CPU_HZ / 80_000_000;
++
++#[derive(Default)]
++pub struct Wires {
++    /// The pads the circuit sees every edge of.
++    pub seen: u64,
++    /// Bytes an SPI port has sent while nothing watched its edges: the port (2 or 3) and the byte.
++    pub words: Vec<(usize, u8)>,
++    /// The pads, SCL and SDA, of each I2C bus with nothing on it but parts that are handed its bytes whole.
++    pub whole: Vec<(u8, u8)>,
++    /// What an I2C port has done on one of those, for the parts there to answer in `heard` before it goes on.
++    pub calls: Vec<Call>,
++    /// Their answer: for a byte written, 1 if one of them ACKed it; for one read, the byte.
++    pub heard: u32,
++    pub(crate) i2c: [I2cMaster; 2],
++    pub(crate) spi: [Option<SpiMaster>; 2],
++    pub(crate) uart: [Line; 2],
++}
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Act { Start, Write(u8), Read { ack: bool }, Stop }
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub struct Call { pub scl: u8, pub sda: u8, pub act: Act }
++
++impl Wires {
++    /// A port is reset, and whatever it was in the middle of is over.
++    pub(crate) fn let_go(&mut self, bus: usize) {
++        let was = std::mem::take(&mut self.i2c[bus]);
++        if let Some((scl, sda)) = was.whole.filter(|_| !was.scl) { self.calls.push(Call { scl, sda, act: Act::Stop }); }
++    }
++    /// Clocks till one of them has something to do.
++    pub fn next(&self) -> Option<u64> {
++        let i2c = self.i2c.iter().filter_map(|m| m.on.then_some(m.left));
++        let spi = self.spi.iter().flatten().map(|m| m.left);
++        let uart = self.uart.iter().flat_map(|l| [l.tx.on.then_some(l.tx.left), l.rx.on.then_some(l.rx.left)].into_iter().flatten());
++        i2c.chain(spi).chain(uart).min()
++    }
++}
++
++// ---- I2C ----
++
++#[derive(Clone, Copy, Default, PartialEq, Eq)]
++enum Phase { #[default] Fetch, Start(u8), Bit(u8), Stop(u8), Whole(u8) }
++
++pub(crate) struct I2cMaster {
++    pub on: bool,
++    pub left: u64,
++    /// The lines as this end has them: true is let go.
++    pub scl: bool,
++    pub sda: bool,
++    /// The pads of the bus it hands over whole, if that's what it's on: its lines there are only as they'd be.
++    whole: Option<(u8, u8)>,
++    phase: Phase,
++    command: usize,
++    byte: u32,
++    bit: u32,
++    shift: u8,
++    heard: bool,
++    waited: u64,
++}
++impl Default for I2cMaster {
++    fn default() -> Self {
++        I2cMaster { on: false, left: 0, scl: true, sda: true, whole: None, phase: Phase::Fetch, command: 0, byte: 0, bit: 0, shift: 0, heard: true, waited: 0 }
++    }
++}
++impl I2cMaster {
++    /// The program has set the command list going. True if the lines are to be as this end has them.
++    pub fn begin(&mut self, dev: &mut I2c<16>, whole: Option<(u8, u8)>) -> bool {
++        if self.on { return false; }
++        self.whole = whole;
++        dev.wire_busy(true);
++        (self.on, self.left, self.phase, self.command) = (true, APB, Phase::Fetch, 0);
++        whole.is_none()
++    }
++    fn end(&mut self, dev: &mut I2c<16>, why: u32) -> bool {
++        self.on = false;
++        dev.wire_busy(false);
++        dev.int_raw |= why;
++        true
++    }
++    /// One step along, with what's on the lines now. True if it raised an interrupt.
++    pub fn step(&mut self, dev: &mut I2c<16>, scl: bool, sda: bool, calls: &mut Vec<Call>, heard: &mut u32) -> bool {
++        let ticks = |off: u32| (u64::from(dev.regs.read(off) & 0x3fff) * APB).max(APB);
++        let (low, high, hold) = (ticks(0x00), ticks(0x38), ticks(0x30));
++        // SCL let go of and still low: another chip holds it, or it hasn't risen yet.
++        let waits = matches!(self.phase, Phase::Start(2) | Phase::Bit(2) | Phase::Stop(2));
++        if waits && !scl {
++            self.left = APB * 20;
++            self.waited += self.left;
++            let limit = u64::from(dev.regs.read(0x0c) & 0xf_ffff) * APB;
++            if self.waited > limit.max(APB * 1000) {
++                (self.scl, self.sda) = (true, true);
++                return self.end(dev, INT_TIMEOUT);
++            }
++            return false;
++        }
++        if waits { self.waited = 0; }
++        let word = if self.command < 16 { dev.wire_command(self.command) } else { 4 << 11 };
++        let count = word & 0xff;
++        let mut call = |act| if let Some((scl, sda)) = self.whole { calls.push(Call { scl, sda, act }) };
++        match self.phase {
++            // A whole start, byte or stop: it's over once the time it takes is, and then the parts say what they make of it.
++            Phase::Fetch if self.whole.is_some() && (word >> 11) & 7 <= 3 && !(matches!((word >> 11) & 7, 1 | 2) && count == 0) => {
++                self.left = match (word >> 11) & 7 {
++                    0 => ticks(0x44) + ticks(0x40) + if self.scl { 0 } else { low },
++                    3 => low + ticks(0x4c) + ticks(0x48),
++                    _ => 9 * (low + high),
++                };
++                self.byte = 0;
++                self.phase = Phase::Whole(0);
++            }
++            Phase::Whole(0) => {
++                *heard = 0x100;
++                match (word >> 11) & 7 {
++                    0 => { call(Act::Start); self.scl = false; }
++                    1 => call(Act::Write(dev.wire_take())),
++                    2 => call(Act::Read { ack: word & (1 << 10) == 0 }),
++                    _ => { call(Act::Stop); self.scl = true; }
++                }
++                self.phase = Phase::Whole(1);
++                self.left = 1;
++            }
++            Phase::Whole(_) => {
++                match (word >> 11) & 7 {
++                    0 => { self.done(dev); return false; }
++                    1 => {
++                        let ack = *heard == 1;
++                        dev.wire_answered(ack);
++                        if word & (1 << 8) != 0 && ack != (word & (1 << 9) == 0) {
++                            dev.wire_done(self.command);
++                            return self.end(dev, INT_NACK);
++                        }
++                    }
++                    2 => dev.wire_put(*heard as u8),
++                    _ => { dev.wire_done(self.command); return self.end(dev, INT_TRANS_COMPLETE); }
++                }
++                self.byte += 1;
++                self.phase = Phase::Whole(0);
++                self.left = 9 * (low + high) - 1;
++                if self.byte == count { self.done(dev); self.left = 1; }
++            }
++            Phase::Fetch => match (word >> 11) & 7 {
++                0 => { self.phase = Phase::Start(0); self.left = APB; }
++                1 | 2 if count == 0 => { self.done(dev); self.left = APB; }
++                1 | 2 => { (self.byte, self.bit) = (0, 0); self.phase = Phase::Bit(0); self.left = APB; }
++                3 => { self.phase = Phase::Stop(0); self.left = APB; }
++                _ => { dev.wire_done(self.command); return self.end(dev, INT_END_DETECT); }
++            },
++            Phase::Start(k) => {
++                self.phase = Phase::Start(k + 1);
++                match k {
++                    0 => { self.sda = true; self.left = if self.scl { APB } else { low }; }
++                    1 => { self.scl = true; self.left = APB; }
++                    2 => self.left = ticks(0x44),
++                    3 => { self.sda = false; self.left = ticks(0x40); }
++                    _ => { self.scl = false; self.left = hold; self.done(dev); }
++                }
++            }
++            Phase::Bit(k) => {
++                self.phase = Phase::Bit(k + 1);
++                let writes = (word >> 11) & 7 == 1;
++                match k {
++                    0 => {
++                        if writes && self.bit == 0 { self.shift = dev.wire_take(); }
++                        self.sda = match (writes, self.bit) {
++                            (true, 8) => true,
++                            (true, _) => self.shift & 0x80 != 0,
++                            // The last byte's answer is the command's own, and it covers all of them.
++                            (false, 8) => word & (1 << 10) != 0,
++                            (false, _) => true,
++                        };
++                        self.left = low.saturating_sub(hold).max(APB);
++                    }
++                    1 => { self.scl = true; self.left = (high / 2).max(APB); }
++                    2 => {
++                        self.heard = sda;
++                        if self.bit < 8 { self.shift = self.shift << 1 | u8::from(sda); }
++                        self.left = (high - high / 2).max(APB);
++                    }
++                    _ => {
++                        self.scl = false;
++                        self.left = hold;
++                        self.bit += 1;
++                        self.phase = Phase::Bit(0);
++                        if self.bit == 8 && !writes { dev.wire_put(self.shift); }
++                        if self.bit < 9 { return false; }
++                        self.bit = 0;
++                        if writes {
++                            let expected = word & (1 << 9) != 0;
++                            dev.wire_answered(!self.heard);
++                            if word & (1 << 8) != 0 && self.heard != expected {
++                                dev.wire_done(self.command);
++                                self.sda = true;
++                                return self.end(dev, INT_NACK);
++                            }
++                        }
++                        self.byte += 1;
++                        if self.byte == count { self.done(dev); }
++                    }
++                }
++            }
++            Phase::Stop(k) => {
++                self.phase = Phase::Stop(k + 1);
++                match k {
++                    0 => { self.sda = false; self.left = low; }
++                    1 => { self.scl = true; self.left = APB; }
++                    2 => self.left = ticks(0x4c),
++                    3 => { self.sda = true; self.left = ticks(0x48); }
++                    _ => { dev.wire_done(self.command); return self.end(dev, INT_TRANS_COMPLETE); }
++                }
++            }
++        }
++        false
++    }
++    fn done(&mut self, dev: &mut I2c<16>) {
++        dev.wire_done(self.command);
++        self.command += 1;
++        self.phase = Phase::Fetch;
++    }
++}
++
++// ---- SPI ----
++
++/// How many bytes go by at once when nobody sees the edges.
++const CHUNK: usize = 32;
++
++pub(crate) struct SpiMaster {
++    pub left: u64,
++    pub transfer: Transfer,
++    pub links: (u32, u32),
++    pub rx: Vec<u8>,
++    /// Clocks for two bits, so that half of one is whole.
++    two_bits: u64,
++    /// CPOL and CPHA.
++    idle: bool,
++    late: bool,
++    low_first: (bool, bool),
++    /// Bytes on the wires in all, and where what comes back starts to count.
++    bytes: usize,
++    rx_from: usize,
++    /// Every edge on the pads, or a few bytes at a time.
++    edges: bool,
++    at: usize,
++    bit: u32,
++    second: bool,
++    shift: u8,
++}
++pub(crate) struct SpiSetup { pub clock: u32, pub pin: u32, pub user: u32, pub ctrl: u32 }
++impl SpiMaster {
++    pub fn new(transfer: Transfer, links: (u32, u32), setup: SpiSetup, seen: bool) -> Self {
++        let period = if setup.clock & (1 << 31) != 0 { APB } else {
++            (u64::from((setup.clock >> 18) & 0x1fff) + 1) * (u64::from((setup.clock >> 12) & 63) + 1) * APB
++        };
++        let idle = setup.pin & (1 << 29) != 0;
++        let late = (setup.user & (1 << 7) != 0) != idle;
++        let both = setup.user & 1 != 0;
++        let (tx, rx) = (transfer.tx.len(), transfer.rx_len);
++        SpiMaster {
++            left: APB, links, rx: Vec::with_capacity(rx), two_bits: period * 2, idle, late,
++            low_first: (setup.ctrl & (1 << 26) != 0, setup.ctrl & (1 << 25) != 0),
++            bytes: if both { tx.max(rx) } else { tx + rx }, rx_from: if both { 0 } else { tx },
++            // A part that's handed bytes takes them on the rising clock.
++            edges: seen || idle != late, at: 0, bit: 0, second: false, shift: 0, transfer,
++        }
++    }
++    fn out(&self) -> bool {
++        let byte = self.transfer.tx.get(self.at).copied().unwrap_or(0xff);
++        let bit = if self.low_first.0 { self.bit } else { 7 - self.bit };
++        byte >> bit & 1 != 0
++    }
++    fn take(&mut self, byte: u8) {
++        if self.at >= self.rx_from && self.rx.len() < self.transfer.rx_len { self.rx.push(if self.low_first.1 { byte.reverse_bits() } else { byte }); }
++    }
++    /// One step along. `clock` and `data` are how the lines go from here; true once it's all over.
++    pub fn step(&mut self, port: usize, miso: bool, words: &mut Vec<(usize, u8)>, mut line: impl FnMut(bool, bool)) -> bool {
++        if !self.edges {
++            let n = CHUNK.min(self.bytes - self.at);
++            if self.second {
++                for _ in 0..n {
++                    if let Some(byte) = self.transfer.tx.get(self.at) { words.push((port, *byte)); }
++                    self.take(if miso { 0xff } else { 0 });
++                    self.at += 1;
++                }
++                self.second = false;
++                if self.at < self.bytes { return self.step(port, miso, words, line); }
++                return true;
++            }
++            if n == 0 { return true; }
++            self.second = true;
++            self.left = (n as u64 * 4 * self.two_bits).max(APB);
++            return false;
++        }
++        if self.at == self.bytes { line(self.idle, false); return true; }
++        // Two edges to a bit: what's sent changes at one, or half a bit before the first, and what comes is read at the other.
++        let half = (self.two_bits / 4).max(1);
++        if self.at == 0 && self.bit == 0 && !self.second && self.shift == 0 && self.left == APB && !self.late {
++            line(self.idle, self.out());
++            self.left = half;
++            self.shift = 1;
++            return false;
++        }
++        let clock = self.idle != !self.second;
++        if self.second == self.late {
++            if self.bit == 0 { self.shift = 0; }
++            self.shift = self.shift << 1 | u8::from(miso);
++        }
++        let shown = self.out();
++        if self.second {
++            self.bit += 1;
++            if self.bit == 8 { let byte = self.shift; self.take(byte); self.bit = 0; self.at += 1; }
++        }
++        let next = if self.late || self.at == self.bytes { shown } else { self.out() };
++        line(clock, next);
++        self.second = !self.second;
++        self.left = half;
++        false
++    }
++}
++
++// ---- serial ports 1 and 2 ----
++
++#[derive(Default)]
++pub(crate) struct Way { pub on: bool, pub left: u64, bit: u32, shift: u32 }
++#[derive(Default)]
++pub(crate) struct Line { pub tx: Way, pub rx: Way, pub waiting: VecDeque<u8>, pub high: bool }
++
++/// A byte's bits with its start and its stops, lowest first, and how many they are. CONF0 (0x20): PARITY bit 0, PARITY_EN 1,
++/// BIT_NUM 2..3, STOP_BIT_NUM 4..5.
++fn framed(conf: u32, byte: u8) -> (u32, u32) {
++    let bits = 5 + ((conf >> 2) & 3);
++    let data = u32::from(byte) & ((1 << bits) - 1);
++    let (mut word, mut n) = (data << 1, bits + 1);
++    if conf & 2 != 0 { word |= ((data.count_ones() ^ conf) & 1) << n; n += 1; }
++    let stops = if (conf >> 4) & 3 == 3 { 2 } else { 1 };
++    (word | ((1 << stops) - 1) << n, n + stops)
++}
++impl Line {
++    /// The next bit out. Gives the level, if it changes anything.
++    pub fn send(&mut self, conf: u32, bit: u64) -> bool {
++        let tx = &mut self.tx;
++        if tx.bit == 0 {
++            let Some(byte) = self.waiting.pop_front() else { tx.on = false; return true; };
++            (tx.shift, tx.bit) = framed(conf, byte);
++        }
++        let level = tx.shift & 1 != 0;
++        tx.shift >>= 1;
++        tx.bit -= 1;
++        tx.left = bit;
++        level
++    }
++    /// The level where it listens: a fall while it waits is a byte starting.
++    pub fn hear(&mut self, level: bool, bit: u64) {
++        if self.high && !level && !self.rx.on { self.rx = Way { on: true, left: bit / 2, bit: 0, shift: 0 }; }
++        self.high = level;
++    }
++    /// In the middle of a bit. Gives the byte at its end, and whether it was in order.
++    pub fn take(&mut self, conf: u32, level: bool, bit: u64) -> Option<(u8, bool)> {
++        let rx = &mut self.rx;
++        rx.left = bit;
++        // It was only a glitch.
++        if rx.bit == 0 && level { rx.on = false; return None; }
++        let bits = 5 + ((conf >> 2) & 3);
++        let parity = (conf >> 1) & 1;
++        rx.shift |= u32::from(level) << rx.bit;
++        rx.bit += 1;
++        if rx.bit < 2 + bits + parity { return None; }
++        rx.on = false;
++        let byte = (rx.shift >> 1) as u8 & ((1u32 << bits) - 1) as u8;
++        let right = framed(conf, byte).0 & ((1 << (bits + parity + 1)) - 1);
++        Some((byte, level && right == rx.shift & ((1 << (bits + parity + 1)) - 1)))
++    }
++}
++
++/// The signals of ports 1 and 2, out and in (gpio_sig_map.h: U1TXD/U1RXD 17, U2TXD/U2RXD 198).
++const UART_SIGNALS: [usize; 2] = [17, 198];
++
++impl crate::bus::SocBus {
++    /// Puts I2C, SPI and serial ports 1 and 2 on the pads, for a circuit there.
++    pub fn use_wires(&mut self) {
++        self.periph.wires = Some(Box::default());
++        for signal in UART_SIGNALS { self.periph.gpio.set_output_signal(signal, true, true); }
++        for i in 1..3 { self.periph.uart[i].wire_sending(0, false); }
++    }
++    /// A transfer the program has started, with its bytes. `cs` goes on now.
++    pub(crate) fn wire_spi(&mut self, index: usize, transfer: Transfer, links: (u32, u32)) {
++        let (clock, mosi, miso, _) = crate::spi::signals(index + 2);
++        let gpio: &ClassicGpio = &self.periph.gpio;
++        let mut pads = gpio.output_pins(clock) | gpio.output_pins(mosi);
++        // A pin it drives itself, for something else, brings nothing back.
++        if let Some(pin) = gpio.input_pin(miso).filter(|&pin| transfer.rx_len != 0 && gpio.driven(pin.into()).is_none()) { pads |= 1 << pin; }
++        let setup = self.periph.spi[index].wire_setup();
++        self.periph.spi[index].busy = true;
++        let Some(wires) = self.periph.wires.as_mut() else { return };
++        wires.spi[index] = Some(SpiMaster::new(transfer, links, setup, pads & wires.seen != 0));
++    }
++    /// What the program gave a serial port goes out on its pad.
++    pub(crate) fn wire_uarts(&mut self) {
++        for i in 0..2 {
++            let port = &mut self.periph.uart[i + 1];
++            let Some(wires) = self.periph.wires.as_mut() else { return };
++            let line = &mut wires.uart[i];
++            if std::mem::take(&mut port.tx_reset) { line.waiting.clear(); port.wire_sending(0, line.tx.on); }
++            if port.tx_out.is_empty() { continue; }
++            let bytes = std::mem::take(&mut port.tx_out);
++            line.waiting.extend(bytes);
++            if !line.tx.on { line.tx = Way { on: true, left: 1, bit: 0, shift: 0 }; }
++            port.wire_sending(line.waiting.len(), true);
++        }
++    }
++    /// The pads have moved, or the circuit has: a serial port may hear a byte start.
++    pub fn wire_hear(&mut self) {
++        for i in 0..2 {
++            let level = self.periph.gpio.signal_input(UART_SIGNALS[i]).unwrap_or(true);
++            let bit = self.wire_bit(i);
++            if let Some(wires) = self.periph.wires.as_mut() { wires.uart[i].hear(level, bit); }
++        }
++    }
++    fn wire_bit(&self, i: usize) -> u64 { CPU_HZ / u64::from(self.periph.uart[i + 1].classic_baud().unwrap_or(115_200).max(1)) }
++
++    /// Lets `cycles` go by on the wires.
++    pub(crate) fn wires_step(&mut self, cycles: u64) {
++        let Some(mut wires) = self.periph.wires.take() else { return };
++        let p = &mut self.periph;
++        let mut raised = false;
++        for i in 0..2 {
++            let master = &mut wires.i2c[i];
++            if !master.on { continue; }
++            let mut gone = cycles;
++            while master.on && gone >= master.left {
++                gone -= master.left;
++                let (scl, sda) = crate::periph::I2C_SIGNALS[i];
++                let level = |signal| p.gpio.signal_input(signal).unwrap_or(true);
++                let (at_scl, at_sda) = (level(scl), level(sda));
++                let was = (master.scl, master.sda);
++                if master.step(&mut p.i2c[i], at_scl, at_sda, &mut wires.calls, &mut wires.heard) { p.refresh_optional([0x53, 0x67][i]); raised = true; }
++                if master.whole.is_some() { gone = if wires.calls.is_empty() { gone } else { 0 }; continue; }
++                if was.0 != master.scl { p.gpio.set_output_signal(scl, master.scl, !master.scl); }
++                if was.1 != master.sda { p.gpio.set_output_signal(sda, master.sda, !master.sda); }
++                // What the circuit makes of it has to come first.
++                if was != (master.scl, master.sda) { gone = 0; }
++            }
++            if master.on { master.left -= gone; }
++        }
++        for i in 0..2 {
++            let conf = p.uart[i + 1].conf0();
++            let bit = CPU_HZ / u64::from(p.uart[i + 1].classic_baud().unwrap_or(115_200).max(1));
++            let line = &mut wires.uart[i];
++            if line.tx.on {
++                if cycles >= line.tx.left {
++                    let was = line.waiting.len();
++                    let level = line.send(conf, bit);
++                    p.gpio.set_output_signal(UART_SIGNALS[i], level, true);
++                    if line.waiting.len() != was || !line.tx.on { p.uart[i + 1].wire_sending(line.waiting.len(), line.tx.on); raised = true; }
++                } else { line.tx.left -= cycles; }
++            }
++            if line.rx.on {
++                if cycles >= line.rx.left {
++                    let level = p.gpio.signal_input(UART_SIGNALS[i]).unwrap_or(true);
++                    if let Some((byte, right)) = line.take(conf, level, bit) {
++                        if right { p.uart[i + 1].wire_input(&[byte]); } else { p.uart[i + 1].0.int_raw |= esp_periph::uart::INT_FRM_ERR; }
++                        raised = true;
++                    }
++                } else { line.rx.left -= cycles; }
++            }
++        }
++        let mut over = [false; 2];
++        for i in 0..2 {
++            let Some(spi) = wires.spi[i].as_mut() else { continue };
++            if cycles < spi.left { spi.left -= cycles; continue; }
++            let (clock, mosi, miso, _) = crate::spi::signals(i + 2);
++            let level = p.gpio.signal_input(miso).unwrap_or(false);
++            let gpio = &mut p.gpio;
++            over[i] = spi.step(i + 2, level, &mut wires.words, |c, d| {
++                gpio.set_output_signal(clock, c, true);
++                gpio.set_output_signal(mosi, d, true);
++            });
++        }
++        let ended: [Option<SpiMaster>; 2] = std::array::from_fn(|i| if over[i] { wires.spi[i].take() } else { None });
++        self.pads_moved |= !wires.words.is_empty() || !wires.calls.is_empty();
++        self.periph.wires = Some(wires);
++        self.irq_dirty |= raised;
++        for (i, spi) in ended.into_iter().enumerate() {
++            let Some(spi) = spi else { continue };
++            self.periph.spi[i].busy = false;
++            self.finish_gp_spi(i, spi.transfer, &spi.rx, spi.links.0, spi.links.1);
++            self.periph.refresh_optional([0x64, 0x65][i]);
++            self.irq_dirty = true;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Runs a master over a wire with nothing but a pull-up and `answer`, and gives the bits it clocked.
++    fn talk(dev: &mut I2c<16>, mut answer: impl FnMut(usize) -> bool) -> Vec<bool> {
++        let mut m = I2cMaster::default();
++        m.begin(dev, None);
++        let (mut bits, mut was) = (Vec::new(), true);
++        while m.on {
++            // While the clock is high it's still the bit last counted.
++            let sda = m.sda && answer(bits.len() - usize::from(m.scl && !bits.is_empty()));
++            let scl = m.scl;
++            m.step(dev, scl, sda, &mut Vec::new(), &mut 0);
++            if m.scl && !was { bits.push(m.sda && answer(bits.len())); }
++            was = m.scl;
++        }
++        bits
++    }
++    fn timed() -> I2c<16> {
++        let mut dev = I2c::new_classic();
++        for (off, v) in [(0x00, 100), (0x38, 100), (0x30, 10), (0x40, 50), (0x44, 50), (0x48, 50), (0x4c, 50), (0x0c, 8000)] { dev.write(off, v); }
++        dev
++    }
++    #[test]
++    fn i2c_write_goes_out_highest_bit_first_and_ends_with_a_stop() {
++        let mut dev = timed();
++        dev.write(0x1c, 0x78);
++        dev.write(0x58, 0);
++        dev.write(0x5c, 1 << 11 | 1 << 8 | 1);
++        dev.write(0x60, 3 << 11);
++        let bits = talk(&mut dev, |n| n != 8);
++        assert_eq!(bits[..9], [false, true, true, true, true, false, false, false, false]);
++        assert_ne!(dev.int_raw & INT_TRANS_COMPLETE, 0);
++        assert_eq!(dev.int_raw & INT_NACK, 0);
++    }
++    #[test]
++    fn i2c_nobody_there_is_a_nack() {
++        let mut dev = timed();
++        dev.write(0x1c, 0x78);
++        dev.write(0x5c, 1 << 11 | 1 << 8 | 1);
++        talk(&mut dev, |_| true);
++        assert_ne!(dev.int_raw & INT_NACK, 0);
++        assert!(!dev.is_active());
++    }
++    #[test]
++    fn i2c_reads_what_is_on_the_wire() {
++        let mut dev = timed();
++        dev.write(0x58, 0);
++        dev.write(0x5c, 2 << 11 | 1 << 10 | 1);
++        dev.write(0x60, 3 << 11);
++        let byte = 0b1010_0110u8;
++        talk(&mut dev, |n| n >= 8 || byte >> (7 - n) & 1 != 0);
++        assert_eq!(dev.read(0x1c), u32::from(byte));
++    }
++    #[test]
++    fn i2c_goes_whole_to_parts_that_are_handed_it() {
++        let mut dev = timed();
++        for b in [0x78, 0x11, 0x79] { dev.write(0x1c, b); }
++        // Start, two bytes, start again, the address to read, a byte with no more to come, stop.
++        for (i, c) in [0, 1 << 11 | 1 << 8 | 2, 0, 1 << 11 | 1 << 8 | 1, 2 << 11 | 1 << 10 | 1, 3 << 11].into_iter().enumerate() { dev.write(0x58 + 4 * i as u32, c); }
++        let mut m = I2cMaster::default();
++        assert!(!m.begin(&mut dev, Some((22, 21))));
++        let (mut calls, mut heard, mut acts, mut time) = (Vec::new(), 0, Vec::new(), 0);
++        while m.on {
++            time += m.left;
++            m.step(&mut dev, true, true, &mut calls, &mut heard);
++            for call in calls.drain(..) { heard = if matches!(call.act, Act::Read { .. }) { 0x5a } else { 1 }; acts.push(call.act); }
++        }
++        assert_eq!(acts, [Act::Start, Act::Write(0x78), Act::Write(0x11), Act::Start, Act::Write(0x79), Act::Read { ack: false }, Act::Stop]);
++        assert_eq!(dev.read(0x1c), 0x5a);
++        assert_eq!(dev.int_raw & (INT_TRANS_COMPLETE | INT_NACK), INT_TRANS_COMPLETE);
++        // Four bytes of nine clocks, and the starts and the stop around them.
++        assert!((4 * 9 * 200 * APB..4 * 9 * 200 * APB + 700 * APB).contains(&time), "{time}");
++    }
++    fn transfer(tx: &[u8], rx_len: usize) -> Transfer { Transfer { tx: tx.to_vec(), rx_len, dma_tx_len: 0, dma_rx: false, cs: None, keep_cs: false } }
++    #[test]
++    fn spi_modes_put_each_bit_there_for_the_edge_that_reads_it() {
++        for mode in 0..4u32 {
++            let (idle, late) = (mode & 2 != 0, mode & 1 != 0);
++            let setup = SpiSetup { clock: 9 << 12, pin: u32::from(idle) << 29, user: 1 | u32::from(late != idle) << 7, ctrl: 0 };
++            let mut spi = SpiMaster::new(transfer(&[0xa5, 0x3c], 2), (0, 0), setup, true);
++            let (mut wire, mut got, mut words) = ((idle, false), Vec::new(), Vec::new());
++            loop {
++                let was = wire;
++                let over = spi.step(2, was.1, &mut words, |c, d| wire = (c, d));
++                // It reads on the first edge of a bit, or on the second.
++                if wire.0 != was.0 && (wire.0 != idle) != late { got.push(was.1); }
++                if over { break; }
++            }
++            let byte = |bits: &[bool]| bits.iter().fold(0u8, |b, &bit| b << 1 | u8::from(bit));
++            assert_eq!(got.len(), 16, "mode {mode}");
++            assert_eq!([byte(&got[..8]), byte(&got[8..])], [0xa5, 0x3c], "mode {mode}");
++            assert_eq!(spi.rx, [0xa5, 0x3c], "mode {mode}, looped back");
++            assert_eq!(wire.0, idle);
++        }
++    }
++    #[test]
++    fn spi_with_nobody_at_the_edges_goes_whole() {
++        let setup = SpiSetup { clock: 1 << 31, pin: 0, user: 0, ctrl: 0 };
++        let bytes: Vec<u8> = (0..100).collect();
++        let mut spi = SpiMaster::new(transfer(&bytes, 0), (0, 0), setup, false);
++        let (mut words, mut time) = (Vec::new(), 0);
++        loop { time += spi.left; if spi.step(3, false, &mut words, |_, _| panic!("an edge")) { break; } }
++        assert_eq!(words.iter().map(|w| w.1).collect::<Vec<_>>(), bytes);
++        assert_eq!(time, APB + 800 * APB);
++    }
++    #[test]
++    fn a_serial_port_is_busy_until_its_last_stop_bit() {
++        let mut b = crate::bus::SocBus::new(4 << 20, [0; 6]);
++        b.use_wires();
++        let port = |b: &mut crate::bus::SocBus| { let u = &mut b.periph.uart[2]; ((u.read(0x1c) >> 16) & 0xfff, u.read(4) & (1 << 14 | 1 << 1)) };
++        b.periph.uart[2].write(0x24, 2 << 8);   // empty is fewer than two
++        assert_eq!(port(&mut b), (0, 2));
++        for byte in [1, 2, 3] { b.periph.uart[2].write(0, byte); }
++        b.wire_uarts();
++        b.periph.uart[2].write(0x10, u32::MAX);
++        assert_eq!(port(&mut b), (0x103, 0));
++        let mut seen = Vec::new();
++        for _ in 0..100 {
++            let left = b.periph.wires.as_ref().unwrap().uart[1].tx.left;
++            if !b.periph.wires.as_ref().unwrap().uart[1].tx.on { break; }
++            b.wires_step(left);
++            if seen.last() != Some(&port(&mut b)) { seen.push(port(&mut b)); }
++        }
++        assert_eq!(seen, [(0x102, 0), (0x101, 2), (0x100, 2), (0, 2 | 1 << 14)]);
++    }
++    #[test]
++    fn serial_line_hears_what_it_sends() {
++        for conf in [0b01_11_00u32, 0b11_11_10, 0b01_10_11] {
++            let mut line = Line { high: true, ..Default::default() };
++            line.waiting.extend([0x41, 0x7f, 0x00]);
++            line.tx.on = true;
++            let mut got = Vec::new();
++            while line.tx.on {
++                let level = line.send(conf, 100);
++                line.hear(level, 100);
++                if line.rx.on { got.extend(line.take(conf, level, 100)); }
++            }
++            assert_eq!(got, [(0x41, true), (0x7f, true), (0, true)], "{conf:#b}");
++        }
++    }
++}
+diff --git a/xtensa-lx7/src/core.rs b/xtensa-lx7/src/core.rs
+index a3809ef..88fbe6a 100644
+--- a/xtensa-lx7/src/core.rs
++++ b/xtensa-lx7/src/core.rs
+@@ -99,6 +99,11 @@ impl emu_core::Core for Cpu {
+ const TIMER_LINES: u32 = (1 << TIMER_INTERRUPT[0]) | (1 << TIMER_INTERRUPT[1]) | (1 << TIMER_INTERRUPT[2]);
+ 
+ impl Cpu {
++    /// Clocks until one of its own timers interrupts it, busy or not.
++    pub fn cycles_until_timer(&self) -> Option<u64> {
++        let armed = self.intenable & !self.interrupt & TIMER_LINES;
++        if armed == 0 { None } else { self.timer_wake(armed) }
++    }
+     /// Cycles until the nearest CCOMPARE match among `armed` (enabled, not yet raised timer lines)
+     /// that PS.INTLEVEL/EXCM does not mask.
+     #[inline(never)]
+diff --git a/xtensa-lx7/src/exec.rs b/xtensa-lx7/src/exec.rs
+index 78a629b..bed94db 100644
+--- a/xtensa-lx7/src/exec.rs
++++ b/xtensa-lx7/src/exec.rs
+@@ -346,7 +346,9 @@ pub(crate) fn word_access(cpu: &Cpu, i: &Insn) -> Option<u32> {
+ #[inline]
+ pub(crate) fn defer_instruction<B: Bus>(cpu: &Cpu, bus: &mut B, i: &Insn) -> bool {
+     if !bus.defer_armed() { return false; }
+-    if let Some(addr) = word_access(cpu, i) { return bus.defer_access(addr); }
++    if let Some(addr) = word_access(cpu, i) {
++        return !(matches!(i.op, Op::L32i | Op::L32iN) && bus.steady(addr)) && bus.defer_access(addr);
++    }
+     if i.op == Op::Pie || (i.op == Op::Mac16 && matches!((i.raw >> 20) & 15, 0 | 1 | 4 | 5 | 8 | 9)) {
+         return (0..16).any(|r| bus.defer_access(cpu.get_ar(r)));
+     }
