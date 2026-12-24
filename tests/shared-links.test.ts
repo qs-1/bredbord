@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDoc } from '../src/engine/circuit';
 import { codeFromPath, codeFromSearch, linkFor } from '../src/community/links';
@@ -71,12 +72,12 @@ describe('my circuits in this browser', () => {
   it('marks changes to go up, and only clean once the same version went up', async () => {
     const c = await import('../src/app/circuits');
     const info = c.addCircuit(named('A'))!;
-    c.markSynced(info.id, info.rev, { synced: 't1' });
+    c.markSynced(info.id, info.rev, { synced: 't1' }, undefined);
     expect(c.getCircuit(info.id)!.dirty).toBe(false);
     c.saveCircuit(info.id, named('B'));
     const rev = c.getCircuit(info.id)!.rev;
     c.saveCircuit(info.id, named('C'));
-    c.markSynced(info.id, rev, { synced: 't2' });
+    c.markSynced(info.id, rev, { synced: 't2' }, undefined);
     expect(c.getCircuit(info.id)!.dirty).toBe(true);
     expect(c.getCircuit(info.id)!.name).toBe('C');
   });
@@ -140,7 +141,7 @@ describe('my circuits in this browser', () => {
         synced: 't1',
         base: 'hash',
       })!;
-      c.markSynced(info.id, info.rev, {});
+      c.markSynced(info.id, info.rev, {}, 'r1');
       const copy = (await c.duplicateCircuit(info.id))!;
       expect(copy.id).not.toBe(info.id);
       expect(copy).toMatchObject({
@@ -204,7 +205,9 @@ describe('account names', async () => {
   });
 
   it('only offers pictures the database allows, each with a drawing', () => {
-    expect(PICTURES).toHaveLength(15);
+    const sql = readFileSync('supabase/migrations/20261117000000_community.sql', 'utf8');
+    const allowed = /picture in \(([^)]*)\)/.exec(sql)![1].match(/[\w-]+(?=')/g);
+    expect([...PICTURES].sort()).toEqual(allowed!.sort());
     for (const id of PICTURES) expect(partPictureBody(id)).not.toBe('');
   });
 });

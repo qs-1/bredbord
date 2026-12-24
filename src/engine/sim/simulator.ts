@@ -73,11 +73,13 @@ const LED_FULL = 0.012;
 const LED_LIMIT = 0.045;
 /** Logic inputs switch this far either side of their threshold, so a slow edge can't chatter. */
 const HYSTERESIS = 0.02;
-/** Volts above the chip's ground at which an input reading `chip.levels[pin]` flips. */
-function switchPoint(chip: ChipRun, pin: number): number {
+/** Halfway between high and low for a chip's inputs, volts above its ground: the same for all of them. */
+const middleOf = (chip: ChipRun): number => (chip.model.schmitt ? NaN : chip.fam.threshold(chip.vcc));
+/** Volts above the chip's ground at which an input reading `chip.levels[pin]` flips; `middle` as `middleOf` has it. */
+function switchPoint(chip: ChipRun, pin: number, middle: number): number {
   const { schmitt } = chip.model;
   if (schmitt) return chip.levels[pin] ? schmitt.fall : schmitt.rise;
-  return chip.fam.threshold(chip.vcc) + (chip.levels[pin] ? -HYSTERESIS : HYSTERESIS);
+  return middle + (chip.levels[pin] ? -HYSTERESIS : HYSTERESIS);
 }
 /** How far a net has to move, volts, to count as having gone high or low (see `noteLevel`). */
 const EDGE_SWING = 1;
@@ -2311,11 +2313,12 @@ export class Simulator {
     // A Schmitt input floating in its dead band should read high, like a floating TTL input, so start high.
     if (model.schmitt && !chip.powered) chip.levels.fill(1);
     chip.prev.set(chip.levels);
+    const middle = middleOf(chip);
     for (const pin of model.inputs) {
       const v = chip.volts(pin);
-      if (chip.powered && model.holds?.includes(pin) && !Number.isFinite(v)) continue;
+      if (Number.isFinite(v)) chip.levels[pin] = v > switchPoint(chip, pin, middle) ? 1 : 0;
       // A floating TTL input reads high; a floating CMOS input is anyone's guess, call it low.
-      chip.levels[pin] = Number.isFinite(v) ? (v > switchPoint(chip, pin) ? 1 : 0) : fam.input ? 1 : 0;
+      else if (!chip.powered || !model.holds?.includes(pin)) chip.levels[pin] = fam.input ? 1 : 0;
     }
     if (!chip.powered || !chip.state) {
       chip.powered = true;
@@ -2408,7 +2411,11 @@ export class Simulator {
       }
       if (!chip.powered) continue;
       if (chip.model.thresholds) for (const v of chip.model.thresholds(pin, chip)) out.push(gnd + v);
-      else out.push(gnd + switchPoint(chip, pin));
+      else {
+        // Several of a family on one net switch at the same voltage: it's looked for once.
+        const at = gnd + switchPoint(chip, pin, middleOf(chip));
+        if (!out.includes(at)) out.push(at);
+      }
       if (chip.model.crossings && chip.state) for (const v of chip.model.crossings(pin, chip.state)) out.push(gnd + v);
     }
   };

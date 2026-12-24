@@ -4,7 +4,7 @@
 import { isMuted, setMuted } from '../app/pico/host';
 import type { View } from '../view/view';
 import { $ } from './dom';
-import { readFlag, writeFlag } from './settings';
+import { readFlag, writeFlag } from '../app/settings';
 
 /** A button, and its key, for something that's on or off. */
 function bind(id: string, letter: string, isOn: () => boolean, flip: () => void): void {

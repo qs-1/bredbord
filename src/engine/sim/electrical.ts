@@ -25,7 +25,7 @@
 import type { Curve } from '../recording';
 import { eigen } from './eigen';
 import { Stepped, THERMAL, type Junction } from './stepped/stepped';
-import { waveAt, type Wave } from './wave';
+import { type Wave } from './wave';
 
 /** Conductance of a diode that's off. */
 const G_OFF = 1e-9;
@@ -462,11 +462,6 @@ export class Network {
     if (c !== undefined && c >= 0) this.markDirty(this.clusters[c]);
   }
 
-  /** Current drive `k` gives its net, amps. */
-  driveCurrent(k: number, t: number, volts = this.volts): number {
-    return this.vG[k] * (waveAt(this.vWave[k], t) - this.at(this.vNet[k], volts));
-  }
-
   /** Works out the clusters and solves everything as of time `t`. */
   compile(t: number): void {
     const n = this.netCount;
@@ -816,10 +811,6 @@ export class Network {
     let at = -Infinity;
     for (const c of this.timed) if (c.t!.settleAt > at) at = c.t!.settleAt;
     return at;
-  }
-
-  get hasCapacitors(): boolean {
-    return this.timed.length > 0;
   }
 
   /** Handles every event due by `t`: flips the diodes involved and reports every net of those clusters. */

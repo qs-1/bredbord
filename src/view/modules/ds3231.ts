@@ -381,7 +381,7 @@ function cell(): Live {
       const there = !!around.cell;
       if (object.visible === there) return false;
       object.visible = there;
-      return true;
+      return 'moved';
     },
     dispose() {
       can.dispose();

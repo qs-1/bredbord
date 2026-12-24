@@ -201,9 +201,10 @@ export class ModuleViews {
   readonly group = new THREE.Group();
   private readonly views = new Map<Id, { look: ModuleModel; live: Live; frame: THREE.Group }>();
 
-  /** Brings them all up to date; true if anything looks different. */
-  update(items: readonly ModuleItem[]): boolean {
+  /** Brings them all up to date. `changed` if anything looks different, `shades` if its shadow is to be painted again too. */
+  update(items: readonly ModuleItem[]): { changed: boolean; shades: boolean } {
     let changed = false;
+    let shades = false;
     // Whether the light they throw is to be worked out again: not for a motor turning in the dark.
     let relit = false;
     const seen = new Set<Id>();
@@ -225,25 +226,27 @@ export class ModuleViews {
         frame.add(view.live.object);
         this.group.add(frame);
         this.views.set(item.id, view);
-        changed = relit = true;
+        changed = relit = shades = true;
       }
       if (!view.frame.matrix.equals(item.matrix)) {
         view.frame.matrix.copy(item.matrix);
         view.frame.matrixWorldNeedsUpdate = true;
-        changed = relit = true;
+        changed = relit = shades = true;
       }
-      if (view.live.update(item)) {
+      const now = view.live.update(item);
+      if (now) {
         changed = true;
         if (view.live.lights) relit = true;
+        if (now === 'moved') shades = true;
       }
     }
     for (const id of this.views.keys())
       if (!seen.has(id)) {
         this.drop(id);
-        changed = relit = true;
+        changed = relit = shades = true;
       }
     if (relit) setSpillLights(this.lights(), 'modules');
-    return changed;
+    return { changed, shades };
   }
 
   /** The LEDs with a lens on module `id`, as they were when it was last brought up to date. */

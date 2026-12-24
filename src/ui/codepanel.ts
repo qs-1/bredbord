@@ -12,7 +12,7 @@ import type { Id } from '../engine/circuit';
 import { $, el } from './dom';
 import { enhanceSelects } from './menus';
 import { icon } from './px';
-import { readSetting, writeSetting } from './settings';
+import { readSetting, writeSetting } from '../app/settings';
 
 const fetchView = () => import('../code/view');
 

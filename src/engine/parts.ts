@@ -360,8 +360,6 @@ export const ESP32_PIN_NAMES: readonly string[] = [
 ];
 /** ESP32 board pins of the 5 V from USB (which is where to power it without), the 3.3 V output and the grounds. */
 export const ESP32_POWER = { v5: 19, v3: 1, gnd: [14, 32, 38] } as const;
-/** Those the chip's own memory is on, with its program in it: nothing else can go there. */
-export const ESP32_FLASH_PINS: readonly number[] = [16, 17, 18, 20, 21, 22];
 
 /** TFT header pins 1–8, as printed on the common red 1.8" module. */
 export const TFT_PIN_NAMES: readonly string[] = ['GND', 'VCC', 'SCL', 'SDA', 'RES', 'DC', 'CS', 'BL'];
@@ -369,7 +367,6 @@ export const TFT_PINS = { gnd: 1, vcc: 2, sck: 3, sda: 4, reset: 5, dc: 6, cs: 7
 
 /** Amplifier header pins 1–7, as printed on the common MAX98357A breakout. */
 export const AMP_PIN_NAMES: readonly string[] = ['LRC', 'BCLK', 'DIN', 'GAIN', 'SD', 'GND', 'VIN'];
-export const AMP_PINS = { gnd: 6, vin: 7 } as const;
 
 /**
  * A character LCD module (HD44780 controller) on a single row of 16 header pins. It rides on the
@@ -1543,8 +1540,6 @@ export const ELECTROLYTIC_VALUES: readonly number[] = [
 export const POT_VALUES: readonly number[] = [1000, 10000, 100000, 1000000];
 /** Resistor networks: LED current limiting, and pull-ups or pull-downs. */
 export const NETWORK_VALUES: readonly number[] = [220, 330, 470, 1000, 4700, 10000];
-/** LED sizes, mm. 3 mm ones fit side by side in neighbouring columns. */
-export const LED_SIZES: readonly number[] = [5, 3];
 
 /** What a freshly placed part holds in `value`. */
 export function defaultValue(def: PartDef): number | undefined {

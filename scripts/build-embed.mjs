@@ -3,7 +3,7 @@
 // The app opens them from its own storage, where a page can't fetch other files, so nothing may be left outside.
 //
 //   node scripts/build-embed.mjs
-import { readFile, writeFile, rm, mkdir } from 'node:fs/promises';
+import { copyFile, readFile, writeFile, rm, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, createServer } from 'vite';
@@ -112,6 +112,8 @@ const svg = (body) =>
     'Atkinson Hyperlegible Mono,monospace',
     'AtkinsonHyperlegibleMono_400Regular',
   );
+// The app shows the PNGs made from these below, so the drawings themselves aren't written.
+const noSvg = (key, value) => (key === 'svg' ? undefined : value);
 const tiles = Object.fromEntries(
   ['bb', 'core', 'half', 'halfCore', 'mini', 'rail', 'bench', 'probe', 'meter', 'scope'].map((k) => [
     k,
@@ -120,10 +122,8 @@ const tiles = Object.fromEntries(
 );
 await writeFile(
   join(root, 'mobile', 'src', 'generated', 'parts.ts'),
-  `// Made by scripts/build-embed.mjs from src/engine/parts.ts and src/ui/pictures.ts. Don't edit.\n` +
-    `export const PARTS: Record<string, { kind: string; ref?: string; title: string; subtitle: string; svg: string }> = ${JSON.stringify(parts, null, 2)};\n\n` +
-    `/** Tile pictures for boards and instruments. */\n` +
-    `export const TILES: Record<string, string> = ${JSON.stringify(tiles, null, 2)};\n`,
+  `// Made by scripts/build-embed.mjs from src/engine/parts.ts. Don't edit.\n` +
+    `export const PARTS: Record<string, { kind: string; ref?: string; title: string; subtitle: string }> = ${JSON.stringify(parts, noSvg, 2)};\n`,
 );
 console.log(`mobile/src/generated/parts.ts written (${PART_LIST.length} parts)`);
 
@@ -154,8 +154,8 @@ await writeFile(
   join(root, 'mobile', 'src', 'generated', 'catalogue.ts'),
   `// Made by scripts/build-embed.mjs from src/ui/catalogue.ts (the website's parts panel). Don't edit.\n` +
     `export const SECTIONS = ${JSON.stringify(SECTIONS)} as const;\n\n` +
-    `export interface Tile {\n  id: string;\n  name: string;\n  sub: string;\n  section: (typeof SECTIONS)[number];\n  keywords: string;\n  send: { type: string; [key: string]: string };\n  svg: string;\n}\n\n` +
-    `export const CATALOGUE: Tile[] = ${JSON.stringify(catalogue, null, 2)};\n`,
+    `export interface Tile {\n  id: string;\n  name: string;\n  sub: string;\n  section: (typeof SECTIONS)[number];\n  keywords: string;\n  send: { type: string; [key: string]: string };\n}\n\n` +
+    `export const CATALOGUE: Tile[] = ${JSON.stringify(catalogue, noSvg, 2)};\n`,
 );
 console.log(`mobile/src/generated/catalogue.ts written (${catalogue.length} tiles)`);
 
@@ -199,6 +199,11 @@ const partImages = Object.fromEntries([
 ]);
 const tileImages = Object.fromEntries(catalogue.map((t) => [t.id, png(t.svg)]));
 for (const [name, bytes] of pngs) await writeFile(join(imageDir, name), bytes);
+// The examples' pictures, the ones the website shows.
+const exampleDir = join(root, 'mobile', 'assets', 'examples');
+await mkdir(exampleDir, { recursive: true });
+const examples = (await readdir(join(root, 'public', 'examples'))).sort((a, b) => parseInt(a) - parseInt(b));
+for (const f of examples) await copyFile(join(root, 'public', 'examples', f), join(exampleDir, f));
 const requireMap = (map) =>
   `{\n${Object.entries(map)
     .map(([id, name]) => `  ${JSON.stringify(id)}: require('../../assets/parts/${name}'),`)
@@ -210,6 +215,8 @@ await writeFile(
     `/** Each part's picture, and the boards' and instruments' tiles, by id. */\n` +
     `export const PART_IMAGES: Record<string, ImageSourcePropType> = ${requireMap(partImages)};\n\n` +
     `/** The parts list's tiles, by tile id. */\n` +
-    `export const TILE_IMAGES: Record<string, ImageSourcePropType> = ${requireMap(tileImages)};\n`,
+    `export const TILE_IMAGES: Record<string, ImageSourcePropType> = ${requireMap(tileImages)};\n\n` +
+    `/** The examples', in their order. */\n` +
+    `export const EXAMPLE_IMAGES: number[] = [\n${examples.map((f) => `  require('../../assets/examples/${f}'),\n`).join('')}];\n`,
 );
 console.log(`mobile/assets/parts written (${pngs.size} pictures)`);

@@ -48,6 +48,8 @@ this version doesn't know can be looked at and run, but is never saved over.
 - Wires (`src/view/wires.ts`, `routing.ts`) are laid in straight lanes, side by side in bundles
   (`harness.ts`, with `separate.ts` to space them), and hop over whatever they cross, or go under what stands
   high enough. Leads to the bench instruments are loose, and have their own way of lying (`leads.ts`).
+  Where there are many, an edit doesn't wait for that: they keep the lanes they have, with a new one laid on top, till a
+  thread has worked out how they all lie (`dress-thread.ts`). It comes to the same as working it out at once.
 - Sensors, screens, motors and the like are _modules_ (`src/view/modules/`): each a file with its shapes, the room it
   takes, what moves or lights up on it, and what can be pressed. One that lies on the desk beside the board has a lead,
   and a version of itself for behind the board.
@@ -88,6 +90,12 @@ this version doesn't know can be looked at and run, but is never saved over.
   browser, not in the circuit.
 - Shaders for things that aren't on the desk yet are compiled from a sample of everything
   (`sample.ts`) while the page is idle. A new kind of material should be in it.
+- Every shader is asked for before the first picture (`View.warmUp`, `warm.ts`), those the shadows are painted with too:
+  one that isn't ready holds the page up as it's first used. `renderer.info.programs` lists them, for checking that
+  nothing drawn in a new way has been missed.
+- The soft shadows take dozens of passes, so they're painted again only for what moves: `SceneSync.sync` asks when a
+  board, part, instrument or wire has, and a module's `update` says `'moved'` for what's moved by hand. A name, a value
+  or a servo turning paints none.
 
 ## Tools
 
@@ -369,7 +377,7 @@ The parts list is shared too: `src/ui/catalogue.ts` is the one list of parts and
 site's Library builds from it, and `build:desk` writes it into the app as
 `mobile/src/generated/catalogue.ts`. It also draws every part picture to a PNG in
 `mobile/assets/parts/` (listed in `mobile/src/generated/images.ts`), so the phone shows images rather
-than building SVGs.
+than building SVGs, and copies the examples' pictures (`public/examples/`) into `mobile/assets/examples/`.
 
 ### The phone site
 
@@ -400,10 +408,10 @@ A circuit row has a visibility: `private` (only its owner can read it), `link` (
 link code, through `circuit_by_link`) or `public` (in Community). The phone keeps every circuit of
 a signed-in account in that account, private ones too, so signing in elsewhere brings them back:
 changes go up a few seconds after they're made, and the account's copies come down on sign-in and
-when the app returns to the front, newest edit winning. Pictures are JPEGs in a public storage
+when the app returns to the front. Pictures are JPEGs in a public storage
 bucket, each person writing only their own folder. On the website, a shared circuit open on the desk
-gets a picture from straight above, with its boards framed, each time a change of it is saved
-(`View.pictureAbove`). A picture framed by hand in the app (`picture_custom`) is never replaced; a
+gets a picture in 2D, with everything on it framed and the bench tools face up, each time a change of it is
+saved (`View.pictureAbove`). A picture framed by hand in the app (`picture_custom`) is never replaced; a
 shared circuit not opened on the desk since keeps whatever picture it had (or the drawing of its
 biggest part).
 
@@ -490,7 +498,7 @@ the phone's `mobile/src/community.ts`.
   them all, private ones too, to open, edit, share or delete, signed in or not. Signed in, its Liked
   filter shows the public circuits you've liked, the last liked first. Each tab has its own
   circuit on the desk, and the list is read again when another tab changes it. Each card shows the circuit's
-  picture: the desk takes one from straight above a few seconds after the circuit settles (and when
+  picture: the desk takes one in 2D a few seconds after the circuit settles (and when
   it's switched away from or the tab is left), kept in IndexedDB (`src/app/pictures.ts`) and sent up
   to the account, private circuits too, as the phone does. A circuit never yet open on the desk shows
   the account's picture, or else its biggest part. Circuits kept aside by the first version of shared links join the

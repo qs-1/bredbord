@@ -757,7 +757,7 @@ async function start(): Promise<void> {
       }
       case 'picture': {
         const from = m.view ?? 'top';
-        const jpeg = from === 'current' ? view.picture() : view.pictureAbove(sync.boardsBox());
+        const jpeg = from === 'current' ? view.picture() : view.pictureAbove(() => sync.boardsBox());
         return post({ type: 'picture', jpeg, view: from });
       }
     }

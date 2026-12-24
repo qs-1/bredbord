@@ -73,11 +73,6 @@ export class Highlights {
     private readonly sync: SceneSync,
   ) {}
 
-  /** Rebuilds everything next time, in the theme's new colours. */
-  restyle(): void {
-    this.selected.key = this.hovered.key = this.group.key = '\0';
-  }
-
   /** Boxes round the selected thing, the thing under the pointer, and every part of a selected group. */
   setBoxes(selected: Id | '', hovered: Id | '', group: readonly Id[]): void {
     this.setBox(this.selected, selected, SELECTED);

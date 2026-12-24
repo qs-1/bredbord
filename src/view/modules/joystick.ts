@@ -210,7 +210,7 @@ function stick(): Live {
       shown = now;
       object.rotation.set((y / 100) * LEAN, 0, (-x / 100) * LEAN);
       object.position.y = PIVOT.y - (down ? PUSH : 0);
-      return true;
+      return 'moved';
     },
     dispose() {
       outside.dispose();

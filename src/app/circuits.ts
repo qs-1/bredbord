@@ -57,6 +57,13 @@ export interface CircuitInfo {
    * for likes and remixes too, so this is what tells a real change made on another device.
    */
   base?: string;
+  /**
+   * What's been sent to the account since the two last matched: docHash of a change, `rowHash` of a new circuit. An answer
+   * can be lost on the way back: what's found there then is this circuit, not another one or another device's.
+   */
+  sent?: string[];
+  /** Fills the space the account's answer will need, so a circuit that went up can always be marked so. */
+  room?: string;
 }
 
 const LIST = 'breadboard-sim/circuits';
@@ -205,12 +212,12 @@ function all(): CircuitInfo[] {
   return cache;
 }
 /** False when the browser wouldn't keep it: the list is then what it was before. */
-function writeList(list: CircuitInfo[]): boolean {
+function writeList(list: CircuitInfo[], quietly = false): boolean {
   const raw = JSON.stringify(list);
   const done = set(LIST, raw);
   cache = done ? list : null;
   cacheRaw = done ? raw : null;
-  listeners.forEach((fn) => fn());
+  if (!quietly) listeners.forEach((fn) => fn());
   return done;
 }
 
@@ -526,9 +533,29 @@ export function changeCircuit(id: string, change: Partial<CircuitInfo>, markDirt
   );
 }
 
-/** Saved to the account: clean, unless it changed again meanwhile. */
-export function markSynced(id: string, rev: number, fields: Partial<CircuitInfo>): void {
-  writeList(all().map((c) => (c.id === id ? { ...c, ...fields, dirty: c.rev !== rev } : c)));
+/**
+ * Saved to the account: clean, unless it changed again meanwhile. `was` is its id there when it was sent: deleted and
+ * brought back since, it's a new circuit, and the answer is about the old one.
+ */
+export function markSynced(id: string, rev: number, fields: Partial<CircuitInfo>, was: string | undefined): void {
+  const synced = { ...fields, sent: undefined, room: undefined };
+  writeList(all().map((c) => (c.id === id && c.remote?.id === was ? { ...c, ...synced, dirty: c.rev !== rev } : c)));
+}
+
+/** `sent` for a new circuit: its document, and what tells it from another one made from the same example. */
+export const rowHash = (row: { title: string; description: string; tags: string[]; visibility: string }, doc: string) =>
+  docHash([row.title, row.description, row.tags, row.visibility, doc]);
+/** More than an account's answer adds to a circuit's line in the list. */
+const ROOM = ' '.repeat(300);
+
+/** About to be sent to the account as `hash`: see `sent`. Nobody has to hear of it. False if there's no room to note it. */
+export function markSent(id: string, hash: string, isNew = false): boolean {
+  if (getCircuit(id)?.sent?.includes(hash)) return true;
+  const room = isNew ? { room: ROOM } : {};
+  return writeList(
+    all().map((c) => (c.id === id ? { ...c, ...room, sent: [...(c.sent ?? []), hash].slice(-5) } : c)),
+    true,
+  );
 }
 
 /**

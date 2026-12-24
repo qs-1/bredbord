@@ -10,13 +10,14 @@ import type { HoleRef, Id, WireColor, WireDoc } from '../engine/circuit';
 import { owned, ribbon, roundCorners, tube } from './geometry';
 import { grounded } from './grounding';
 import { CLASSIC_BASE_HEIGHT, CLASSIC_WIRE_RADIUS, ClassicRouter } from './classic-routing';
+import type { Dresser } from './dress-thread';
 import {
   ghostify,
   palette,
   ribbonDepthMaterial,
   setRibbonRadius,
   setWireShade,
-  themed,
+  inked,
   tinMaterial,
   wireMaterial,
   WIRE_HEX,
@@ -262,8 +263,8 @@ const HALO = 0.16;
 
 // Where a click puts the next bend: a dot like the bend handles on a selected wire.
 const markGeometry = new THREE.SphereGeometry(0.95, 16, 10);
-const markRing = themed(new THREE.MeshBasicMaterial({ depthTest: false }), 'mark');
-const markFill = themed(new THREE.MeshBasicMaterial({ depthTest: false }), 'accent');
+const markRing = inked(new THREE.MeshBasicMaterial({ depthTest: false }), 'mark');
+const markFill = inked(new THREE.MeshBasicMaterial({ depthTest: false }), 'accent');
 
 interface Placed {
   doc: WireDoc;
@@ -320,20 +321,8 @@ const sameRoute = (r: Route | null, s: Route | null): boolean =>
     r.heights.length === s.heights.length &&
     r.heights.every((h, i) => Math.abs(h - s.heights[i]) < 1e-6));
 
-/** What a wire carries while the circuit runs: high, low, or neither (floating or in between). */
-/** High, low, floating, or switching faster than the screen shows. */
-export type WireLevel = 'H' | 'L' | 'Z' | 'S';
-
-// The usual logic-simulator colours: bright green high, dark green low, grey floating.
-const LEVEL_COLORS: Record<WireLevel, THREE.Color> = {
-  H: new THREE.Color(0x3fd45a),
-  L: new THREE.Color(0x1d5a2b),
-  Z: new THREE.Color(0x8d95a3),
-  S: new THREE.Color(0x3fd45a).lerp(new THREE.Color(0x1d5a2b), 0.5),
-};
-
 /** A mesh of wires' insulation; ribbons turn to face the light when they cast their shadows. */
-function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor | 'levels'): THREE.Mesh {
+function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, grounded(wireMaterial(color, quality.ribbon)));
   if (quality.ribbon) {
     mesh.customDepthMaterial = ribbonDepthMaterial;
@@ -354,7 +343,9 @@ export class WireLayer {
   /** While wires are hidden, a dot in each wire's colour on the holes it uses. */
   private ends: THREE.InstancedMesh | null = null;
   private entries = new Map<Id, Entry>();
-  private router: Router | ClassicRouter = style === STYLE.classic ? new ClassicRouter() : new Router();
+  private dresser: Dresser | null = null;
+  private settled: () => void = () => undefined;
+  private router: Router | ClassicRouter = this.makeRouter();
   private placed: Placed[] = [];
   private readonly leads = new Leads();
   /** What the wires on the boards have to clear, and what the leads do. */
@@ -370,13 +361,6 @@ export class WireLayer {
   /** The wire with a bend being dragged. */
   private held: Id | null = null;
   private sleeves: THREE.Mesh[] = [];
-  /**
-   * Every wire in one mesh, coloured by the logic level it carries: shown in place of their own
-   * colours while the circuit runs with levels on. Changing a wire's level rewrites its vertices'
-   * colours; nothing is rebuilt.
-   */
-  private levels: { mesh: THREE.Mesh; ranges: Map<Id, [number, number]>; shown: Map<Id, WireLevel> } | null = null;
-  private levelsOn = false;
   /** What the wires were last laid out from: their ends, bends and colours in order, and the parts in their way. */
   private signature = '';
   /** How round the wires are drawn just now. */
@@ -384,11 +368,30 @@ export class WireLayer {
   /** The wires as they were when the view set off to 2D or 3D, and those that run another way now, on their way there. */
   private before: Map<Id, Entry> | null = null;
   private swinging = new Map<Id, { swing: Swing; line: V[]; mesh: THREE.Mesh | null }>();
-  /** What a wire carries, while that's shown. */
-  private levelOf: ((doc: WireDoc) => WireLevel) | null = null;
 
   constructor() {
     this.group.add(this.body);
+  }
+
+  /**
+   * Has many wires dressed by `dresser`, in its own time, so an edit needn't wait for it. `settled` is called each time
+   * they've come to lie where they belong.
+   */
+  dressWith(dresser: Dresser, settled: () => void): void {
+    this.dresser = dresser;
+    this.settled = settled;
+    this.router = this.makeRouter();
+  }
+
+  private makeRouter(): Router | ClassicRouter {
+    if (style === STYLE.classic) return new ClassicRouter();
+    const router = new Router(this.dresser, () => {
+      // The style may have changed since it was asked.
+      if (this.router !== router) return;
+      this.reroute();
+      this.settled();
+    });
+    return router;
   }
 
   /** Hides every wire, leaving a dot in its colour on each hole it uses, or shows them again. True if that changed anything. */
@@ -431,7 +434,7 @@ export class WireLayer {
   setStyle(s: WireStyle): void {
     if (style === STYLE[s]) return;
     startWireStyle(s);
-    this.router = s === 'classic' ? new ClassicRouter() : new Router();
+    this.router = this.makeRouter();
     this.remake();
     this.signature = '';
     this.reroute();
@@ -453,16 +456,9 @@ export class WireLayer {
     this.reroute();
   }
 
-  /** Shows or hides jumper geometry without changing the electrical circuit. */
-  setVisible(visible: boolean): boolean {
-    if (this.group.visible === visible) return false;
-    this.group.visible = visible;
-    return true;
-  }
-
   /**
    * `boards`: where the breadboards are, for the leads to climb onto. `forLeads`: what's in the way of those, if not
-   * the same as for the wires on the boards.
+   * the same as for the wires on the boards. Returns whether they had to be laid out again.
    */
   update(
     wires: readonly WireDoc[],
@@ -470,7 +466,7 @@ export class WireLayer {
     obstacles: readonly Obstacle[],
     boards: readonly Area[] = [],
     forLeads = obstacles,
-  ): void {
+  ): boolean {
     this.placed = [];
     for (const doc of wires) {
       const a = resolve(doc.a);
@@ -497,7 +493,7 @@ export class WireLayer {
         const e = this.entries.get(w.doc.id);
         if (e) e.doc = w.doc;
       }
-      return;
+      return false;
     }
     this.signature = signature;
     const count = this.placed.length;
@@ -507,6 +503,7 @@ export class WireLayer {
       this.remake();
     }
     this.reroute();
+    return true;
   }
 
   /** Shows a wire being drawn or dragged as a ghost (null for none), with the wires it would make hop doing so already. */
@@ -587,27 +584,11 @@ export class WireLayer {
     this.entries = next;
     if (this.before) this.findSwinging(this.before, dirty);
     for (const key of dirty) this.rebuild(key);
-    if (dirty.size) this.remakeLevels();
     this.showGhost(pending, pending ? (routes.get(pending) ?? null) : null);
     if (this.hidden) this.markEnds();
     if (this.hoverId && !next.has(this.hoverId)) this.hoverId = null;
     for (const id of this.selected) if (!next.has(id)) this.selected.delete(id);
     this.refreshSleeves();
-  }
-
-  /**
-   * The wires in the levels mesh have changed: it's made again. Here, not left for the next time levels are shown, as a
-   * paused circuit has none.
-   */
-  private remakeLevels(): void {
-    // There's none where every wire is a lead that's swinging: there may be again now.
-    if (!this.levels && !this.levelOf) return;
-    this.levels?.mesh.removeFromParent();
-    this.levels?.mesh.geometry.dispose();
-    this.levels = null;
-    this.levelsOn = false;
-    for (const mesh of this.merged.values()) mesh.visible = true;
-    if (this.levelOf) this.showLevels(this.levelOf);
   }
 
   // ---- between 2D and 3D ----
@@ -648,15 +629,9 @@ export class WireLayer {
       if (!e) continue;
       s.line = s.swing.at(k, onPost(e.a) ? post(e.doc.a) : null, onPost(e.b) ? post(e.doc.b) : null);
       const geometry = quality.ribbon ? ribbon(s.line) : tube(s.line, style.radius, SIDES_SWINGING, false);
-      const level = this.levelOf && LEVEL_COLORS[this.levelOf(e.doc)];
-      if (level) {
-        const colors = new Float32Array(geometry.attributes.position.count * 3);
-        for (let i = 0; i < colors.length; i += 3) level.toArray(colors, i);
-        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      }
       s.mesh?.removeFromParent();
       s.mesh?.geometry.dispose();
-      s.mesh = insulationMesh(geometry, level ? 'levels' : e.color);
+      s.mesh = insulationMesh(geometry, e.color);
       this.body.add(s.mesh);
     }
     if ([...this.selected, this.hoverId].some((id) => id && this.swinging.has(id))) this.refreshSleeves();
@@ -669,7 +644,6 @@ export class WireLayer {
     const colors = new Set([...this.swinging.keys()].flatMap((id) => this.entries.get(id)?.color ?? []));
     this.clearSwinging();
     for (const c of colors) this.rebuild(c);
-    this.remakeLevels();
     this.refreshSleeves();
   }
 
@@ -734,65 +708,6 @@ export class WireLayer {
   setHover(id: Id | null): void {
     if (id === this.hoverId) return;
     this.hoverId = id;
-    this.refreshSleeves();
-  }
-
-  /**
-   * Colours every wire by the level `level` reads for it, or (null) puts their own colours back.
-   * Returns whether anything on screen changed.
-   */
-  showLevels(level: ((doc: WireDoc) => WireLevel) | null): boolean {
-    const on = level !== null;
-    this.levelOf = level;
-    let changed = on !== this.levelsOn;
-    this.levelsOn = on;
-    for (const [key, mesh] of this.merged) if (key !== 'bare') mesh.visible = !on;
-    if (!level) {
-      if (this.levels) this.levels.mesh.visible = false;
-      return changed;
-    }
-    if (!this.levels) {
-      this.levels = this.buildLevels();
-      changed = true;
-    }
-    const levels = this.levels;
-    if (!levels) return changed;
-    levels.mesh.visible = true;
-    const colors = levels.mesh.geometry.attributes.color as THREE.BufferAttribute;
-    for (const e of this.entries.values()) {
-      const range = levels.ranges.get(e.doc.id);
-      const now = level(e.doc);
-      if (!range || levels.shown.get(e.doc.id) === now) continue;
-      levels.shown.set(e.doc.id, now);
-      const c = LEVEL_COLORS[now];
-      for (let i = range[0]; i < range[0] + range[1]; i++) colors.setXYZ(i, c.r, c.g, c.b);
-      colors.needsUpdate = true;
-      changed = true;
-    }
-    return changed;
-  }
-
-  private buildLevels(): WireLayer['levels'] {
-    const geoms: THREE.BufferGeometry[] = [];
-    const ranges = new Map<Id, [number, number]>();
-    let at = 0;
-    for (const e of this.entries.values()) {
-      const g = e.insulation;
-      if (!g?.attributes.position || this.swinging.has(e.doc.id)) continue;
-      geoms.push(g);
-      ranges.set(e.doc.id, [at, g.attributes.position.count]);
-      at += g.attributes.position.count;
-    }
-    const geometry = geoms.length ? mergeGeometries(geoms) : null;
-    if (!geometry) return null;
-    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(at * 3), 3));
-    const mesh = insulationMesh(geometry, 'levels');
-    this.body.add(mesh);
-    return { mesh, ranges, shown: new Map() };
-  }
-
-  /** Redraws the highlight sleeves in the current theme colour. */
-  restyle(): void {
     this.refreshSleeves();
   }
 

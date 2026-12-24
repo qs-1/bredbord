@@ -11,7 +11,7 @@ import { colorIn, searchParts } from './part-search';
 import { $ } from './dom';
 import { closeMenus } from './menus';
 import { pictureSVG, type TilePicture } from './pictures';
-import { readJson, writeJson } from './settings';
+import { readJson, writeJson } from '../app/settings';
 
 const RECENT_MAX = 6;
 

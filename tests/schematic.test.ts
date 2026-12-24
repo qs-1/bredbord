@@ -51,9 +51,8 @@ describe('schematic', () => {
       const sch = draw(doc);
       expect(sch.sheets.length).toBeGreaterThan(0);
       const placed = sch.sheets.flatMap((s) => s.parts.map((p) => p.id));
-      const wanted = doc.parts.filter((p) => !/breadboard|rail|^probe/.test(p.def));
-      for (const p of wanted) expect(placed.filter((id) => id === p.id).length, p.def).toBeLessThanOrEqual(1);
-      expect(new Set(placed).size).toBe(placed.length);
+      const bench = [...(doc.supplies ?? []), ...(doc.generators ?? [])];
+      expect(placed.sort()).toEqual([...doc.parts, ...bench].map((p) => p.id).sort());
       for (const sheet of sch.sheets) {
         for (const [i, a] of sheet.parts.entries()) {
           const A = a.box;
@@ -110,18 +109,21 @@ describe('schematic', () => {
       supplies: [{ id: 'ps_test', x: -120, z: -200, volts: 5, limit: 1 }],
       wires: [
         ...base.wires,
-        { id: 'w_ps_pos', color: 'red', a: { board: 'ps_test', hole: '+' }, b: { board: boardId, hole: 'top-pos:0' } },
+        { id: 'w_ps_pos', color: 'red', a: { board: 'ps_test', hole: '+' }, b: { board: boardId, hole: 'T+1' } },
         {
           id: 'w_ps_neg',
           color: 'black',
           a: { board: 'ps_test', hole: '-' },
-          b: { board: boardId, hole: 'top-neg:0' },
+          b: { board: boardId, hole: 'T-1' },
         },
       ],
     };
     const sch = draw(doc);
     expect(sch.sheets.length).toBe(1);
     expect(sch.sheets[0].parts.some((p) => p.id === 'ps_test')).toBe(true);
+    const fed = sch.nets.filter((n) => n.pins.some((p) => p.part === 'ps_test'));
+    expect(fed).toHaveLength(2);
+    for (const n of fed) expect(new Set(n.pins.map((p) => p.part)).size).toBeGreaterThan(3);
   });
 
   it('draws a signal generator with its wave, on the nets its leads are on', () => {

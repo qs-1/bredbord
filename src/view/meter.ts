@@ -731,8 +731,9 @@ export class MeterLayer extends THREE.Group {
     return this;
   }
 
-  /** Create, move and remove models to match the document. */
-  update(docs: readonly MeterDoc[]): void {
+  /** Create, move and remove models to match the document. True if a dial was turned, which has a shadow. */
+  update(docs: readonly MeterDoc[]): boolean {
+    let turned = false;
     const seen = new Set<Id>();
     for (const d of docs) {
       seen.add(d.id);
@@ -744,7 +745,9 @@ export class MeterLayer extends THREE.Group {
       }
 
       m.root.position.set(d.x, 0, d.z);
+      const at = m.dial.rotation.y;
       m.setMode(d.mode);
+      turned ||= m.dial.rotation.y !== at;
       m.root.updateMatrixWorld(true);
     }
     for (const [id, m] of this.models) {
@@ -753,6 +756,7 @@ export class MeterLayer extends THREE.Group {
       m.dispose();
       this.models.delete(id);
     }
+    return turned;
   }
 
   /** A short press of one of a meter's buttons. */
@@ -794,11 +798,4 @@ export class MeterLayer extends THREE.Group {
       box.expandByPoint(new THREE.Vector3(x + METER_SIZE.x / 2, METER_SIZE.y, z + METER_SIZE.z / 2));
     }
   }
-}
-
-export function meterPreview(): THREE.Group {
-  const model = new MeterModel();
-  model.setMode('dcv');
-  model.setInputs({ volts: 5, amps: 0, hertz: 0 });
-  return model.root;
 }

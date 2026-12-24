@@ -15,6 +15,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # What the tests compiled and downloaded before: Arduino sketches, and Klaus Dormann's 6502 tests.
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: tests-${{ github.sha }}
+          restore-keys: tests-
       - run: npm ci
       - run: npm run format:check
       - run: npm run typecheck

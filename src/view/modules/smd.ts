@@ -497,9 +497,8 @@ export function together(...parts: readonly Live[]): Live {
   return {
     object,
     update(now) {
-      let changed = false;
-      for (const part of parts) if (part.update(now)) changed = true;
-      return changed;
+      const each = parts.map((p) => p.update(now));
+      return each.includes('moved') ? 'moved' : each.includes(true);
     },
     lights: () => parts.flatMap((p) => p.lights?.() ?? []),
     dispose: () => parts.forEach((p) => p.dispose()),

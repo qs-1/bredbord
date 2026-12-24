@@ -6,16 +6,9 @@ import { Store } from '../src/app/store';
 import type { CircuitDoc } from '../src/engine/circuit';
 import { readDoc } from '../src/engine/document';
 import type { View } from '../src/view/view';
+import { usePage } from './helpers/page';
 
-/** Enough of a page for labels and screens to be drawn on: they aren't looked at. */
-const pen: unknown = new Proxy(() => pen, {
-  get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'data' ? new Uint8ClampedArray(4) : pen),
-  set: () => true,
-});
-Object.assign(globalThis, {
-  document: { documentElement: {}, createElement: () => ({ width: 1, height: 1, style: {}, getContext: () => pen }) },
-  getComputedStyle: () => ({ getPropertyValue: () => 'sans-serif' }),
-});
+usePage();
 
 const example = (name: string): CircuitDoc => {
   const r = readDoc(JSON.parse(readFileSync(`src/app/examples/${name}.breadboard.json`, 'utf8')));
@@ -50,13 +43,10 @@ function desk(doc: CircuitDoc) {
   return { sync, to, store, mode: (is2D: boolean) => mode(is2D), turn: (k: number, done = false) => turn(k, done) };
 }
 
-type Drawn = { visible: boolean };
 const drawn = (sync: SceneSync) =>
   sync.wires as unknown as {
     before: unknown;
     swinging: Map<string, unknown>;
-    levels: { mesh: Drawn } | null;
-    merged: Map<string, Drawn>;
   };
 
 describe('switching between 2D and 3D', () => {
@@ -97,26 +87,5 @@ describe('switching between 2D and 3D', () => {
     // One changed later is drawn with the rest.
     store.update((d) => void (d.wires[0].color = d.wires[0].color === 'blue' ? 'red' : 'blue'));
     expect(drawn(sync).swinging.size).toBe(0);
-  });
-
-  it('puts the colours of the levels back where every wire is a lead', () => {
-    const doc = example('fuzz-pedal');
-    const boards = new Set(doc.boards.map((b) => b.id));
-    doc.wires = doc.wires.filter((w) => !boards.has(w.a.board) || !boards.has(w.b.board));
-    const { sync, to } = desk(doc);
-    sync.wires.showLevels(() => 'H');
-    to(true);
-    expect(drawn(sync).levels?.mesh.visible).toBe(true);
-    for (const [key, mesh] of drawn(sync).merged) expect(mesh.visible).toBe(key === 'bare');
-  });
-
-  it('keeps the wires in the colours of their levels, though nothing in the circuit is running', () => {
-    const { sync, to } = desk(example('fuzz-pedal'));
-    sync.wires.showLevels(() => 'H');
-    for (const is2D of [true, false]) {
-      to(is2D);
-      expect(drawn(sync).levels?.mesh.visible).toBe(true);
-      for (const [key, mesh] of drawn(sync).merged) expect(mesh.visible).toBe(key === 'bare');
-    }
   });
 });

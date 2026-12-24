@@ -26,10 +26,12 @@ import {
   fromAccount,
   getCircuit,
   keepTheirs,
+  markSent,
   markSynced,
   onCircuitsChange,
   rawCircuit,
   readGone,
+  rowHash,
   setGone,
   setLocalPicture,
   setOwner,
@@ -90,6 +92,7 @@ async function pushOne(id: string): Promise<void> {
 
   let remote = info.remote?.owner === me.uid ? info.remote : null;
   let stamp = info.synced ?? '';
+  let isNew = false;
   // Only the picture is new: the circuit itself isn't sent, so a newer one from another device is
   // never written over (it comes down instead).
   if (remote && !info.dirty) {
@@ -98,11 +101,13 @@ async function pushOne(id: string): Promise<void> {
   }
   // Only over the copy this browser last saw (its updated_at, `seen`). Anything else changed it since
   // (another device, or just a like): look before writing over it.
-  let seen = info.synced;
+  // The same if something was sent and no answer came.
+  let seen = info.sent?.length ? null : info.synced;
   let base = info.base;
   const ours = docHash(doc);
   for (let tries = 0; remote; tries++) {
     if (seen) {
+      markSent(id, ours);
       const { data, error } = await sb
         .from('circuits')
         .update(fields)
@@ -117,24 +122,34 @@ async function pushOne(id: string): Promise<void> {
       // Someone else is saving it over and over: the next sync has another go.
       if (tries > 4) throw new Error('Couldn’t save to your account');
     }
-    const { data: there, error } = await sb
-      .from('circuits')
-      .select('title, doc, updated_at')
-      .eq('id', remote.id)
-      .maybeSingle();
+    const { data: found, error } = await sb.from('circuits').select('title, doc, updated_at').eq('id', remote.id);
     if (error) throw new Error(error.message);
+    if (!found) throw new Error('No answer');
+    const there = found[0];
     // Deleted from the account elsewhere while it was changed here: it goes back up as new.
     if (!there) remote = null;
     else {
       // Changed on another device too: that version is kept as a copy, then this one goes up.
       const theirs = docHash(there.doc);
-      if (theirs !== base && theirs !== ours && !keepTheirs(there.title as string, there.doc, me.uid))
+      const known = theirs === base || theirs === ours || info.sent?.includes(theirs);
+      if (!known && !keepTheirs(there.title as string, there.doc, me.uid))
         throw new NoRoom('Also changed on another device, but there’s no room in this browser to keep both versions');
       base = theirs;
       seen = there.updated_at as string;
     }
   }
   if (!remote) {
+    // Sent before, with no answer: it may have arrived all the same.
+    if (info.sent?.length) {
+      const readAll = await pull(me.uid);
+      const now = getCircuit(id);
+      if (!now) return;
+      if (now.remote && now.remote.id !== info.remote?.id) return pushOne(id);
+      if (!readAll) throw new Error('No answer');
+    }
+    // With no room to say afterwards that it's there, it would be sent as a new one again and again.
+    if (!markSent(id, rowHash(fields, ours), true))
+      throw new NoRoom(`This browser’s storage is full, so “${info.name}” can’t be saved to your account`);
     const { data, error } = await sb
       .from('circuits')
       .insert({ ...fields, remix_of: info.remixOf ?? null, is_remix: !!info.remixOf })
@@ -143,8 +158,15 @@ async function pushOne(id: string): Promise<void> {
     if (error) throw new Error(error.message);
     remote = { id: data.id as string, code: data.link_code as string, owner: me.uid };
     stamp = data.updated_at as string;
+    isNew = true;
   }
-  markSynced(id, rev, { remote, synced: stamp, base: ours });
+  markSynced(id, rev, { remote, synced: stamp, base: ours }, info.remote?.id);
+  if (getCircuit(id)?.remote?.id !== remote.id) {
+    // Deleted here while it was on its way, so what arrived as new is deleted there.
+    if (!isNew) return;
+    setGone([...readGone(), { id: remote.id, owner: me.uid }]);
+    return flushGone(me.uid);
+  }
   if (pictureToSend(info)) await sendPicture(id, info, remote.id, me.uid, stamp);
 }
 
@@ -175,7 +197,7 @@ async function sendPicture(
   let { data, error } = await write({ picture_path: path, picture_custom: false });
   if (missingPictureCustomColumn(error)) ({ data, error } = await write({ picture_path: path }));
   if (error) throw new Error(error.message);
-  if (!data?.length) return;
+  if (!data?.length || getCircuit(id)?.remote?.id !== remoteId) return;
   changeCircuit(id, { picturePath: path, pictureUp: info.picture, synced: data[0].updated_at as string }, false);
 }
 
@@ -262,7 +284,8 @@ async function stillIn(uid: string): Promise<void> {
   if (data.session?.user.id !== uid) throw new Error('Not signed in any more');
 }
 
-async function pull(uid: string): Promise<void> {
+/** The account's circuits down. False if one that isn't here couldn't be read. */
+async function pull(uid: string): Promise<boolean> {
   const sb = await need();
   await stillIn(uid);
   const columns =
@@ -274,7 +297,9 @@ async function pull(uid: string): Promise<void> {
     : withCustom;
   if (error) throw new Error(error.message);
   await stillIn(uid);
-  const rows = (data ?? []) as Array<Record<string, unknown>>;
+  // An answer cut off before it began isn't an account with nothing in it.
+  if (!data) throw new Error('No answer');
+  const rows = data as Array<Record<string, unknown>>;
   const mine = allCircuits().filter((c) => c.owner === uid);
   const gone = new Set(readGone().map((g) => g.id));
   const online = new Set(rows.map((r) => r.id as string));
@@ -283,12 +308,27 @@ async function pull(uid: string): Promise<void> {
     if (c.remote && c.synced && !c.dirty && !online.has(c.remote.id) && c.id !== deskId()) dropDeletedElsewhere(c.id);
 
   let noRoom = false;
+  let readAll = true;
   for (const r of rows) {
     if (gone.has(r.id as string)) continue;
     const here = mine.find((c) => c.remote?.id === r.id);
     if (here && (here.dirty || here.synced === r.updated_at)) continue;
     const { data: full } = await sb.from('circuits').select('doc').eq('id', r.id).single();
-    if (!full?.doc) continue;
+    if (!full?.doc) {
+      if (!here) readAll = false;
+      continue;
+    }
+    const base = docHash(full.doc);
+    // Sent from here, and the answer never came: it's that one, which goes up again as it is by now.
+    const hash = rowHash(r as Parameters<typeof rowHash>[0], base);
+    const sent = here
+      ? undefined
+      : allCircuits().find((c) => c.owner === uid && c.sent?.includes(hash) && !(c.remote && online.has(c.remote.id)));
+    if (sent) {
+      const remote = { id: r.id as string, code: r.link_code as string, owner: uid };
+      markSynced(sent.id, -1, { remote, synced: r.updated_at as string, base }, sent.remote?.id);
+      continue;
+    }
     // What was done here while that was on its way counts: changed or deleted, it's left to the push;
     // opened from its own page, it's here already.
     const now = here ? getCircuit(here.id) : null;
@@ -305,7 +345,7 @@ async function pull(uid: string): Promise<void> {
       pictureCustom: r.picture_custom === true,
       remixOf: (r.remix_of as string | null) ?? null,
       synced: r.updated_at as string,
-      base: docHash(full.doc),
+      base,
     };
     // Only liked, or renamed: the circuit is the one that's here, so nothing is put in its place.
     if (now && now.base === details.base) {
@@ -328,6 +368,7 @@ async function pull(uid: string): Promise<void> {
   }
   if (noRoom && !saidNoRoom) onProblem('This browser’s storage is full, so some circuits in your account aren’t here');
   saidNoRoom = noRoom;
+  return readAll;
 }
 
 /** What went wrong saving, said once (a limit or a rule); being offline just waits for next time. */
@@ -351,9 +392,14 @@ function setTrouble(next: SyncTrouble): void {
   troubleListeners.forEach((fn) => fn());
 }
 
+/** What the account wouldn't take, and how it was then: it isn't sent again until it has changed. */
+const refused = new Map<string, number>();
+export const isRefused = (id: string): boolean => refused.has(id) && refused.get(id) === getCircuit(id)?.rev;
+
 async function pushChanged(uid: string): Promise<void> {
+  let full = false;
   for (const c of allCircuits()) {
-    if (c.owner !== uid || !(c.dirty || pictureToSend(c))) continue;
+    if (c.owner !== uid || !(c.dirty || pictureToSend(c)) || isRefused(c.id)) continue;
     // A circuit with nothing on it yet waits until it has something.
     const doc = rawCircuit(c.id) as Partial<Record<'boards' | 'parts' | 'wires', unknown[]>> | null;
     if (!doc || (!doc.boards?.length && !doc.parts?.length && !doc.wires?.length)) continue;
@@ -361,9 +407,22 @@ async function pushChanged(uid: string): Promise<void> {
       await pushOne(c.id);
     } catch (e) {
       const text = e instanceof Error ? e.message : '';
-      if (e instanceof NoRoom || /Too many|most circuits|limit/i.test(text)) {
+      // The database's own check on a circuit, which is how big it is: the others can still go.
+      if (/violates check constraint/.test(text)) {
+        refused.set(c.id, c.rev);
+        onProblem(`“${c.name}” is too big for your account. It’s still in this browser`);
+        troubleListeners.forEach((fn) => fn());
+        continue;
+      }
+      const noRoom = e instanceof NoRoom;
+      if (noRoom || /Too many|most circuits|limit/i.test(text)) {
         if (trouble !== 'refused') onProblem(text);
         setTrouble('refused');
+        // This browser is full, not the account: what's in the account already can still go.
+        if (noRoom) {
+          full = true;
+          continue;
+        }
       } else {
         setTrouble('offline');
         pushSoon(30000);
@@ -371,7 +430,7 @@ async function pushChanged(uid: string): Promise<void> {
       return;
     }
   }
-  setTrouble(null);
+  if (!full) setTrouble(null);
 }
 
 let running: Promise<void> | null = null;

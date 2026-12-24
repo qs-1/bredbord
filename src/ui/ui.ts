@@ -83,7 +83,7 @@ import type { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
 import { icon, logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
 import { SelectionBar } from './selection-bar';
-import { readFlag, readSetting, writeFlag, writeSetting } from './settings';
+import { readFlag, readSetting, writeFlag, writeSetting } from '../app/settings';
 import { TagLayer } from './tags';
 import { NoteLayer } from './notes';
 
@@ -220,7 +220,6 @@ export class UI {
         this.toast('Graphics are on Low now, to keep up. Settings has High.', 6000);
       };
     this.setWires(readSetting('wireStyle') === 'classic' ? 'classic' : 'tidy', false);
-    this.view.lowResWhileMoving = false;
 
     tools.toast = (message) => this.toast(message);
     this.notes.toast = (message) => this.toast(message);
@@ -588,7 +587,10 @@ export class UI {
     // One that can't all be shown keeps the picture it has.
     if (!isWhole(id)) return;
     if (c.picture && c.picture >= c.changed) return;
-    void setLocalPicture(id, this.view.pictureAbove(this.sync.boardsBox()));
+    void setLocalPicture(
+      id,
+      this.view.pictureAbove(() => this.sync.boardsBox()),
+    );
   }
 
   /** Puts one of My circuits on the desk. Settles once it's there, or once it's asked about this one. */
@@ -758,7 +760,7 @@ export class UI {
       this.tools.pinNames = !this.tools.pinNames;
       writeFlag('pinNames', this.tools.pinNames);
       this.syncChecks();
-      this.tools.restyle();
+      this.tools.refresh();
     });
     this.syncChecks();
   }

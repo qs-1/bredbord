@@ -11,7 +11,6 @@ import {
   type MeterDoc,
   type PartDoc,
   type ProbeDoc,
-  type WireDoc,
 } from '../engine/circuit';
 import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import { MODULE_MODELS, type ModuleState } from '../engine/sim/modules';
@@ -52,7 +51,6 @@ import './esp32/host';
 import { AmpSound, isMuted, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
 import { LED_HEX } from '../view/materials';
 import type { View } from '../view/view';
-import type { WireLevel } from '../view/wires';
 import type { SceneSync } from './scene-sync';
 import { Input } from './input';
 import { Pace } from './pace';
@@ -152,8 +150,6 @@ export class Simulation {
   result: SimResult;
   /** Slow motion: 1 is real time. */
   timeScale = 1;
-  /** Wires show the level they carry (instead of their own colours) while the circuit runs. */
-  wireLevels = false;
   private readonly sim = new Simulator();
   /** Per net, how it has switched lately: null if it hardly did (see SWITCHING_RISES). */
   private switchingNets: (Switching | null)[] = [];
@@ -333,11 +329,6 @@ export class Simulation {
     this.sample();
     this.refresh(true);
     for (const fn of this.frameListeners) fn();
-  }
-
-  setWireLevels(on: boolean): void {
-    this.wireLevels = on;
-    this.refresh(true);
   }
 
   /** Sets or clears (null) the breakpoint on a probe. It's saved with the circuit, but isn't an edit to undo. */
@@ -1200,13 +1191,6 @@ export class Simulation {
     this.updateScreens();
     this.updateGlow();
     this.playSound();
-    const result = this.result;
-    const level = (w: WireDoc): WireLevel => {
-      if (this.switching(w.a)) return 'S';
-      const v = result.volts(w.a) ?? result.volts(w.b) ?? NaN;
-      return v >= LOGIC_HIGH ? 'H' : v <= LOGIC_LOW ? 'L' : 'Z';
-    };
-    if (this.sync.wires.showLevels(this.started && this.wireLevels ? level : null)) this.view.invalidate();
     if (!readouts) return;
     this.lastReadout = performance.now();
     this.showSupplies();
@@ -1319,7 +1303,9 @@ export class Simulation {
       const pressed = new Set([...this.pressed].flatMap((id) => (id.startsWith(own) ? [id.slice(own.length)] : [])));
       modules.push({ id: part.id, def: part.def, matrix, state, around: aroundOf(def, part.around), lights, pressed });
     }
-    if (this.moduleViews.update(modules)) this.view.invalidate();
+    const { changed, shades } = this.moduleViews.update(modules);
+    if (shades) this.view.invalidateShadows();
+    else if (changed) this.view.invalidate();
   }
 
   private updateGlow(): void {

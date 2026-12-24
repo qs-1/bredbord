@@ -1,20 +1,12 @@
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { expect, it, vi } from 'vitest';
 import { Checker } from '../src/engine/check';
 import { Connectivity } from '../src/engine/netlist';
-import { setPicoFiles } from '../src/engine/sim/pico/chip';
 import { Bench, h } from './helpers/bench';
+import { usePico } from './helpers/rig';
 
 vi.setConfig({ testTimeout: 120_000 });
 
-const file = (name: string): Uint8Array<ArrayBuffer> =>
-  new Uint8Array(readFileSync(createRequire(import.meta.url).resolve(`rp2040-wasm/${name}`)));
-setPicoFiles({
-  core: () => WebAssembly.compile(file('rp2040.wasm')),
-  rom: async () => file('bootrom-b2.bin'),
-  firmware: async (name) => new Uint8Array(readFileSync(`public/pico/${name}.uf2`)),
-});
+usePico();
 
 /** A Pico with `code` as its main.py, across the channel from column 1. */
 const pico = (code: string): Bench =>

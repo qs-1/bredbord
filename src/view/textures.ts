@@ -37,8 +37,11 @@ function drawBreadboardHole(g: CanvasRenderingContext2D, cx: number, cy: number,
 }
 
 let maxAnisotropy = 1;
-export function setMaxAnisotropy(n: number): void {
-  maxAnisotropy = n;
+let maxSize = 4096;
+/** What the graphics card can do: how sharp a print stays at a slant, and how long a texture can be. */
+export function setTextureLimits(anisotropy: number, size: number): void {
+  maxAnisotropy = anisotropy;
+  maxSize = size;
 }
 
 export function canvas2d(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -79,9 +82,10 @@ export function boardTopTexture(spec: BoardSpec): THREE.CanvasTexture {
   const cached = boardTextures.get(spec.type);
   if (cached) return cached;
 
-  const PX = 20;
   const L = spec.length;
   const W = spec.width;
+  // The longest rails would be 6,000 pixels, more than many phones' graphics cards take.
+  const PX = Math.min(20, maxSize / Math.max(L, W));
   const [canvas, g] = canvas2d(L * PX, W * PX);
   const X = (x: number): number => (x + L / 2) * PX;
   const Z = (z: number): number => (z + W / 2) * PX;
@@ -311,40 +315,20 @@ export function chipTopTexture(label: string, lengthMm: number, widthMm: number)
   return tex;
 }
 
-/** A green self-healing cutting mat with white rules: sage in light mode, deep green in dark. */
-const DESK_STYLES = {
-  // A warm grey bench with a faint square grid, like a cutting mat: the workbench's own desk colour.
-  light: {
-    base: '#e2dfd8',
-    minor: 'rgba(31,29,26,0.05)',
-    major: 'rgba(31,29,26,0.08)',
-    dark: 'rgba(31,29,26,0.025)',
-    light: 'rgba(255,255,255,0.05)',
-  },
-  dark: {
-    base: '#1e3d34',
-    minor: 'rgba(200,255,220,0.05)',
-    major: 'rgba(200,255,220,0.12)',
-    dark: 'rgba(0,0,0,0.10)',
-    light: 'rgba(255,255,255,0.025)',
-  },
-};
-const deskTextures = new Map<string, THREE.CanvasTexture>();
-
-/** A cutting-mat style desk: 10 mm grid with heavier lines every 50 mm. One tile = 100 mm. */
-export function deskTexture(theme: 'light' | 'dark'): THREE.CanvasTexture {
-  const cached = deskTextures.get(theme);
-  if (cached) return cached;
-  const style = DESK_STYLES[theme];
+/**
+ * The workbench: warm grey, with a faint square grid like a cutting mat's, every 10 mm and heavier every 50 mm. One
+ * tile is 100 mm.
+ */
+export function deskTexture(): THREE.CanvasTexture {
   const S = 1024;
   const [canvas, g] = canvas2d(S, S);
-  g.fillStyle = style.base;
+  g.fillStyle = '#e2dfd8';
   g.fillRect(0, 0, S, S);
-  speckle(g, S, S, 26000, style.dark, style.light);
+  speckle(g, S, S, 26000, 'rgba(31,29,26,0.025)', 'rgba(255,255,255,0.05)');
   const step = S / 10;
   for (let i = 0; i < 10; i++) {
     const major = i % 5 === 0;
-    g.fillStyle = major ? style.major : style.minor;
+    g.fillStyle = major ? 'rgba(31,29,26,0.08)' : 'rgba(31,29,26,0.05)';
     const t = major ? 2 : 1;
     g.fillRect(i * step, 0, t, S);
     g.fillRect(0, i * step, S, t);
@@ -353,7 +337,6 @@ export function deskTexture(theme: 'light' | 'dark'): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(60, 60);
-  deskTextures.set(theme, tex);
   return tex;
 }
 

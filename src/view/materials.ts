@@ -1,34 +1,19 @@
-// Shared materials, colours and the light/dark palette used inside the 3D view.
+// Shared materials and colours used inside the 3D view.
 
 import * as THREE from 'three';
 import type { WireColor } from '../engine/circuit';
 import type { LedColor } from '../engine/parts';
 import { WIRE_RADIUS } from './routing';
 
-export type Theme = 'light' | 'dark';
 /** `accent` tints what's selected or being placed (a warm grey, like the chrome); `mark` is the ink for its edges and hole markers. */
 type Role = 'accent' | 'mark' | 'danger';
 
-const PALETTES: Record<Theme, Record<Role, number>> = {
-  light: { accent: 0x57524a, mark: 0x1f1d1a, danger: 0xd2402f },
-  dark: { accent: 0xc8f169, mark: 0x16201b, danger: 0xf0846f },
-};
+export const palette: Readonly<Record<Role, number>> = { accent: 0x57524a, mark: 0x1f1d1a, danger: 0xd2402f };
 
-/** Current highlight colours. Short-lived materials read these when they are made. */
-export const palette: Record<Role, number> = { ...PALETTES.light };
-
-const themedMaterials: { material: { color: THREE.Color }; role: Role }[] = [];
-
-/** Registers a long-lived material whose colour follows the theme. */
-export function themed<M extends { color: THREE.Color }>(material: M, role: Role): M {
+/** `material` in one of those colours. */
+export function inked<M extends { color: THREE.Color }>(material: M, role: Role): M {
   material.color.setHex(palette[role]);
-  themedMaterials.push({ material, role });
   return material;
-}
-
-export function applyPalette(theme: Theme): void {
-  Object.assign(palette, PALETTES[theme]);
-  for (const t of themedMaterials) t.material.color.setHex(palette[t.role]);
 }
 
 export const WIRE_HEX: Readonly<Record<WireColor, number>> = {
@@ -174,22 +159,15 @@ ribbonDepthMaterial.onBeforeCompile = (shader) => {
 };
 ribbonDepthMaterial.customProgramCacheKey = () => 'wire-ribbon-depth';
 
-const ribbons = new Map<WireColor | 'levels', THREE.MeshStandardMaterial>();
-const tubes = new Map<WireColor | 'levels', THREE.MeshStandardMaterial>();
+const ribbons = new Map<WireColor, THREE.MeshStandardMaterial>();
+const tubes = new Map<WireColor, THREE.MeshStandardMaterial>();
 
-/**
- * A wire's insulation, as a ribbon (see ribbon in geometry.ts) or a round tube. 'levels' is
- * coloured by its vertices instead: every wire at once, each in the colour of the level it carries.
- */
-export function wireMaterial(color: WireColor | 'levels', ribbon: boolean): THREE.MeshStandardMaterial {
+/** A wire's insulation, as a ribbon (see ribbon in geometry.ts) or a round tube. */
+export function wireMaterial(color: WireColor, ribbon: boolean): THREE.MeshStandardMaterial {
   const cache = ribbon ? ribbons : tubes;
   let m = cache.get(color);
   if (!m) {
-    m = new THREE.MeshStandardMaterial(
-      color === 'levels'
-        ? { vertexColors: true, roughness: 0.42, metalness: 0 }
-        : { color: WIRE_HEX[color], roughness: 0.42, metalness: 0 },
-    );
+    m = new THREE.MeshStandardMaterial({ color: WIRE_HEX[color], roughness: 0.42, metalness: 0 });
     if (ribbon) asRibbon(m);
     else {
       m.onBeforeCompile = shaded;
@@ -235,8 +213,8 @@ const ghostLook = {
   polygonOffsetFactor: -1,
   polygonOffsetUnits: -4,
 };
-const ghostOk = themed(new THREE.MeshStandardMaterial(ghostLook), 'accent');
-const ghostBad = themed(new THREE.MeshStandardMaterial(ghostLook), 'danger');
+const ghostOk = inked(new THREE.MeshStandardMaterial(ghostLook), 'accent');
+const ghostBad = inked(new THREE.MeshStandardMaterial(ghostLook), 'danger');
 
 /** Turns an object into a translucent placement preview: accent if it fits, red if it doesn't. */
 export function ghostify(obj: THREE.Object3D, valid: boolean): void {

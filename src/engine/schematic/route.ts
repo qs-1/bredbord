@@ -79,21 +79,6 @@ export class Router {
     for (let y = gy0; y <= gy1; y++) for (let x = gx0; x <= gx1; x++) this.blocked[y * this.cols + x] = 1;
   }
 
-  /** Whether any grid point in the box is taken. */
-  isClear(x0: number, y0: number, x1: number, y1: number): boolean {
-    const gx0 = Math.max(0, Math.ceil(x0 / G - 1e-6));
-    const gy0 = Math.max(0, Math.ceil(y0 / G - 1e-6));
-    const gx1 = Math.min(this.cols - 1, Math.floor(x1 / G + 1e-6));
-    const gy1 = Math.min(this.rows - 1, Math.floor(y1 / G + 1e-6));
-    if (gx0 > gx1 || gy0 > gy1) return true;
-    for (let y = gy0; y <= gy1; y++)
-      for (let x = gx0; x <= gx1; x++) {
-        const i = y * this.cols + x;
-        if (this.blocked[i] || this.net[i] !== -1) return false;
-      }
-    return true;
-  }
-
   /** A pin's end: its net may start or join there; no other net comes near it. */
   addPin(p: PinEnd, net: number): void {
     const i = this.at(p.x, p.y);

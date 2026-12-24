@@ -8,7 +8,7 @@ import { benchDoc } from './app/bench';
 import { runStressTest } from './app/stress';
 import { Tools } from './app/tools/tools';
 import { UI } from './ui/ui';
-import { readSetting } from './ui/settings';
+import { readSetting } from './app/settings';
 import { bindSwitches } from './ui/switches';
 import { sample } from './view/sample';
 import { View } from './view/view';

@@ -285,6 +285,134 @@ describe('a circuit from a newer version of the app', () => {
   });
 });
 
+describe('a circuit too big for the account', () => {
+  it('doesn’t keep the others out of it, and is said once', async () => {
+    account.refuses = (row) => row.title === 'Huge';
+    const huge = circuits.addCircuit({ ...board('w1'), name: 'Huge' })!;
+    circuits.addCircuit({ ...board('w1'), name: 'After' });
+    await sync.syncNow();
+    await sync.syncNow();
+    expect(account.rows.map((r) => r.title)).toEqual(['After']);
+    expect(problems).toEqual(['“Huge” is too big for your account. It’s still in this browser']);
+    expect(sync.isRefused(huge.id)).toBe(true);
+    // Made smaller, it goes.
+    account.refuses = null;
+    circuits.saveCircuit(huge.id, { ...board('w2'), name: 'Huge' });
+    await sync.syncNow();
+    expect(account.rows).toHaveLength(2);
+    expect(sync.isRefused(huge.id)).toBe(false);
+  });
+});
+
+describe('a connection that’s lost before the account’s answer', () => {
+  it('doesn’t double a new circuit that arrived', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    account.unheard = 1;
+    await sync.syncNow();
+    expect(account.rows).toHaveLength(1);
+    // Changed before it's tried again, and tried without a look at the account first.
+    circuits.saveCircuit(id, board('w1', 'w2'));
+    await sync.push(id);
+    await sync.syncNow();
+    expect(account.rows.map((r) => wires(r.doc))).toEqual([['w1', 'w2']]);
+    expect(names()).toEqual(['Mine']);
+  });
+
+  it('nor bring it down beside itself', async () => {
+    circuits.addCircuit(board('w1'));
+    account.unheard = 1;
+    await sync.syncNow();
+    await sync.syncNow();
+    expect(account.rows).toHaveLength(1);
+    expect(names()).toEqual(['Mine']);
+    expect(circuits.allCircuits()[0].dirty).toBe(false);
+  });
+
+  it('nor makes this browser’s own changes look like another device’s', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    await sync.syncNow();
+    for (const more of [['w2'], ['w2', 'w3']]) {
+      circuits.saveCircuit(id, board('w1', ...more));
+      account.unheard = 1;
+      await sync.syncNow();
+    }
+    circuits.saveCircuit(id, board('w1', 'w2', 'w3', 'w4'));
+    await sync.syncNow();
+    expect(kept).toEqual([]);
+    expect(account.rows.map((r) => wires(r.doc))).toEqual([['w1', 'w2', 'w3', 'w4']]);
+  });
+
+  it('nor doubles it when it can’t be read to see what it is', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    account.unheard = 1;
+    await sync.syncNow();
+    account.unread = 1;
+    await sync.push(id).catch(() => undefined);
+    await sync.syncNow();
+    expect(account.rows).toHaveLength(1);
+    expect(names()).toEqual(['Mine']);
+  });
+
+  it('isn’t taken for having arrived because one like it was made on another device', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    account.offline = true;
+    await sync.push(id).catch(() => undefined);
+    account.offline = false;
+    account.add(board('w1'), { title: 'For class', description: 'my notes', visibility: 'public' });
+    circuits.saveCircuit(id, board('w1', 'w2'));
+    await sync.syncNow();
+    expect(account.rows.map((r) => [r.title, r.description, r.visibility, wires(r.doc)])).toEqual([
+      ['For class', 'my notes', 'public', ['w1']],
+      ['Mine', '', 'private', ['w1', 'w2']],
+    ]);
+    expect(names()).toEqual(['For class', 'Mine']);
+  });
+
+  it('with nothing in the answer, isn’t an account with nothing in it', async () => {
+    circuits.addCircuit(board('w1'));
+    await sync.syncNow();
+    account.empty = true;
+    await sync.syncNow();
+    expect(names()).toEqual(['Mine']);
+  });
+});
+
+describe('a circuit deleted while it’s on its way to the account', () => {
+  it('doesn’t come back, new', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    account.onceSent = () => circuits.deleteCircuit(id);
+    await sync.syncNow();
+    await sync.syncNow();
+    expect(account.rows).toEqual([]);
+    expect(names()).toEqual([]);
+    expect(circuits.listBin()).toHaveLength(1);
+  });
+
+  it('isn’t sent at all when that was before it went', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    account.offline = true;
+    await sync.push(id).catch(() => undefined);
+    account.offline = false;
+    account.onceListing = () => circuits.deleteCircuit(id);
+    await sync.push(id);
+    expect(account.rows).toEqual([]);
+  });
+
+  it('and brought back, stays, whatever becomes of the old one', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    await sync.syncNow();
+    circuits.saveCircuit(id, board('w1', 'w2'));
+    account.onceSent = () => {
+      circuits.deleteCircuit(id);
+      circuits.restoreCircuit(id);
+    };
+    account.undeleted = 1;
+    for (let i = 0; i < 3; i++) await sync.syncNow();
+    expect(names()).toEqual(['Mine']);
+    expect(account.rows.map((r) => wires(r.doc))).toEqual([['w1', 'w2']]);
+  });
+});
+
 describe('when the account can’t be written over', () => {
   it('and there’s no room for the other device’s version, nothing goes up and it says why', async () => {
     const mine = circuits.addCircuit(board('w1'))!;
@@ -457,4 +585,21 @@ describe('a sign-in that has run out', () => {
     expect(here(mine.id)).toEqual(['w1']);
     expect(circuits.getCircuit(mine.id)).toBeTruthy();
   });
+});
+
+it('a new circuit isn’t sent while this browser has no room to note that it arrived, and the others still are', async () => {
+  const other = circuits.addCircuit({ ...board('w1'), name: 'Other' })!;
+  await sync.syncNow();
+  circuits.addCircuit(board('w1'));
+  circuits.saveCircuit(other.id, { ...board('w1', 'w2'), name: 'Other' });
+  storage.quota = storage.used + 150;
+  for (let i = 0; i < 3; i++) await sync.syncNow();
+  expect(account.rows.map((r) => [r.title, wires(r.doc)])).toEqual([['Other', ['w1', 'w2']]]);
+  expect(problems).toEqual(['This browser’s storage is full, so “Mine” can’t be saved to your account']);
+  expect(sync.syncTrouble()).toBe('refused');
+  storage.quota = Infinity;
+  await sync.syncNow();
+  await sync.syncNow();
+  expect(account.rows.map((r) => r.title)).toEqual(['Other', 'Mine']);
+  expect(sync.syncTrouble()).toBeNull();
 });

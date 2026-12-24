@@ -1,7 +1,7 @@
 // Compiles sketches with the app's own compiler, so tests run what a person would write.
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import kit from '../../src/code/arduino/kit/kit.json';
 import { libraryFiles } from '../../src/code/arduino/libraries';
@@ -39,16 +39,15 @@ export function compileSketch(sketch: string): Promise<Compiled> {
  * Compiled sketches are kept between runs, by everything that goes into them: compiling takes far longer than
  * running most of them does.
  */
-const KEPT = 'node_modules/.cache/sketches';
+const KEPT = '.cache/sketches';
 let kitHash = '';
 function keyOf(sketch: string): string {
   if (!kitHash) {
     const hash = createHash('sha256').update(JSON.stringify(kit));
     for (const [path, bytes] of libraryFiles()) hash.update(path).update(bytes);
-    for (const name of ['files.bin', ...Object.keys(kit.commands).map((t) => `${t}.wasm`)]) {
-      const { size, mtimeMs } = statSync(new URL(`../../public/arduino/${name}.gzip`, import.meta.url));
-      hash.update(`${name} ${size} ${mtimeMs}`);
-    }
+    // By what's in them: their times are new in every checkout.
+    for (const name of ['files.bin', ...Object.keys(kit.commands).map((t) => `${t}.wasm`)])
+      hash.update(readFileSync(new URL(`../../public/arduino/${name}.gzip`, import.meta.url)));
     for (const name of ['toolchain.ts', ...Object.keys(kit.commands).map((t) => `kit/${t}.mjs`)])
       hash.update(readFileSync(new URL(`../../src/code/arduino/${name}`, import.meta.url)));
     kitHash = hash.digest('hex');

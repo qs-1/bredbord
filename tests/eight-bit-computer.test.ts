@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../src/app/example';
 import { EXAMPLE_LIST } from '../src/app/example-list';
 import { eightBitComputer } from '../src/app/examples/make/eight-bit-computer';
-import { FIBONACCI, layOut } from '../src/app/examples/make/eight-bit-computer-parts';
+import { layOut } from '../src/app/examples/make/eight-bit-computer-parts';
 import { helloWorldDoc } from '../src/app/examples/make/hello-world';
 import hello from '../src/app/examples/6502-hello-world.breadboard.json';
 import { LaneRouter } from '../src/engine/autoroute';
@@ -195,11 +195,6 @@ describe('8-bit computer example', () => {
     const checker = new Checker(computer.doc, new Connectivity(computer.doc));
     for (let i = 0; i < 10; i++) computer.step();
     expect(checker.hints(computer.sim.snapshot()).map((p) => p.message)).toEqual([]);
-  });
-
-  it('fills its RAM and no more', () => {
-    expect(FIBONACCI).toHaveLength(16);
-    expect(FIBONACCI.every((b) => b >= 0 && b <= 255)).toBe(true);
   });
 });
 

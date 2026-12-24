@@ -9,7 +9,7 @@ import './page-window.css';
 import { boardPage, type FetchedForPage, type FromPage } from './board-page';
 import { el } from './dom';
 import { icon } from './px';
-import { readJson, writeJson } from './settings';
+import { readJson, writeJson } from '../app/settings';
 
 const HOME = `http://${BOARD_ADDRESS}/`;
 /** A program says it's on the network a moment before it takes calls: how often to try again, and how many times. */
