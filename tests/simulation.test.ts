@@ -133,7 +133,7 @@ describe('the running circuit on the desk', () => {
       expect(sim.switching(h('a10'))).toEqual({
         hz: expect.closeTo(1000, 3),
         duty: 0.5,
-        swing: { low: expect.closeTo(-1, 5), high: expect.closeTo(3, 5) },
+        swing: { low: expect.closeTo(-1, 4), high: expect.closeTo(3, 4) },
       });
       // One too slow for that is read as it goes.
       expect(played({ hz: 0.5, wave: 'triangle', offset: 2 }).read('dcv').volts).not.toBeCloseTo(2, 1);

@@ -6,7 +6,7 @@
 import type { CircuitDoc, GeneratorDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
 import { GENERATOR_OHMS, isSound, waveOf } from '../generator';
 import type { Connectivity } from '../netlist';
-import { SHUNT_A, SHUNT_MA } from '../meter';
+import { METER_OHMS, SHUNT_A, SHUNT_MA } from '../meter';
 import {
   buttonPairs,
   formatWatts,
@@ -292,6 +292,10 @@ export function ohmmeterVolts(
   });
   for (const meter of doc.meters ?? []) {
     const c = netOf({ board: meter.id, hole: 'COM' });
+    const across = netOf({ board: meter.id, hole: 'V' });
+    // Another meter there is one more thing to measure.
+    if (meter.id !== meterId && c >= 0 && across >= 0 && across !== c && c < src && across < src)
+      net.addLoad(across, c, 1 / METER_OHMS);
     for (const [hole, ohms] of [
       ['mA', SHUNT_MA],
       ['A', SHUNT_A],
@@ -1103,9 +1107,12 @@ export class Simulator {
     });
     this.contacts = contacts;
     this.chatter();
-    // Each meter's current jacks are joined to COM through its shunts, whatever its dial says.
+    // Each meter's current jacks are joined to COM through its shunts, whatever its dial says, and its V jack lets a
+    // little through.
     for (const meter of doc.meters ?? []) {
       const com = netOf({ board: meter.id, hole: 'COM' });
+      const volts = netOf({ board: meter.id, hole: 'V' });
+      if (com >= 0 && volts >= 0 && volts !== com) net.addLoad(volts, com, 1 / METER_OHMS);
       for (const [hole, ohms] of [
         ['mA', SHUNT_MA],
         ['A', SHUNT_A],

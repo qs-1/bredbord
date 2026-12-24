@@ -55,6 +55,11 @@ export const isOhmsMode = (m: MeterMode): m is 'ohm' | 'diode' | 'cont' => m ===
 export const SHUNT_MA = 1;
 /** Shunt between the 10A jack and COM, ohms. */
 export const SHUNT_A = 0.01;
+/**
+ * Between the V jack and COM, ohms, as in most handheld meters. It's what makes one read low where there's a lot of
+ * resistance in the way, and what a capacitor empties through while it's being measured.
+ */
+export const METER_OHMS = 10e6;
 /** Most each current jack reads before it shows OL, amps. */
 export const MAX_MA = 0.4;
 export const MAX_A = 10;

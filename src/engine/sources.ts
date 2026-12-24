@@ -111,7 +111,8 @@ export function circuitsOf(doc: CircuitDoc, conn: Connectivity): (net: number) =
   for (const { id } of doc.supplies ?? []) join(['+', '-'].map((hole) => conn.netOf({ board: id, hole })));
   for (const { id } of doc.generators ?? []) join(['OUT', 'GND'].map((hole) => conn.netOf({ board: id, hole })));
   for (const { id } of doc.meters ?? [])
-    for (const hole of ['mA', 'A']) join([conn.netOf({ board: id, hole: 'COM' }), conn.netOf({ board: id, hole })]);
+    for (const hole of ['V', 'mA', 'A'])
+      join([conn.netOf({ board: id, hole: 'COM' }), conn.netOf({ board: id, hole })]);
   return find;
 }
 

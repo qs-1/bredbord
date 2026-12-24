@@ -32,8 +32,9 @@ import { type Wave } from './wave';
 const G_OFF = 1e-9;
 /** Ties every net very weakly to 0 V so no matrix is ever singular. */
 const G_LEAK = 1e-12;
-/** Conductances below this don't count as a connection when deciding what's floating. */
+/** What pulls a net less than this doesn't hold it, and what joins two less than this doesn't, for what's floating. */
 const G_ANCHOR = 1e-7;
+const G_JOINED = 5e-9;
 /** Series resistance of every capacitor, ohms. Also keeps loops of capacitors solvable. */
 const ESR = 0.01;
 const MAX_DIODE_PASSES = 40;
@@ -224,6 +225,8 @@ export class Network {
   private readonly bB: number[] = [];
   private readonly bG: number[] = [];
   private readonly bV: number[] = [];
+  /** Those that are only a load. */
+  private readonly loads = new Set<number>();
   private readonly dA: number[] = [];
   private readonly dB: number[] = [];
   private readonly dVf: number[] = [];
@@ -325,6 +328,11 @@ export class Network {
     this.bB.push(b);
     this.bG.push(g);
     return this.bV.push(v) - 1;
+  }
+
+  /** A conductance that's a load on what's there, such as a meter's, but nothing for a floating net to be held by. */
+  addLoad(a: number, b: number, g: number): void {
+    this.loads.add(this.addBranch(a, b, g));
   }
 
   /** Changes a conductance; what it's in is solved again on the next solveDirty. */
@@ -2078,7 +2086,11 @@ export class Network {
   }
 
   private strong(kind: number, k: number): boolean {
-    return kind === BRANCH ? this.bG[k] >= G_ANCHOR : kind === DIODE ? this.dOn[k] === 1 || this.isBent(k) : true;
+    return kind === BRANCH
+      ? this.bG[k] >= G_JOINED && !this.loads.has(k)
+      : kind === DIODE
+        ? this.dOn[k] === 1 || this.isBent(k)
+        : true;
   }
 
   private predictCluster(c: Cluster, t: number, thresholdsOf: ThresholdSource): void {
