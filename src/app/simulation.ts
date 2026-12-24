@@ -17,6 +17,7 @@ import { MODULE_MODELS, type ModuleState } from '../engine/sim/modules';
 import { UsbSerial } from '../engine/sim/modules/usb-serial';
 import { setWallClock } from '../engine/sim/modules/ds3231';
 import { isBoard } from '../engine/boards';
+import { canPower } from '../engine/sources';
 import { setDeskLamp } from '../engine/sim/modules/photoresistor';
 import { setRun } from '../engine/sim/open-pin';
 import type { Cpu65 } from '../engine/sim/cpu65';
@@ -644,14 +645,7 @@ export class Simulation {
 
   /** Starts or stops the simulation. Returns false if there's nothing to power it from. */
   setRunning(on: boolean): boolean {
-    if (
-      on &&
-      !this.powerModules.length &&
-      !this.mcuBoards.length &&
-      !this.store.doc.supplies?.length &&
-      !this.store.doc.generators?.length
-    )
-      return false;
+    if (on && !canPower(this.store.doc)) return false;
     this.started = on;
     this.paused = false;
     this.hit = null;

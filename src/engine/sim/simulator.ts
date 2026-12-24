@@ -200,7 +200,7 @@ function addPassive(
     case 'module': {
       // Only for a meter measuring with the power off: what a part with no supply of its own is between its pins.
       const model = MODULE_MODELS[def.id];
-      if (!model?.passive) return false;
+      if (!model?.passive || model.powers) return false;
       for (const { anode, cathode, vf, ohms } of [...(model.leds ?? []), ...(model.diodes ?? [])])
         net.addDiode(nets[anode - 1], nets[cathode - 1], vf, 1 / ohms);
       const oneWay = new Set(model.oneWay);
@@ -308,6 +308,13 @@ const POT_END = 0.002;
 const RESISTOR_WATTS = 0.5;
 /** The most a USB port and a power module give out, amps. */
 const RAIL_AMPS = { usb: 0.5, module: 0.7 };
+/**
+ * What ties a battery's circuit to the 0 V of another that it only shares a wire with, or that an open switch parts
+ * it from: next to nothing, so that it has voltages of its own and no current comes round this way.
+ */
+const G_LOOSE = 1e-9;
+/** Something that's due later than this, seconds, doesn't keep the desk busy till then: a battery running down. */
+const SOON = 1;
 /** A motor starting or a capacitor filling takes more for a moment: it counts once it has lasted this long, seconds. */
 const OVERLOAD_AFTER = 0.3;
 /** A Zener diode's resistance once it gives way, ohms. */
@@ -747,6 +754,8 @@ export class Simulator {
   private conn: Connectivity | null = null;
   private netIndex = new Map<number, number>();
   private fixed = new Map<number, number>();
+  /** Those nets, and the ones batteries feed, with about what they're at: what counts as a supply to the parts on it. */
+  private rails = new Map<number, number>();
   private live = false;
   private chips: ChipRun[] = [];
   /** Chips that do things by themselves over time (microcontrollers). */
@@ -880,6 +889,7 @@ export class Simulator {
     );
     const levels = levelsOf(sources, doc, conn);
     const fixed = new Map([...levels.volts].map(([root, volts]) => [netIndex.get(root)!, volts]));
+    this.rails = new Map([...levels.near].map(([root, volts]) => [netIndex.get(root)!, volts]));
     const before = this.supplies;
     this.supplies = [];
     this.generators = [];
@@ -890,7 +900,8 @@ export class Simulator {
       // How many sources' terminals are on each net: one by itself is free to move.
       const ends = new Map<number, number>();
       for (const s of sources)
-        for (const n of new Set(s.holds.map(({ at }) => netOf(at)))) ends.set(n, (ends.get(n) ?? 0) + 1);
+        if (s.kind !== 'battery')
+          for (const n of new Set(s.holds.map(({ at }) => netOf(at)))) ends.set(n, (ends.get(n) ?? 0) + 1);
       for (const supply of doc.supplies ?? []) {
         const source = sources.find((s) => s.id === supply.id);
         if (!source) continue;
@@ -938,6 +949,7 @@ export class Simulator {
     }
 
     const net = (this.net = new Network(netIndex.size, fixed));
+    for (const root of levels.loose) net.setSlot(net.addSlot(netIndex.get(root)!, true), G_LOOSE, 0);
     for (const g of doc.generators ?? []) {
       const at = netOf({ board: g.id, hole: 'OUT' });
       // On something that's held where it is, it can't move it.
@@ -1254,7 +1266,7 @@ export class Simulator {
   /** Whether anything changes as time goes by: something charging, or something about to switch. */
   get active(): boolean {
     const net = this.net;
-    return !!net && (net.nextEvent() < Infinity || this.nextWake() < Infinity || net.settleTime() > this.time);
+    return !!net && (net.nextEvent() < Infinity || this.nextWake() < this.time + SOON || net.settleTime() > this.time);
   }
 
   /** When the next thing is due to happen on its own (Infinity if nothing is). */
@@ -2009,7 +2021,7 @@ export class Simulator {
         [a, b],
         [b, a],
       ])
-        if ((this.fixed.get(to) ?? 0) > LOGIC_HIGH) pulls.set(n, (pulls.get(n) ?? 0) + 1);
+        if ((this.rails.get(to) ?? 0) > LOGIC_HIGH) pulls.set(n, (pulls.get(n) ?? 0) + 1);
     });
     const found = new Set<string>();
     for (const first of this.chips) {
@@ -2082,17 +2094,17 @@ export class Simulator {
     for (const chip of this.chips)
       for (const [a, b] of chip.model.joins ?? []) {
         const [x, y] = [chip.nets[a], chip.nets[b]];
-        if (x >= 0 && y >= 0 && !this.fixed.has(x) && !this.fixed.has(y)) group[root(x)] = root(y);
+        if (x >= 0 && y >= 0 && !this.rails.has(x) && !this.rails.has(y)) group[root(x)] = root(y);
       }
     // What an op-amp's inputs do comes out of it.
     for (const chip of this.chips)
       for (const { plus, minus, out } of chip.model.amplifiers?.units ?? []) {
-        const nets = [plus, minus, out].map((pin) => chip.nets[pin]).filter((n) => !this.fixed.has(n));
+        const nets = [plus, minus, out].map((pin) => chip.nets[pin]).filter((n) => !this.rails.has(n));
         for (let i = 1; i < nets.length; i++) group[root(nets[i])] = root(nets[0]);
       }
     doc.parts.forEach((part, k) => {
       if (chipIds.has(part.id)) return;
-      const nets = partNets[k].filter((n) => n >= 0 && !this.fixed.has(n));
+      const nets = partNets[k].filter((n) => n >= 0 && !this.rails.has(n));
       for (let i = 1; i < nets.length; i++) group[root(nets[i])] = root(nets[0]);
     });
     for (let n = 0; n < group.length; n++) group[n] = root(n);
@@ -2101,7 +2113,7 @@ export class Simulator {
     for (const chip of this.chips)
       for (const pin of chip.model.inputs) {
         const n = chip.nets[pin];
-        if (n < 0 || this.fixed.has(n)) continue;
+        if (n < 0 || this.rails.has(n)) continue;
         let list = inputs.get(group[n]);
         if (!list) inputs.set(group[n], (list = []));
         list.push({ chip, pin });
@@ -2118,7 +2130,7 @@ export class Simulator {
       while (reach[n] !== n) n = reach[n] = reach[reach[n]];
       return n;
     };
-    const netsOf = (chip: ChipRun): number[] => [...chip.nets].filter((n, pin) => pin && n >= 0 && !this.fixed.has(n));
+    const netsOf = (chip: ChipRun): number[] => [...chip.nets].filter((n, pin) => pin && n >= 0 && !this.rails.has(n));
     for (const chip of this.chips) {
       if (chip.model.ahead) continue;
       const [first, ...rest] = netsOf(chip);
@@ -2134,7 +2146,7 @@ export class Simulator {
 
   private answers(chip: ChipRun, pin: number): boolean {
     const n = chip.nets[pin];
-    if (n < 0 || this.fixed.has(n)) return false;
+    if (n < 0 || this.rails.has(n)) return false;
     // Another input of its own, or a chip that could drive something in answer: a screen that only reads can't.
     return !!this.groupInputs
       .get(this.group[n])
@@ -2508,7 +2520,7 @@ export class Simulator {
     }
     const name = (d: { chip: ChipRun; pin: number }): string => `${d.chip.part.def} pin ${d.pin}`;
     for (const [n, list] of drivers) {
-      const supply = this.fixed.get(n);
+      const supply = this.rails.get(n);
       if (supply !== undefined) {
         // An output wired straight to a rail fights the power supply whenever it disagrees.
         for (const d of list) {

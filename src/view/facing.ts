@@ -28,8 +28,8 @@ export function facingOf(
     const { length, width } = specOf(b);
     return { id: b.id, x: b.x, z: b.z, half: length / 2, deep: width / 2 };
   });
-  const [{ z }] = at;
   const x = at.reduce((sum, p) => sum + p.x, 0) / at.length;
+  const z = at.reduce((sum, p) => sum + p.z, 0) / at.length;
   // With legs still off the end of the board there are no holes to go by yet, only where they'd be.
   const own =
     sides.find((b) => b.id === pins[0]?.board) ??

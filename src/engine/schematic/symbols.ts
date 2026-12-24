@@ -2,6 +2,7 @@
 // on grid points. Two-legged parts are drawn lying left to right and turned by the layout; chips are
 // boxes with their inputs on the left and outputs on the right, and logic chips show their gates.
 
+import { BATTERIES } from '../batteries';
 import type { GeneratorDoc, PartDoc } from '../circuit';
 import { isSound, WAVE_NAMES } from '../generator';
 import { buttonPairs, formatFarads, formatSpeed, PARTS, speedOf, type PartDef } from '../parts';
@@ -299,6 +300,25 @@ function source(value: string, inside = plusMinus): Sym {
       { k: 'path', ink: 'sym', d: pen.d },
       { k: 'circle', ink: 'sym', x: 0, y: 20, r: 12 },
     ],
+    pins: [
+      { pins: [0], x: 0, y: 0, dir: 3 },
+      { pins: [1], x: 0, y: 40, dir: 1 },
+    ],
+    labels: 'side',
+    turns: false,
+    value,
+  };
+}
+
+/** A battery, + at the top: a long and a short plate for a cell, and twice that for a row of them. */
+function battery(value: string, cells: number): Sym {
+  const pen = new Pen().line(-10, 8, -5, 8).line(-7.5, 5.5, -7.5, 10.5);
+  const plates = cells > 1 ? [12.5, 17.5, 22.5, 27.5] : [17.5, 22.5];
+  plates.forEach((y, i) => (i % 2 ? pen.line(-4.5, y, 4.5, y) : pen.line(-10, y, 10, y)));
+  pen.line(0, 0, 0, plates[0]).line(0, plates[plates.length - 1], 0, 40);
+  if (cells > 1) pen.line(0, 17.5, 0, 22.5);
+  return {
+    prims: [{ k: 'path', ink: 'sym', d: pen.d }],
     pins: [
       { pins: [0], x: 0, y: 0, dir: 3 },
       { pins: [1], x: 0, y: 40, dir: 1 },
@@ -854,6 +874,7 @@ export function partSymbol(part: PartDoc): Sym | null {
       return amp(def);
     case 'module':
       if (def.id === 'speaker-8ohm') return loudspeaker('8 ohm');
+      if (BATTERIES[def.id]) return battery(`${BATTERIES[def.id].volts}V`, BATTERIES[def.id].cells);
       return def.id === 'crystal' ? crystal(formatSpeed(speedOf(part), 'Hz')) : moduleBox(def, part);
     case 'power':
       return powerModule();

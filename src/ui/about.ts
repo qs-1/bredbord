@@ -221,6 +221,19 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'Turns its arm to an angle and holds it there. Brown goes to GND, red to 5 V, and orange (SIG) to a pin that sends it a pulse about 50 times a second: 0.5 ms for 0°, 1.5 ms for the middle, 2.4 ms for 180°. Servo.h sends them for you. It draws up to 650 mA as it turns, so more than one wants a supply of its own, with the grounds joined.',
     datasheet: 'https://components101.com/sites/default/files/component_datasheet/SG90%20Servo%20Motor%20Datasheet.pdf',
   },
+  'battery-9v': {
+    text: 'Red is +, black is −, and on a power rail they go straight into its two rows. It gives about 9.5 V when it’s fresh and under 7 V near the end. There’s little in it: a day at 20 mA, and an hour or so with a motor. Chips made for 5 V need a regulator after it, such as an L7805. Its card says how long it lasts and sets how full it is.',
+    datasheet: 'https://data.energizer.com/pdfs/522.pdf',
+  },
+  'battery-2aa': {
+    text: 'Two AA cells one after the other. They give about 3.2 V when they’re fresh and 2.4 V when they’re nearly empty: enough for LEDs, and for a Pico on its VSYS pin. They hold about 2500 mAh, so 20 mA lasts five days. Their card says how long they last and sets how full they are.',
+  },
+  'battery-4aa': {
+    text: 'Four AA cells one after the other. They give about 6.3 V when they’re fresh and 4.8 V when they’re nearly empty. They’re good for motors and servos, which take far more than a 9 V battery can give for long. Fresh, they’re a little over what many 5 V chips stand. Their card says how long they last and sets how full they are.',
+  },
+  'battery-coin': {
+    text: 'A CR2032, which stays near 3 V until it’s almost empty. It’s made for very small currents: at more than a few milliamps its voltage drops. A red LED can go straight across it, but a motor hardly gets anything. Its card says how long it lasts and sets how full it is.',
+  },
   'motor-dc': {
     text: 'Spins with a voltage across it, and the other way with its leads swapped. It takes about 70 mA running free at 5 V but over half an amp as it starts, far more than a pin can give: switch it with a transistor or a MOSFET, or with an L293D to turn it both ways. A diode across it, stripe to +, catches the kick as it’s switched off. PWM sets its speed.',
   },

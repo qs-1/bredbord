@@ -10,6 +10,7 @@
 // Most of it is in the wiring, looked over once per circuit (the constructor). `hints` adds what only shows as
 // it runs. `Hints` decides when they're shown.
 
+import { BATTERIES } from './batteries';
 import { BOARDS, boardOf, pinOf } from './boards';
 import { boardSpec, describeHole, type Hole, type TerminalRow } from './breadboard';
 import { holeKey, type CircuitDoc, type HoleRef, type Id, type PartDoc, type WireDoc } from './circuit';
@@ -26,7 +27,7 @@ import {
   type PartDef,
 } from './parts';
 import { CHIP_MODELS } from './sim/chips';
-import { levelsOf, sourcesOf } from './sources';
+import { circuitsOf, levelsOf, sourcesOf } from './sources';
 import { MODULE_MODELS } from './sim/modules';
 import type { Problem, SimResult } from './sim/simulator';
 
@@ -117,6 +118,7 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
     case 'dipswitch':
       return Array.from({ length: def.positions }, (_, s) => [s, 2 * def.positions - 1 - s, 0]);
     case 'module':
+      if (MODULE_MODELS[def.id]?.powers) return [];
       return (MODULE_MODELS[def.id]?.joins ?? []).map(([a, b]) => [a - 1, b - 1, 0]);
     default:
       return [];
@@ -267,10 +269,10 @@ export class Checker {
   private findRails(): void {
     const { doc, conn } = this;
     const sources = sourcesOf(doc, conn, () => true);
-    const { volts } = levelsOf(sources, doc, conn);
+    const { near } = levelsOf(sources, doc, conn);
     for (const { at } of sources.flatMap((s) => s.holds)) {
       const n = conn.netOf(at);
-      this.rails.set(n, { volts: volts.get(n)!, at });
+      this.rails.set(n, { volts: near.get(n)!, at });
     }
     for (const { id, def, pins, state } of doc.parts)
       if (PARTS[def]?.kind === 'power')
@@ -383,6 +385,9 @@ export class Checker {
     for (const [kind, board] of Object.entries(BOARDS))
       if (this.doc.parts.some((p) => PARTS[p.def]?.kind === kind))
         return `Wire it to the ${board.name}’s ${plus ? pinOf(board, board.plus) : 'GND'} pin.`;
+    const battery = BATTERIES[this.doc.parts.find((p) => BATTERIES[p.def])?.def ?? ''];
+    if (battery && !this.doc.supplies?.length)
+      return `Put the ${battery.name.endsWith('s') ? 'batteries’' : `${battery.name}’s`} ${plus ? '+' : '−'} lead on it.`;
     return `Wire it to the bench supply’s ${plus ? '+' : '−'}.`;
   }
 
@@ -556,64 +561,35 @@ export class Checker {
    */
   private grounds(): void {
     const { doc, conn } = this;
-    const sources: { name: string; ground: string; nets: number[]; grounds: number[]; at: { partId: Id } }[] = [];
-    for (const part of doc.parts) {
-      const nets = part.pins.map((ref) => conn.netOf(ref));
-      const add = (name: string, ground: string, grounds: readonly number[]): void =>
-        void sources.push({
-          name,
-          ground,
-          nets,
-          grounds: grounds.map((pin) => nets[pin - 1]),
-          at: { partId: part.id },
-        });
-      const kind = PARTS[part.def]?.kind;
-      const board = boardOf(PARTS[part.def]);
-      if (board) add(`the ${board.name}`, `the ${board.name}’s GND`, board.gnd);
-      if (kind === 'power') add('the power module', 'the − rail', [2, 4]);
+    // What each is called, how its ground is, and the nets it holds a set voltage apart.
+    const given: { name: string; ground: string; nets: number[]; at: { partId: Id } }[] = [];
+    for (const { id, kind, holds } of sourcesOf(doc, conn, () => true)) {
+      const def = PARTS[doc.parts.find((p) => p.id === id)?.def ?? ''];
+      const board = boardOf(def);
+      const all = holds.map(({ at }) => conn.netOf(at));
+      const add = (name: string, ground: string, nets = all): void =>
+        void given.push({ name, ground, nets, at: { partId: id } });
+      const grounds = all.filter((_, i) => holds[i].volts === 0);
+      if (board) add(`the ${board.name}`, `the ${board.name}’s GND`, grounds);
+      else if (kind === 'power') add('the power module', 'the − rail', grounds);
+      else if (kind === 'battery') {
+        const { name } = BATTERIES[def.id];
+        add(`the ${name}`, `the ${name}’${name.endsWith('s') ? '' : 's'} −`);
+      } else if (kind === 'supply') add('the bench supply', 'the bench supply’s −');
     }
-    for (const supply of doc.supplies ?? []) {
-      const [plus, minus] = ['+', '-'].map((hole) => conn.netOf({ board: supply.id, hole }));
-      if (this.rails.has(minus) && conn.members({ board: supply.id, hole: '-' }).length > 1)
-        sources.push({
-          name: 'the bench supply',
-          ground: 'the bench supply’s −',
-          nets: [plus, minus],
-          grounds: [minus],
-          at: { partId: supply.id },
-        });
-    }
-    if (sources.length < 2) return;
-    // Everything a part's pins are on is one circuit, but for the two sides of a relay, which are apart.
-    const circuit = new Map<number, number>();
-    const find = (n: number): number => {
-      let to = n;
-      while (circuit.has(to)) to = circuit.get(to)!;
-      return to;
-    };
-    const join = (nets: readonly number[]): void =>
-      nets.slice(1).forEach((n) => {
-        const [a, b] = [find(n), find(nets[0])];
-        if (a !== b) circuit.set(a, b);
-      });
+    if (given.length < 2) return;
+    const circuit = circuitsOf(doc, conn);
     const ground = new Map<number, number>();
     const same = (n: number): number => (ground.has(n) ? same(ground.get(n)!) : n);
-    for (const part of doc.parts) {
-      const nets = part.pins.map((ref) => conn.netOf(ref));
-      if (nets.some((n) => n < 0)) continue;
-      const model = MODULE_MODELS[part.def];
-      if (model?.passive) for (const [a, b] of model.joins ?? []) join([nets[a - 1], nets[b - 1]]);
-      else join(nets);
-    }
-    for (const { nets, grounds } of sources) {
-      join(nets);
-      for (const n of grounds) if (same(n) !== same(grounds[0])) ground.set(same(n), same(grounds[0]));
-    }
-    for (const [n, ways] of this.ways)
-      for (const { to, ohms } of ways) if (ohms <= SAME_GROUND && same(to) !== same(n)) ground.set(same(to), same(n));
-    const [first, ...rest] = sources;
+    const join = (a: number, b: number): void => {
+      if (same(a) !== same(b)) ground.set(same(a), same(b));
+    };
+    // Two that stand on each other needn't share more than the net they meet at.
+    for (const { nets } of given) for (const n of nets) join(n, nets[0]);
+    for (const [n, ways] of this.ways) for (const { to, ohms } of ways) if (ohms <= SAME_GROUND) join(to, n);
+    const [first, ...rest] = given;
     const other = rest.find(
-      (s) => find(s.nets[0]) === find(first.nets[0]) && same(s.grounds[0]) !== same(first.grounds[0]),
+      (s) => circuit(s.nets[0]) === circuit(first.nets[0]) && same(s.nets[0]) !== same(first.nets[0]),
     );
     if (!other) return;
     this.say(

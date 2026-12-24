@@ -21,6 +21,27 @@ const hole = (x: number, y: number): string =>
 /** The jumper wires of the USB serial adapter. */
 const COLOURS = ['#262422', '#7b4a2a', '#e2362a', '#f07a1a', '#f0c419', '#2fa84f'];
 
+/** A red and a black lead, by the ways they go. */
+const lead = (red: string, black: string): string =>
+  `<path d="${black}" fill="none" stroke="#262422" stroke-width="1.7"/><path d="${red}" fill="none" stroke="#d8352b" stroke-width="1.7"/>`;
+/** An open tray for batteries. */
+const tray = (x: number, y: number, w: number, h: number): string =>
+  rect(x, y, w, h, '#1f2022', 1.6) + rect(x + 2, y + 1.6, w - 4, h - 3.2, '#101113', 0.6);
+/** An AA cell from above, + to the right or (`way` −1) to the left, with the spring behind it. */
+const aa = (x: number, y: number, w: number, h: number, way: number): string => {
+  const [middle, coil] = [y + h / 2, h * 0.28];
+  const zigzag = many(5, (i) => `L${(x + 0.3 + i * 1.1).toFixed(1)} ${(middle + (i % 2 ? coil : -coil)).toFixed(1)}`);
+  const drawn =
+    `<path d="M${x} ${middle}${zigzag}" fill="none" stroke="#b9bcc1" stroke-width=".9"/>` +
+    rect(x + 4.6, y, w - 6, h, '#e9e5da', 0.9) +
+    rect(x + w - 11, y, 9.6, h, '#c9432e', 0.9) +
+    rect(x + w - 1.4, middle - h * 0.17, 1.4, h * 0.34, '#c4c7cb') +
+    `<path d="M${x + w - 8.4} ${middle}h4.4M${x + w - 6.2} ${middle - 2.2}v4.4M${x + 7} ${middle}h3.6" stroke="#e9e5da" stroke-width="1.2"/>` +
+    `<path d="M${x + 7} ${middle}h3.6" stroke="#26282b" stroke-width="1.2"/>`;
+  const turned = way < 0 ? `<g transform="rotate(180 ${x + w / 2} ${middle})">${drawn}</g>` : drawn;
+  return `${turned}<text x="${x + w / 2 + way * -0.6}" y="${(middle + h * 0.17).toFixed(1)}" font-size="${(h * 0.47).toFixed(1)}" font-weight="700" text-anchor="middle" fill="#26282b">AA</text>`;
+};
+
 /** A TO-220 from the front, with what's printed on it. */
 const to220 = (...lines: string[]): string =>
   many(3, (i) => rect(25.2 + i * 6, 33, 1.6, 12, '#b9bcc1')) +
@@ -366,6 +387,33 @@ const DRAWN = {
     `<rect x="19.5" y="28.4" width="21" height="13.6" fill="none" stroke="#e6cf86" stroke-width=".5"/>` +
     rect(21, 33.6, 18, 3.6, '#e6cf86') +
     `<text x="30" y="32.6" font-size="3.7" text-anchor="middle" fill="#e6cf86">MICRO SERVO</text><text x="30" y="41" font-size="3.7" text-anchor="middle" fill="#e6cf86">SG90</text>`,
+  'battery-9v':
+    lead('M31.6 3q0 6.6-9 6.6H14Q7.6 9.6 7.6 17', 'M28 3q0 3.6-7 3.6h-9Q4.4 6.6 4.4 17') +
+    rect(2.6, 14.6, 6.4, 24.8, '#17181a', 2.6) +
+    rect(9, 17.4, 3.4, 6.4, '#b9bcc1') +
+    rect(9, 30.2, 3.4, 6.4, '#b9bcc1') +
+    rect(12, 13.6, 48.6, 26.8, '#e9e5da', 2.6) +
+    rect(13.8, 13.6, 7.6, 26.8, '#c9432e') +
+    '<text x="37" y="28.2" font-size="12" font-weight="700" text-anchor="middle" fill="#26282b">9 V</text>' +
+    '<text x="37.4" y="35.8" font-size="4.6" font-weight="700" text-anchor="middle" fill="#26282b">BREDBORD</text>' +
+    '<path d="M54 19.6v5M51.5 22.1h5" stroke="#c9432e" stroke-width="1.5"/><path d="M51.5 32h5" stroke="#26282b" stroke-width="1.5"/>',
+  'battery-2aa':
+    lead('M31.6 3q0 6-9 6H11Q5.4 9 5.4 13.6T9.6 19', 'M28 3q0 2.8-7 2.8H9.4Q2 5.8 2 14t7.6 8.6') +
+    tray(8.6, 12, 52, 31) +
+    aa(13, 14.4, 44, 12.4, 1) +
+    aa(13, 28.2, 44, 12.4, -1),
+  'battery-4aa':
+    lead('M31.6 0q0 3-8 3H11Q5.8 3 5.8 7.4T10 12', 'M28 0q0 .6-7 .6H9.6Q2.6.6 2.6 8t7.4 7.4') +
+    tray(9, 5.4, 50, 41.6) +
+    many(4, (i) => aa(13.4, 7.2 + i * 9.8, 42, 8.8, i % 2 ? -1 : 1)),
+  'battery-coin':
+    lead('M33.6 2q0 5.6-8 5.6h-7q-7 0-7 7.4T17 20', 'M30 2q0 2.4-6 2.4h-7Q8.2 4.4 8.2 15t8.8 9.4') +
+    '<path d="M15.5 11.5H36a16.4 16.4 0 0 1 0 32.8H15.5z" fill="#1f2022"/>' +
+    '<circle cx="36" cy="27.9" r="13.6" fill="#8d9197"/><circle cx="36" cy="27.9" r="12.6" fill="#c6cace"/>' +
+    '<path d="M36 17.6v5.4M33.3 20.3h5.4" stroke="#4a4e54" stroke-width="1.4"/>' +
+    '<text x="36" y="30.6" font-size="5.6" font-weight="700" text-anchor="middle" fill="#4a4e54">CR2032</text>' +
+    '<text x="36" y="36.6" font-size="5" text-anchor="middle" fill="#4a4e54">3 V</text>' +
+    rect(17.6, 24.6, 8, 6.6, '#cfd2d7', 0.6),
   'motor-dc':
     `<path d="M14 15.5H9q-5 0-5-5V3" fill="none" stroke="#d3343f" stroke-width="2"/><path d="M14 32.5H9q-5 0-5 5V45" fill="none" stroke="#2a2c30" stroke-width="2"/>` +
     rect(10, 18.5, 4, 11, '#dedacb', 1) +

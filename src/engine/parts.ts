@@ -253,6 +253,8 @@ export interface ModuleDef extends PartBase {
   readonly apart?: number;
   /** It lies on the desk beside the board, plugged in by its lead, so it always faces off the edge nearer its pins. */
   readonly beside?: true;
+  /** Put on a power rail, its + goes in the + row and its − in the − row next to it: a battery. */
+  readonly rails?: true;
   readonly senses?: readonly Sense[];
   /** What the part's value sets, for one that has it: how fast it goes. */
   readonly speed?: Speed;
@@ -580,6 +582,19 @@ function led(color: LedColor): LedDef {
     color,
   };
 }
+
+/** A battery on two leads: how full it is when the power comes on is set on its card. */
+const battery = (id: string, title: string, subtitle: string): ModuleDef => ({
+  kind: 'module',
+  id,
+  title,
+  subtitle,
+  pinNames: ['+', '−'],
+  ref: 'BT',
+  beside: true,
+  rails: true,
+  senses: [{ key: 'charge', label: 'Charge', unit: '%', min: 0, max: 100, step: 1, usual: 100 }],
+});
 
 /** The pins nearly every double op-amp and comparator has. */
 const DOUBLE_AMP = ['1OUT', '1IN−', '1IN+', 'V−', '2IN+', '2IN−', '2OUT', 'V+'];
@@ -1214,6 +1229,10 @@ export const PART_LIST: readonly PartDef[] = [
     ref: 'MT',
     beside: true,
   },
+  battery('battery-9v', '9 V battery', 'PP3, on a clip'),
+  battery('battery-2aa', '2 AA batteries', '3 V, in a holder'),
+  battery('battery-4aa', '4 AA batteries', '6 V, in a holder'),
+  battery('battery-coin', 'Coin cell', '3 V, CR2032 in a holder'),
   {
     kind: 'module',
     id: 'motor-dc',
@@ -1650,16 +1669,18 @@ export function dipPinHoles(
 
 const BAND_NAMES = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'blue', 'violet', 'grey', 'white'];
 
+/** A value as two figures and how many zeros go after them: 22 and 3 for 22 000. */
+function twoFigures(value: number): [figures: number, zeros: number] {
+  const zeros = Math.floor(Math.log10(value) + 1e-9) - 1;
+  const figures = Math.round(value / 10 ** zeros);
+  return figures >= 100 ? [Math.round(figures / 10), zeros + 1] : [figures, zeros];
+}
+
 /** Four-band colour code: two digits, a multiplier, then gold for 5 % tolerance. */
 export function resistorBands(ohms: number): string[] {
-  let exp = Math.floor(Math.log10(ohms)) - 1;
-  let sig = Math.round(ohms / 10 ** exp);
-  if (sig >= 100) {
-    sig = Math.round(sig / 10);
-    exp += 1;
-  }
-  const multiplier = exp >= 0 ? BAND_NAMES[exp] : exp === -1 ? 'gold' : 'silver';
-  return [BAND_NAMES[Math.floor(sig / 10)], BAND_NAMES[sig % 10], multiplier, 'gold'];
+  const [figures, zeros] = twoFigures(ohms);
+  const multiplier = zeros >= 0 ? BAND_NAMES[zeros] : zeros === -1 ? 'gold' : 'silver';
+  return [BAND_NAMES[Math.floor(figures / 10)], BAND_NAMES[figures % 10], multiplier, 'gold'];
 }
 
 export function formatOhms(ohms: number): string {
@@ -1677,17 +1698,14 @@ export function formatFarads(farads: number): string {
   return `${trim(farads * 1e12)} pF`;
 }
 
-/** The three-digit code printed on a ceramic capacitor: 104 is 10 × 10⁴ pF = 0.1 µF. */
-/** A resistor network's three-digit value code: two figures and a count of zeros (102 is 1 kΩ). */
-export function ohmsCode(ohms: number): string {
-  const exp = Math.max(0, Math.floor(Math.log10(ohms) + 1e-9) - 1);
-  return `${Math.round(ohms / 10 ** exp)}${exp}`;
+/** What's printed on parts too small for more: two figures and a count of zeros, or under 10 an R for the point (4R7). */
+function printedCode(value: number): string {
+  const [figures, zeros] = twoFigures(value);
+  return zeros < 0 ? String(Number((figures * 10 ** zeros).toPrecision(2))).replace('.', 'R') : `${figures}${zeros}`;
 }
 
-export function capacitorCode(farads: number): string {
-  const pf = farads * 1e12;
-  // Under 10 pF an R stands for the point: 4R7.
-  if (pf < 9.95) return String(Number(pf.toFixed(1))).replace('.', 'R');
-  const exp = Math.floor(Math.log10(pf) + 1e-9) - 1;
-  return `${Math.round(pf / 10 ** exp)}${exp}`;
-}
+/** A resistor network's value code: 102 is 1 kΩ. */
+export const ohmsCode = (ohms: number): string => printedCode(ohms);
+
+/** The code printed on a ceramic capacitor: 104 is 10 × 10⁴ pF = 0.1 µF. */
+export const capacitorCode = (farads: number): string => printedCode(farads * 1e12);

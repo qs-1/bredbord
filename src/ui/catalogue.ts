@@ -100,6 +100,8 @@ function build(): CatalogueEntry[] {
     pic: PictureName,
     keywords: string,
   ) => out.push({ id: what, name, sub, section, pic, keywords, pick: { kind: 'desk', what } });
+  const module = (id: ModulePictureName, name: string, sub: string, section: Section, keywords: string) =>
+    part(id, name, sub, section, { module: id }, keywords);
 
   board('bb', 'bb830', 'Full breadboard', '830 holes', 'bb', 'bb830 full');
   board('bb-bare', 'core-bb830', 'Full breadboard, no rails', '630 holes', 'core', 'bb830 630 bare core no rails');
@@ -108,6 +110,28 @@ function build(): CatalogueEntry[] {
   board('rail', 'strip-bb830-top', 'Full power rail', '+ and −', 'rail', 'bus strip');
   part('power', 'Power module', '5 V or 3.3 V', 'Boards and power', 'pmod', 'usb mb102');
   desk('supply', 'Bench supply', '0 to 30 V', 'Boards and power', 'bench', 'power psu');
+  module('battery-9v', '9 V battery', 'PP3, on a clip', 'Boards and power', '9v block 6lr61 power supply cell');
+  module(
+    'battery-2aa',
+    '2 AA batteries',
+    '3 V, in a holder',
+    'Boards and power',
+    'cells alkaline mignon lr6 power supply',
+  );
+  module(
+    'battery-4aa',
+    '4 AA batteries',
+    '6 V, in a holder',
+    'Boards and power',
+    'cells alkaline mignon lr6 power supply',
+  );
+  module(
+    'battery-coin',
+    'Coin cell',
+    '3 V, CR2032',
+    'Boards and power',
+    'battery button cell lithium 2032 power supply',
+  );
   out.push({
     id: 'probe',
     name: 'Probe',
@@ -177,8 +201,6 @@ function build(): CatalogueEntry[] {
     'sound audio max98357 i2s loudspeaker buzzer music',
   );
 
-  const module = (id: ModulePictureName, name: string, sub: string, section: Section, keywords: string) =>
-    part(id, name, sub, section, { module: id }, keywords);
   module('IRLZ44N', 'MOSFET', 'IRLZ44N, switches motors', 'Basics', 'n-channel transistor irlz44n irf520 power switch');
   module('L7805', '5 V regulator', 'L7805, from 7 V or more', 'Basics', 'l7805 7805 voltage supply linear');
   module('LD1117V33', '3.3 V regulator', 'LD1117, from 5 V', 'Basics', 'ld1117 ams1117 voltage supply linear');

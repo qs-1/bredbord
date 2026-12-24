@@ -223,6 +223,14 @@ export function boardLayout(rows: number, usb: 'top' | 'bottom'): BlockLayout {
   };
 }
 
+/** Cells in a row, + at the top. */
+const CELLS: BlockLayout = {
+  leads: 'M37 12.5H16V16M37 34.5H16V31',
+  bodies: [],
+  marks: 'M6 16H26M11 21H21M6 26H26M11 31H21M16 21V26M2 9.5H8M5 6.5V12.5',
+  width: 37,
+};
+
 /** What's inside each chip and module that isn't just gates, by its id. */
 export const BLOCK_LAYOUTS: Readonly<Record<string, BlockLayout>> = {
   '74HC153': {
@@ -523,6 +531,15 @@ export const BLOCK_LAYOUTS: Readonly<Record<string, BlockLayout>> = {
   'speaker-8ohm': {
     leads: 'M37 12.5H26V19.5H19M37 34.5H26V27.5H19',
     bodies: [rect(12, 15.5, 19, 31.5), 'M12 15.5L3 6.5V40.5L12 31.5Z'],
+    width: 37,
+  },
+  'battery-9v': CELLS,
+  'battery-2aa': CELLS,
+  'battery-4aa': CELLS,
+  'battery-coin': {
+    leads: 'M37 12.5H16V21M37 34.5H16V26',
+    bodies: [],
+    marks: 'M6 21H26M11 26H21M4 13.5H9M6.5 11V16',
     width: 37,
   },
   'motor-dc': {

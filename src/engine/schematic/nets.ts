@@ -159,7 +159,7 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
     doc,
     conn,
   );
-  for (const [root, v] of levels.volts) fix(node(root), v);
+  for (const [root, v] of levels.near) fix(node(root), v);
   // Bench supplies and signal generators: their terminals are holes, so a net reaches them through wires.
   const sourceNodes: { id: string; ends: (number | undefined)[] }[] = [];
   for (const [all, holes] of [

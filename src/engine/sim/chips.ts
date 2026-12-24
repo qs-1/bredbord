@@ -472,6 +472,8 @@ export interface ChipModel {
    * `inputs` moves.
    */
   passive?: boolean;
+  /** It gives power itself, so its `joins` are nothing a meter can measure and no way round for a wire: a battery. */
+  powers?: boolean;
   /**
    * Links between two of its pins that current flows through, set with `io.join`: a relay's contacts, a motor's
    * winding, a resistance that follows the light. Without power they're open, or as `rest` leaves them.

@@ -75,8 +75,10 @@ export interface LensLed {
 export interface Lie {
   /** From its pins to where the board ends, mm. */
   out: number;
-  /** Its first pin is to the right, seen from the board. */
+  /** Its first pin is to the right, seen from the board; or on a rail, the nearer of the two to the edge. */
   crossed: boolean;
+  /** Its two pins are one behind the other, in the + and the − row of a power rail. */
+  rail?: boolean;
 }
 
 export interface ModuleModel {

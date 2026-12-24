@@ -9,6 +9,7 @@ import { owned } from '../geometry';
 import { setSpillLights, type SpillLight } from '../grounding';
 import { boxObstacle, type Obstacle } from '../routing';
 import { cached, centroid, placement } from '../solids';
+import { BATTERY_2AA, BATTERY_4AA, BATTERY_9V, BATTERY_COIN } from './battery';
 import { BME280 } from './bme280';
 import { CRYSTAL, OSCILLATOR } from './crystal';
 import { ACTIVE_BUZZER, PASSIVE_BUZZER } from './buzzer';
@@ -56,6 +57,10 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   L7805: to220('L7805'),
   LD1117V33: to220('LD1117', 'V33'),
   'servo-sg90': SERVO,
+  'battery-9v': BATTERY_9V,
+  'battery-2aa': BATTERY_2AA,
+  'battery-4aa': BATTERY_4AA,
+  'battery-coin': BATTERY_COIN,
   'motor-dc': DC_MOTOR,
   'stepper-28byj48': STEPPER,
   'relay-5v': RELAY,
@@ -79,10 +84,15 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
 /** Off row a of a full breadboard, for one beside the board whose board isn't known. */
 const USUAL_FACING = 13.3;
 
-const lieOf = (pins: readonly THREE.Vector3[], facing = USUAL_FACING): Lie => ({
-  out: Math.round(Math.abs(facing) * 10) / 10,
-  crossed: (pins[pins.length - 1].x - pins[0].x) * facing < 0,
-});
+function lieOf(pins: readonly THREE.Vector3[], facing = USUAL_FACING): Lie {
+  const [first, last] = [pins[0], pins[pins.length - 1]];
+  const rail = Math.abs(last.x - first.x) < 0.1;
+  return {
+    out: Math.round(Math.abs(facing) * 10) / 10,
+    crossed: (rail ? last.z - first.z : last.x - first.x) * facing < 0,
+    ...(rail && { rail }),
+  };
+}
 
 /** What it's drawn as: one that lies behind the board can have a look of its own there. */
 export const lookOf = (def: ModuleDef, facing = USUAL_FACING): ModuleModel => {
@@ -160,7 +170,7 @@ export function modulePieces(
   if (marked) own.push(...pieces(marked(value), framed(def, pins, facing), `-${value}`));
   if (!lead) return own;
   const lie = lieOf(pins, facing);
-  return [...own, ...pieces(lead.shapes(lie), standing(def, pins, facing), `-${lie.out}${lie.crossed ? '-x' : ''}`)];
+  return [...own, ...pieces(lead.shapes(lie), standing(def, pins, facing), `-${lie.out}${lie.crossed ? '-x' : ''}${lie.rail ? '-r' : ''}`)];
 }
 
 /** What turns on one, at rest, for the preview of one that isn't on the desk yet. */

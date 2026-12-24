@@ -153,6 +153,13 @@ export function placementFor(
         // Its pins along the row, pin 1 where you click; flipped, pin 1 is at the right and the screen faces away.
         const n = def.pinNames.length;
         step = (def.kind === 'module' && def.apart) || 1;
+        // A battery goes straight onto a power rail, + to + and − to −.
+        const { rail } = h.hole;
+        if (rail && def.kind === 'module' && def.rails) {
+          const n = h.hole.name.slice(2);
+          holes = ['+', '-'].map((row) => spec.hole(`${rail[0]}${row}${n}`));
+          break;
+        }
         const row = Array.from({ length: n }, (_, i) =>
           spec.holeAt(h.hole.col + way * step * (o.flipped ? n - 1 - i : i), h.hole.row),
         );

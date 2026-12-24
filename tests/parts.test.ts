@@ -66,6 +66,7 @@ describe('resistor colour code', () => {
 describe('resistor network codes', () => {
   it('prints two figures and a count of zeros', () => {
     expect([220, 330, 470, 1000, 4700, 10000].map(ohmsCode)).toEqual(['221', '331', '471', '102', '472', '103']);
+    expect([4.7, 9.96, 995].map(ohmsCode)).toEqual(['4R7', '100', '102']);
   });
 });
 
@@ -77,6 +78,8 @@ describe('capacitorCode', () => {
     [470e-12, '471'],
     [22e-12, '220'],
     [4.7e-12, '4R7'],
+    [995e-12, '102'],
+    [9.96e-12, '100'],
     [1e-12, '1'],
   ])('prints %d F as %s', (farads, code) => expect(capacitorCode(farads)).toBe(code));
 });

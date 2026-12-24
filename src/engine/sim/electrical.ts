@@ -271,6 +271,8 @@ export class Network {
   private readonly sNet: number[] = [];
   private readonly sG: number[] = [];
   private readonly sV: number[] = [];
+  /** Those that keep a net from floating however little they pull. */
+  private readonly sTies: boolean[] = [];
   private sCluster = new Int32Array(0);
 
   /** Voltages that move by themselves, each reaching its net through a conductance. */
@@ -442,8 +444,9 @@ export class Network {
   }
 
   /** Somewhere a chip can pull a net towards a voltage; switched with setSlot. */
-  addSlot(net: number): number {
+  addSlot(net: number, ties = false): number {
     this.sNet.push(net);
+    this.sTies.push(ties);
     this.sG.push(0);
     this.sV.push(0);
     return this.sNet.length - 1;
@@ -1942,7 +1945,7 @@ export class Network {
     let head = 0;
     let tail = 0;
     for (const s of c.slots) {
-      if (this.sG[s] <= G_ANCHOR) continue;
+      if (this.sG[s] <= G_ANCHOR && !this.sTies[s]) continue;
       const i = this.localOf[this.sNet[s]];
       if (fl[i]) {
         fl[i] = 0;

@@ -1,6 +1,8 @@
 // The chip on each module (`ModuleDef` in parts.ts), by the part's id.
 
 import type { ChipModel } from '../chips';
+import { BATTERIES } from '../../batteries';
+import { batteryModel } from './battery';
 import { BME280_MODEL } from './bme280';
 import { CRYSTAL_MODEL } from './crystal';
 import { DS18B20_MODEL } from './ds18b20';
@@ -51,6 +53,7 @@ export const MODULE_MODELS: Readonly<Record<string, ChipModel>> = {
   crystal: CRYSTAL_MODEL,
   'usb-serial': USB_SERIAL_MODEL,
   'servo-sg90': SERVO_MODEL,
+  ...Object.fromEntries(Object.keys(BATTERIES).map((id) => [id, batteryModel(id)])),
   'motor-dc': MOTOR_MODEL,
   'stepper-28byj48': STEPPER_MODEL,
   'relay-5v': RELAY_MODEL,

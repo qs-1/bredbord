@@ -305,6 +305,7 @@ const LEG_REACH = 1.2;
 const PIN_REACH = 1.2;
 /** How far (mm) from the pointer a hole is picked when placing: enough to reach across the centre channel. */
 const PLACE_REACH = 4.5;
+const NO_POWER = 'No power: add a battery, a power module or a bench supply';
 const SCOPE_KNOB_SET: ReadonlySet<string> = new Set(['time', 'level', 'volts1', 'volts2', 'position1', 'position2']);
 const isScopeKnob = (control: ScopeControl): control is ScopeKnob => SCOPE_KNOB_SET.has(control);
 /** How far (pixels, right or up) a scope knob is dragged for each step it turns. */
@@ -1027,7 +1028,7 @@ export class Tools {
 
   /** P: start or stop the simulation. */
   toggleRunning(): void {
-    if (!this.sim.setRunning(!this.sim.isOn)) this.toast('No power: add a power module, bench supply or Nano');
+    if (!this.sim.setRunning(!this.sim.isOn)) this.toast(NO_POWER);
   }
 
   /** Turns the circuit off (before swapping in another circuit). */
@@ -1043,7 +1044,7 @@ export class Tools {
 
   /** Full stop: pauses and runs the circuit on to the next moment anything in it switches. Starts it first if it's off. */
   step(): void {
-    if (!this.sim.isOn && !this.sim.setRunning(true)) this.toast('No power: add a power module, bench supply or Nano');
+    if (!this.sim.isOn && !this.sim.setRunning(true)) this.toast(NO_POWER);
     else this.sim.step();
   }
 
