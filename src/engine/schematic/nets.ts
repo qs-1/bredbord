@@ -72,6 +72,7 @@ export function pinNames(def: PartDef): string[] {
     case 'button':
       return ['1', '2', '3', '4'];
     case 'resistor':
+    case 'inductor':
       return ['1', '2'];
   }
 }

@@ -139,6 +139,14 @@ export const PICTURES = {
     leg(29, 32, 45) +
     leg(35, 32, 42) +
     `<rect x="23" y="5" width="18" height="28" rx="3" fill="#25305c"/><rect x="34" y="5" width="4.5" height="28" fill="#a9b4d6"/>`,
+  coil:
+    leg(29, 32, 45) +
+    leg(35, 32, 42) +
+    `<rect x="23.5" y="9" width="17" height="21" fill="#b8622b"/>${[11.5, 14.5, 17.5, 20.5, 23.5, 26.5]
+      .map((y) => `<line x1="23.5" y1="${y}" x2="40.5" y2="${y}" stroke="#8a431a" stroke-width=".9"/>`)
+      .join(
+        '',
+      )}<rect x="20" y="5" width="24" height="5" rx="1.5" fill="#3a3937"/><rect x="20" y="29" width="24" height="5" rx="1.5" fill="#2a2928"/>`,
   diode: `<line x1="4" y1="24" x2="60" y2="24" stroke="#a5a29c" stroke-width="1.4" stroke-linecap="round"/><rect x="21" y="19.5" width="22" height="9" rx="1.5" fill="#1d1c1a"/><rect x="36.5" y="19.5" width="3" height="9" fill="#c9c5bd"/>`,
   npn:
     leg(26, 30, 45) +

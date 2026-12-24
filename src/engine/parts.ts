@@ -117,6 +117,11 @@ export interface CapacitorDef extends PartBase {
   readonly style: 'ceramic' | 'electrolytic';
 }
 
+/** A coil of copper wire on a ferrite core, on two legs. `value` is in henries. */
+export interface InductorDef extends PartBase {
+  readonly kind: 'inductor';
+}
+
 /** An axial diode, anode then cathode (the band). */
 export interface DiodeDef extends PartBase {
   readonly kind: 'diode';
@@ -409,6 +414,7 @@ export type PartDef =
   | ButtonDef
   | SwitchDef
   | CapacitorDef
+  | InductorDef
   | DiodeDef
   | PotDef
   | SlideDef
@@ -1056,6 +1062,7 @@ export const PART_LIST: readonly PartDef[] = [
   led('blue'),
   led('white'),
   { kind: 'resistor', id: 'resistor', title: 'Resistor', subtitle: '¼ W axial' },
+  { kind: 'inductor', id: 'inductor', title: 'Inductor', subtitle: 'Not polarised' },
   { kind: 'capacitor', id: 'cap-ceramic', title: 'Ceramic capacitor', subtitle: 'Not polarised', style: 'ceramic' },
   {
     kind: 'capacitor',
@@ -1559,6 +1566,9 @@ export const CERAMIC_VALUES: readonly number[] = [
 export const ELECTROLYTIC_VALUES: readonly number[] = [
   1e-6, 2.2e-6, 4.7e-6, 10e-6, 22e-6, 47e-6, 100e-6, 220e-6, 470e-6, 1000e-6,
 ];
+export const INDUCTOR_VALUES: readonly number[] = [
+  10e-6, 22e-6, 47e-6, 100e-6, 220e-6, 470e-6, 1e-3, 2.2e-3, 4.7e-3, 10e-3, 22e-3, 47e-3, 100e-3,
+];
 export const POT_VALUES: readonly number[] = [1000, 5000, 10000, 50000, 100000, 250000, 500000, 1000000];
 /** Resistor networks: LED current limiting, and pull-ups or pull-downs. */
 export const NETWORK_VALUES: readonly number[] = [220, 330, 470, 1000, 4700, 10000];
@@ -1572,6 +1582,8 @@ export function defaultValue(def: PartDef): number | undefined {
       return 470;
     case 'capacitor':
       return def.style === 'ceramic' ? 100e-9 : 1e-6;
+    case 'inductor':
+      return 10e-3;
     case 'pot':
       return 1000000;
     case 'network':
@@ -1589,6 +1601,7 @@ export function pinCount(def: PartDef): number {
     case 'led':
     case 'resistor':
     case 'capacitor':
+    case 'inductor':
     case 'diode':
       return 2;
     case 'dip':
@@ -1698,10 +1711,23 @@ export function formatFarads(farads: number): string {
   return `${trim(farads * 1e12)} pF`;
 }
 
+export function formatHenries(henries: number): string {
+  const trim = (v: number): string => String(Number(v.toPrecision(3)));
+  if (henries >= 0.9995) return `${trim(henries)} H`;
+  if (henries >= 0.9995e-3) return `${trim(henries * 1e3)} mH`;
+  return `${trim(henries * 1e6)} µH`;
+}
+
+/** Ohms of a coil's own wire: the more turns it takes, the longer and thinner that is. About as small ones are sold. */
+export const windingOhms = (henries: number): number => 3 * (henries / 1e-3) ** 0.65;
+
 /** What's printed on parts too small for more: two figures and a count of zeros, or under 10 an R for the point (4R7). */
 function printedCode(value: number): string {
   const [figures, zeros] = twoFigures(value);
-  return zeros < 0 ? String(Number((figures * 10 ** zeros).toPrecision(2))).replace('.', 'R') : `${figures}${zeros}`;
+  if (zeros >= 0) return `${figures}${zeros}`;
+  return String(Number((figures * 10 ** zeros).toPrecision(2)))
+    .replace(/^0?\./, 'R')
+    .replace('.', 'R');
 }
 
 /** A resistor network's value code: 102 is 1 kΩ. */
@@ -1709,3 +1735,6 @@ export const ohmsCode = (ohms: number): string => printedCode(ohms);
 
 /** The code printed on a ceramic capacitor: 104 is 10 × 10⁴ pF = 0.1 µF. */
 export const capacitorCode = (farads: number): string => printedCode(farads * 1e12);
+
+/** The code printed on a coil: 103 is 10 × 10³ µH = 10 mH. */
+export const inductorCode = (henries: number): string => printedCode(henries * 1e6);

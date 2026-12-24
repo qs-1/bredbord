@@ -164,6 +164,7 @@ function build(): CatalogueEntry[] {
   });
   part('cap-ceramic', 'Capacitor', 'Ceramic', 'Basics', 'cer', 'disc');
   part('cap-electrolytic', 'Capacitor', 'Electrolytic', 'Basics', 'elec', 'polarised polarized');
+  part('inductor', 'Inductor', 'Any value', 'Basics', 'coil', 'coil choke henry');
   part('1N4148', 'Diode', 'Signal, rectifier or Zener', 'Basics', 'diode', '1n4148 1n4007 1n4733a');
   part('2N3904', 'Transistor', 'NPN', 'Basics', 'npn', 'bjt 2n3904 2n2222');
   part('2N3906', 'Transistor', 'PNP', 'Basics', 'pnp', 'bjt 2n3906');

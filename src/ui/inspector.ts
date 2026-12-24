@@ -8,25 +8,28 @@ import { GENERATOR_RANGE, GENERATOR_USUAL, isRecorded, isSound, WAVE_NAMES, WAVE
 import { meterDisplay, METER_MODES, MODE_NAMES } from '../engine/meter';
 import { formatFrequency, formatVolts } from '../engine/scope';
 import {
+  buttonPairs,
+  type CapacitorDef,
   CERAMIC_VALUES,
+  displayId,
   ELECTROLYTIC_VALUES,
   formatFarads,
+  formatHenries,
   formatOhms,
   formatSpeed,
+  INDUCTOR_VALUES,
+  type LedColor,
   NETWORK_VALUES,
+  type PartDef,
   PARTS,
-  buttonPairs,
   POT_VALUES,
   POWER_JUMPERS,
   powerJumper,
-  displayId,
   resistorBands,
   SEGMENT_NAMES,
   SEGMENT_PINS,
-  type CapacitorDef,
-  type LedColor,
-  type PartDef,
   type Sense,
+  windingOhms,
 } from '../engine/parts';
 import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
@@ -87,6 +90,7 @@ const CARD_WHILE_PLACING: ReadonlySet<PartDef['kind']> = new Set([
   'led',
   'resistor',
   'capacitor',
+  'inductor',
   'pot',
   'diode',
   'transistor',
@@ -804,6 +808,17 @@ export class Inspector {
           valueOrOther(capacitorValues(def), value ?? 1e-6, bothWays, 'farad', (v) => t.setValue(v), 'Capacitance'),
         );
         if (live && part) card.reading('Voltage', () => `${(sim.result.capacitors.get(part.id) ?? 0).toFixed(2)} V`);
+        return '';
+      case 'inductor':
+        card.row(
+          'Inductance',
+          valueOrOther(INDUCTOR_VALUES, value ?? 10e-3, formatHenries, 'henry', (v) => t.setValue(v), 'Inductance'),
+        );
+        card.row('Its wire', `${formatOhms(windingOhms(value ?? 10e-3))}`);
+        if (live && part) {
+          card.reading('Current', () => formatAmount(Math.abs(sim.result.inductors.get(part.id) ?? 0), 'A'));
+          card.reading('Voltage', () => formatAmount(Math.abs(sim.across(part.pins[0], part.pins[1])?.mean ?? 0), 'V'));
+        }
         return '';
       case 'diode':
         card.row(

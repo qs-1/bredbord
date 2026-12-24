@@ -17,6 +17,7 @@ import {
   TFT_PINS,
   type PartDef,
   type TransistorDef,
+  windingOhms,
 } from '../parts';
 import { decodeBytes, encodeBytes } from '../roms';
 import { soundKey } from '../sounds';
@@ -138,6 +139,10 @@ function addPassive(
   switch (def.kind) {
     case 'resistor':
       net.addBranch(nets[0], nets[1], 1 / (part.value ?? 470));
+      return true;
+    case 'inductor':
+      // Only for a meter, which sees the wire it's wound of.
+      net.addBranch(nets[0], nets[1], 1 / windingOhms(part.value ?? 10e-3));
       return true;
     case 'led':
       light(net.addDiode(nets[0], nets[1], LED_VF[def.color], G_LED), -1);
@@ -306,6 +311,17 @@ const POT_END = 0.002;
  * so it isn't said before that.
  */
 const RESISTOR_WATTS = 0.5;
+/** What a small coil's wire stands, watts. */
+const COIL_WATTS = 0.5;
+/**
+ * What there is across a coil besides: the little its turns and its core leak, as one resistance. It's all that's in
+ * the way of the current when a switch opens, so it says how high the voltage goes. A real one is held back about as
+ * much by the capacitance between its turns, some 20 pF.
+ */
+const looseOhms = (henries: number): number => Math.sqrt(henries / 20e-12);
+/** More than this from a coil whose current is cut off hurts what's round it, volts. */
+const KICK_VOLTS = 60;
+const kick = (volts: number): string => Number(volts.toPrecision(2)).toLocaleString('en-US');
 /** The most a USB port and a power module give out, amps. */
 const RAIL_AMPS = { usb: 0.5, module: 0.7 };
 /**
@@ -469,6 +485,8 @@ export interface SimResult {
   chips: Map<Id, ChipReading>;
   /** Voltage across each capacitor, first leg minus second (+ minus − on an electrolytic). */
   capacitors: Map<Id, number>;
+  /** Current through each inductor, amps from its first leg to its second. */
+  inductors: Map<Id, number>;
   transistors: Map<Id, TransistorReading>;
   /** Bench supplies with something wired to them. */
   supplies: Map<Id, SupplyReading>;
@@ -786,6 +804,8 @@ export class Simulator {
   /** Buttons that bounce: whether each is down, and when its contacts have yet to change before they stay so. */
   private contacts = new Map<Id, { down: boolean; edges: number[]; branch: number }>();
   private caps: { id: Id; index: number; polarised: boolean }[] = [];
+  /** Inductors: `ohms` in the wire, and `loose` in what else there is across it. */
+  private coils: { id: Id; index: number; ohms: number; loose: number }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
   private resistors: { id: Id; a: number; b: number; ohms: number }[] = [];
@@ -816,6 +836,8 @@ export class Simulator {
   /** Chip state carried across edits while the power stays on, like a live breadboard. */
   private memory = new Map<Id, Remembered>();
   private capVolts = new Map<Id, number>();
+  /** What each inductor passes, kept while the circuit is put together again: that can't stop at once. */
+  private coilAmps = new Map<Id, number>();
   /** EEPROM contents, kept through power cycles, and the document text they were last in step with. */
   private nvram = new Map<Id, { bytes: Uint8Array; source: string | undefined }>();
   private written = new Set<Id>();
@@ -928,6 +950,7 @@ export class Simulator {
     this.speakers = [];
     this.lights = [];
     this.caps = [];
+    this.coils = [];
     this.transistors = [];
     this.resistors = [];
     this.crystals = [];
@@ -943,12 +966,16 @@ export class Simulator {
       this.net = null;
       this.memory.clear();
       this.capVolts.clear();
+      this.coilAmps.clear();
       this.resetWindow();
       this.resetEdges(0);
       return;
     }
 
-    const net = (this.net = new Network(netIndex.size, fixed));
+    // Each inductor has a net of its own inside it, between its winding and that wire's resistance.
+    let inside = netIndex.size;
+    const count = inside + doc.parts.filter((p) => PARTS[p.def]?.kind === 'inductor').length;
+    const net = (this.net = new Network(count, fixed));
     for (const root of levels.loose) net.setSlot(net.addSlot(netIndex.get(root)!, true), G_LOOSE, 0);
     for (const g of doc.generators ?? []) {
       const at = netOf({ board: g.id, hole: 'OUT' });
@@ -965,7 +992,6 @@ export class Simulator {
       if (!s.free || !(was < s.volts)) continue;
       this.giveVolts(s, was);
     }
-    const count = netIndex.size;
     const contacts: typeof this.contacts = new Map();
     this.resetEdges(count);
     this.readers = Array.from({ length: count }, () => []);
@@ -995,6 +1021,16 @@ export class Simulator {
             polarised: def.style === 'electrolytic',
           });
           break;
+        case 'inductor': {
+          const henries = part.value ?? 10e-3;
+          const [a, b, within] = [nets[0], nets[1], inside++];
+          const ohms = windingOhms(henries);
+          const index = net.addCoil(a, within, henries, this.coilAmps.get(part.id) ?? 0);
+          net.addBranch(within, b, 1 / ohms);
+          net.addBranch(a, within, 1 / looseOhms(henries));
+          this.coils.push({ id: part.id, index, ohms, loose: looseOhms(henries) });
+          break;
+        }
         case 'button': {
           addPassive(net, part, def, nets, pressed);
           if (!bounces(part)) break;
@@ -1376,6 +1412,7 @@ export class Simulator {
     const segments = new Map<Id, LedReading[]>();
     const chips = new Map<Id, ChipReading>();
     const capacitors = new Map<Id, number>();
+    const inductors = new Map<Id, number>();
     const transistors = new Map<Id, TransistorReading>();
     const supplies = new Map<Id, SupplyReading>();
     const mcus = new Map<Id, McuReading>();
@@ -1450,6 +1487,22 @@ export class Simulator {
         if (c.polarised && v < -REVERSE_LIMIT) {
           problems.push({ partId: c.id, message: `Reversed: − is ${(-v).toFixed(1)} V above +.`, keep: -v });
         }
+      }
+      for (const { id, index, ohms, loose } of this.coils) {
+        const amps = net.coilAmps(index);
+        inductors.set(id, amps);
+        const watts = amps ** 2 * ohms;
+        if (this.staysHot(id, watts > COIL_WATTS))
+          problems.push({ partId: id, message: `Too hot: ${watts.toFixed(1)} W in its thin wire.`, keep: watts });
+        // With nowhere else to go its current makes whatever voltage it takes. A coil that rings with a capacitor
+        // has high ones too, but far less for the current in it.
+        const peak = net.coilPeak(index);
+        if (peak.volts > KICK_VOLTS && peak.volts > 0.3 * loose * peak.amps)
+          problems.push({
+            partId: id,
+            message: `Its current was cut off, which made ${kick(peak.volts)} V. Put a diode across it, stripe to +.`,
+            keep: peak.volts,
+          });
       }
       for (const chip of this.chips)
         if (!this.boardOf.has(chip.part.id)) chips.set(chip.part.id, { powered: chip.powered, problems: [] });
@@ -1582,6 +1635,7 @@ export class Simulator {
       segments,
       chips,
       capacitors,
+      inductors,
       transistors,
       supplies,
       mcus: net ? mcus : new Map(this.mcuLast),
@@ -2172,6 +2226,8 @@ export class Simulator {
     net.advanceTo(this.time);
     this.capVolts.clear();
     for (const c of this.caps) this.capVolts.set(c.id, net.capacitorVolts(c.index));
+    this.coilAmps.clear();
+    for (const c of this.coils) this.coilAmps.set(c.id, net.coilAmps(c.index));
     this.memory.clear();
     for (const chip of this.chips) {
       if (chip.powered && chip.state) {

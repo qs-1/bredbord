@@ -170,7 +170,14 @@ export function modulePieces(
   if (marked) own.push(...pieces(marked(value), framed(def, pins, facing), `-${value}`));
   if (!lead) return own;
   const lie = lieOf(pins, facing);
-  return [...own, ...pieces(lead.shapes(lie), standing(def, pins, facing), `-${lie.out}${lie.crossed ? '-x' : ''}${lie.rail ? '-r' : ''}`)];
+  return [
+    ...own,
+    ...pieces(
+      lead.shapes(lie),
+      standing(def, pins, facing),
+      `-${lie.out}${lie.crossed ? '-x' : ''}${lie.rail ? '-r' : ''}`,
+    ),
+  ];
 }
 
 /** What turns on one, at rest, for the preview of one that isn't on the desk yet. */

@@ -6,22 +6,23 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { BOARD_HEIGHT as H, PITCH } from '../engine/breadboard';
 import {
-  capacitorCode,
-  formatFarads,
-  NANO_PIN_NAMES,
-  PICO_PIN_NAMES,
-  ohmsCode,
   type BarGraphDef,
+  capacitorCode,
   type CapacitorDef,
   type DiodeDef,
   type DipDef,
+  formatFarads,
+  inductorCode,
   type LedColor,
   type LedDef,
+  NANO_PIN_NAMES,
   type NetworkDef,
+  ohmsCode,
   type PartDef,
+  PICO_PIN_NAMES,
+  powerJumper,
   type PowerSide,
   type TransistorDef,
-  powerJumper,
 } from '../engine/parts';
 import { piecesToGroup, type Piece } from './batcher';
 import { chipBody, chipLegGeometry, sheetLeg } from './chip-model';
@@ -34,9 +35,10 @@ import {
   diodeTexture,
   dipSwitchTexture,
   electrolyticTexture,
+  inductorCodeTexture,
   nanoTopTexture,
-  picoTopTexture,
   networkTexture,
+  picoTopTexture,
   powerTopTexture,
   resistorTexture,
   transistorTexture,
@@ -695,6 +697,98 @@ function capacitorPieces(def: CapacitorDef, pins: readonly V[], farads: number):
       key: `cap-can-${label}`,
       geometry: canGeometry(r, h),
       material: materials,
+      matrix: raised,
+    },
+  ];
+}
+
+// ---- inductor ----
+// A drum of ferrite with copper wire wound round its waist, standing on its two legs, and its code on top.
+
+const ferriteMaterial = new THREE.MeshStandardMaterial({ color: 0x343335, roughness: 0.62 });
+const copperMaterial = new THREE.MeshStandardMaterial({ color: 0xb0653c, metalness: 0.45, roughness: 0.36 });
+const FLANGE = 1.1;
+const COIL_BASE = 0.5;
+
+/** Radius and height of a coil's drum for its value, roughly as sold: more turns take more room. */
+function coilSize(henries: number): { r: number; h: number } {
+  if (henries >= 9.9e-3) return { r: 4.4, h: 10.5 };
+  if (henries >= 0.99e-3) return { r: 3.9, h: 8.5 };
+  return { r: 3.2, h: 6.5 };
+}
+
+/** The turns of wire, one above the other, each bulging out by half its width. */
+function coilWinding(r: number, h: number): THREE.BufferGeometry {
+  return cached(`coil-winding-${r}`, () => {
+    const [from, to] = [COIL_BASE + FLANGE, COIL_BASE + h - FLANGE];
+    const turns = Math.round((to - from) / 0.6);
+    const half = (to - from) / turns / 2;
+    const pts: THREE.Vector2[] = [];
+    for (let n = 0; n < turns; n++)
+      for (let i = 0; i <= 4; i++) {
+        const a = (i / 4 - 0.5) * Math.PI;
+        if (n && !i) continue;
+        pts.push(new THREE.Vector2(r - 0.75 + half * Math.cos(a), from + (2 * n + 1) * half + half * Math.sin(a)));
+      }
+    return new THREE.LatheGeometry(pts, 32);
+  });
+}
+
+function coilCore(r: number, h: number): THREE.BufferGeometry {
+  return cached(`coil-core-${r}`, () => {
+    const bevel = 0.22;
+    const flange = (y: number): THREE.BufferGeometry =>
+      new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0, 0),
+          new THREE.Vector2(r - bevel, 0),
+          new THREE.Vector2(r, bevel),
+          new THREE.Vector2(r, FLANGE - bevel),
+          new THREE.Vector2(r - bevel, FLANGE),
+          new THREE.Vector2(0, FLANGE),
+        ],
+        36,
+      ).translate(0, y, 0);
+    return mergeGeometries([flange(COIL_BASE), flange(COIL_BASE + h - FLANGE)])!;
+  });
+}
+
+const coilLift = (span: number): number => (Math.abs(span - PITCH) < 0.01 ? 0 : 2.4);
+const coilCodes = new Map<string, THREE.Material>();
+
+function inductorPieces(pins: readonly V[], henries: number): Piece[] {
+  const matrix = placement(pins[0], pins[1], midpoint(pins[0], pins[1]));
+  const span = legSpan(pins);
+  const { r, h } = coilSize(henries);
+  const lift = coilLift(span);
+  const raised = lift ? matrix.clone().multiply(new THREE.Matrix4().makeTranslation(0, lift, 0)) : matrix;
+  const code = inductorCode(henries);
+  let print = coilCodes.get(code);
+  if (!print) {
+    print = new THREE.MeshStandardMaterial({
+      map: inductorCodeTexture(code),
+      roughness: 0.6,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    coilCodes.set(code, print);
+  }
+  return [
+    {
+      key: `coil-legs-${span.toFixed(2)}`,
+      geometry: bentLegs('coil-legs', span, 0.6 + lift, 0.3),
+      material: tinMaterial,
+      matrix,
+    },
+    { key: `coil-core-${r}`, geometry: coilCore(r, h), material: ferriteMaterial, matrix: raised },
+    { key: `coil-winding-${r}`, geometry: coilWinding(r, h), material: copperMaterial, matrix: raised },
+    {
+      key: `coil-code-${r}-${code}`,
+      geometry: cached(`coil-code-${r}`, () =>
+        new THREE.PlaneGeometry(r * 1.45, r * 0.785).rotateX(-Math.PI / 2).translate(0, COIL_BASE + h + 0.01, 0),
+      ),
+      material: print,
       matrix: raised,
     },
   ];
@@ -2135,6 +2229,8 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
       return switchPieces(def.positions, pins, options.state ?? 0);
     case 'capacitor':
       return capacitorPieces(def, pins, options.value ?? (def.style === 'ceramic' ? 100e-9 : 1e-6));
+    case 'inductor':
+      return inductorPieces(pins, options.value ?? 10e-3);
     case 'diode':
       return diodePieces(def, pins);
     case 'pot':
@@ -2290,6 +2386,11 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
       return [
         boxObstacle(c.x - length / 2, c.x + length / 2, c.z - width / 2, c.z + width / 2, H + 0.4 + SWITCH_H + 0.8),
       ];
+    }
+    case 'inductor': {
+      const { r, h } = coilSize(options.value ?? 10e-3);
+      const base = H + COIL_BASE + coilLift(legSpan(pins));
+      return [...legObstacles(pins, base + 0.1, 0.3), discObstacle(midpoint(pins[0], pins[1]), r, base + h, base)];
     }
     case 'capacitor': {
       const mid = midpoint(pins[0], pins[1]);

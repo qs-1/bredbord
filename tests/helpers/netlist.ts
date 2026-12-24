@@ -30,7 +30,8 @@ export function netlist(parts: Record<string, Fit>, nets: Record<string, readonl
           : dip
             ? across.legs.map((leg) => `${dip[leg - 1].row}${dip[leg - 1].col + 1}`)
             : Array.from({ length: 'pinNames' in def ? def.pinNames.length : 3 }, (_, i) => `c${1 + i * 2}`);
-    const legs = def.kind === 'resistor' || def.kind === 'capacitor' || def.kind === 'led' ? 2 : holes.length;
+    const two = ['resistor', 'capacitor', 'inductor', 'led'].includes(def.kind);
+    const legs = two ? 2 : holes.length;
     const pins = holes.slice(0, legs).map((hole) => ({ board, hole }));
     doc.parts.push({ id, def: kind, pins, ...extra });
     strips.set(

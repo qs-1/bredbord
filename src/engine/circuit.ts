@@ -51,7 +51,7 @@ export interface PartDoc {
   id: Id;
   def: string;
   pins: HoleRef[];
-  /** Ohms for resistors and potentiometers, farads for capacitors, millimetres across for LEDs. */
+  /** Ohms for resistors and potentiometers, farads for capacitors, henries for inductors, millimetres across for LEDs. */
   value?: number;
   /** Switch positions as bits (power module, DIP and slide switches), or a potentiometer's knob (0–1000). */
   state?: number;

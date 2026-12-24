@@ -8,14 +8,15 @@ import { holeKey, type Id, type PartDoc } from '../../engine/circuit';
 import { BUTTON_NAMES, MODE_NAMES } from '../../engine/meter';
 import {
   formatFarads,
+  formatHenries,
   formatOhms,
+  type ModuleDef,
+  type PartDef,
   PARTS,
   powerSideVolts,
   powerText,
   SEGMENT_NAMES,
   SEGMENT_PINS,
-  type ModuleDef,
-  type PartDef,
 } from '../../engine/parts';
 import { isRecorded, speedSays, waveSays, WAVE_NAMES } from '../../engine/generator';
 import { formatFrequency, formatTime, formatVolts } from '../../engine/scope';
@@ -69,6 +70,8 @@ export function describePin(part: PartDoc, pin: number): string {
       const leg = def.style === 'electrolytic' ? (pin === 0 ? ' + leg' : ' − leg') : '';
       return `${formatFarads(part.value ?? 1e-6)} capacitor${leg}`;
     }
+    case 'inductor':
+      return `${formatHenries(part.value ?? 10e-3)} inductor`;
     case 'diode':
       return `${def.title} ${pin === 0 ? 'anode' : 'cathode (band)'}`;
     case 'pot':
@@ -275,6 +278,14 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
       return [
         `${formatFarads(p.value ?? 1e-6)} ${def.style} capacitor`,
         ...(v !== undefined ? [`${v.toFixed(2)} V`] : []),
+      ];
+    }
+    case 'inductor': {
+      const amps = live ? sim.result.inductors.get(p.id) : undefined;
+      return [
+        `${formatHenries(p.value ?? 10e-3)} inductor`,
+        `${p.pins[0].hole} → ${p.pins[1].hole}`,
+        ...(amps !== undefined ? [mA(Math.abs(amps))] : []),
       ];
     }
     case 'diode':

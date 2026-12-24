@@ -10,17 +10,19 @@ import {
   displayId,
   ELECTROLYTIC_VALUES,
   formatFarads,
+  formatHenries,
   formatOhms,
   formatSpeed,
+  INDUCTOR_VALUES,
+  type LedColor,
   NETWORK_VALUES,
+  type PartDef,
   PARTS,
   POT_VALUES,
   POWER_JUMPERS,
   powerJumper,
   RESISTOR_VALUES,
   speedOf,
-  type LedColor,
-  type PartDef,
 } from './engine/parts';
 import { splitValue, UNITS, VALUE_EXAMPLE, type Unit } from './engine/values';
 
@@ -83,16 +85,23 @@ function numbers(values: readonly number[], now: number, format: (n: number) => 
 /** What a part's value is measured in; null for one that has none to type. */
 export function valueUnit(def: PartDef): Unit | null {
   if (def.kind === 'capacitor') return 'farad';
+  if (def.kind === 'inductor') return 'henry';
   return def.kind === 'resistor' || def.kind === 'network' || def.kind === 'pot' ? 'ohm' : null;
 }
 
-/** A part's resistance or capacitance: the usual ones to tap, and any other to type. */
+const AMOUNTS: Readonly<Record<Unit, { label: string; format: (n: number) => string }>> = {
+  ohm: { label: 'Resistance', format: formatOhms },
+  farad: { label: 'Capacitance', format: formatFarads },
+  henry: { label: 'Inductance', format: formatHenries },
+};
+
+/** A part's resistance, capacitance or inductance: the usual ones to tap, and any other to type. */
 function amount(unit: Unit, values: readonly number[], now: number): DeskOption {
   const { n, scale } = splitValue(now, unit);
   return {
     id: 'value',
-    label: unit === 'farad' ? 'Capacitance' : 'Resistance',
-    choices: numbers(values, now, unit === 'farad' ? formatFarads : formatOhms),
+    label: AMOUNTS[unit].label,
+    choices: numbers(values, now, AMOUNTS[unit].format),
     current: String(now),
     other: { now: String(n), unit: UNITS[unit].find(([s]) => s === scale)![1], example: VALUE_EXAMPLE[unit] },
   };
@@ -141,6 +150,8 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
       return def.style === 'ceramic'
         ? [amount('farad', CERAMIC_VALUES, part.value ?? 100e-9)]
         : [amount('farad', ELECTROLYTIC_VALUES, part.value ?? 1e-6)];
+    case 'inductor':
+      return [amount('henry', INDUCTOR_VALUES, part.value ?? 10e-3)];
     case 'diode':
       return [kinds('Type', ['1N4148', '1N4007', '1N4733A'], def.id)];
     case 'transistor':

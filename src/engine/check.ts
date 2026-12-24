@@ -20,11 +20,12 @@ import {
   formatOhms,
   LED_VF,
   NANO_PIN_NAMES,
+  type PartDef,
   PARTS,
   powerSideVolts,
   RESISTOR_VALUES,
   SEGMENT_PINS,
-  type PartDef,
+  windingOhms,
 } from './parts';
 import { CHIP_MODELS } from './sim/chips';
 import { circuitsOf, levelsOf, sourcesOf } from './sources';
@@ -78,7 +79,11 @@ interface Way {
 const SAME_GROUND = 10;
 
 const isTwoLegged = (def: PartDef): boolean =>
-  def.kind === 'resistor' || def.kind === 'led' || def.kind === 'diode' || def.kind === 'capacitor';
+  def.kind === 'resistor' ||
+  def.kind === 'led' ||
+  def.kind === 'diode' ||
+  def.kind === 'capacitor' ||
+  def.kind === 'inductor';
 
 /** A two-legged part in a sentence. */
 const nameOf = (def: PartDef): string => (def.kind === 'led' ? 'LED' : def.kind);
@@ -88,6 +93,8 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
   switch (def.kind) {
     case 'resistor':
       return [[0, 1, part.value ?? 470]];
+    case 'inductor':
+      return [[0, 1, windingOhms(part.value ?? 10e-3)]];
     case 'network':
       return Array.from({ length: def.pins - 1 }, (_, k) => [0, k + 1, part.value ?? 1000]);
     case 'pot':

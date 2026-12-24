@@ -78,9 +78,10 @@ const MAX = { boards: 1000, parts: 10000, wires: 20000, probes: 100, instruments
 const isPlace = (x: unknown): x is number => isNumber(x) && Math.abs(x) <= 100_000;
 /** Base64 for at most 64 KB (the biggest EEPROM and the Nano's flash are 32 KB). */
 const isImage = (x: unknown): x is string => typeof x === 'string' && x.length <= 90_000;
-/** Ohms and farads a part can have; outside these the solver would divide by nothing or overflow. */
+/** Ohms, farads and henries a part can have; outside these the solver would divide by nothing or overflow. */
 const OHMS: readonly [number, number] = [0.001, 1e12];
 const FARADS: readonly [number, number] = [1e-15, 100];
+const HENRIES: readonly [number, number] = [1e-9, 1e4];
 /** Hertz and baud: any more and there would be nothing but its ticks to work out. */
 const SPEEDS: readonly [number, number] = [1, 1e8];
 const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -350,15 +351,17 @@ export function readDoc(raw: unknown): ReadResult {
     }
     const part: PartDoc = { id: p.id, def: def.id, pins };
     if (isNumber(p.value)) {
-      // A resistance, capacitance or speed of nothing (or less) would break the solver: such a part gets its default.
+      // A resistance, capacitance, inductance or speed of nothing (or less) would break the solver: such a part gets its default.
       const range =
         def.kind === 'resistor' || def.kind === 'pot' || def.kind === 'network'
           ? OHMS
           : def.kind === 'capacitor'
             ? FARADS
-            : def.kind === 'module' && def.speed
-              ? SPEEDS
-              : null;
+            : def.kind === 'inductor'
+              ? HENRIES
+              : def.kind === 'module' && def.speed
+                ? SPEEDS
+                : null;
       if (!range) part.value = p.value;
       else if (p.value > 0) part.value = clamp(p.value, range[0], range[1]);
     }

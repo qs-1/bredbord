@@ -45,7 +45,8 @@ function powerPins(spec: BoardSpec, side: 'left' | 'right'): string[] {
 export const twoLegged = (def: PartDef | null | undefined): boolean =>
   def?.kind === 'resistor' || def?.kind === 'diode';
 /** Parts that drop in with their legs side by side, or can be dragged out to bend them further apart. */
-export const bendable = (def: PartDef | null | undefined): boolean => def?.kind === 'led' || def?.kind === 'capacitor';
+export const bendable = (def: PartDef | null | undefined): boolean =>
+  def?.kind === 'led' || def?.kind === 'capacitor' || def?.kind === 'inductor';
 /** Parts that sit across the centre channel and have to keep their rows when moved. */
 export const straddles = (def: PartDef | null | undefined): boolean =>
   !!def && (!!dipFootprint(def) || def.kind === 'button');
@@ -168,7 +169,8 @@ export function placementFor(
         break;
       }
       case 'led':
-      case 'capacitor': {
+      case 'capacitor':
+      case 'inductor': {
         const from = o.spanFrom;
         if (from) {
           // Dragged out: legs bent from the first hole to this one.

@@ -292,6 +292,7 @@ async function start(): Promise<void> {
       const current = sim.result.leds.get(id)?.current ?? 0;
       return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
     }
+    if (kind === 'inductor') return `${(Math.abs(sim.result.inductors.get(id) ?? 0) * 1000).toFixed(1)} mA`;
     if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
     if (kind === 'pico' || kind === 'esp32') return sim.boardStatus(id) || 'Starting';
     if (kind === 'tft' || kind === 'amp') {

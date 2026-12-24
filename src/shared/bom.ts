@@ -7,7 +7,7 @@
 
 import { pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
 import type { BoardDoc, CircuitDoc, PartDoc } from '../engine/circuit';
-import { formatFarads, formatOhms, formatSpeed, PARTS, speedOf } from '../engine/parts';
+import { formatFarads, formatHenries, formatOhms, formatSpeed, PARTS, speedOf } from '../engine/parts';
 import { partName } from '../ui/part-picture';
 import { PICTURES } from '../ui/pictures';
 import { partRef } from '../ui/refs';
@@ -25,6 +25,8 @@ function partLabel(p: PartDoc): string | null {
       return `${formatOhms(p.value ?? 1e6)} potentiometer`;
     case 'capacitor':
       return `${formatFarads(p.value ?? 1e-6)} ${def.style === 'electrolytic' ? 'electrolytic' : 'ceramic'} capacitor`;
+    case 'inductor':
+      return `${formatHenries(p.value ?? 10e-3)} inductor`;
     case 'module': {
       // An oscillator or a crystal is bought for its frequency; an adapter goes at any speed.
       if (def.speed?.unit !== 'Hz') return partName(p.def);

@@ -402,6 +402,9 @@ const BY_KIND: Partial<Record<PartDef['kind'], About>> = {
   dipswitch: {
     text: 'A row of tiny on and off switches, each joining the two pins across from it. With pull-up or pull-down resistors, it sets a number by hand.',
   },
+  inductor: {
+    text: 'A coil of wire round a ferrite core. Current through it takes time to grow, and once it flows it keeps going. Cut it off and the coil makes a high voltage, so a coil that’s switched needs a diode across it.',
+  },
   display: {
     text: 'Seven LEDs in the shape of a digit, plus a decimal point, with one leg shared by all of them. Each segment still needs its own resistor.',
   },

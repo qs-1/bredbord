@@ -417,19 +417,25 @@ export function transistorTexture(name: string): THREE.CanvasTexture {
   return tex;
 }
 
-export function capacitorCodeTexture(code: string): THREE.CanvasTexture {
-  const cached = codeTextures.get(code);
+export const capacitorCodeTexture = (code: string): THREE.CanvasTexture => codeTexture(code, '#c4712c', '#3d1f0b');
+
+/** The code on top of a coil's core, in white. */
+export const inductorCodeTexture = (code: string): THREE.CanvasTexture => codeTexture(code, '#343335', '#f1eee7');
+
+function codeTexture(code: string, paper: string, ink: string): THREE.CanvasTexture {
+  const key = `${code}|${paper}`;
+  const cached = codeTextures.get(key);
   if (cached) return cached;
   const [canvas, g] = canvas2d(96, 52);
-  g.fillStyle = '#c4712c';
+  g.fillStyle = paper;
   g.fillRect(0, 0, 96, 52);
-  g.fillStyle = '#3d1f0b';
+  g.fillStyle = ink;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.font = canvasFont('label', 700, 34);
   g.fillText(code, 48, 28);
   const tex = toTexture(canvas);
-  codeTextures.set(code, tex);
+  codeTextures.set(key, tex);
   return tex;
 }
 

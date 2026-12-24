@@ -5,7 +5,7 @@
 import { BATTERIES } from '../batteries';
 import type { GeneratorDoc, PartDoc } from '../circuit';
 import { isSound, WAVE_NAMES } from '../generator';
-import { buttonPairs, formatFarads, formatSpeed, PARTS, speedOf, type PartDef } from '../parts';
+import { buttonPairs, formatFarads, formatHenries, formatSpeed, type PartDef, PARTS, speedOf } from '../parts';
 import { formatFrequency, formatVolts } from '../scope';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../sim/chips';
 import { KAPPA, Pen, primBox, type Box, type Prim } from './draw';
@@ -58,6 +58,9 @@ export function faradsShort(farads: number): string {
   return formatFarads(farads).replace(' µF', 'u').replace(' nF', 'n').replace(' pF', 'p');
 }
 
+export const henriesShort = (henries: number): string =>
+  formatHenries(henries).replace(' µH', 'u').replace(' mH', 'm').replace(' H', 'H');
+
 /** An arrowhead with its tip at (x, y), pointing along (dx, dy). */
 function arrowhead(x: number, y: number, dx: number, dy: number, len = 4, half = 2): Prim {
   const l = Math.hypot(dx, dy);
@@ -109,6 +112,12 @@ function capacitor(value: string, polar: boolean): Sym {
   const body: Prim[] = [{ k: 'path', ink: 'sym', d: pen.d }];
   if (polar) body.push({ k: 'path', ink: 'sym', d: new Pen().line(10, -7, 14, -7).line(12, -9, 12, -5).d });
   return twoLegged(body, value);
+}
+
+function inductor(value: string): Sym {
+  const pen = new Pen().M(10, 0);
+  for (let x = 10; x < 30; x += 5) pen.C(x, -5, x + 5, -5, x + 5, 0);
+  return twoLegged([{ k: 'path', ink: 'sym', d: pen.d }], value);
 }
 
 function crystal(value: string): Sym {
@@ -836,6 +845,8 @@ export function partSymbol(part: PartDoc): Sym | null {
       return resistor(ohmsShort(part.value ?? 470));
     case 'capacitor':
       return capacitor(faradsShort(part.value ?? 1e-6), def.style === 'electrolytic');
+    case 'inductor':
+      return inductor(henriesShort(part.value ?? 10e-3));
     case 'led':
       return diode(def.color[0].toUpperCase() + def.color.slice(1), LIGHT[def.color]);
     case 'diode':

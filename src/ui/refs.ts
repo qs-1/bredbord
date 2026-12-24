@@ -23,6 +23,8 @@ export function refPrefix(def: PartDef): string {
       return 'RN';
     case 'capacitor':
       return 'C';
+    case 'inductor':
+      return 'L';
     case 'led':
     case 'diode':
       return 'D';

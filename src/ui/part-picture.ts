@@ -18,6 +18,7 @@ const BY_KIND: Partial<Record<PartDef['kind'], string>> = {
   resistor: PICTURES.res,
   pot: PICTURES.pot,
   diode: PICTURES.diode,
+  inductor: PICTURES.coil,
   power: PICTURES.pmod,
   button: PICTURES.push,
   slide: PICTURES.slide,
