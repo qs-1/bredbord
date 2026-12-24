@@ -1508,7 +1508,7 @@ export class Simulator {
         if (peak.volts > KICK_VOLTS && peak.volts > 0.3 * loose * peak.amps)
           problems.push({
             partId: id,
-            message: `Its current was cut off, which made ${kick(peak.volts)} V. Put a diode across it, stripe to +.`,
+            message: `Its current was cut off: that made ${kick(peak.volts)} V. Put a diode across it, stripe to +.`,
             keep: peak.volts,
           });
       }

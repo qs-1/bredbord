@@ -1775,7 +1775,7 @@ export function formatHenries(henries: number): string {
 }
 
 /** Ohms of a coil's own wire: the more turns it takes, the longer and thinner that is. About as small ones are sold. */
-export const windingOhms = (henries: number): number => 3 * (henries / 1e-3) ** 0.65;
+export const windingOhms = (henries: number): number => Number((3 * (henries / 1e-3) ** 0.65).toPrecision(2));
 
 /** What's printed on parts too small for more: two figures and a count of zeros, or under 10 an R for the point (4R7). */
 function printedCode(value: number): string {

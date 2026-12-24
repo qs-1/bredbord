@@ -787,10 +787,11 @@ export class Inspector {
         this.resistance(value ?? 470, card);
         card.row(
           'Made for',
-          choice(
+          select(
             RESISTOR_SIZES.map((d) => [d.id, formatWatts(d.watts)]),
             def.id,
             (id) => t.setDef(id),
+            'Made for',
           ),
         );
         if (live && part) {

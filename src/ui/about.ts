@@ -382,7 +382,7 @@ const BY_KIND: Partial<Record<PartDef['kind'], About>> = {
     text: 'Lights when current flows from its anode (the longer leg) to its cathode (the flat side). It always needs a resistor in series: 220 Ω to 1 kΩ from 5 V.',
   },
   resistor: {
-    text: 'Limits current: the current through it is the voltage across it divided by its resistance. Its coloured bands give its value, and it goes either way round.',
+    text: 'Limits current: the current through it is the voltage across it divided by its resistance. Its coloured bands give its value, and it goes either way round. ¼ W is enough for most things: take a bigger one where it gets too hot.',
   },
   pot: {
     text: 'A resistor with a contact that slides along it as the knob turns, so the middle leg’s voltage moves between those of the outer two.',

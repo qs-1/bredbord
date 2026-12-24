@@ -66,7 +66,7 @@ describe('an inductor', () => {
     expect(says(b).filter((s) => s.includes('cut off'))).toEqual([]);
   });
 
-  const switched = (diode: boolean): Bench => {
+  const switched = (diode: boolean, after = true): Bench => {
     const b = new Bench()
       .part('sw', 'button', ['e10', 'e12', 'f10', 'f12'])
       .part('r', 'resistor', ['T+10', 'a10'], { value: 100 })
@@ -75,7 +75,7 @@ describe('an inductor', () => {
     b.run(['sw']);
     b.sim.advance(0.05);
     b.run();
-    b.sim.advance(0.002);
+    if (after) b.sim.advance(0.002);
     return b;
   };
 
@@ -85,6 +85,20 @@ describe('an inductor', () => {
     expect(said).toMatch(/made [\d,]+ V\. Put a diode across it/);
     expect(Number(/made ([\d,]+) V/.exec(said)![1].replace(',', ''))).toBeGreaterThan(200);
     expect(amps(b)).toBeCloseTo(0, 3);
+  });
+
+  it('has its kick listed once, at its worst, however often it’s looked at', () => {
+    const b = switched(false, false);
+    let worst = 0;
+    for (let i = 0; i < 8; i++) {
+      const said = says(b).filter((s) => s.includes('cut off'));
+      expect(said.length).toBeLessThan(2);
+      const volts = said.length ? Number(/made ([\d,]+) V/.exec(said[0])![1].replace(',', '')) : 0;
+      expect(volts).toBeGreaterThanOrEqual(worst);
+      worst = volts;
+      b.sim.advance(2e-7);
+    }
+    expect(worst).toBeGreaterThan(500);
   });
 
   it('is held by a diode across it', () => {
