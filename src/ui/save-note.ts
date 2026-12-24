@@ -6,7 +6,7 @@
 
 import { currentId, getCircuit, onCircuitsChange } from '../app/circuits';
 import { getAccount, onAccountChange } from '../community/account';
-import { syncTrouble, whenSyncTroubleChanges } from '../community/sync';
+import { isRefused, syncTrouble, whenSyncTroubleChanges } from '../community/sync';
 import { icon } from './px';
 
 type Shown = 'none' | 'saving' | 'saved' | 'local' | 'offline' | 'failed';
@@ -14,6 +14,8 @@ type Shown = 'none' | 'saving' | 'saved' | 'local' | 'offline' | 'failed';
 export class SaveNote {
   private shown: Shown = 'none';
   private fadeTimer = 0;
+  /** The account wouldn't take the desk's circuit. */
+  private refused = false;
 
   constructor(
     private readonly el: HTMLElement,
@@ -50,10 +52,11 @@ export class SaveNote {
       return;
     }
     if (c.dirty) {
-      const t = syncTrouble();
-      return this.show(t === 'offline' ? 'offline' : t === 'refused' ? 'local' : 'saving');
+      this.refused = isRefused(c.id) || syncTrouble() === 'refused';
+      return this.show(this.refused ? 'local' : syncTrouble() === 'offline' ? 'offline' : 'saving');
     }
-    if (this.shown === 'saving' || this.shown === 'offline') this.show('saved');
+    this.refused = false;
+    if (this.shown === 'saving' || this.shown === 'offline' || this.shown === 'local') this.show('saved');
   }
 
   private show(next: Shown): void {
@@ -80,7 +83,7 @@ export class SaveNote {
               ? 'This browser’s storage is full or blocked. Save to file keeps your work'
               : '';
     // Done: it fades after a moment. Still waiting on the account: it stays.
-    if (next === 'saved' || (next === 'local' && syncTrouble() !== 'refused'))
+    if (next === 'saved' || (next === 'local' && !this.refused))
       this.fadeTimer = window.setTimeout(() => {
         el.classList.add('gone');
         this.shown = 'none';

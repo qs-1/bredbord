@@ -57,6 +57,11 @@ export interface CircuitInfo {
    * for likes and remixes too, so this is what tells a real change made on another device.
    */
   base?: string;
+  /**
+   * docHash of what's been sent to the account since the two last matched. An answer can be lost on the way back: what's
+   * found there then is this circuit, not another one or another device's.
+   */
+  sent?: string[];
 }
 
 const LIST = 'breadboard-sim/circuits';
@@ -205,12 +210,12 @@ function all(): CircuitInfo[] {
   return cache;
 }
 /** False when the browser wouldn't keep it: the list is then what it was before. */
-function writeList(list: CircuitInfo[]): boolean {
+function writeList(list: CircuitInfo[], quietly = false): boolean {
   const raw = JSON.stringify(list);
   const done = set(LIST, raw);
   cache = done ? list : null;
   cacheRaw = done ? raw : null;
-  listeners.forEach((fn) => fn());
+  if (!quietly) listeners.forEach((fn) => fn());
   return done;
 }
 
@@ -528,7 +533,16 @@ export function changeCircuit(id: string, change: Partial<CircuitInfo>, markDirt
 
 /** Saved to the account: clean, unless it changed again meanwhile. */
 export function markSynced(id: string, rev: number, fields: Partial<CircuitInfo>): void {
-  writeList(all().map((c) => (c.id === id ? { ...c, ...fields, dirty: c.rev !== rev } : c)));
+  writeList(all().map((c) => (c.id === id ? { ...c, ...fields, sent: undefined, dirty: c.rev !== rev } : c)));
+}
+
+/** About to be sent to the account as `hash`: see `sent`. Nobody has to hear of it. */
+export function markSent(id: string, hash: string): void {
+  if (getCircuit(id)?.sent?.includes(hash)) return;
+  writeList(
+    all().map((c) => (c.id === id ? { ...c, sent: [...(c.sent ?? []), hash].slice(-5) } : c)),
+    true,
+  );
 }
 
 /**

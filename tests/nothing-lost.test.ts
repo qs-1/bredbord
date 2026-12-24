@@ -294,13 +294,60 @@ describe('a circuit too big for the account', () => {
     await sync.syncNow();
     expect(account.rows.map((r) => r.title)).toEqual(['After']);
     expect(problems).toEqual(['“Huge” is too big for your account. It’s still in this browser']);
-    expect(sync.syncTrouble()).toBe('refused');
+    expect(sync.isRefused(huge.id)).toBe(true);
     // Made smaller, it goes.
     account.refuses = null;
     circuits.saveCircuit(huge.id, { ...board('w2'), name: 'Huge' });
     await sync.syncNow();
     expect(account.rows).toHaveLength(2);
-    expect(sync.syncTrouble()).toBeNull();
+    expect(sync.isRefused(huge.id)).toBe(false);
+  });
+});
+
+describe('a connection that’s lost before the account’s answer', () => {
+  it('doesn’t double a new circuit that arrived', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    account.unheard = 1;
+    await sync.syncNow();
+    expect(account.rows).toHaveLength(1);
+    // Changed before it's tried again, and tried without a look at the account first.
+    circuits.saveCircuit(id, board('w1', 'w2'));
+    await sync.push(id);
+    await sync.syncNow();
+    expect(account.rows.map((r) => wires(r.doc))).toEqual([['w1', 'w2']]);
+    expect(names()).toEqual(['Mine']);
+  });
+
+  it('nor bring it down beside itself', async () => {
+    circuits.addCircuit(board('w1'));
+    account.unheard = 1;
+    await sync.syncNow();
+    await sync.syncNow();
+    expect(account.rows).toHaveLength(1);
+    expect(names()).toEqual(['Mine']);
+    expect(circuits.allCircuits()[0].dirty).toBe(false);
+  });
+
+  it('nor makes this browser’s own changes look like another device’s', async () => {
+    const { id } = circuits.addCircuit(board('w1'))!;
+    await sync.syncNow();
+    for (const more of [['w2'], ['w2', 'w3']]) {
+      circuits.saveCircuit(id, board('w1', ...more));
+      account.unheard = 1;
+      await sync.syncNow();
+    }
+    circuits.saveCircuit(id, board('w1', 'w2', 'w3', 'w4'));
+    await sync.syncNow();
+    expect(kept).toEqual([]);
+    expect(account.rows.map((r) => wires(r.doc))).toEqual([['w1', 'w2', 'w3', 'w4']]);
+  });
+
+  it('with nothing in the answer, isn’t an account with nothing in it', async () => {
+    circuits.addCircuit(board('w1'));
+    await sync.syncNow();
+    account.empty = true;
+    await sync.syncNow();
+    expect(names()).toEqual(['Mine']);
   });
 });
 

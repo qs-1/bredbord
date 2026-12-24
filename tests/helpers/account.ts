@@ -44,6 +44,11 @@ export class FakeAccount {
   /** Whether the database won't have a circuit. */
   refuses: ((row: Record<string, unknown>) => boolean) | null = null;
 
+  /** How many of the next circuits sent arrive without this browser hearing that they did. */
+  unheard = 0;
+  /** Whether answers come back with nothing in them. */
+  empty = false;
+
   /** A new updated_at, as the database gives a row whenever anything in it changes. */
   stamp(): string {
     return new Date(Date.UTC(2026, 11, 1) + ++this.clock * 1000).toISOString();
@@ -153,6 +158,11 @@ class Query {
     if (this.op === 'update')
       for (const r of hit) Object.assign(r, structuredClone(this.body), { updated_at: account.stamp() });
     if (this.op === 'delete') account.rows = account.rows.filter((r) => !hit.includes(r));
+    if (this.body.doc && account.unheard > 0) {
+      account.unheard--;
+      return { data: null, error: { message: 'Failed to fetch' } };
+    }
+    if (account.empty) return { data: null, error: null };
     const data = structuredClone(hit);
     if (this.op === 'select' && this.columns === 'doc') await account.whileFetching();
     return { data: this.one ? (data[0] ?? null) : data, error: null };
