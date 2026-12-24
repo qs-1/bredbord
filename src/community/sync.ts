@@ -351,9 +351,17 @@ function setTrouble(next: SyncTrouble): void {
   troubleListeners.forEach((fn) => fn());
 }
 
+/** What the account wouldn't take, and how it was then: it isn't sent again until it has changed. */
+const refused = new Map<string, number>();
+
 async function pushChanged(uid: string): Promise<void> {
+  let left = false;
   for (const c of allCircuits()) {
     if (c.owner !== uid || !(c.dirty || pictureToSend(c))) continue;
+    if (refused.get(c.id) === c.rev) {
+      left = true;
+      continue;
+    }
     // A circuit with nothing on it yet waits until it has something.
     const doc = rawCircuit(c.id) as Partial<Record<'boards' | 'parts' | 'wires', unknown[]>> | null;
     if (!doc || (!doc.boards?.length && !doc.parts?.length && !doc.wires?.length)) continue;
@@ -361,6 +369,13 @@ async function pushChanged(uid: string): Promise<void> {
       await pushOne(c.id);
     } catch (e) {
       const text = e instanceof Error ? e.message : '';
+      // The database's own check on a circuit, which is how big it is: the others can still go.
+      if (/violates check constraint/.test(text)) {
+        left = true;
+        refused.set(c.id, c.rev);
+        onProblem(`“${c.name}” is too big for your account. It’s still in this browser`);
+        continue;
+      }
       if (e instanceof NoRoom || /Too many|most circuits|limit/i.test(text)) {
         if (trouble !== 'refused') onProblem(text);
         setTrouble('refused');
@@ -371,7 +386,7 @@ async function pushChanged(uid: string): Promise<void> {
       return;
     }
   }
-  setTrouble(null);
+  setTrouble(left ? 'refused' : null);
 }
 
 let running: Promise<void> | null = null;

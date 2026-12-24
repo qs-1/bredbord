@@ -285,6 +285,25 @@ describe('a circuit from a newer version of the app', () => {
   });
 });
 
+describe('a circuit too big for the account', () => {
+  it('doesn’t keep the others out of it, and is said once', async () => {
+    account.refuses = (row) => row.title === 'Huge';
+    const huge = circuits.addCircuit({ ...board('w1'), name: 'Huge' })!;
+    circuits.addCircuit({ ...board('w1'), name: 'After' });
+    await sync.syncNow();
+    await sync.syncNow();
+    expect(account.rows.map((r) => r.title)).toEqual(['After']);
+    expect(problems).toEqual(['“Huge” is too big for your account. It’s still in this browser']);
+    expect(sync.syncTrouble()).toBe('refused');
+    // Made smaller, it goes.
+    account.refuses = null;
+    circuits.saveCircuit(huge.id, { ...board('w2'), name: 'Huge' });
+    await sync.syncNow();
+    expect(account.rows).toHaveLength(2);
+    expect(sync.syncTrouble()).toBeNull();
+  });
+});
+
 describe('when the account can’t be written over', () => {
   it('and there’s no room for the other device’s version, nothing goes up and it says why', async () => {
     const mine = circuits.addCircuit(board('w1'))!;
