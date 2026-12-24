@@ -1,4 +1,4 @@
-// Makes the examples with a program on a Nano or a Pico, and the one on the bench instruments. Not used by the app at
+// Makes the examples with a program on a Nano, a Pico or an ESP32, and the one on the bench instruments. Not used by the app at
 // run time: tests/projects.test.ts writes the files when run with MAKE_EXAMPLES=1, and checks they work.
 
 import type { CircuitDoc, PartDoc, WireColor } from '../../../engine/circuit';
@@ -85,6 +85,18 @@ export const weatherStation = (program: Program): CircuitDoc =>
     .join('e49', 'GP17', 'yellow')
     .join('e50', 'T-', 'black')
     .join('e51', 'T+', 'red')
+    .finish();
+
+export const wifiLamp = (program: Program): CircuitDoc =>
+  // Its light in front, clear of the page beside it.
+  new Builder('WiFi lamp')
+    .brain('esp32', 2, program)
+    .join('5V', 'B+', 'red')
+    .join('GND', 'B-', 'black')
+    .part('pixels-ws2812-16', 'j33 j34 j35 j36')
+    .join('j33', 'B-', 'black')
+    .join('j34', 'P13', 'green')
+    .join('j35', 'B+', 'red')
     .finish();
 
 /**

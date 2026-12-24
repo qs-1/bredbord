@@ -4,7 +4,14 @@
 import { BOARD_LENGTH, BOARD_WIDTH, boardSpec, type RailName } from '../../../engine/breadboard';
 import { holeKey, type CircuitDoc, type HoleRef, type PartDoc, type WireColor } from '../../../engine/circuit';
 import { LaneRouter } from '../../../engine/autoroute';
-import { dipFootprint, dipPinHoles, NANO_PIN_NAMES, PARTS, PICO_PIN_NAMES } from '../../../engine/parts';
+import {
+  dipFootprint,
+  dipPinHoles,
+  NANO_PIN_NAMES,
+  PARTS,
+  ESP32_PIN_NAMES,
+  PICO_PIN_NAMES,
+} from '../../../engine/parts';
 import { coveredHoles } from '../../../view/covered';
 
 const spec = boardSpec('bb830');
@@ -40,9 +47,9 @@ export class Builder {
     return this;
   }
 
-  /** The Nano or the Pico, its left end in column `col` (from 1): its pins can be named from then on. */
-  brain(def: 'nano' | 'pico', col: number, extra: Partial<PartDoc>): this {
-    const names = def === 'nano' ? NANO_PIN_NAMES : PICO_PIN_NAMES;
+  /** The Nano, the Pico or the ESP32, its left end in column `col` (from 1): its pins can be named from then on. */
+  brain(def: 'nano' | 'pico' | 'esp32', col: number, extra: Partial<PartDoc>): this {
+    const names = { nano: NANO_PIN_NAMES, pico: PICO_PIN_NAMES, esp32: ESP32_PIN_NAMES }[def];
     const holes = dipPinHoles(dipFootprint(PARTS[def])!, col - 1, false).map((p) => `${p.row}${p.col + 1}`);
     names.forEach((name, i) => {
       const [short] = name.split('/');
