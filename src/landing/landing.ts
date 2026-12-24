@@ -717,15 +717,25 @@ async function main(): Promise<void> {
   lenis?.on('scroll', () => (dirty = true));
   if (still) addEventListener('scroll', () => (dirty = true), { passive: true });
   let prev = performance.now();
-  // Once they're out, the loose parts keep the board drawing, but not while it's scrolled out of sight.
-  let onScreen = true;
-  new IntersectionObserver(([e]) => (onScreen = e.isIntersecting)).observe(canvas);
+  // Once they're out, the loose parts keep the board drawing, but not while they and it are scrolled out of sight. The
+  // canvas never is: it's behind the whole page.
+  const edge = new THREE.Vector3();
+  const inSight = (): boolean => {
+    follow();
+    // With room for its shadow, and for how it stands out as it turns.
+    edge.set(0, LIFT, Math.max(LZ, strays.lowest)).project(cam);
+    return edge.y < 1;
+  };
+  let seen = true;
   const loop = (t: number): void => {
     lenis?.raf(t);
     clock.step((t - prev) / 1000);
-    if (onScreen && strays.step((t - prev) / 1000)) dirty = true;
+    const was = seen;
+    seen = inSight();
+    if (seen && strays.step((t - prev) / 1000)) dirty = true;
     prev = t;
-    if (dirty) draw();
+    // Once more as it goes, to leave nothing of it behind.
+    if (dirty && (seen || was)) draw();
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

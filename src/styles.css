@@ -3303,8 +3303,7 @@ a.primary {
   outline: 1.5px solid var(--ink-2);
   outline-offset: -1.5px;
 }
-.acct-b.pic svg,
-.acct-me svg {
+.acct-b.pic svg {
   display: block;
   width: 36px;
   height: 27px;
@@ -3336,19 +3335,6 @@ a.primary {
   outline: 0;
   border-radius: 0;
   background: none;
-}
-.acct-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.acct-head h3 {
-  margin: 0;
-}
-.acct-me svg {
-  width: 48px;
-  height: 36px;
 }
 .acct .flabel {
   display: block;

@@ -37,6 +37,8 @@ import { SupplyLayer, supplyObstacles, type SupplyKnob } from '../view/supply';
 import { MeterLayer, meterObstacles } from '../view/meter';
 import { ScopeLayer, scopeObstacle, type ScopeControl } from '../view/scope';
 import { GeneratorLayer, generatorObstacles, type GeneratorControl } from '../view/generator';
+import { DressThread } from '../view/dress-thread';
+import DressWorker from '../view/dress-worker?worker&inline';
 import { WireLayer, type Obstacle } from '../view/wires';
 import { obstaclesMeet } from '../view/routing';
 import { coveredHoles } from '../view/covered';
@@ -169,6 +171,8 @@ export class SceneSync {
   private generatorDocs = new Map<Id, GeneratorDoc>();
   private parts = new Map<Id, PartEntry>();
   private layoutSignature = '';
+  /** Whether the shadows are painted for everything as it is now. */
+  private shaded = false;
   /** What `covered` was last worked out from: the boards and every part where it is. */
   private coveredSignature = '';
   private pressed: ReadonlySet<Id> = new Set();
@@ -177,6 +181,8 @@ export class SceneSync {
   private hidden: Id | null = null;
   /** Called when a part is hidden for dragging or shown again. */
   onHiddenChange: (() => void) | null = null;
+  /** Called when wires have come to lie elsewhere some time after the edit that moved them. */
+  onWiresSettled: (() => void) | null = null;
   private readonly surface = new THREE.Plane(new THREE.Vector3(0, 1, 0), -H);
 
   /** Which circuit is on the desk: the store counts them. */
@@ -190,6 +196,10 @@ export class SceneSync {
     private readonly view: View,
     private readonly store: Store,
   ) {
+    this.wires.dressWith(new DressThread(() => new DressWorker()), () => {
+      view.invalidateShadows();
+      this.onWiresSettled?.();
+    });
     view.world.add(this.batcher.group, this.wires.group);
     view.world.add(this.supplies.group, this.meters, this.scopes, this.generators.group);
     this.connectivity = new Connectivity(store.doc);
@@ -299,13 +309,14 @@ export class SceneSync {
     ].join('/');
     if (layout !== this.layoutSignature) {
       this.layoutSignature = layout;
+      this.shaded = false;
       this.layoutVersion++;
       const boardPieces = doc.boards.map((b) => boardPiece(b.type, b.x, b.z, b.turned));
       this.batcher.rebuild([...boardPieces, ...shown.flatMap((e) => e.pieces)]);
     }
 
     this.obstacles = obstacles;
-    this.wires.update(
+    const relaid = this.wires.update(
       doc.wires.filter((w) => w.id !== this.hidden),
       (r) => this.holeWorld(r),
       obstacles,
@@ -322,6 +333,9 @@ export class SceneSync {
       this.coveredSignature = coveredSignature;
       this.covered = coveredHoles(doc, solids);
     }
+    // Most edits move nothing: a name, a value, a program's own saving.
+    if (this.shaded && !relaid) return this.view.invalidate();
+    this.shaded = true;
     this.view.setShadowBounds(this.boardsBox());
     this.view.invalidateShadows();
   }
@@ -336,6 +350,7 @@ export class SceneSync {
     this.lying = lying;
     for (const layer of [this.supplies, this.scopes, this.generators]) layer.lay(lying, this.tipped);
     if (!this.tips) return this.view.turnShadows(null);
+    this.shaded = false;
     // From here on everything is where it's going, but for how it's drawn.
     this.wires.startSwing();
     this.view.turnShadows(() => this.sync());

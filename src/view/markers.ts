@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { BOARD_LAYER } from './lens';
-import { themed } from './materials';
+import { inked } from './materials';
 
 const LIFT = 0.05;
 
@@ -72,15 +72,15 @@ function splitSquareRing(inner: number, outer: number): THREE.BufferGeometry {
 export class Markers {
   readonly group = new THREE.Group();
   private readonly hover = new THREE.Mesh(squareRing(1.05, 1.5));
-  private readonly start = new THREE.Mesh(squareRing(0, 1.2), themed(flat(0.85), 'mark'));
+  private readonly start = new THREE.Mesh(squareRing(0, 1.2), inked(flat(0.85), 'mark'));
   private readonly tones: Record<MarkerTone, THREE.Material> = {
-    ok: themed(flat(1), 'mark'),
-    bad: themed(flat(1), 'danger'),
-    info: themed(flat(0.9), 'mark'),
+    ok: inked(flat(1), 'mark'),
+    bad: inked(flat(1), 'danger'),
+    info: inked(flat(0.9), 'mark'),
   };
   private readonly netGeometry = splitSquareRing(0.86, 1.14);
   private readonly netMaterials: Record<NetLevel, THREE.MeshBasicMaterial> = {
-    none: themed(flat(0.5), 'mark'),
+    none: inked(flat(0.5), 'mark'),
     high: Object.assign(flat(0.75), { color: new THREE.Color(HIGH) }),
     low: Object.assign(flat(0.6), { color: new THREE.Color(LOW) }),
     floating: Object.assign(flat(0.7), { color: new THREE.Color(0xf59e0b) }),
@@ -157,9 +157,10 @@ export class ProbePins {
   readonly group = new THREE.Group();
   private key = '';
 
-  set(points: readonly (THREE.Vector3 | null)[]): void {
+  /** Puts them there; true if they weren't already. */
+  set(points: readonly (THREE.Vector3 | null)[]): boolean {
     const key = points.map((p) => (p ? `${p.x},${p.z}` : '-')).join(';');
-    if (key === this.key) return;
+    if (key === this.key) return false;
     this.key = key;
     this.group.clear();
     points.forEach((p, i) => {
@@ -173,5 +174,6 @@ export class ProbePins {
       pin.traverse((o) => (o.castShadow = true));
       this.group.add(pin);
     });
+    return true;
   }
 }

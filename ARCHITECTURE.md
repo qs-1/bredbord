@@ -48,6 +48,8 @@ this version doesn't know can be looked at and run, but is never saved over.
 - Wires (`src/view/wires.ts`, `routing.ts`) are laid in straight lanes, side by side in bundles
   (`harness.ts`, with `separate.ts` to space them), and hop over whatever they cross, or go under what stands
   high enough. Leads to the bench instruments are loose, and have their own way of lying (`leads.ts`).
+  Where there are many, an edit doesn't wait for that: they keep the lanes they have, with a new one laid on top, till a
+  thread has worked out how they all lie (`dress-thread.ts`). It comes to the same as working it out at once.
 - Sensors, screens, motors and the like are _modules_ (`src/view/modules/`): each a file with its shapes, the room it
   takes, what moves or lights up on it, and what can be pressed. One that lies on the desk beside the board has a lead,
   and a version of itself for behind the board.
@@ -88,6 +90,12 @@ this version doesn't know can be looked at and run, but is never saved over.
   browser, not in the circuit.
 - Shaders for things that aren't on the desk yet are compiled from a sample of everything
   (`sample.ts`) while the page is idle. A new kind of material should be in it.
+- Every shader is asked for before the first picture (`View.warmUp`, `warm.ts`), those the shadows are painted with too:
+  one that isn't ready holds the page up as it's first used. `renderer.info.programs` lists them, for checking that
+  nothing drawn in a new way has been missed.
+- The soft shadows take dozens of passes, so they're painted again only for what moves: `SceneSync.sync` asks when a
+  board, part, instrument or wire has, and a module's `update` says `'moved'` for what's moved by hand. A name, a value
+  or a servo turning paints none.
 
 ## Tools
 

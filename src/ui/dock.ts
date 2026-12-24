@@ -15,14 +15,15 @@ import type { Tools } from '../app/tools/tools';
 import { BusTrace, type BusViewMode } from '../engine/busview';
 import { holeKey, type Id, type ProbeDoc } from '../engine/circuit';
 import { Decoder, READS, roleAt, type Piece, type Role } from '../engine/decode';
-import { CHIP_MODELS, LOGIC_HIGH, LOGIC_LOW, type BusRecord } from '../engine/sim/chips';
+import { CHIP_MODELS, type BusRecord } from '../engine/sim/chips';
 import { PROBE_COLORS } from '../view/markers';
 import { arrived, FOLLOWING, scrolled, type Follow } from './busfollow';
 import { $, el, setText } from './dom';
 import { levelOf } from './hover';
 import { icon, paintIcons } from './px';
 import { probeRef } from './refs';
-import { readSetting, writeSetting } from './settings';
+import { readSetting, writeSetting } from '../app/settings';
+import { comeBy, drawTrace } from './trace';
 
 /** A probe's colour, as its head on the desk, for CSS and the canvas. */
 const probeCss = (i: number): string => `#${PROBE_COLORS[i % PROBE_COLORS.length].toString(16).padStart(6, '0')}`;
@@ -61,14 +62,8 @@ export function formatTick(t: number, step: number): string {
 
 /** What a trace read at time `t` (NaN before it starts). */
 function valueAt(trace: Trace, t: number): number {
-  let lo = 0;
-  let hi = trace.t.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (trace.t[mid] <= t) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo > 0 ? trace.v[lo - 1] : NaN;
+  const n = comeBy(trace.t, t);
+  return n > 0 ? trace.v[n - 1] : NaN;
 }
 
 /** What a wire can be read as, for the menu in its lane: worked out by itself, or picked. */
@@ -800,7 +795,8 @@ export class Dock {
         g.fillText(MISSING[missing]!, 8, top + LANE + 11);
       }
       const trace = this.sim.traces.get(p.id);
-      if (trace?.t.length) this.trace(trace, start, end, xOf, top + 9, top + 31, top + 20, probeCss(i));
+      if (trace?.t.length)
+        drawTrace(g, trace, start, end, xOf, { high: top + 9, low: top + 31, middle: top + 20 }, probeCss(i));
     });
     if (!this.sim.isOn && !probes.some((p) => this.sim.traces.get(p.id)?.t.length)) {
       g.font = canvasFont('ui', 400, 12.5);
@@ -916,66 +912,5 @@ export class Dock {
     if (!this.charWidth || !document.fonts.check(canvasFont('code', 400, 11)))
       this.charWidth = this.g.measureText('0').width;
     return this.charWidth;
-  }
-
-  /** A lane in its probe's colour: high at the top, low at the bottom, in between half way, highs shaded, loose dashed through the middle. */
-  private trace(
-    trace: Trace,
-    start: number,
-    end: number,
-    xOf: (t: number) => number,
-    yh: number,
-    yl: number,
-    ym: number,
-    color: string,
-  ): void {
-    const g = this.g;
-    const { t, v } = trace;
-    const yOf = (x: number): number => (x >= LOGIC_HIGH ? yh : x <= LOGIC_LOW ? yl : ym);
-    let k = 0;
-    while (k + 1 < t.length && t[k + 1] <= start) k++;
-    if (t[k] > end) return;
-    const loose: [number, number][] = [];
-    // Highs shaded, and the line drawn, in the probe's colour.
-    g.fillStyle = `${color}1f`;
-    for (let j = k; j < t.length && t[j] <= end; j++) {
-      if (!(v[j] >= LOGIC_HIGH)) continue;
-      const a = Math.max(0, xOf(t[j]));
-      const b = Math.min(xOf(end), j + 1 < t.length ? xOf(t[j + 1]) : xOf(end));
-      if (b > a) g.fillRect(a, yh, b - a, yl - yh);
-    }
-    g.strokeStyle = color;
-    g.lineWidth = 1.5;
-    g.lineJoin = 'miter';
-    g.beginPath();
-    let drawing = false;
-    let lastX = -Infinity;
-    for (; k < t.length && t[k] <= end; k++) {
-      const x0 = Math.max(0, xOf(t[k]));
-      const x1 = Math.min(xOf(end), k + 1 < t.length ? xOf(t[k + 1]) : xOf(end));
-      if (x1 < 0) continue;
-      if (!Number.isFinite(v[k])) {
-        loose.push([x0, x1]);
-        drawing = false;
-        continue;
-      }
-      const y = yOf(v[k]);
-      if (!drawing) g.moveTo(x0, y);
-      else g.lineTo(x0, y);
-      if (x1 - lastX >= 0.5 || k + 1 >= t.length) g.lineTo(x1, y);
-      lastX = x1;
-      drawing = true;
-    }
-    g.stroke();
-    if (!loose.length) return;
-    g.strokeStyle = '#7b756b';
-    g.setLineDash([3, 3]);
-    g.beginPath();
-    for (const [a, b] of loose) {
-      g.moveTo(a, ym);
-      g.lineTo(b, ym);
-    }
-    g.stroke();
-    g.setLineDash([]);
   }
 }

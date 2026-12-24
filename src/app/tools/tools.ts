@@ -61,7 +61,7 @@ import {
 } from '../../engine/scope';
 import { GENERATOR_SIZE, wavesOf } from '../../engine/generator';
 import { SUPPLY_SIZE } from '../../engine/supply';
-import { writeFlag } from '../../ui/settings';
+import { writeFlag } from '../settings';
 import type { ScreenTag } from '../../ui/tags';
 import { buildPart, buttonCapAt, potKnobAt, powerJumperAt, pushKnobAt, slideLeverAt } from '../../view/components';
 import { facingOf } from '../../view/facing';
@@ -717,6 +717,7 @@ export class Tools {
     view.onCameraChange(() => this.refresh());
     // The camera can be there before the instruments have settled, and what's drawn round one goes by how it lies.
     view.onTurn((_, done) => done && this.refresh());
+    sync.onWiresSettled = () => this.refresh();
     store.subscribe(() => {
       if (this.selection && !this.exists(this.selection)) this.selection = null;
       if (this.group.some((g) => !this.exists(g))) this.setGroup(this.group.filter((g) => this.exists(g)));
@@ -965,11 +966,6 @@ export class Tools {
     this.refresh();
   }
 
-  /** Sets the value the next part of this kind gets, without picking it up. */
-  rememberValue(def: PartDef, value: number | undefined): void {
-    if (value !== undefined) this.values.set(def.id, value);
-  }
-
   /** Value (ohms, farads) the next part of this kind gets. */
   valueFor(def: PartDef): number | undefined {
     return this.values.get(def.id) ?? defaultValue(def);
@@ -1045,13 +1041,6 @@ export class Tools {
     else this.sim.setPaused(!this.sim.isPaused);
   }
 
-  /** L: wires show the logic level they carry while the circuit runs. */
-  toggleLevels(): void {
-    const on = !this.sim.wireLevels;
-    this.sim.setWireLevels(on);
-    if (on && !this.sim.isOn) this.toast('Wire levels show while it runs');
-  }
-
   /** Full stop: pauses and runs the circuit on to the next moment anything in it switches. Starts it first if it's off. */
   step(): void {
     if (!this.sim.isOn && !this.sim.setRunning(true)) this.toast('No power: add a power module, bench supply or Nano');
@@ -1076,10 +1065,6 @@ export class Tools {
     this.store.update((doc) => {
       doc.probes = (doc.probes ?? []).filter((p) => p.id !== id);
     });
-  }
-
-  clearProbes(): void {
-    if (this.store.doc.probes?.length) this.store.update((doc) => void (doc.probes = []));
   }
 
   /** R: flip or turn the part being placed, flip the selected part in its own holes, or turn the selected board. */
@@ -1281,13 +1266,6 @@ export class Tools {
         ...doc.wires.map((w) => ({ kind: 'wire' as const, id: w.id })),
       ].filter((g) => this.groupable(g)),
     );
-    this.refresh();
-  }
-
-  /** Rebuilds highlight boxes and sleeves after the theme's colours changed. */
-  restyle(): void {
-    this.highlights.restyle();
-    this.sync.wires.restyle();
     this.refresh();
   }
 
@@ -3757,7 +3735,7 @@ export class Tools {
 
   // ---- feedback ----
 
-  private refresh(): void {
+  refresh(): void {
     // A bend let go of, however that came about: its wire settles in among the others.
     if (this.gesture?.kind !== 'bend') this.sync.wires.hold(null);
     const ray = this.pointerInside ? this.view.rayFrom(this.ndc) : null;
@@ -3894,7 +3872,8 @@ export class Tools {
     this.markers.setStart(start ? this.placeOf(start) : null);
     const net = marked ? this.sync.connectivity.members(marked.ref) : [];
     this.markers.setNet(net.map((r) => this.sync.holeWorld(r)).filter((v): v is THREE.Vector3 => !!v));
-    this.probePins.set((this.store.doc.probes ?? []).map((p) => this.sync.holeWorld(p.at)));
+    const probed = (this.store.doc.probes ?? []).map((p) => this.sync.holeWorld(p.at));
+    if (this.probePins.set(probed)) this.view.invalidateShadows();
     // While the circuit runs, the connected holes show the logic level like a probe would.
     const v = marked && this.sim.result.live ? this.sim.result.volts(marked.ref) : null;
     const level = v === null ? null : logicLevel(v);

@@ -795,10 +795,3 @@ export class MeterLayer extends THREE.Group {
     }
   }
 }
-
-export function meterPreview(): THREE.Group {
-  const model = new MeterModel();
-  model.setMode('dcv');
-  model.setInputs({ volts: 5, amps: 0, hertz: 0 });
-  return model.root;
-}

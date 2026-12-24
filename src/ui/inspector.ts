@@ -69,7 +69,7 @@ import { syncSelect } from './menus';
 import { still } from './motion';
 import { icon, paintIcons, WIRE_CSS } from './px';
 import { levelOf } from './hover';
-import { readFlag, writeFlag } from './settings';
+import { readFlag, writeFlag } from '../app/settings';
 import { generatorRef, meterRef, nextRef, partRef, scopeRef, supplyRef, wireRef } from './refs';
 import { scopeCard } from './scope-card';
 import { aboutPart } from './about';

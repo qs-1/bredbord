@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
 import { LIGHT_DIRECTION, tinMaterial } from './materials';
+import { ask, casters, wearing } from './warm';
 
 /** Only the passes that draw the shadow map see lights on this layer (desk.ts has 30 and 31). */
 const PROBE_LAYER = 29;
@@ -557,6 +558,8 @@ export class Grounding {
     this.heightCamera.layers.set(HEIGHT_LAYER);
     this.probe.castShadow = true;
     this.probe.layers.set(PROBE_LAYER);
+    // It lights nothing there, but three.js would make its shadow maps' shaders once more for a pass with no light at all.
+    this.probe.layers.enable(HEIGHT_LAYER);
     this.probeCamera.layers.set(PROBE_LAYER);
     this.probe.shadow.camera.layers.enable(PROBE_LAYER);
     scene.add(this.probe, this.probe.target);
@@ -727,6 +730,25 @@ export class Grounding {
   private restart(): void {
     this.at = 0;
     this.stale = false;
+  }
+
+  /** Asks for the shaders the picture is painted with, and those of the shadow maps. */
+  warmUp(scene: THREE.Scene, view: THREE.Camera): Promise<unknown> {
+    const r = this.renderer;
+    const spot = new THREE.InstancedMesh(this.spillQuad, this.spillMaterial, 1);
+    spot.setColorAt(0, new THREE.Color());
+    const heights = ask(r, wearing(scene, this.heightMaterial), this.heightCamera, scene, this.heights);
+    // three.js draws shadow maps without the fog, and with the lights of whatever it drew before: the view's or the probe.
+    const { fog } = scene;
+    scene.fog = null;
+    const shadows = [this.probeCamera, view].map((c) => ask(r, casters(scene), c, scene, this.nothing));
+    scene.fog = fog;
+    return Promise.all([
+      heights,
+      ...shadows,
+      ask(r, spot, this.quadCamera, this.spillScene, this.spillTarget),
+      ask(r, this.gatherScene, this.quadCamera, this.gatherScene, this.next.target),
+    ]);
   }
 
   /** Whether there's more of the picture to paint. */

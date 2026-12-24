@@ -323,11 +323,3 @@ export class SupplyLayer {
     return pointOn(at, S, SUPPLY_TERMINALS[name], tipped);
   }
 }
-
-/** A supply on its own, for the parts panel picture. */
-export function supplyPreview(): THREE.Group {
-  const model = new SupplyModel();
-  model.place({ id: '', x: 0, z: 0, volts: 5, limit: 1 });
-  model.show({ on: true, volts: 5, amps: 0.25, cc: false });
-  return model.group;
-}

@@ -6,8 +6,8 @@
 
 import * as THREE from 'three';
 import { GROUND_GLSL, groundUniforms } from './grounding';
-import type { Theme } from './materials';
 import { deskTexture } from './textures';
+import { ask } from './warm';
 
 const SIZE = 6000;
 const ROUGHNESS = 0.94;
@@ -80,7 +80,7 @@ const LIGHT_LAYER = 30;
 
 export class Desk {
   readonly mesh: THREE.Mesh;
-  private readonly material = new THREE.MeshBasicMaterial();
+  private readonly material = new THREE.MeshBasicMaterial({ map: deskTexture() });
   // No mipmaps, like the shadow map itself: they'd fade thin shadows (along a board's foot) seen at a glancing angle.
   private readonly shadowTarget = new THREE.WebGLRenderTarget(1, 1, {
     format: THREE.RedFormat,
@@ -112,6 +112,7 @@ export class Desk {
   private readonly shadowCamera = new THREE.PerspectiveCamera();
   private readonly lightCamera = new THREE.PerspectiveCamera();
   private readonly uniforms: Record<string, THREE.IUniform>;
+  private readonly table: THREE.Mesh;
   private lightStale = true;
 
   constructor(
@@ -146,7 +147,7 @@ export class Desk {
     key.layers.enable(LIGHT_LAYER);
     fill.layers.enable(LIGHT_LAYER);
     this.lightCamera.layers.set(LIGHT_LAYER);
-    const table = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.tableMaterial());
+    const table = (this.table = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.tableMaterial()));
     table.frustumCulled = false;
     table.layers.set(LIGHT_LAYER);
 
@@ -208,15 +209,17 @@ export class Desk {
     scene.add(this.mesh, table);
   }
 
-  setTheme(theme: Theme): void {
-    this.material.map = deskTexture(theme);
-    this.material.needsUpdate = true;
-    this.lightStale = true;
-  }
-
   /** The graphics card lost what was drawn into the light and shadow pictures: draw them again. */
   redrawAll(): void {
     this.lightStale = true;
+  }
+
+  /** Asks for the shaders `prepare` needs. */
+  warmUp(scene: THREE.Scene): Promise<unknown> {
+    return Promise.all([
+      ask(this.renderer, this.table, this.lightCamera, scene, this.lightTarget),
+      ask(this.renderer, this.shadowScene, this.quadCamera, this.shadowScene, this.shadowTarget),
+    ]);
   }
 
   /** Brings the desk's shadows and light up to date. Call before each render. */

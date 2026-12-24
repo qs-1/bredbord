@@ -296,6 +296,11 @@ export class Strays {
     return this.out;
   }
 
+  /** How far down the page the lowest of them reaches, mm at the height they float at. */
+  get lowest(): number {
+    return this.strays.reduce((z, s) => Math.max(z, s.pos.y + s.r), -Infinity);
+  }
+
   /** The page's edges again, when the window changes size. */
   resize(view: View): void {
     const halfZ = Math.tan(THREE.MathUtils.degToRad(view.cam.fov / 2)) * (view.cam.position.y - PLANE);

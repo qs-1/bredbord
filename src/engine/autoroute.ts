@@ -314,12 +314,6 @@ export class LaneRouter {
     this.overBox(x0, x1, z0, z1, cost);
   }
 
-  /** Marks holes the caller has filled itself (parts placed after the router was made). */
-  occupy(ref: HoleRef): void {
-    const n = this.where.get(holeKey(ref));
-    if (n !== undefined) this.occupyNode(n);
-  }
-
   /** The other wire running alongside `n`, close enough to touch (on a neighbouring lane, the same way), or 0. */
   private crowdedBy(n: number): number {
     const i = n % this.nx;

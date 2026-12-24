@@ -47,8 +47,12 @@ export interface Going {
 /** The part of a module that moves, shows or lights up: one for each on the desk, in the module's own frame. */
 export interface Live {
   readonly object: THREE.Object3D;
-  /** Brings it up to date; true if it looks any different. Called every frame, so it's to be quick when nothing has. */
-  update(now: Going): boolean;
+  /**
+   * Brings it up to date; true if it looks any different, or 'moved' if its shadow is to be painted again too: that's
+   * for what's moved by hand, now and then, as a motor's would never be done. Called every frame, so it's to be quick
+   * when nothing has.
+   */
+  update(now: Going): boolean | 'moved';
   /** The light it throws on what's round it, in the module's own frame. */
   lights?(): SpillLight[];
   /** Its LEDs with a lens, and how bright each is: drawn lit as all LEDs are (see glow.ts). */

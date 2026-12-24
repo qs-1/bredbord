@@ -47,9 +47,6 @@ export function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
 }
 
-/** A 0xRRGGBB colour as CSS. */
-export const cssColor = (n: number): string => `#${n.toString(16).padStart(6, '0')}`;
-
 /** A number in upper-case hex, padded to `digits`. */
 export const hexDigits = (n: number, digits: number): string => n.toString(16).toUpperCase().padStart(digits, '0');
 

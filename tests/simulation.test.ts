@@ -4,11 +4,10 @@ import { Simulation } from '../src/app/simulation';
 import type { SceneSync } from '../src/app/scene-sync';
 import { Store } from '../src/app/store';
 import { HINT_AFTER } from '../src/engine/check';
-import type { CircuitDoc, GeneratorDoc, MeterDoc, WireDoc } from '../src/engine/circuit';
+import type { CircuitDoc, GeneratorDoc, MeterDoc } from '../src/engine/circuit';
 import { Connectivity } from '../src/engine/netlist';
-import { LOGIC_HIGH, type ChipIO, type ChipState } from '../src/engine/sim/chips';
+import { LOGIC_HIGH, logicLevel, type ChipIO, type ChipState } from '../src/engine/sim/chips';
 import type { View } from '../src/view/view';
-import type { WireLevel } from '../src/view/wires';
 import { Bench, h, pinHole, rail, railNear, sameStrip } from './helpers/bench';
 
 /** The desk's running circuit, with nothing drawn: what's drawn is only asked where things are. */
@@ -17,11 +16,9 @@ function desk(doc: CircuitDoc): {
   sim: Simulation;
   /** Picks a part or a wire up, or puts it down. */
   carry: (id: string | null) => void;
-  levels: () => Map<string, WireLevel>;
 } {
   const store = new Store(doc);
   let hidden: string | null = null;
-  let level: ((w: WireDoc) => WireLevel) | null = null;
   const sync = {
     connectivity: new Connectivity(store.doc),
     layoutVersion: 0,
@@ -29,7 +26,6 @@ function desk(doc: CircuitDoc): {
     setPressed: () => {},
     partMatrix: () => null,
     isHidden: (id: string) => id === hidden,
-    wires: { showLevels: (fn: typeof level) => ((level = fn), false) },
     supplies: { show: () => {} },
     meters: { show: () => {} },
     scopes: { show: () => {} },
@@ -49,7 +45,6 @@ function desk(doc: CircuitDoc): {
       hidden = id;
       sync.onHiddenChange!();
     },
-    levels: () => new Map(store.doc.wires.map((w) => [w.id, level!(w)])),
   };
 }
 
@@ -251,7 +246,7 @@ describe('the running circuit on the desk', () => {
     expect(sim.result.problems.map((p) => !!p.hint)).toEqual([false, false, true]);
   });
 
-  it('shows a TTL output lighting an LED straight off it as high, on wires and at a breakpoint', () => {
+  it('counts a TTL output lighting an LED straight off it as high', () => {
     // One gate drives an LED with no resistor, which holds its output at 1.8 V.
     const b = new Bench().chip('u', '74LS04', 20);
     const at = (pin: number): string => sameStrip(pinHole('74LS04', 20, pin));
@@ -259,19 +254,18 @@ describe('the running circuit on the desk', () => {
     b.wire(at(1), 'a40');
     b.wire(at(2), 'a50').part('led', 'led-red', ['b50', railNear('T-', 50)]);
     b.toRail(at(3), 'B-', 30);
-    const line = b.doc.wires.find((w) => w.b.hole === 'a50')!.id;
-    const { store, sim, levels } = desk(b.doc);
+    const { store, sim } = desk(b.doc);
+    const level = (hole: string) => logicLevel(sim.result.volts(h(hole))!);
     sim.setRunning(true);
-    sim.setWireLevels(true);
     expect(sim.result.volts(h('a50'))).toBeLessThan(0.5);
-    expect(levels().get(line)).toBe('L');
+    expect(level('a50')).toBe('low');
     sim.press('btn');
     expect(sim.result.volts(h('a50'))).toBeGreaterThan(1.75);
     expect(sim.result.volts(h('a50'))).toBeLessThan(1.95);
-    expect(levels().get(line)).toBe('H');
+    expect(level('a50')).toBe('high');
     // An open input sits at 1.6 V: neither.
     store.update((d) => d.wires.push({ id: 'open', a: h(at(9)), b: h('j55'), color: 'blue' }));
-    expect(levels().get('open')).toBe('Z');
+    expect(level('j55')).toBe('between');
   });
 
   it('says what’s wrong once it has lasted, with nothing in the circuit ticking', () => {

@@ -62,13 +62,6 @@ export function isBoardType(type: string): type is BoardType {
 export const isRailStrip = (type: BoardType): boolean =>
   !!railStrip(type) || (pieceOf(type)?.piece ?? 'core') !== 'core';
 
-/** The kinds of board that can be put on the desk, in the order they're offered. */
-/**
- * 'core-bb830' is the no-rails board: a BB830's body, the same as one with both rails taken off. The
- * power rail is a BB830's top rail on its own (it can be switched to a BB400's).
- */
-export const DESK_BOARDS: readonly BoardType[] = ['bb830', 'core-bb830', 'bb400', 'mini', 'strip-bb830-top'];
-
 /** Holes along each row of a rail on its own: a BB830's 50 by default, in fives. */
 export const RAIL_HOLES = { min: 10, max: 100, step: 5, normal: 50 } as const;
 /** A rail on its own: which way it runs and how many holes a row, or null for any other board. */

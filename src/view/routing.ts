@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H } from '../engine/breadboard';
+import type { Dresser } from './dress-thread';
 import { dress, LANE, type Block, type Dressed, type Post } from './harness';
 
 type V = THREE.Vector3;
@@ -54,6 +55,12 @@ const RING = 5;
 const PASSES = 24;
 /** Most times over one wire is raised over what it still runs into: often, where tall parts stand close together. */
 const CLIMBS = 24;
+/** With this many wires or more they're dressed on another thread, where there is one. Fewer take no time to speak of. */
+const MANY = 40;
+/** How many of the ways the wires were last dressed are kept, for undo and redo to go back to. */
+const KEPT = 6;
+/** Added to a wire's ranks, puts it over all that aren't. */
+const ON_TOP = 10;
 /** Points per chunk of a plan, for finding the stretches of two wires that come near each other. */
 const CHUNK = 16;
 
@@ -859,16 +866,25 @@ export class Router {
    * that changes. A wire routed twice (in a ring of wires under each other) keeps both.
    */
   private last = new Map<string, Worked[]>();
-  /** The wires on the board as last dressed, and all that was worked out from. */
-  private dressed: { key: string; parts: string; given: string[]; wires: (Dressed | null)[] } = {
-    key: '',
-    parts: '',
-    given: [],
-    wires: [],
-  };
+  /** The wires on the board as last dressed. */
+  private dressed: Dressing = { key: '', parts: '', given: [], wires: [] };
+  /** That one and those before it, the last one first. */
+  private lately: Dressing[] = [];
+  /** What the wires are being dressed for on another thread; '' for nothing. */
+  private asked = '';
   private marks = new Map<string, Mark[]>();
-  /** The legs each dressed wire goes round. A wire is dressed again when any leg moves. */
+  /** The legs each dressed wire goes round, with the parts as `legsOf` says. */
   private legs = new WeakMap<Dressed, Post[]>();
+  private legsOf = '';
+
+  /**
+   * With a `dresser`, many wires are dressed in its time: they lie where they lay till then, and `again` is called for
+   * them to be routed again. Without one they're dressed there and then.
+   */
+  constructor(
+    private readonly dresser: Dresser | null = null,
+    private readonly again: () => void = () => undefined,
+  ) {}
 
   route(wires: readonly RouteInput[], obstacles: readonly Obstacle[]): Route[] {
     const n = wires.length;
@@ -894,7 +910,7 @@ export class Router {
       const d = dressed[k];
       if (!d) return planFor(given[k], w.path);
       // One being drawn or dragged goes over all the rest.
-      const ranks = w.loose || w.open ? d.ranks.map((r) => r + 10) : d.ranks;
+      const ranks = w.loose || w.open ? d.ranks.map((r) => r + ON_TOP) : d.ranks;
       let legs = this.legs.get(d);
       if (!legs) this.legs.set(d, (legs = legsIn(d, posts)));
       let key = `${given[k]}>${ranks.join()}>${legs.map((p) => `${f2(p.x)},${f2(p.z)}`).join()}>`;
@@ -1020,39 +1036,69 @@ export class Router {
     const at = settled.map((k) => given[k]);
     const parts = obstacles.map((o) => (o.post || inTheWay(o) ? o.key : '')).join('|');
     const key = `${at.join('|')}#${parts}`;
-    if (key !== this.dressed.key) {
-      const kept = settled.length < wires.length && parts === this.dressed.parts ? this.keep(at) : null;
-      if (kept) {
-        settled.forEach((k, i) => (out[k] = kept[i]));
-        return out;
-      }
-      const now = dress(
-        settled.map((k) => wires[k]),
-        blocks,
-        posts,
-      );
-      this.dressed = { key, parts, given: at, wires: now };
+    if (parts !== this.legsOf) {
+      this.legsOf = parts;
+      this.legs = new WeakMap();
     }
-    settled.forEach((k, i) => (out[k] = this.dressed.wires[i]));
-    return out;
+    const lay = (lanes: readonly (Dressed | null)[]): (Dressed | null)[] => {
+      settled.forEach((k, i) => (out[k] = lanes[i]));
+      return out;
+    };
+    const before = this.lately.find((d) => d.key === key);
+    if (before) {
+      this.asked = '';
+      this.dressed = before;
+      return lay(before.wires);
+    }
+    const kept = this.keep(at);
+    const fresh = kept.filter((d) => d === undefined).length;
+    if (!fresh && settled.length < wires.length && parts === this.dressed.parts) return lay(kept as (Dressed | null)[]);
+    const drawn = settled.map((k) => wires[k]);
+    const done = (now: (Dressed | null)[]): void => {
+      this.asked = '';
+      this.dressed = { key, parts, given: at, wires: now };
+      this.lately = [this.dressed, ...this.lately].slice(0, KEPT);
+    };
+    // Mostly wires that weren't there is another circuit, which has no lanes to lie in meanwhile.
+    if (this.dresser && settled.length >= MANY && fresh <= settled.length / 2) {
+      if (this.asked !== key) {
+        this.asked = key;
+        this.dresser.dress(drawn, blocks, posts, (now) => {
+          if (this.asked !== key) return;
+          done(now);
+          this.again();
+        });
+      }
+      return lay(kept.map((d, i) => (d === undefined ? onTop(drawn[i]) : d)));
+    }
+    done(dress(drawn, blocks, posts));
+    return lay(this.dressed.wires);
   }
 
-  /** The lanes these wires had when last dressed, or null if there's one among them that wasn't there. */
-  private keep(given: readonly string[]): (Dressed | null)[] | null {
+  /** The lanes these wires had when last dressed: undefined for one that wasn't there. */
+  private keep(given: readonly string[]): (Dressed | null | undefined)[] {
     const had = new Map<string, (Dressed | null)[]>();
     this.dressed.given.forEach((g, i) => {
       const list = had.get(g);
       if (list) list.push(this.dressed.wires[i]);
       else had.set(g, [this.dressed.wires[i]]);
     });
-    const out: (Dressed | null)[] = [];
-    for (const g of given) {
-      const d = had.get(g)?.shift();
-      if (d === undefined) return null;
-      out.push(d);
-    }
-    return out;
+    return given.map((g) => had.get(g)?.shift());
   }
+}
+
+/** The wires on the board as dressed once, and all that was worked out from. */
+interface Dressing {
+  key: string;
+  parts: string;
+  given: string[];
+  wires: (Dressed | null)[];
+}
+
+/** A wire dressed by itself, to lie over the rest till it has a lane among them. */
+function onTop(w: RouteInput): Dressed | null {
+  const d = dress([w], [], [])[0];
+  return d && { ...d, ranks: d.ranks.map((r) => r + ON_TOP) };
 }
 
 /** The parts near a wire, each with the points of it that come within a wire's thickness of it. */

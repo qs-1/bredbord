@@ -1025,19 +1025,3 @@ export class ScopeLayer extends THREE.Group {
     return pointOn(at, S, SCOPE_TERMINALS[name], tipped);
   }
 }
-
-/** A scope on its own, for the parts panel picture: a square wave and a sine across the screen. */
-export function scopePreview(): THREE.Group {
-  const model = new ScopeModel();
-  model.set({ id: 'preview', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2, voltsPerDiv2: 2 });
-  const t: number[] = [];
-  for (let i = 0; i <= 400; i++) t.push(i * 0.0005);
-  model.show({
-    on: true,
-    paused: false,
-    time: 0.2,
-    ch1: { t, v: t.map((x) => (Math.floor(x / 0.025) % 2 ? 0 : 5)) },
-    ch2: { t, v: t.map((x) => 2.5 + 1.8 * Math.sin((x / 0.05) * Math.PI * 2)) },
-  });
-  return model.root;
-}

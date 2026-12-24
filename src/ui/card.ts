@@ -8,7 +8,7 @@ import type { Tools } from '../app/tools/tools';
 import type { Id } from '../engine/circuit';
 import { el, setText } from './dom';
 import { icon, pxSVG } from './px';
-import { readJson, writeJson } from './settings';
+import { readJson, writeJson } from '../app/settings';
 
 export interface InspectorDeps {
   readonly store: Store;

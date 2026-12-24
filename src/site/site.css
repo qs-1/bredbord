@@ -559,18 +559,6 @@ header.top {
 .arow.bad > .grow {
   color: #b4271d;
 }
-.aedit {
-  padding: 4px 0 16px;
-  border-bottom: 1px solid var(--line);
-  animation: rise 0.18s var(--ease) both;
-}
-.aedit .acct-name .inp {
-  height: 32px;
-  font-size: 14px;
-}
-.aedit .acct-err {
-  margin-top: 8px !important;
-}
 
 /* ---------- a circuit's page ---------- */
 .shared .maker a {

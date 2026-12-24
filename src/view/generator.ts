@@ -7,7 +7,6 @@ import {
   GENERATOR_RANGE,
   GENERATOR_SIZE as S,
   GENERATOR_TERMINALS,
-  GENERATOR_USUAL,
   type GeneratorTerminalName,
   isRecorded,
   isSound,
@@ -341,11 +340,4 @@ export class GeneratorLayer {
   post(at: { x: number; z: number }, name: GeneratorTerminalName, tipped = this.lying ? 1 : 0): THREE.Vector3 {
     return pointOn(at, S, GENERATOR_TERMINALS[name], tipped);
   }
-}
-
-/** One on its own, for the parts panel's picture. */
-export function generatorPreview(): THREE.Group {
-  const model = new GeneratorModel();
-  model.place({ id: '', x: 0, z: 0, ...GENERATOR_USUAL });
-  return model.group;
 }

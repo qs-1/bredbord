@@ -10,9 +10,10 @@ import { glideAt, glideSpeed, type Glide } from './glide';
 import { Grounding, GROUNDING, groundUniforms } from './grounding';
 import { holeFlat, setHoleDepth } from './holes';
 import { BOARD_LAYER, Lens } from './lens';
-import { LIGHT_DIRECTION, type Theme } from './materials';
+import { LIGHT_DIRECTION } from './materials';
 import { disposeStudio, studio } from './studio';
 import { setMaxAnisotropy } from './textures';
+import { meet } from './warm';
 
 const ANGLED = new THREE.Vector3(0, 0.82, 0.57).normalize();
 const TOP_DOWN = new THREE.Vector3(0, 1, 0.002).normalize();
@@ -41,15 +42,11 @@ const FLAT_FROM = Math.cos(THREE.MathUtils.degToRad(18));
 /** How much of the lamp's shadows on the desk and the boards goes, seen flat. */
 const FLAT_SHADE = 0.5;
 
-const SCENE_THEMES: Record<
-  Theme,
-  { background: number; sky: number; ground: number; hemi: number; env: number; key: number }
-> = {
-  // Mostly one strong light from above, little fill: shapes get shading and shadows, and lit LEDs
-  // and segments stand out against a scene that isn't evenly bright all over.
-  light: { background: 0xe9e7e1, sky: 0xffffff, ground: 0xcfcac0, hemi: 0.1, env: 0.56, key: 1.62 },
-  dark: { background: 0x132a24, sky: 0xeeeeee, ground: 0x12201c, hemi: 0.28, env: 0.34, key: 1.85 },
-};
+/**
+ * Mostly one strong light from above, little fill: shapes get shading and shadows, and lit LEDs and segments stand out
+ * against a scene that isn't evenly bright all over.
+ */
+const LAMP_ON = { background: 0xe9e7e1, sky: 0xffffff, ground: 0xcfcac0, hemi: 0.1, env: 0.56, key: 1.62 };
 
 /**
  * The room with the desk lamp off: enough light left to see the parts by, so what's lit on the board is
@@ -60,18 +57,9 @@ const LAMP_MS = 520;
 /** How far off the lamp is for its shadows, mm: its light comes in all one way, so it only has to be clear of everything. */
 const LAMP_FAR = 800;
 
-/**
- * While the camera moves, a scene too big for the graphics to keep up with is drawn at a lower
- * resolution, down to this fraction of the full one; the frame after it stops is sharp again.
- */
-const MIN_MOTION_SCALE = 0.55;
-/** How long after the camera's last move it counts as still. */
-const STILL_MS = 350;
 /** Moving frames timed before the view is called slow, and how long the middle one of them has to take, ms. */
 const SLOW_FRAMES = 50;
 const SLOW_MS = 42;
-/** Frames timed before deciding whether to draw moving frames coarser or finer. */
-const TIMED_FRAMES = 10;
 
 /**
  * How the view is set up. The workbench takes the defaults; the landing page draws the board on a
@@ -93,10 +81,10 @@ interface Point {
   y: number;
 }
 
-/** The magnifier shown over a finger: its width in CSS pixels, how much it magnifies, and how far above the finger it sits. */
 /** Fingers closer than this many pixels are taken as this far apart, so a wobble doesn't zoom a long way. */
 const MIN_SPAN = 60;
 
+/** The magnifier shown over a finger: its width in CSS pixels, how much it magnifies, and how far above the finger it sits. */
 const LOUPE = { size: 150, zoom: 1.7, lift: 124 };
 /** It magnifies more where it takes more to have two holes this far apart in it, px, up to so many times. */
 const LOUPE_HOLES_APART = 17;
@@ -221,7 +209,6 @@ export class View {
   private glided: { at: Point; by: number }[] = [];
   /** Whether the wheel zooms: not while something under the pointer wants it. */
   private wheelZooms = true;
-  private theme: Theme = 'light';
   /** How far on the desk lamp is, 0 to 1, and where it's heading. */
   private lamp = 1;
   private lampTo = 1;
@@ -233,20 +220,12 @@ export class View {
   private framing = false;
   private frames = 0;
   private windowStart = performance.now();
-  /** Whether the camera's moves may be drawn coarser when frames are slow (an experimental setting). */
-  lowResWhileMoving = false;
-  /** Fraction of the full resolution drawn while the camera moves, learnt from how long frames take. */
-  private motionScale = 1;
   /** The most pixels drawn per screen pixel: 2 on High, 1 on Low. */
   private maxRatio = 2;
-  private lastMove = -Infinity;
   private lastFrameAt = 0;
-  private timed: number[] = [];
   private pace: number[] = [];
   /** Called once if the view can't keep up while it moves on High. */
   onSlow: (() => void) | null = null;
-  /** No going finer again before this, after having to go coarser. */
-  private holdScaleUntil = 0;
   private readonly cameraListeners = new Set<() => void>();
   private loupe: { canvas: HTMLCanvasElement; at: Point | null } | null = null;
 
@@ -313,7 +292,9 @@ export class View {
     this.grounding = grounding?.works ? grounding : null;
     s.add(this.world, this.overlay, this.lens.disc);
     for (const lit of [this.key, this.hemi]) lit.layers.enable(BOARD_LAYER);
-    this.setTheme('light');
+    this.hemi.color.setHex(LAMP_ON.sky);
+    this.hemi.groundColor.setHex(LAMP_ON.ground);
+    this.light();
 
     const c = (this.controls = new OrbitControls(this.camera, canvas));
     c.enableDamping = true;
@@ -344,7 +325,6 @@ export class View {
     c.addEventListener('change', () => {
       if (this.flat && !this.tween && !this.capturing) this.keepInView();
       this.syncProjection();
-      this.lastMove = performance.now();
       this.invalidate();
       if (this.capturing) return;
       for (const fn of this.cameraListeners) fn();
@@ -356,14 +336,6 @@ export class View {
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement!);
     this.resize();
     requestAnimationFrame(this.frame);
-  }
-
-  setTheme(theme: Theme): void {
-    this.theme = theme;
-    this.hemi.color.setHex(SCENE_THEMES[theme].sky);
-    this.hemi.groundColor.setHex(SCENE_THEMES[theme].ground);
-    this.desk?.setTheme(theme);
-    this.light();
   }
 
   get lampOn(): boolean {
@@ -386,15 +358,14 @@ export class View {
 
   /** Sets every light in the scene for how far on the lamp is. */
   private light(): void {
-    const t = SCENE_THEMES[this.theme];
     // Light is added up in even steps but seen in ratios, so the fade is squared to look steady.
     const k = this.lamp * this.lamp;
     const at = (off: number): number => off + (1 - off) * k;
-    this.background.setHex(LAMP_OFF.background).lerp(new THREE.Color(t.background), k);
+    this.background.setHex(LAMP_OFF.background).lerp(new THREE.Color(LAMP_ON.background), k);
     (this.scene.fog as THREE.Fog).color.copy(this.background);
-    this.hemi.intensity = t.hemi * at(LAMP_OFF.hemi);
-    this.key.intensity = t.key * at(LAMP_OFF.key);
-    this.scene.environmentIntensity = t.env * at(LAMP_OFF.env);
+    this.hemi.intensity = LAMP_ON.hemi * at(LAMP_OFF.hemi);
+    this.key.intensity = LAMP_ON.key * at(LAMP_OFF.key);
+    this.scene.environmentIntensity = LAMP_ON.env * at(LAMP_OFF.env);
     groundUniforms.uSpill.value = LAMP_OFF.spill + (1 - LAMP_OFF.spill) * k;
     this.desk?.redrawAll();
     this.invalidate();
@@ -1127,7 +1098,12 @@ export class View {
    */
   async warmUp(): Promise<void> {
     try {
-      await this.renderer.compileAsync(this.scene, this.camera);
+      await Promise.all([
+        this.desk?.warmUp(this.scene),
+        this.grounding?.warmUp(this.scene, this.camera),
+        this.renderer.compileAsync(this.scene, this.camera),
+      ]);
+      meet(this.renderer);
     } catch {
       // They're compiled on the first frame instead.
     } finally {
@@ -1143,6 +1119,7 @@ export class View {
   async precompile(things: THREE.Object3D): Promise<void> {
     try {
       await this.renderer.compileAsync(things, this.camera, this.scene);
+      meet(this.renderer);
     } catch {
       // They're compiled when they're first drawn instead.
     }
@@ -1186,21 +1163,18 @@ export class View {
       this.controls.update();
       moving = true;
     }
-    if (moving) this.lastMove = now;
     if (this.lamp !== this.lampTo) {
       const step = Math.min(1, Math.max(0, now - this.lampAt) / LAMP_MS);
       this.lampAt = now;
       this.lamp += Math.sign(this.lampTo - this.lamp) * Math.min(step, Math.abs(this.lampTo - this.lamp));
       this.light();
     }
-    const inMotion = this.lowResWhileMoving && now - this.lastMove < STILL_MS;
-    if (this.setScale(inMotion ? this.motionScale : 1)) this.dirty = true;
+    if (this.setRatio()) this.dirty = true;
     // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.
     if (this.grounding?.step(this.scene, { moving, wait: !!this.turning })) this.dirty = true;
     if (this.lens.step(now)) this.dirty = true;
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
-    if (inMotion) this.timeMovingFrame(now);
     if (this.onSlow && this.maxRatio > 1) this.watchPace(now, moving);
     this.lastFrameAt = now;
     const from = performance.now();
@@ -1222,36 +1196,16 @@ export class View {
     this.maxRatio = on ? 1 : 2;
     setHoleDepth(!on);
     this.grounding?.setQuality(GROUNDING[on ? 'low' : 'high']);
-    if (this.setScale(1)) this.resize();
+    if (this.setRatio()) this.resize();
     this.invalidate();
   }
 
-  /** Draws at `scale` of the full resolution from now on. Returns whether that changed anything. */
-  private setScale(scale: number): boolean {
-    const ratio = Math.min(window.devicePixelRatio, this.maxRatio) * scale;
+  /** Draws as many pixels as this screen has and the graphics allow. Returns whether that changed anything. */
+  private setRatio(): boolean {
+    const ratio = Math.min(window.devicePixelRatio, this.maxRatio);
     if (Math.abs(this.renderer.getPixelRatio() - ratio) < 1e-3) return false;
     this.renderer.setPixelRatio(ratio);
     return true;
-  }
-
-  /**
-   * Times frames drawn one after another while the camera moves. When they're slower than the
-   * screen can show, later moving frames are drawn coarser; when there's room, finer again.
-   */
-  private timeMovingFrame(now: number): void {
-    const gap = now - this.lastFrameAt;
-    // A pause in between (nothing changed for a while) says nothing about how long a frame takes.
-    if (gap > 100) return;
-    this.timed.push(gap);
-    if (this.timed.length < TIMED_FRAMES) return;
-    const average = this.timed.reduce((a, b) => a + b, 0) / this.timed.length;
-    this.timed = [];
-    if (average > 26 && this.motionScale > MIN_MOTION_SCALE) {
-      this.motionScale = Math.max(MIN_MOTION_SCALE, this.motionScale * 0.85);
-      this.holdScaleUntil = now + 3000;
-    } else if (average < 18 && this.motionScale < 1 && now > this.holdScaleUntil) {
-      this.motionScale = Math.min(1, this.motionScale / 0.85);
-    }
   }
 
   /**
