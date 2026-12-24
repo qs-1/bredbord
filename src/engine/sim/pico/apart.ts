@@ -12,25 +12,14 @@
 
 import type { Jit } from 'rp2040-wasm/jit';
 import { freshTft, resetTft, tftByte, type TftState } from '../tft';
-import {
-  BYTE,
-  makePico,
-  picoSerialOut,
-  PINS,
-  powerPico,
-  PULLS,
-  takeChanges,
-  watchPico,
-  type PicoChanges,
-  type PicoExports,
-  type PicoTap,
-} from './core';
+import { BYTE, PINS, PULLS, type BoardChanges, type BusTap } from '../board/core';
+import { makePico, picoSerialOut, powerPico, takeChanges, watchPico, type PicoExports } from './core';
 
 /** How its pins are wired, by GPIO. */
 export interface PicoWires {
   /** Counts each change of the wiring: what it sends says which it's from. */
   n: number;
-  taps: PicoTap[];
+  taps: BusTap[];
   /** The pins wired to something, and of those the ones whose changes the circuit sees. */
   wired: number;
   seen: number;
@@ -72,7 +61,7 @@ export interface FromPico {
     run: number;
     wires: number;
     to: number;
-    changes: PicoChanges | null;
+    changes: BoardChanges | null;
     pictures: PicoPicture[];
     serial: Uint8Array | null;
     out: number;
@@ -271,7 +260,7 @@ export class PicoApart {
   }
 
   /** Runs the screens on what it did, and keeps the rest for the circuit. */
-  private take({ t, words }: PicoChanges): void {
+  private take({ t, words }: BoardChanges): void {
     const { screens, pins } = this;
     for (let i = 0; i < t.length; i++) {
       const r = i * 8;
@@ -355,7 +344,7 @@ export class PicoApart {
       this.picture(tap, s, at - s.drawn > QUIET ? PICTURE : HALF_DRAWN);
     });
     const give: Transferable[] = [];
-    let changes: PicoChanges | null = null;
+    let changes: BoardChanges | null = null;
     if (this.n) {
       changes = { t: this.t.slice(0, this.n), words: this.words.slice(0, this.n * 8) };
       give.push(changes.t.buffer, changes.words.buffer);

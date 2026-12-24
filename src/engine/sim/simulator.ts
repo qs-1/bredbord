@@ -842,9 +842,9 @@ export class Simulator {
    * or stops every power module at once; left out, each module's own switch (its state) decides.
    */
   update(doc: CircuitDoc, conn: Connectivity, pressed: ReadonlySet<Id> = new Set(), on?: boolean): void {
-    const picos = this.chips.flatMap((c) => c.state?.pico ?? []);
+    const boards = this.chips.flatMap((c) => c.state?.board ?? []);
     this.build(doc, conn, pressed, on);
-    for (const pico of picos) if (!this.chips.some((c) => c.state?.pico === pico)) pico.close();
+    for (const board of boards) if (!this.chips.some((c) => c.state?.board === board)) board.close();
   }
 
   private build(doc: CircuitDoc, conn: Connectivity, pressed: ReadonlySet<Id>, on?: boolean): void {
@@ -1311,8 +1311,8 @@ export class Simulator {
       if (chip.part.id !== id || !chip.state) continue;
       chip.state.run = undefined;
       chip.state.avr = undefined;
-      chip.state.pico?.close();
-      chip.state.pico = undefined;
+      chip.state.board?.close();
+      chip.state.board = undefined;
       chip.state.said = undefined;
     }
     this.mcuLast.delete(id);
@@ -1327,7 +1327,7 @@ export class Simulator {
   type(id: Id, text: string | Uint8Array): void {
     const state = this.chips.find((c) => c.part.id === id)?.state;
     if (typeof text === 'string') state?.avr?.type(text);
-    state?.pico?.type(text);
+    state?.board?.type(text);
     if (state?.module instanceof UsbSerial) {
       state.module.type(text);
       state.wake = this.time;
@@ -1483,19 +1483,19 @@ export class Simulator {
           });
       }
       for (const chip of this.clocked) {
-        const pico = chip.state?.pico;
+        const { board } = chip.state ?? {};
         const run = chip.state?.run ?? chip.state?.avr;
-        if (!chip.powered || !(run || pico)) continue;
-        const reading: McuReading = pico
+        if (!chip.powered || !(run || board)) continue;
+        const reading: McuReading = board
           ? {
-              serial: pico.serial,
-              progress: pico.progress,
-              led: pico.led,
+              serial: board.serial,
+              progress: board.progress,
+              led: board.led,
               tx: false,
-              error: pico.error,
-              fault: pico.fault,
-              unheld: pico.unheld,
-              keepsUp: pico.keepsUp,
+              error: board.error,
+              fault: board.fault,
+              unheld: board.unheld,
+              keepsUp: board.keepsUp,
             }
           : {
               serial: run!.serial,
@@ -2290,7 +2290,7 @@ export class Simulator {
     if (!model.passive && !(vcc > supplyOf(model).off)) {
       if (chip.powered || chip.state) {
         chip.powered = false;
-        chip.state?.pico?.close();
+        chip.state?.board?.close();
         chip.state = null;
         chip.drives.fill(-1);
         chip.feed(false);

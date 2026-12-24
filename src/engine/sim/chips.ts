@@ -9,7 +9,7 @@ import type { I2cTarget } from './i2c';
 import type { LcdState } from './lcd';
 import { mayRunAhead, runsAhead } from './machine';
 import type { AmpState } from './amp';
-import type { PicoRun } from './pico/chip';
+import type { BoardRun } from './board/run';
 import type { OpenReads } from './reads';
 import type { TftState } from './tft';
 import { W65C22_MODEL } from './w65c22';
@@ -287,8 +287,8 @@ export interface ChipState {
   cycles?: number;
   /** A character LCD's controller. */
   lcd?: LcdState;
-  /** A Raspberry Pi Pico's RP2040. */
-  pico?: PicoRun;
+  /** The chip of a board that runs ahead of the circuit: a Pico's RP2040, an ESP32. */
+  board?: BoardRun;
   /** A TFT screen's controller. */
   tft?: TftState;
   /** An I2S amplifier's sound. */

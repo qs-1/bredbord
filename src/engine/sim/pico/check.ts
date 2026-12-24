@@ -2,7 +2,8 @@
 // nothing wired to it, talked to over its raw REPL the way the circuit's Picos are. It starts once, on the
 // first check, and stays for the rest.
 
-import { picoSerialOut, startPico, type PicoExports } from './chip';
+import { startPico } from './chip';
+import { picoSerialOut, type PicoExports } from './core';
 import type { Jit } from 'rp2040-wasm/jit';
 
 export interface PicoProblem {

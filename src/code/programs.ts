@@ -12,7 +12,8 @@ import { encodeBytes } from '../engine/roms';
 import { buildRom, COUNTER_SOURCE } from '../engine/roms6502';
 import { CHIP_MODELS } from '../engine/sim/chips';
 import { checkMicroPython } from '../engine/sim/pico/check';
-import { ownUf2, PICO_FIRMWARE, picoFirmware, picoMain, setOwnUf2, type PicoFirmware } from '../engine/sim/pico/chip';
+import { mainOf } from '../engine/sim/board/run';
+import { ownUf2, PICO_FIRMWARE, picoFirmware, setOwnUf2, type PicoFirmware } from '../engine/sim/pico/chip';
 import { keyName, uf2Blocks } from '../engine/sim/pico/program';
 import { parseFirmwareHex, sketchImage, sketchOf } from '../engine/sim/nano';
 import { ARDUINO } from './arduino/arduino';
@@ -204,7 +205,7 @@ const PICO: Programmable = {
   runs: ({ sim, part }) => sim.picoFirmwareName(part.id) ?? (sim.picoProgram(part.id)?.name || PYTHON.name),
   code: {
     language: PYTHON,
-    starter: (part) => picoMain(part) ?? PYTHON.examples![0].source,
+    starter: (part) => mainOf(part) ?? PYTHON.examples![0].source,
     on: 'Pico',
     action: 'Save to Pico',
     async build(source, _part, progress) {

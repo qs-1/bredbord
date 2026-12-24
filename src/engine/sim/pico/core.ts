@@ -1,7 +1,7 @@
 // The RP2040 itself: the rp2040-wasm package's core with its boot ROM and a program in its flash.
 
 import { createJit, type Jit } from 'rp2040-wasm/jit';
-import type { BusReader } from '../chips';
+import type { BoardChanges, BoardCore, BoardPins, BusTap } from '../board/core';
 import { uf2Blocks } from './program';
 
 export type PicoExports = Record<string, (...args: number[]) => number> & { memory: WebAssembly.Memory };
@@ -39,19 +39,8 @@ export function powerPico(x: PicoExports): void {
   x.rp_adc_input(3, VSYS / 3, VSYS / 3, 0);
 }
 
-/**
- * A bus handed over a word at a time, by GPIO: how the core is to read it. `select` 31 is none. A wire read by its
- * pulses it only has to watch, as it does any pin.
- */
-export interface PicoTap {
-  mode: BusReader['mode'];
-  clock: number;
-  data: number;
-  select: number;
-}
-
 /** The buses it hands over (up to four), the pins whose changes are noted, and of those the ones it stops at. */
-export function watchPico(x: PicoExports, taps: readonly PicoTap[], seen: number, stop: number): void {
+export function watchPico(x: PicoExports, taps: readonly BusTap[], seen: number, stop: number): void {
   for (let i = 0; i < 4; i++) {
     const t = taps[i];
     if (t && t.mode !== 'wire') x.rp_tap(i, t.mode === 'serial' ? 1 : 2, t.clock, t.data, t.select);
@@ -60,23 +49,8 @@ export function watchPico(x: PicoExports, taps: readonly PicoTap[], seen: number
   x.rp_pins_seen(seen >>> 0, stop >>> 0);
 }
 
-/**
- * Changes a chip has made, in time order: when each was (µs of its own time), and what, as eight words (of
- * which 3 on are used): what it drives, where it drives, the kind, and two more. Kind 0 is a change on the pins, 2 one
- * of their pulls too (up, down); 1 is a serial byte on a tap (a: the tap, b: the byte), 3 an I2S sample (a: the tap, the
- * channel above it and the bits above that, b: the sample).
- */
-export interface PicoChanges {
-  t: Float64Array;
-  words: Uint32Array;
-}
-export const PINS = 0;
-export const BYTE = 1;
-export const PULLS = 2;
-export const SAMPLE = 3;
-
 /** Takes what the chip noted since the last look, or null if it did nothing. */
-export function takeChanges(x: PicoExports): PicoChanges | null {
+export function takeChanges(x: PicoExports): BoardChanges | null {
   const n = x.rp_rec_n();
   if (!n) return null;
   const words = new Uint32Array(x.memory.buffer, x.rp_recs(), n * 8).slice();
@@ -93,4 +67,68 @@ export function picoSerialOut(x: PicoExports): Uint8Array {
   const bytes = new Uint8Array(x.memory.buffer, x.rp_serial_out(), n).slice();
   x.rp_serial_out_clear();
   return bytes;
+}
+
+/** GPIOs only the board itself is on: VBUS, which it can sense, and its LED. */
+export const VBUS_SENSE = 24;
+const LED = 25;
+
+/** The chip for a circuit to run (see board/run.ts), its pins numbered by GPIO. */
+export class PicoCore implements BoardCore {
+  readonly fault = '';
+  private words = new Uint32Array(0);
+
+  constructor(
+    private readonly x: PicoExports,
+    private readonly jit: Jit,
+  ) {}
+
+  power(): void {
+    powerPico(this.x);
+  }
+  now(): number {
+    return this.x.rp_now_us();
+  }
+  run(us: number): void {
+    const hz = this.x.rp_clk_sys() || 12e6;
+    this.x.rp_run(Math.max(1, Math.round((us * hz) / 1e6)));
+    this.jit.pump();
+  }
+  watch(taps: readonly BusTap[], seen: number, stop: number, wired: number): void {
+    watchPico(this.x, taps, seen, stop);
+    this.x.rp_pins_ext((wired | (1 << VBUS_SENSE)) >>> 0);
+  }
+  inputs(levels: number): void {
+    this.x.rp_set_inputs(levels >>> 0);
+  }
+  analog(input: number, volts: number, heading: number, tau: number): void {
+    this.x.rp_adc_input(input, volts, heading, tau);
+  }
+  pins(): BoardPins {
+    const { x } = this;
+    return { out: x.rp_pin_out(), oe: x.rp_pin_oe(), up: x.rp_pull_up(), down: x.rp_pull_down() };
+  }
+  led(): boolean {
+    return !!(this.x.rp_pin_out() & this.x.rp_pin_oe() & (1 << LED));
+  }
+  notes(): { words: Uint32Array; at: number; n: number } {
+    const { x } = this;
+    if (this.words.buffer !== x.memory.buffer) this.words = new Uint32Array(x.memory.buffer);
+    return { words: this.words, at: x.rp_recs() >> 2, n: x.rp_rec_n() };
+  }
+  clear(): void {
+    this.x.rp_rec_clear();
+  }
+  take(): BoardChanges | null {
+    return takeChanges(this.x);
+  }
+  listens(): boolean {
+    return !!this.x.rp_serial_open();
+  }
+  put(byte: number): boolean {
+    return !!this.x.rp_serial_put(byte);
+  }
+  said(): Uint8Array {
+    return picoSerialOut(this.x);
+  }
 }
