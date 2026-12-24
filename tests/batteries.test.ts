@@ -6,6 +6,7 @@ import { buildNets } from '../src/engine/schematic/nets';
 import type { BatteryState } from '../src/engine/sim/modules/battery';
 import { canPower } from '../src/engine/sources';
 import { Bench } from './helpers/bench';
+import { firmware } from './helpers/sketch';
 
 /** A board with nothing on it to power it but the batteries it's given, each by its + and − holes. */
 class Cells extends Bench {
@@ -207,6 +208,25 @@ describe('chips on batteries', () => {
     // Down by its resistance times what the LED takes.
     expect(high - low).toBeGreaterThan(0.015);
     expect(high - low).toBeLessThan(0.1);
+    expect(b.says()).toEqual([]);
+  });
+
+  it('runs an Arduino from its VIN pin', async () => {
+    const b = new Cells().cell('bt', 'battery-9v', 'd30', 'd29');
+    b.part(
+      'nano',
+      'nano',
+      Array.from({ length: 30 }, (_, i) => `a${i + 1}`),
+    );
+    Object.assign(b.doc.parts.at(-1)!, {
+      unplugged: true,
+      firmware: await firmware('void setup() { pinMode(2, OUTPUT); digitalWrite(2, HIGH); } void loop() {}'),
+    });
+    b.run();
+    b.sim.advance(0.2);
+    expect(b.v('e27')).toBeCloseTo(5, 1);
+    expect(b.v('e5')).toBeGreaterThan(4.5);
+    expect(b.state('bt').amps * 1000).toBeGreaterThan(20);
     expect(b.says()).toEqual([]);
   });
 });
