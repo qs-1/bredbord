@@ -223,7 +223,7 @@ export class SceneSync {
     this.meterDocs = new Map((doc.meters ?? []).map((m) => [m.id, m]));
     this.scopeDocs = new Map((doc.scopes ?? []).map((s) => [s.id, s]));
     this.supplies.update(doc.supplies ?? []);
-    this.meters.update(doc.meters ?? []);
+    if (this.meters.update(doc.meters ?? [])) this.shaded = false;
     this.scopes.update(doc.scopes ?? []);
     this.generatorDocs = new Map((doc.generators ?? []).map((g) => [g.id, g]));
     this.generators.update(doc.generators ?? []);

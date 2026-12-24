@@ -1044,15 +1044,16 @@ export class Router {
       settled.forEach((k, i) => (out[k] = lanes[i]));
       return out;
     };
+    const kept = this.keep(at);
+    const fresh = kept.filter((d) => d === undefined).length;
+    // Before looking at those from lately: without the one that's held, they may have been laid out some other way.
+    if (!fresh && settled.length < wires.length && parts === this.dressed.parts) return lay(kept as (Dressed | null)[]);
     const before = this.lately.find((d) => d.key === key);
     if (before) {
       this.asked = '';
       this.dressed = before;
       return lay(before.wires);
     }
-    const kept = this.keep(at);
-    const fresh = kept.filter((d) => d === undefined).length;
-    if (!fresh && settled.length < wires.length && parts === this.dressed.parts) return lay(kept as (Dressed | null)[]);
     const drawn = settled.map((k) => wires[k]);
     const done = (now: (Dressed | null)[]): void => {
       this.asked = '';

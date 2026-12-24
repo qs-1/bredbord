@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import saved from '../src/app/examples/8-bit-computer.breadboard.json';
+import keypad from '../src/app/examples/keypad-lock.breadboard.json';
 import { BOARD_HEIGHT as H, specOf } from '../src/engine/breadboard';
 import type { CircuitDoc, HoleRef } from '../src/engine/circuit';
 import { PARTS } from '../src/engine/parts';
@@ -9,9 +10,9 @@ import { DressThread, type Dresser, type DressJob, type DressWorker } from '../s
 import { dress } from '../src/view/harness';
 import { boxObstacle, Router, type Obstacle, type Route, type RouteInput } from '../src/view/routing';
 
-/** The wires of the 8-bit computer and what's in their way. */
-function computer(): { wires: RouteInput[]; obstacles: Obstacle[] } {
-  const doc = saved as unknown as CircuitDoc;
+/** A circuit's wires and what's in their way: the 8-bit computer's. */
+function computer(circuit: unknown = saved): { wires: RouteInput[]; obstacles: Obstacle[] } {
+  const doc = circuit as CircuitDoc;
   const boards = new Map(doc.boards.map((b) => [b.id, b]));
   const world = (r: HoleRef): THREE.Vector3 => {
     const b = boards.get(r.board)!;
@@ -153,4 +154,20 @@ describe('the thread', () => {
     w.onerror!.call(w as unknown as Worker, {} as ErrorEvent);
     expect(broke).toHaveBeenCalledWith(want);
   });
+});
+
+it('leaves the other wires where they are when one just added is taken hold of', () => {
+  const { wires, obstacles } = computer(keypad);
+  let moves = 0;
+  wires.forEach((wire, k) => {
+    const others = wires.filter((_, i) => i !== k);
+    const router = new Router();
+    const without = lanes(router.route(others, obstacles));
+    const added = lanes(router.route([...others, wire], obstacles)).slice(0, -1);
+    const held = lanes(router.route([...others, { ...wire, loose: true }], obstacles)).slice(0, -1);
+    expect(held).toEqual(added);
+    if (added.join() !== without.join()) moves++;
+  });
+  // Or there'd be nothing to see.
+  expect(moves).toBeGreaterThan(0);
 });

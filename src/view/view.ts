@@ -455,6 +455,8 @@ export class View {
       this.capturing = false;
       this.tween = tween;
       this.invalidate();
+      // What went by the view going to 2D and back did so with the camera still over the picture.
+      if (!flat) for (const fn of this.cameraListeners) fn();
     }
   }
 

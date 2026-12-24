@@ -30,6 +30,7 @@ it('paints the shadows again for what moves, and not for what doesn’t', () => 
     redrawLamp: () => {},
   };
   const doc = new Bench().part('r', 'resistor', ['b5', 'b15'], { value: 1000 }).wire('a20', 'a30').doc;
+  doc.meters = [{ id: 'm', x: 0, z: 120, mode: 'dcv' }];
   doc.generators = [{ id: 'g', x: 0, z: -120, wave: 'sine', hz: 1000, volts: 5, offset: 0 }];
   const store = new Store(doc);
   new SceneSync(view as unknown as View, store);
@@ -49,6 +50,7 @@ it('paints the shadows again for what moves, and not for what doesn’t', () => 
   expect(painted(() => store.undo())).toBe(1);
   expect(painted(() => store.update((d) => void (d.parts[1].pins = [h('b6'), h('b16')])))).toBe(1);
   expect(painted(() => store.update((d) => void (d.generators![0].x = 40)))).toBe(1);
+  expect(painted(() => store.update((d) => void (d.meters![0].mode = 'ohm')))).toBe(1);
   expect(painted(() => mode(true))).toBe(1);
 });
 
