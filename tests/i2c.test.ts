@@ -1,17 +1,15 @@
 // Parts on an I2C bus: followed edge by edge when someone's watching the wires, and handed their bytes straight
 // away when nobody is. Both have to come to the same.
 
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createDoc, type CircuitDoc } from '../src/engine/circuit';
 import { Connectivity } from '../src/engine/netlist';
 import { PICO_PIN_NAMES } from '../src/engine/parts';
 import { I2cTarget, type I2cDevice } from '../src/engine/sim/i2c';
 import type { Ssd1306 } from '../src/engine/sim/modules/ssd1306';
-import { setPicoFiles } from '../src/engine/sim/pico/chip';
 import { Simulator } from '../src/engine/sim/simulator';
 import { h } from './helpers/bench';
+import { usePico } from './helpers/rig';
 import { firmware } from './helpers/sketch';
 
 describe('a port on the bus', () => {
@@ -169,14 +167,7 @@ describe('an OLED screen on a Nano', () => {
 });
 
 describe('an OLED screen on a Pico', () => {
-  beforeAll(() => {
-    const require = createRequire(import.meta.url);
-    setPicoFiles({
-      core: () => WebAssembly.compile(readFileSync(require.resolve('rp2040-wasm/rp2040.wasm'))),
-      rom: async () => new Uint8Array(readFileSync(require.resolve('rp2040-wasm/bootrom-b2.bin'))),
-      firmware: async (name) => new Uint8Array(readFileSync(`public/pico/${name}.uf2`)),
-    });
-  });
+  beforeAll(usePico);
 
   it('shows the same from MicroPython, by itself and with a probe on the wire', async () => {
     const code = `from machine import Pin, I2C, SoftI2C

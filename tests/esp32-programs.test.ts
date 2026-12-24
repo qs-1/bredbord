@@ -257,7 +257,10 @@ describe('a program for an ESP32 to start from', () => {
     usePico();
     for (const e of ESP32_PYTHON.examples!) expect(await checkMicroPython(e.source), e.title).toEqual([]);
   });
+});
 
+// Each starts MicroPython from cold, which takes seconds, so they're only in `npm run test:all` (and so in CI).
+describe.skipIf(import.meta.env.MODE !== 'all')('a program for an ESP32 to start from, run', () => {
   for (const [title, { parts, done, then, seconds = 3 }] of Object.entries(PROGRAMS))
     it(title, async () => {
       const { source } = ESP32_PYTHON.examples!.find((e) => e.title === title)!;

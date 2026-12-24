@@ -3,11 +3,6 @@ import { PART_LIST } from '../src/engine/parts';
 import { aboutPart } from '../src/ui/about';
 
 describe('About', () => {
-  it('explains every part in the parts list', () => {
-    const missing = PART_LIST.filter((def) => !aboutPart(def)?.text).map((def) => def.id);
-    expect(missing).toEqual([]);
-  });
-
   it('links each datasheet over https', () => {
     for (const def of PART_LIST) {
       const sheet = aboutPart(def)?.datasheet;

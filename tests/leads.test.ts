@@ -128,7 +128,9 @@ describe('bench leads', () => {
   });
 
   it('goes over the jumpers on the board', () => {
-    const [jumper] = new Router().route([{ path: [board(20, -10), board(20, 10)] }], []);
+    // Up over a part, higher than a lead hangs by itself.
+    const part = boxObstacle(15, 25, -4, 4, H + 6);
+    const [jumper] = new Router().route([{ path: [board(20, -20), board(20, 20)] }], [part]);
     const a = post(-80, 0, 18);
     const area = { minX: -10, maxX: 80, minZ: -27, maxZ: 27 };
     const [lead] = new Leads().route([{ path: [a, board(50, 0)] }], {
@@ -137,6 +139,7 @@ describe('bench leads', () => {
       jumpers: [jumper],
     });
     const over = [...lead.plan.x.keys()].filter((i) => Math.abs(lead.plan.x[i] - 20) < WIRE_RADIUS);
+    expect(over).not.toEqual([]);
     for (const i of over) expect(lead.heights[i]).toBeGreaterThan(Math.max(...jumper.heights) + 2 * WIRE_RADIUS);
   });
 

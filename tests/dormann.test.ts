@@ -1,4 +1,5 @@
-// Klaus Dormann's 6502 and 65C02 functional tests, run on cpu65.ts.
+// Klaus Dormann's 6502 and 65C02 functional tests, run clock by clock on cpu65.ts, and an instruction at a time
+// on fast65.ts, which is what computers run on.
 //
 // His files are GPL-3.0 and Bredbord is MIT, so they're never committed: the test downloads the
 // prebuilt images and their listings into .cache/dormann/ (gitignored) the first time it runs. It's
@@ -13,6 +14,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Cpu65 } from '../src/engine/sim/cpu65';
+import { Fast65, Look } from '../src/engine/sim/fast65';
 
 const SOURCE = 'https://raw.githubusercontent.com/Klaus2m5/6502_65C02_functional_tests/master/bin_files/';
 const CACHE = join(process.cwd(), '.cache', 'dormann');
@@ -64,14 +66,42 @@ function run(image: Buffer, maxClocks: number): { trap: number; clocks: number; 
   throw new Error(`still running after ${maxClocks} clocks, PC at $${cpu.bus.addr.toString(16)}`);
 }
 
+/** The same an instruction at a time. */
+function runFast(image: Buffer, maxClocks: number): { trap: number; cpu: Cpu65 } {
+  const mem = Uint8Array.from(image.subarray(0, 65536));
+  const places = Int32Array.from({ length: 65536 }, (_, i) => i);
+  const cpu = new Cpu65(() => 0.5);
+  cpu.resetLow = false;
+  Object.assign(cpu, { pc: 0x0400, waiting: false, stopped: false, cycles: 0 });
+  cpu.carryOn(true);
+  const fast = new Fast65(cpu, {
+    reads: places,
+    writes: places,
+    memories: [mem],
+    readOther: () => 0,
+    writeOther: () => {},
+  });
+  fast.look = Look.Nothing;
+  while (cpu.cycles < maxClocks) {
+    fast.run(100_000);
+    // Going nowhere: where the next instruction starts is where it ends.
+    const at = cpu.pc;
+    fast.run(0);
+    if (cpu.pc === at) return { trap: at, cpu };
+  }
+  throw new Error(`still running after ${maxClocks} clocks, PC at $${cpu.pc.toString(16)}`);
+}
+
 const hex = (v: number): string => '$' + v.toString(16).padStart(4, '0');
 
 describe.skipIf(import.meta.env.MODE !== 'all')("Klaus Dormann's functional tests", () => {
-  for (const name of ['6502_functional_test', '65C02_extended_opcodes_test']) {
-    it(`passes ${name}`, { timeout: 600_000 }, async () => {
+  const cores = { 'clock by clock': run, 'an instruction at a time': runFast };
+  const names = ['6502_functional_test', '65C02_extended_opcodes_test'];
+  for (const [name, [how, go]] of names.flatMap((n) => Object.entries(cores).map((c) => [n, c] as const))) {
+    it(`passes ${name}, ${how}`, { timeout: 600_000 }, async () => {
       const [image, listing] = await Promise.all([fetchCached(`${name}.bin`), fetchCached(`${name}.lst`)]);
       const success = successAddress(listing.toString('latin1'));
-      const { trap, cpu } = run(image, 400_000_000);
+      const { trap, cpu } = go(image, 400_000_000);
       const state = `trapped at ${hex(trap)}, success is ${hex(success)}; A=${cpu.a.toString(16)} X=${cpu.x.toString(16)} Y=${cpu.y.toString(16)} P=${cpu.flagsText()}`;
       expect(trap, state).toBe(success);
     });

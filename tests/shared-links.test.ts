@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDoc } from '../src/engine/circuit';
 import { codeFromPath, codeFromSearch, linkFor } from '../src/community/links';
@@ -204,7 +205,9 @@ describe('account names', async () => {
   });
 
   it('only offers pictures the database allows, each with a drawing', () => {
-    expect(PICTURES).toHaveLength(15);
+    const sql = readFileSync('supabase/migrations/20261117000000_community.sql', 'utf8');
+    const allowed = /picture in \(([^)]*)\)/.exec(sql)![1].match(/[\w-]+(?=')/g);
+    expect([...PICTURES].sort()).toEqual(allowed!.sort());
     for (const id of PICTURES) expect(partPictureBody(id)).not.toBe('');
   });
 });

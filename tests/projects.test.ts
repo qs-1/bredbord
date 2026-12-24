@@ -161,13 +161,29 @@ describe('the examples with a program', () => {
       const sums = Array.from({ length: 16 }, (_, i) => colors[i * 3] + colors[i * 3 + 1] + colors[i * 3 + 2]);
       return sums.indexOf(Math.max(...sums));
     };
-    const round = (knob: number): number => {
-      r.doc.parts.filter((p) => p.def === 'pot')[1].state = knob;
+    const turn = (knob: number, to: number): void => {
+      r.doc.parts.filter((p) => p.def === 'pot')[knob].state = to;
       r.changed().run(0.05);
+    };
+    const round = (speed: number): number => {
+      turn(1, speed);
       const from = brightest();
-      return (brightest(), r.run(0.2), (brightest() - from + 16) % 16);
+      r.run(0.2);
+      return (brightest() - from + 16) % 16;
     };
     expect(round(900)).toBeGreaterThan(round(200));
+    /** Which of red, green and blue there's most of in the brightest light. */
+    const tint = (): number => {
+      const { colors } = r.module<Pixels>('pixels-ws2812-16');
+      const rgb = [...colors.slice(brightest() * 3, brightest() * 3 + 3)];
+      return rgb.indexOf(Math.max(...rgb));
+    };
+    turn(0, 0);
+    r.run(0.1);
+    const first = tint();
+    turn(0, 400);
+    r.run(0.1);
+    expect(tint()).not.toBe(first);
     expect(r.quiet).toBe(true);
   }, 60_000);
 
