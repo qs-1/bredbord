@@ -22,6 +22,7 @@ import {
   type LedColor,
   type PartDef,
 } from './engine/parts';
+import { splitValue, UNITS, VALUE_EXAMPLE, type Unit } from './engine/values';
 
 export interface DeskOption {
   /**
@@ -45,6 +46,11 @@ export interface DeskOption {
   choices: { value: string; label: string; color?: string }[];
   /** The `value` of the choice that is on now (for 'toggles', the bit mask). */
   current: string;
+  /**
+   * Any other value can be typed, as it's printed (`example`: 22n), and is sent as it was typed under
+   * the id 'typed'. A bare number is in `unit`, which is what the value it has now is shown in, as `now`.
+   */
+  other?: { now: string; unit: string; example: string };
 }
 
 /** A part's pins, for the app's pin diagram. */
@@ -72,6 +78,24 @@ const capitalise = (s: string): string => s[0].toUpperCase() + s.slice(1);
 function numbers(values: readonly number[], now: number, format: (n: number) => string): DeskOption['choices'] {
   const list = values.includes(now) ? [...values] : [now, ...values];
   return list.map((v) => ({ value: String(v), label: format(v) }));
+}
+
+/** What a part's value is measured in; null for one that has none to type. */
+export function valueUnit(def: PartDef): Unit | null {
+  if (def.kind === 'capacitor') return 'farad';
+  return def.kind === 'resistor' || def.kind === 'network' || def.kind === 'pot' ? 'ohm' : null;
+}
+
+/** A part's resistance or capacitance: the usual ones to tap, and any other to type. */
+function amount(unit: Unit, values: readonly number[], now: number): DeskOption {
+  const { n, scale } = splitValue(now, unit);
+  return {
+    id: 'value',
+    label: unit === 'farad' ? 'Capacitance' : 'Resistance',
+    choices: numbers(values, now, unit === 'farad' ? formatFarads : formatOhms),
+    current: String(now),
+    other: { now: String(n), unit: UNITS[unit].find(([s]) => s === scale)![1], example: VALUE_EXAMPLE[unit] },
+  };
 }
 
 const colours = (current: LedColor): DeskOption => ({
@@ -107,29 +131,16 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
           current: String(part.value ?? 5),
         },
       ];
-    case 'resistor': {
-      const now = part.value ?? 470;
-      return [
-        { id: 'value', label: 'Resistance', choices: numbers(RESISTOR_VALUES, now, formatOhms), current: String(now) },
-      ];
-    }
-    case 'network': {
-      const now = part.value ?? 1000;
-      return [
-        { id: 'value', label: 'Resistance', choices: numbers(NETWORK_VALUES, now, formatOhms), current: String(now) },
-      ];
-    }
-    case 'pot': {
-      const now = part.value ?? 1e6;
-      return [
-        { id: 'value', label: 'Resistance', choices: numbers(POT_VALUES, now, formatOhms), current: String(now) },
-      ];
-    }
-    case 'capacitor': {
-      const now = part.value ?? (def.style === 'ceramic' ? 100e-9 : 1e-6);
-      const values = def.style === 'ceramic' ? CERAMIC_VALUES : ELECTROLYTIC_VALUES;
-      return [{ id: 'value', label: 'Capacitance', choices: numbers(values, now, formatFarads), current: String(now) }];
-    }
+    case 'resistor':
+      return [amount('ohm', RESISTOR_VALUES, part.value ?? 470)];
+    case 'network':
+      return [amount('ohm', NETWORK_VALUES, part.value ?? 1000)];
+    case 'pot':
+      return [amount('ohm', POT_VALUES, part.value ?? 1e6)];
+    case 'capacitor':
+      return def.style === 'ceramic'
+        ? [amount('farad', CERAMIC_VALUES, part.value ?? 100e-9)]
+        : [amount('farad', ELECTROLYTIC_VALUES, part.value ?? 1e-6)];
     case 'diode':
       return [kinds('Type', ['1N4148', '1N4007', '1N4733A'], def.id)];
     case 'transistor':

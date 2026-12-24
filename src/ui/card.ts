@@ -6,7 +6,9 @@ import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import type { Id } from '../engine/circuit';
+import { nextValue, readValue, splitValue, UNITS, VALUE_EXAMPLE, type Unit } from '../engine/values';
 import { el, setText } from './dom';
+import { syncSelect } from './menus';
 import { icon, pxSVG } from './px';
 import { readJson, writeJson } from '../app/settings';
 
@@ -181,6 +183,83 @@ export function valueSelect(
     pick,
     label,
   );
+}
+
+/**
+ * A box to type a value in as it's printed (4k7, 22n), with its unit beside it. The up and down keys go
+ * through the values that are sold. `leave`: it was left without a new value.
+ */
+export function valueField(
+  unit: Unit,
+  current: number,
+  pick: (v: number) => void,
+  label: string,
+  leave?: () => void,
+): { pair: HTMLElement; input: HTMLInputElement } {
+  const pair = el('div', 'pair');
+  const input = el('input', 'inp');
+  const { n, scale } = splitValue(current, unit);
+  input.value = String(n);
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.setAttribute('aria-label', label);
+  input.dataset.tip = `Type it as it’s printed, like ${VALUE_EXAMPLE[unit]}`;
+  const units = select(UNITS[unit], scale, () => commit(), 'Unit');
+  const show = (v: number): void => {
+    const at = splitValue(v, unit);
+    input.value = String(at.n);
+    units.value = String(at.scale);
+    syncSelect(units);
+  };
+  const written = (): string => `${input.value} ${units.value}`;
+  const before = written();
+  const commit = (): void => {
+    const v = written() === before ? null : readValue(input.value, unit, Number(units.value));
+    if (v !== null) return pick(v);
+    show(current);
+    leave?.();
+  };
+  // Going from the number to its unit isn't leaving: the two are one value.
+  pair.addEventListener('focusout', (e) => {
+    const to = e.relatedTarget as Element | null;
+    if (!pair.contains(to) && !to?.closest('.ddm')) commit();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') show(current);
+    if (e.key === 'Enter' || e.key === 'Escape') input.blur();
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const from = readValue(input.value, unit, Number(units.value)) ?? current;
+    show(nextValue(from, e.key === 'ArrowUp' ? 1 : -1, unit));
+  });
+  pair.append(input, units);
+  return { pair, input };
+}
+
+/** A dropdown of the usual values, with "Other…" for typing any. */
+export function valueOrOther(
+  values: readonly number[],
+  current: number,
+  format: (v: number) => string,
+  unit: Unit,
+  pick: (v: number) => void,
+  label: string,
+): HTMLElement {
+  const box = el('div', 'value');
+  const list = values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
+  const other = -1;
+  const usual = (): void => {
+    const s = select([...list.map((v) => [v, format(v)] as const), [other, 'Other…'] as const], current, choose, label);
+    box.replaceChildren(s);
+  };
+  const choose = (v: number): void => {
+    if (v !== other) return pick(v);
+    const { pair, input } = valueField(unit, current, pick, label, usual);
+    box.replaceChildren(pair);
+    input.select();
+  };
+  usual();
+  return box;
 }
 
 /** A square checkbox with its label. */

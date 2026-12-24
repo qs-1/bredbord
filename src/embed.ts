@@ -21,8 +21,9 @@ import { Tools } from './app/tools/tools';
 import type { BoardType } from './engine/breadboard';
 import { emptyDoc, WIRE_COLORS, type CircuitDoc, type WireColor } from './engine/circuit';
 import { readDoc } from './engine/document';
-import { displayId, PARTS, type LedColor } from './engine/parts';
-import { LED_COLORS, optionsOf, pinsOf, subtitleOf, type DeskOption, type DeskPins } from './embed-options';
+import { defaultValue, displayId, PARTS, type LedColor } from './engine/parts';
+import { readValue, splitValue, VALUE_EXAMPLE } from './engine/values';
+import { LED_COLORS, optionsOf, pinsOf, subtitleOf, valueUnit, type DeskOption, type DeskPins } from './embed-options';
 import { partRef, supplyRef, wireRef } from './ui/refs';
 import type { Problem } from './engine/sim/simulator';
 import { PROBE_COLORS } from './view/markers';
@@ -554,6 +555,14 @@ async function start(): Promise<void> {
       case 'value':
         if (Number.isFinite(n) && n > 0) tools.setValue(n);
         return;
+      case 'typed': {
+        const unit = valueUnit(def);
+        if (!unit) return;
+        const now = part.value ?? defaultValue(def) ?? 1;
+        const typed = readValue(value, unit, splitValue(now, unit).scale);
+        if (typed !== null) return tools.setValue(typed);
+        return post({ type: 'toast', text: `Couldn’t read that. Type it like ${VALUE_EXAMPLE[unit]}` });
+      }
       case 'held':
         if (value === '1') sim.hold(part.id);
         else sim.unhold(part.id);

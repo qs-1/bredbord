@@ -47,6 +47,8 @@ import {
   formatAmount,
   numberField,
   select,
+  valueField,
+  valueOrOther,
   valueSelect,
   type InspectorDeps,
 } from './card';
@@ -161,6 +163,12 @@ const CHIP_NOTES: Record<string, string> = {
 
 const capacitorValues = (def: CapacitorDef): readonly number[] =>
   def.style === 'ceramic' ? CERAMIC_VALUES : ELECTROLYTIC_VALUES;
+
+/** 0.022 µF is 22 nF in half of all circuits drawn, so those say both. */
+const bothWays = (farads: number): string =>
+  farads < 0.99e-6 && farads > 0.99e-8
+    ? `${formatFarads(farads)} (${Number((farads * 1e9).toPrecision(3))} nF)`
+    : formatFarads(farads);
 
 /** What a card is called, by the kind of thing on it. */
 function partTitle(def: PartDef): string {
@@ -783,7 +791,7 @@ export class Inspector {
         card.note('Eight resistors with pin 1 common to all of them');
         card.row(
           'Resistance',
-          valueSelect(NETWORK_VALUES, value ?? 1000, formatOhms, (v) => t.setValue(v), 'Resistance'),
+          valueOrOther(NETWORK_VALUES, value ?? 1000, formatOhms, 'ohm', (v) => t.setValue(v), 'Resistance'),
         );
         card.fold('Pins', (into) => {
           const names = ['Common', ...Array.from({ length: 8 }, (_, i) => `R${i + 1}`)];
@@ -793,7 +801,7 @@ export class Inspector {
       case 'capacitor':
         card.row(
           'Capacitance',
-          valueSelect(capacitorValues(def), value ?? 1e-6, formatFarads, (v) => t.setValue(v), 'Capacitance'),
+          valueOrOther(capacitorValues(def), value ?? 1e-6, bothWays, 'farad', (v) => t.setValue(v), 'Capacitance'),
         );
         if (live && part) card.reading('Voltage', () => `${(sim.result.capacitors.get(part.id) ?? 0).toFixed(2)} V`);
         return '';
@@ -855,7 +863,7 @@ export class Inspector {
       case 'pot':
         card.row(
           'Resistance',
-          valueSelect(POT_VALUES, value ?? 1e6, formatOhms, (v) => t.setValue(v), 'Resistance'),
+          valueOrOther(POT_VALUES, value ?? 1e6, formatOhms, 'ohm', (v) => t.setValue(v), 'Resistance'),
         );
         if (part) {
           this.knob(part.id, card);
@@ -1117,33 +1125,7 @@ export class Inspector {
   /** Resistance as a number and a unit, with the colour bands it gets. */
   private resistance(ohms: number, card: Card): void {
     const t = this.deps.tools;
-    const scale = ohms >= 1e6 ? 1e6 : ohms >= 1e3 ? 1e3 : 1;
-    const pair = el('div', 'pair');
-    const input = el('input', 'inp');
-    input.value = String(Math.round((ohms / scale) * 1000) / 1000);
-    input.inputMode = 'decimal';
-    input.setAttribute('aria-label', 'Resistance');
-    const units = select(
-      [
-        [1, 'Ω'],
-        [1e3, 'kΩ'],
-        [1e6, 'MΩ'],
-      ],
-      scale,
-      () => commit(),
-      'Unit',
-    );
-    const commit = (): void => {
-      const n = Number(input.value.replace(',', '.'));
-      const mult = Number(units.value);
-      const v = n * mult;
-      if (Number.isFinite(v) && v >= 1 && v <= 1e8) t.setValue(Math.round(v * 1000) / 1000);
-      else input.value = String(Math.round((ohms / scale) * 1000) / 1000);
-    };
-    input.addEventListener('change', commit);
-    input.addEventListener('keydown', (e) => e.key === 'Enter' && input.blur());
-    pair.append(input, units);
-    card.row('Resistance', pair);
+    card.row('Resistance', valueField('ohm', ohms, (v) => t.setValue(v), 'Resistance').pair);
     const bands = el('div', 'bands');
     resistorBands(ohms).forEach((band, i, all) => {
       const stripe = el('i');

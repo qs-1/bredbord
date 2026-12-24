@@ -1532,12 +1532,15 @@ export const PART_LIST: readonly PartDef[] = [
 
 export const PARTS: Readonly<Record<string, PartDef>> = Object.fromEntries(PART_LIST.map((p) => [p.id, p]));
 
+// The values offered first. Any other can be typed (values.ts).
 export const RESISTOR_VALUES: readonly number[] = [220, 330, 470, 1000, 2200, 4700, 10000, 47000, 100000, 1000000];
-export const CERAMIC_VALUES: readonly number[] = [100e-12, 1e-9, 10e-9, 100e-9, 1e-6];
+export const CERAMIC_VALUES: readonly number[] = [
+  22e-12, 47e-12, 100e-12, 220e-12, 470e-12, 1e-9, 2.2e-9, 4.7e-9, 10e-9, 22e-9, 47e-9, 100e-9, 220e-9, 470e-9, 1e-6,
+];
 export const ELECTROLYTIC_VALUES: readonly number[] = [
   1e-6, 2.2e-6, 4.7e-6, 10e-6, 22e-6, 47e-6, 100e-6, 220e-6, 470e-6, 1000e-6,
 ];
-export const POT_VALUES: readonly number[] = [1000, 10000, 100000, 1000000];
+export const POT_VALUES: readonly number[] = [1000, 5000, 10000, 50000, 100000, 250000, 500000, 1000000];
 /** Resistor networks: LED current limiting, and pull-ups or pull-downs. */
 export const NETWORK_VALUES: readonly number[] = [220, 330, 470, 1000, 4700, 10000];
 
@@ -1683,7 +1686,8 @@ export function ohmsCode(ohms: number): string {
 
 export function capacitorCode(farads: number): string {
   const pf = farads * 1e12;
-  if (pf < 10) return `${Math.round(pf)}`;
+  // Under 10 pF an R stands for the point: 4R7.
+  if (pf < 9.95) return String(Number(pf.toFixed(1))).replace('.', 'R');
   const exp = Math.floor(Math.log10(pf) + 1e-9) - 1;
   return `${Math.round(pf / 10 ** exp)}${exp}`;
 }

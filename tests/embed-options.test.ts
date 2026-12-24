@@ -21,6 +21,11 @@ describe('optionsOf', () => {
   it('gives a capacitor its value', () => {
     expect(optionsOf(part('cap-ceramic'))[0].current).toBe(String(100e-9));
   });
+  it('takes any other value, in the unit of the one it has', () => {
+    expect(optionsOf(part('cap-ceramic', 22e-9))[0].other).toEqual({ now: '22', unit: 'nF', example: '22n' });
+    expect(optionsOf(part('resistor', 4700))[0].other).toEqual({ now: '4.7', unit: 'kΩ', example: '4k7' });
+    expect(optionsOf(part('led-red'))[0].other).toBeUndefined();
+  });
   it('gives nothing for other parts or no part', () => {
     expect(optionsOf(undefined)).toEqual([]);
     expect(optionsOf(part('nothing-like-this'))).toEqual([]);

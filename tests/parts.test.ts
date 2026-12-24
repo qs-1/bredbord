@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { dipPinHoles, formatOhms, ohmsCode, PARTS, resistorBands, type DipDef } from '../src/engine/parts';
+import {
+  capacitorCode,
+  dipPinHoles,
+  formatOhms,
+  ohmsCode,
+  PARTS,
+  resistorBands,
+  type DipDef,
+} from '../src/engine/parts';
 
 const nand = PARTS['74LS00'] as DipDef;
 const eeprom = PARTS['28C16'] as DipDef;
@@ -59,4 +67,16 @@ describe('resistor network codes', () => {
   it('prints two figures and a count of zeros', () => {
     expect([220, 330, 470, 1000, 4700, 10000].map(ohmsCode)).toEqual(['221', '331', '471', '102', '472', '103']);
   });
+});
+
+describe('capacitorCode', () => {
+  it.each([
+    [100e-9, '104'],
+    [22e-9, '223'],
+    [2.2e-6, '225'],
+    [470e-12, '471'],
+    [22e-12, '220'],
+    [4.7e-12, '4R7'],
+    [1e-12, '1'],
+  ])('prints %d F as %s', (farads, code) => expect(capacitorCode(farads)).toBe(code));
 });
