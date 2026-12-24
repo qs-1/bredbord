@@ -607,6 +607,8 @@ const codeMaterials = new Map<string, THREE.Material>();
 
 /** Height and radius of an electrolytic's can for its value, roughly as sold. */
 function canSize(farads: number): { r: number; h: number } {
+  if (farads >= 3999e-6) return { r: 8, h: 26 };
+  if (farads >= 1999e-6) return { r: 6.3, h: 21 };
   if (farads >= 999e-6) return { r: 5, h: 16 };
   if (farads >= 469e-6) return { r: 5, h: 12.5 };
   if (farads >= 219e-6) return { r: 4, h: 11.5 };
