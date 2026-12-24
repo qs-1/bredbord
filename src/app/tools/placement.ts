@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { BOARD_HEIGHT as H, PITCH, specOf, type BoardSpec, type Hole } from '../../engine/breadboard';
 import { sameHole, type HoleRef, type Id } from '../../engine/circuit';
-import { dipFootprint, dipPinHoles, type PartDef } from '../../engine/parts';
+import { dipFootprint, dipPinHoles, type PartDef, LEAD_BENDS } from '../../engine/parts';
 import { facingOf } from '../../view/facing';
 import type { HoleHit } from '../scene-sync';
 import type { Fit } from './fit';
@@ -32,8 +32,9 @@ export const LEG_DIRECTIONS: readonly [number, number][] = [
   [-1, 0],
   [0, -1],
 ];
-/** Holes from a resistor's or diode's first leg to its second when it's dropped in: four holes end to end. */
-const AXIAL_SPAN = 3;
+/** Holes from a resistor's or diode's first leg to its second when it's dropped in: four holes end to end, or as many as it needs to lie down. */
+const axialSpan = (def: PartDef): number =>
+  def.kind === 'resistor' ? Math.ceil((def.length + LEAD_BENDS) / PITCH - 0.01) : 3;
 /** A power module's pins in the end holes of the rails: hole 1 on the left, the last (50 on a BB830, 25 on a half board) on the right; on a turned board the other way round. */
 function powerPins(spec: BoardSpec, side: 'left' | 'right'): string[] {
   const last = spec.holes.filter((x) => x.rail === 'T+').length;
@@ -188,13 +189,11 @@ export function placementFor(
       }
       case 'resistor':
       case 'diode': {
-        // Dropped in across four holes; drag a leg afterwards to stretch it.
+        // Drag a leg afterwards to stretch it.
         const [dc, dr] = LEG_DIRECTIONS[o.direction];
-        const other = spec.holeAt(h.hole.col + way * dc * AXIAL_SPAN, h.hole.row + way * dr * AXIAL_SPAN);
-        const world = [
-          at(h.hole),
-          at(h.hole).add(new THREE.Vector3(dc * AXIAL_SPAN * PITCH, 0, dr * AXIAL_SPAN * PITCH)),
-        ];
+        const span = axialSpan(def);
+        const other = spec.holeAt(h.hole.col + way * dc * span, h.hole.row + way * dr * span);
+        const world = [at(h.hole), at(h.hole).add(new THREE.Vector3(dc * span * PITCH, 0, dr * span * PITCH))];
         if (!other) return { pins: [], world, valid: false, reason: 'No hole for the other leg there' };
         holes = [h.hole, other];
         break;

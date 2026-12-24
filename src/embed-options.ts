@@ -12,6 +12,7 @@ import {
   formatFarads,
   formatHenries,
   formatOhms,
+  formatWatts,
   formatSpeed,
   INDUCTOR_VALUES,
   type LedColor,
@@ -21,6 +22,7 @@ import {
   POT_VALUES,
   POWER_JUMPERS,
   powerJumper,
+  RESISTOR_SIZES,
   RESISTOR_VALUES,
   speedOf,
 } from './engine/parts';
@@ -141,7 +143,15 @@ export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[]
         },
       ];
     case 'resistor':
-      return [amount('ohm', RESISTOR_VALUES, part.value ?? 470)];
+      return [
+        amount('ohm', RESISTOR_VALUES, part.value ?? 470),
+        {
+          id: 'def',
+          label: 'Made for',
+          choices: RESISTOR_SIZES.map((d) => ({ value: d.id, label: formatWatts(d.watts) })),
+          current: def.id,
+        },
+      ];
     case 'network':
       return [amount('ohm', NETWORK_VALUES, part.value ?? 1000)];
     case 'pot':

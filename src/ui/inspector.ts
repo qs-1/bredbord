@@ -30,6 +30,8 @@ import {
   SEGMENT_PINS,
   type Sense,
   windingOhms,
+  RESISTOR_SIZES,
+  formatWatts,
 } from '../engine/parts';
 import { parseRomImage, ROM_PRESETS } from '../engine/roms';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../engine/sim/chips';
@@ -783,6 +785,14 @@ export class Inspector {
       }
       case 'resistor':
         this.resistance(value ?? 470, card);
+        card.row(
+          'Made for',
+          choice(
+            RESISTOR_SIZES.map((d) => [d.id, formatWatts(d.watts)]),
+            def.id,
+            (id) => t.setDef(id),
+          ),
+        );
         if (live && part) {
           const ohms = value ?? 470;
           const seen = (): { mean: number; rms: number } => sim.across(part.pins[0], part.pins[1]) ?? NOTHING;

@@ -11,9 +11,11 @@ describe('optionsOf', () => {
     expect(o[0].current).toBe('red');
     expect(o[1].current).toBe('5');
   });
-  it('gives a resistor its value, adding one that is not on the list', () => {
+  it('gives a resistor its value, adding one that is not on the list, and its size', () => {
     const o = optionsOf(part('resistor', 330.5));
-    expect(o).toHaveLength(1);
+    expect(o.map((x) => x.id)).toEqual(['value', 'def']);
+    expect(o[1].current).toBe('resistor');
+    expect(o[1].choices.map((c) => c.label)).toEqual(['¼ W', '½ W', '1 W', '2 W', '5 W']);
     expect(o[0].current).toBe('330.5');
     expect(o[0].choices[0].value).toBe('330.5');
     expect(o[0].choices.some((c) => c.value === '470')).toBe(true);

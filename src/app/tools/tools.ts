@@ -1003,6 +1003,9 @@ export class Tools {
     const def = PARTS[id];
     if (!def) return;
     if (this.placing) {
+      // Another size of resistor is still the same resistance.
+      const value = this.valueFor(this.placing);
+      if (def.kind === 'resistor' && value !== undefined) this.values.set(def.id, value);
       this.placing = def;
       this.refresh();
       return;

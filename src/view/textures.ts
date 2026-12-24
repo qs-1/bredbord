@@ -13,7 +13,7 @@ import {
   TERMINAL_ROWS,
   type BoardSpec,
 } from '../engine/breadboard';
-import { resistorBands } from '../engine/parts';
+import { formatOhms, resistorBands } from '../engine/parts';
 import { canvasFont } from '../fonts';
 
 /** How far a rail's red and blue stripes sit in from the sides of the rail strip, mm. */
@@ -528,6 +528,26 @@ export function resistorTexture(ohms: number): THREE.CanvasTexture {
   });
   const tex = toTexture(canvas);
   resistorTextures.set(ohms, tex);
+  return tex;
+}
+
+const cementTextures = new Map<number, THREE.CanvasTexture>();
+
+/** What's printed on a 5 W resistor's cement block: what it's made for, its value and J, for 5 % either way. */
+export function cementTexture(ohms: number): THREE.CanvasTexture {
+  const cached = cementTextures.get(ohms);
+  if (cached) return cached;
+  const [canvas, g] = canvas2d(352, 128);
+  g.fillStyle = '#e9e6dd';
+  g.fillRect(0, 0, 352, 128);
+  g.fillStyle = '#26241f';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const text = `5W ${formatOhms(ohms).replace(' ', '')}J`;
+  g.font = canvasFont('label', 700, text.length > 9 ? 52 : 64);
+  g.fillText(text, 176, 68);
+  const tex = toTexture(canvas);
+  cementTextures.set(ohms, tex);
   return tex;
 }
 

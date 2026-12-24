@@ -9,6 +9,7 @@ import type { Connectivity } from '../netlist';
 import { SHUNT_A, SHUNT_MA } from '../meter';
 import {
   buttonPairs,
+  formatWatts,
   LED_VF,
   PARTS,
   powerSideVolts,
@@ -307,10 +308,10 @@ export function ohmmeterVolts(
 /** A potentiometer's track never quite reaches zero ohms at its ends. */
 const POT_END = 0.002;
 /**
- * What a ¼ W resistor burns out at, watts. It stands twice what it's sold for well enough that people rarely notice,
- * so it isn't said before that.
+ * How many times what it's sold for a resistor burns out at. It stands twice that well enough that people rarely
+ * notice, so it isn't said before.
  */
-const RESISTOR_WATTS = 0.5;
+const RESISTOR_STANDS = 2;
 /** What a small coil's wire stands, watts. */
 const COIL_WATTS = 0.5;
 /**
@@ -808,7 +809,7 @@ export class Simulator {
   private coils: { id: Id; index: number; ohms: number; loose: number }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
-  private resistors: { id: Id; a: number; b: number; ohms: number }[] = [];
+  private resistors: { id: Id; a: number; b: number; ohms: number; watts: number }[] = [];
   private crystals: { a: number; b: number; hz: number }[] = [];
   /** Whether everything is to go by on its wires, for looking at it a moment at a time. */
   private close = false;
@@ -1004,7 +1005,7 @@ export class Simulator {
         void this.feeds.push({ partId: part.id, net: nets[pin - 1], name, amps });
       switch (def.kind) {
         case 'resistor':
-          this.resistors.push({ id: part.id, a: nets[0], b: nets[1], ohms: part.value ?? 470 });
+          this.resistors.push({ id: part.id, a: nets[0], b: nets[1], ohms: part.value ?? 470, watts: def.watts });
           addPassive(net, part, def, nets, pressed);
           break;
         case 'power':
@@ -1473,10 +1474,10 @@ export class Simulator {
       }
       for (const r of this.resistors) {
         const watts = (net.steady[r.a] - net.steady[r.b]) ** 2 / r.ohms;
-        if (this.staysHot(r.id, watts > RESISTOR_WATTS))
+        if (this.staysHot(r.id, watts > RESISTOR_STANDS * r.watts))
           problems.push({
             partId: r.id,
-            message: `Too hot: ${watts.toFixed(1)} W in a resistor made for ¼ W.`,
+            message: `Too hot: ${watts.toFixed(1)} W in a resistor made for ${formatWatts(r.watts)}.`,
             keep: watts,
           });
       }

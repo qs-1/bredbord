@@ -5,7 +5,7 @@
 
 import type { Tools } from '../app/tools/tools';
 import type { BoardType } from '../engine/breadboard';
-import { PARTS, type LedColor, type PartDef } from '../engine/parts';
+import { PARTS, RESISTOR_SIZES, type LedColor, type PartDef } from '../engine/parts';
 import { CATALOGUE, SECTIONS, type Section } from './catalogue';
 import { colorIn, searchParts } from './part-search';
 import { $ } from './dom';
@@ -280,6 +280,7 @@ export class Library {
 
 /** Parts whose card switches between them while placing, and the tile they share. */
 export const SAME_TILE: Record<string, string> = {
+  ...Object.fromEntries(RESISTOR_SIZES.map((d) => [d.id, 'resistor'])),
   '1N4007': '1N4148',
   '1N4733A': '1N4148',
   '2N2222': '2N3904',

@@ -28,6 +28,10 @@ export interface LedDef extends PartBase {
 
 export interface ResistorDef extends PartBase {
   readonly kind: 'resistor';
+  /** The heat it's sold for, and its body's length and radius, mm: the more it has to get rid of, the bigger it is. */
+  readonly watts: number;
+  readonly length: number;
+  readonly radius: number;
 }
 
 /**
@@ -1061,7 +1065,51 @@ export const PART_LIST: readonly PartDef[] = [
   led('yellow'),
   led('blue'),
   led('white'),
-  { kind: 'resistor', id: 'resistor', title: 'Resistor', subtitle: '¼ W axial' },
+  {
+    kind: 'resistor',
+    id: 'resistor',
+    title: 'Resistor',
+    subtitle: '¼ W axial',
+    watts: 0.25,
+    length: 6.3,
+    radius: 1.25,
+  },
+  {
+    kind: 'resistor',
+    id: 'resistor-half',
+    title: '½ W resistor',
+    subtitle: '½ W axial',
+    watts: 0.5,
+    length: 8.8,
+    radius: 1.6,
+  },
+  {
+    kind: 'resistor',
+    id: 'resistor-1w',
+    title: '1 W resistor',
+    subtitle: '1 W axial',
+    watts: 1,
+    length: 11,
+    radius: 2.2,
+  },
+  {
+    kind: 'resistor',
+    id: 'resistor-2w',
+    title: '2 W resistor',
+    subtitle: '2 W axial',
+    watts: 2,
+    length: 15,
+    radius: 2.6,
+  },
+  {
+    kind: 'resistor',
+    id: 'resistor-5w',
+    title: '5 W resistor',
+    subtitle: '5 W, in cement',
+    watts: 5,
+    length: 21.5,
+    radius: 4.5,
+  },
   { kind: 'inductor', id: 'inductor', title: 'Inductor', subtitle: 'Not polarised' },
   { kind: 'capacitor', id: 'cap-ceramic', title: 'Ceramic capacitor', subtitle: 'Not polarised', style: 'ceramic' },
   {
@@ -1558,6 +1606,11 @@ export const PART_LIST: readonly PartDef[] = [
 
 export const PARTS: Readonly<Record<string, PartDef>> = Object.fromEntries(PART_LIST.map((p) => [p.id, p]));
 
+/** Lead there has to be past the ends of a resistor's body for it to bend down into its holes, both together, mm. */
+export const LEAD_BENDS = 1.3;
+/** The sizes a resistor comes in, smallest first. */
+export const RESISTOR_SIZES: readonly ResistorDef[] = PART_LIST.filter((p) => p.kind === 'resistor');
+
 // The values offered first. Any other can be typed (values.ts).
 export const RESISTOR_VALUES: readonly number[] = [220, 330, 470, 1000, 2200, 4700, 10000, 47000, 100000, 1000000];
 export const CERAMIC_VALUES: readonly number[] = [
@@ -1710,6 +1763,9 @@ export function formatFarads(farads: number): string {
   if (farads >= 1e-9 * 0.999) return `${trim(farads * 1e9)} nF`;
   return `${trim(farads * 1e12)} pF`;
 }
+
+/** What a resistor is sold for, as shops write it: ¼ W, 2 W. */
+export const formatWatts = (watts: number): string => `${watts === 0.25 ? '¼' : watts === 0.5 ? '½' : watts} W`;
 
 export function formatHenries(henries: number): string {
   const trim = (v: number): string => String(Number(v.toPrecision(3)));

@@ -7,7 +7,7 @@
 
 import { pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
 import type { BoardDoc, CircuitDoc, PartDoc } from '../engine/circuit';
-import { formatFarads, formatHenries, formatOhms, formatSpeed, PARTS, speedOf } from '../engine/parts';
+import { formatFarads, formatHenries, formatOhms, formatSpeed, formatWatts, PARTS, speedOf } from '../engine/parts';
 import { partName } from '../ui/part-picture';
 import { PICTURES } from '../ui/pictures';
 import { partRef } from '../ui/refs';
@@ -18,7 +18,8 @@ function partLabel(p: PartDoc): string | null {
   if (!def) return null;
   switch (def.kind) {
     case 'resistor':
-      return `${formatOhms(p.value ?? 470)} resistor`;
+      // Everyone means ¼ W by a resistor; a bigger one has to be asked for.
+      return `${formatOhms(p.value ?? 470)}${def.watts > 0.25 ? ` ${formatWatts(def.watts)}` : ''} resistor`;
     case 'network':
       return `${formatOhms(p.value ?? 1000)} resistor network`;
     case 'pot':

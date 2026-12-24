@@ -26,7 +26,7 @@ import { partRef } from '../src/ui/refs';
 import { MODULE_VIEWS, moduleObstacles } from '../src/view/modules';
 
 /** Parts that share the tile of another, which a choice on their card turns it into. */
-const SAME_TILE = /^(led-|7seg-|1N4007$|1N4733A$|2N2222$|dip-switch-4$)/;
+const SAME_TILE = /^(led-|7seg-|resistor-(half|\dw)$|1N4007$|1N4733A$|2N2222$|dip-switch-4$)/;
 
 /** Puts a part on a board as a person does, the first place it fits along it. */
 function put(def: PartDef): PartDoc | null {

@@ -152,7 +152,7 @@ function build(): CatalogueEntry[] {
     'function waveform sine square triangle awg oscillator frequency clock',
   );
 
-  part('resistor', 'Resistor', 'Any value', 'Basics', 'res', 'ohm');
+  part('resistor', 'Resistor', 'Any value', 'Basics', 'res', 'ohm watt power cement');
   out.push({
     id: 'led',
     name: 'LED',

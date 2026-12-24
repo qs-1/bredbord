@@ -23,6 +23,8 @@ import {
   powerJumper,
   type PowerSide,
   type TransistorDef,
+  LEAD_BENDS,
+  type ResistorDef,
 } from '../engine/parts';
 import { piecesToGroup, type Piece } from './batcher';
 import { chipBody, chipLegGeometry, sheetLeg } from './chip-model';
@@ -42,6 +44,7 @@ import {
   powerTopTexture,
   resistorTexture,
   transistorTexture,
+  cementTexture,
 } from './textures';
 import type { BoardKind } from '../engine/boards';
 import { ESP32_LIGHTS, esp32Obstacles, esp32Pieces } from './esp32';
@@ -310,11 +313,11 @@ function ledPieces(def: LedDef, pins: readonly V[], size: number): Piece[] {
 
 // ---- resistors ----
 
-const RES_AXIS = 1.5;
-const RES_LEN = 6.3;
+/** Height of a lying resistor's middle: its thickest part is just clear of the board. */
+const resistorAxis = (def: ResistorDef): number => def.radius + 0.25;
 
-/** Holes closer than this leave no room for an axial part to lie between them, so it stands up instead. */
-const STAND_SPAN = 3 * PITCH - 0.01;
+/** Holes closer than this leave no room for an axial part `half` mm half-long to lie between them, so it stands up instead. */
+const standSpan = (half: number): number => Math.max(3 * PITCH, 2 * half + LEAD_BENDS) - 0.03;
 /** Height of the bottom of a standing axial part's body. */
 const STAND_BASE = 1;
 /** Height of the hairpin bend over a standing body `half` mm half-long. */
@@ -363,8 +366,9 @@ function resistorRadius(t: number): number {
 }
 
 /** A resistor's body along y, centred on the origin. */
-function resistorLathe(): THREE.BufferGeometry {
-  return cached('resistor-lathe', () => {
+function resistorLathe({ length, radius }: ResistorDef): THREE.BufferGeometry {
+  return cached(`resistor-lathe-${length}`, () => {
+    const fat = radius / 1.25;
     // Points only where the outline changes, at the ends: the middle is a plain cylinder.
     const ends = [0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.2];
     const along = [
@@ -375,33 +379,57 @@ function resistorLathe(): THREE.BufferGeometry {
         .map((e) => 1 - e),
     ];
     const pts = [
-      new THREE.Vector2(0, -RES_LEN / 2),
-      ...along.map((t) => new THREE.Vector2(resistorRadius(t), (t - 0.5) * RES_LEN)),
-      new THREE.Vector2(0, RES_LEN / 2),
+      new THREE.Vector2(0, -length / 2),
+      ...along.map((t) => new THREE.Vector2(fat * resistorRadius(t), (t - 0.5) * length)),
+      new THREE.Vector2(0, length / 2),
     ];
     const body = new THREE.LatheGeometry(pts, 24);
     // The colour bands run along the body: map them by length, not by which outline point it is.
     const pos = body.attributes.position;
     const uv = body.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setY(i, pos.getY(i) / RES_LEN + 0.5);
+    for (let i = 0; i < uv.count; i++) uv.setY(i, pos.getY(i) / length + 0.5);
     return body;
   });
 }
 
-function resistorBody(): THREE.BufferGeometry {
-  return cached('resistor-body', () =>
-    resistorLathe()
-      .clone()
-      .rotateZ(-Math.PI / 2)
-      .translate(0, RES_AXIS, 0),
+/** A 5 W one's block of white cement, along y like the others, with room for its print on all four sides. */
+function cementBlock({ length, radius }: ResistorDef): THREE.BufferGeometry {
+  return cached('resistor-cement', () => new RoundedBoxGeometry(2 * radius, length, 2 * radius, 2, 0.5));
+}
+function cementPrint({ length, radius }: ResistorDef): THREE.BufferGeometry {
+  return cached('resistor-cement-print', () =>
+    mergeGeometries(
+      [0, 1, 2, 3].map((k) =>
+        new THREE.PlaneGeometry(length * 0.86, radius * 1.5)
+          .rotateZ(Math.PI / 2)
+          .translate(0, 0, radius + 0.01)
+          .rotateY((k * Math.PI) / 2),
+      ),
+    )!,
   );
+}
+const cementMaterial = new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.85 });
+const cementPrints = new Map<number, THREE.Material>();
+function cementPrintMaterial(ohms: number): THREE.Material {
+  let m = cementPrints.get(ohms);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
+      map: cementTexture(ohms),
+      roughness: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    cementPrints.set(ohms, m);
+  }
+  return m;
 }
 
 /**
  * Both leads of an axial part, bent down into holes `span` mm apart, reaching `inner` mm either side
  * of the middle at height `axis`. Spans repeat (grid distances), so these cache well.
  */
-function axialLeads(span: number, inner = RES_LEN / 2 - 0.3, axis = RES_AXIS, radius = 0.27): THREE.BufferGeometry {
+function axialLeads(span: number, inner: number, axis: number, radius = 0.27): THREE.BufferGeometry {
   return cached(`axial-leads-${span.toFixed(2)}-${inner}-${axis}-${radius}`, () => {
     const lead = (sign: number) =>
       tube(
@@ -430,30 +458,53 @@ function resistorMaterial(ohms: number): THREE.Material {
   return m;
 }
 
-function resistorPieces(ohms: number, pins: readonly V[]): Piece[] {
+function resistorPieces(def: ResistorDef, ohms: number, pins: readonly V[]): Piece[] {
   const [a, b] = pins;
   const span = Math.hypot(b.x - a.x, b.z - a.z);
+  const half = def.length / 2;
+  const stands = span < standSpan(half);
+  const wire = def.watts > 1 ? 0.36 : def.watts > 0.5 ? 0.32 : 0.27;
   const matrix = placement(a, b, midpoint(a, b));
-  if (span < STAND_SPAN) {
-    const half = RES_LEN / 2;
-    const body = cached(`resistor-standing-${span.toFixed(2)}`, () =>
-      resistorLathe()
-        .clone()
-        .translate(-span / 2, STAND_BASE + half, 0),
-    );
-    return [
-      {
-        key: `resistor-standing-leads-${span.toFixed(2)}`,
-        geometry: standingLeads(span, half, 0.27),
-        material: tinMaterial,
-        matrix,
-      },
-      { key: `resistor-standing-${ohms}-${span.toFixed(2)}`, geometry: body, material: resistorMaterial(ohms), matrix },
-    ];
-  }
+  /** The body, made along y, where it goes: up on its first hole, or laid down between the two. */
+  const put = (of: string, made: () => THREE.BufferGeometry): THREE.BufferGeometry =>
+    cached(`${of}-${def.id}-${stands ? span.toFixed(2) : 'lying'}`, () => {
+      const g = made().clone();
+      if (stands) return g.translate(-span / 2, STAND_BASE + half, 0);
+      return g.rotateZ(-Math.PI / 2).translate(0, resistorAxis(def), 0);
+    });
+  const where = stands ? `standing-${span.toFixed(2)}` : 'body';
+  const body: Piece[] =
+    def.watts < 5
+      ? [
+          {
+            key: `${def.id}-${where}-${ohms}`,
+            geometry: put('resistor', () => resistorLathe(def)),
+            material: resistorMaterial(ohms),
+            matrix,
+          },
+        ]
+      : [
+          {
+            key: `${def.id}-${where}`,
+            geometry: put('cement', () => cementBlock(def)),
+            material: cementMaterial,
+            matrix,
+          },
+          {
+            key: `${def.id}-print-${where}-${ohms}`,
+            geometry: put('print', () => cementPrint(def)),
+            material: cementPrintMaterial(ohms),
+            matrix,
+          },
+        ];
   return [
-    { key: `axial-leads-${span.toFixed(2)}`, geometry: axialLeads(span), material: tinMaterial, matrix },
-    { key: `resistor-body-${ohms}`, geometry: resistorBody(), material: resistorMaterial(ohms), matrix },
+    {
+      key: `${def.id}-${stands ? 'standing-' : ''}leads-${span.toFixed(2)}`,
+      geometry: stands ? standingLeads(span, half, wire) : axialLeads(span, half - 0.3, resistorAxis(def), wire),
+      material: tinMaterial,
+      matrix,
+    },
+    ...body,
   ];
 }
 
@@ -476,7 +527,7 @@ function diodePieces(def: DiodeDef, pins: readonly V[]): Piece[] {
     diodeMaterials.set(def.glass, material);
   }
   const kind = def.glass ? 'glass' : 'epoxy';
-  if (span < STAND_SPAN) {
+  if (span < standSpan(size.half)) {
     const body = cached(`diode-standing-${kind}-${span.toFixed(2)}`, () =>
       new THREE.CylinderGeometry(size.radius, size.radius, size.half * 2, 28).translate(
         -span / 2,
@@ -2220,7 +2271,7 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
     case 'led':
       return ledPieces(def, pins, options.value ?? 5);
     case 'resistor':
-      return resistorPieces(options.value ?? 470, pins);
+      return resistorPieces(def, options.value ?? 470, pins);
     case 'power':
       return powerPieces(pins, options.facing ?? -1, options.state ?? 0);
     case 'button':
@@ -2284,10 +2335,29 @@ function legObstacles(pins: readonly V[], top: number, radius: number): Obstacle
   });
 }
 
-/** An axial part lying on its legs: the legs run out to their holes at the height of its body. */
-function axialObstacles(pins: readonly V[], half: number, radius: number, axis: number): Obstacle[] {
-  if (legSpan(pins) < STAND_SPAN) return [capsuleObstacle(pins[0], pins[1], radius + 0.05, H + standTop(half) + 0.3)];
+/** An axial part lying on its legs: the legs run out to their holes at the height of its body, which may be a square block. */
+function axialObstacles(pins: readonly V[], half: number, radius: number, axis: number, square = false): Obstacle[] {
+  const [dx, dz] = [Math.abs(pins[1].x - pins[0].x), Math.abs(pins[1].z - pins[0].z)];
+  const straight = Math.min(dx, dz) < 0.01;
+  if (legSpan(pins) < standSpan(half)) {
+    const top = H + standTop(half) + 0.3;
+    if (radius < 1.5) return [capsuleObstacle(pins[0], pins[1], radius + 0.05, top)];
+    // A big one is much wider than the lead coming down beside it.
+    const { x, z } = pins[0];
+    const body =
+      square && straight
+        ? boxObstacle(x - radius, x + radius, z - radius, z + radius, top, H + STAND_BASE)
+        : discObstacle(pins[0], (square ? Math.SQRT2 : 1) * radius + 0.05, top, H + STAND_BASE);
+    return [capsuleObstacle(pins[0], pins[1], 0.4, top), body];
+  }
   const mid = midpoint(pins[0], pins[1]);
+  if (square && straight) {
+    const [w, d] = dx > dz ? [half, radius] : [radius, half];
+    return [
+      capsuleObstacle(pins[0], pins[1], 0.4, H + axis + 0.4),
+      boxObstacle(mid.x - w, mid.x + w, mid.z - d, mid.z + d, H + axis + radius),
+    ];
+  }
   const along = pins[1]
     .clone()
     .sub(pins[0])
@@ -2326,7 +2396,7 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
       ];
     }
     case 'resistor':
-      return axialObstacles(pins, RES_LEN / 2, 1.25, RES_AXIS);
+      return axialObstacles(pins, def.length / 2, def.radius, resistorAxis(def), def.watts >= 5);
     case 'power': {
       const x = pins[0].x;
       const f = options.facing ?? -1;
