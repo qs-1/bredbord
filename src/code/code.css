@@ -667,6 +667,148 @@
 .code-serial.off input {
   display: none;
 }
+/* ---------- the terminal ---------- */
+.code-term {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Under the program of the computer it's on. */
+.code-text:not([hidden]) ~ .code-term {
+  flex: 0 0 45%;
+  border-top: 1px solid var(--line);
+}
+.code-text:not([hidden]) ~ .code-term.off {
+  flex-basis: auto;
+}
+.code-term .code-serial-head {
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+}
+.code-term h2 {
+  flex: 1;
+}
+/* The app's own bar says it already. */
+.code-view.touch .code-text[hidden] ~ .code-term h2 {
+  visibility: hidden;
+}
+.code-term .sel {
+  width: 116px;
+}
+.code-view .term-clear {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r, 6px);
+  color: var(--ink-2);
+}
+@media (hover: hover) {
+  .code-view .term-clear:hover {
+    background: var(--raised);
+    color: var(--ink);
+  }
+}
+.code-term.off .term-clear {
+  display: none;
+}
+.term-bad {
+  flex: none;
+  padding: 0 12px 6px;
+  color: var(--bad, #b3261e);
+}
+.term-screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  background: var(--code-bg);
+  color: var(--code-text);
+  cursor: text;
+}
+.code-term.off .term-screen {
+  flex: none;
+  padding: 0 12px 12px;
+  background: none;
+  color: var(--ink-3);
+  cursor: default;
+}
+.term-off {
+  margin: 0;
+}
+/* 80 letters across where there's room, and folded where there isn't. */
+.term-screen pre {
+  margin: 0;
+  font: 400 13px/18px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.term-screen pre::selection,
+.term-screen pre *::selection {
+  background: var(--code-selection);
+}
+.term-cursor {
+  outline: 1px solid var(--code-cursor);
+  outline-offset: -1px;
+}
+.term-screen:focus-within .term-cursor {
+  background: var(--code-cursor);
+  color: var(--code-bg);
+}
+/* There to be typed in, not to be seen. */
+.term-screen textarea {
+  position: sticky;
+  left: 0;
+  bottom: 0;
+  display: block;
+  width: 1px;
+  height: 1px;
+  margin-top: -1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  /* Anything smaller and a phone zooms in on it. */
+  font-size: 16px;
+  pointer-events: none;
+}
+.code-term.off textarea {
+  display: none;
+}
+.term-keys {
+  display: none;
+}
+.code-view.touch:has(.term-screen textarea:focus) .term-keys {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 6px 4px;
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+.code-view.touch .code-text:not([hidden]) ~ .code-term:has(textarea:focus) {
+  flex-basis: 75%;
+}
+.code-view .term-keys button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 40px;
+  border-radius: 5px;
+  background: var(--card);
+  box-shadow: 0 1px 0 var(--line-2);
+  font: 400 14px/1 var(--font);
+}
+.code-view .term-keys button:active {
+  background: var(--press);
+}
+
 /* A name or two to pick from: as wide as that needs, however wide the panel. */
 .code-part .sel {
   max-width: 320px;

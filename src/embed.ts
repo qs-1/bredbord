@@ -158,6 +158,8 @@ export type FromDesk =
       cpu: DeskCpu | null;
       /** What the one selected part runs ("6502 assembly"), if it can be programmed: it gets a Code button. */
       code: string | null;
+      /** What `code` opens is a terminal, with no code to it. */
+      terminal: boolean;
       /** The one selected potentiometer's knob, 0–1000; null for anything else. */
       knob: number | null;
       /** Settings of the one selected part, to choose from; empty for anything else. */
@@ -378,6 +380,7 @@ async function start(): Promise<void> {
       memory: readings.memory,
       cpu: readings.cpu,
       code: many === 1 && part ? (programmable(part)?.runs({ store, sim, part }) ?? null) : null,
+      terminal: many === 1 && !!part && !!programmable(part)?.terminal,
       knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
       options: many === 1 ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id))) : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,

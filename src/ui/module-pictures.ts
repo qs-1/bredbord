@@ -18,6 +18,9 @@ const board = (x: number, y: number, w: number, h: number, fill: string, pins: n
 const hole = (x: number, y: number): string =>
   `<circle cx="${x}" cy="${y}" r="1.5" fill="#f8f6f0" stroke="#c9ccd1" stroke-width=".7"/>`;
 
+/** The jumper wires of the USB serial adapter. */
+const COLOURS = ['#262422', '#7b4a2a', '#e2362a', '#f07a1a', '#f0c419', '#2fa84f'];
+
 /** A TO-220 from the front, with what's printed on it. */
 const to220 = (...lines: string[]): string =>
   many(3, (i) => rect(25.2 + i * 6, 33, 1.6, 12, '#b9bcc1')) +
@@ -405,6 +408,43 @@ const DRAWN = {
     `<circle cx="32" cy="20" r="17" fill="#b4b8bd"/><circle cx="32" cy="20" r="15.9" fill="#2a2b2e"/><circle cx="32" cy="20" r="13.4" fill="#101113"/>` +
     `<circle cx="32" cy="20" r="7.4" fill="none" stroke="#3a3c40" stroke-width="1.1"/><circle cx="32" cy="20" r="4.5" fill="none" stroke="#3a3c40" stroke-width="1.1"/>` +
     `<path d="M22.5 13.5q4.5-6 12-5.5" fill="none" stroke="#5d6066" stroke-width="1.3" stroke-linecap="round"/>`,
+  'usb-serial':
+    COLOURS.map((c, i) => `<path d="M${24.5 + i * 3} 0V6" stroke="${c}" stroke-width="1.7"/>`).join('') +
+    rect(23, 5, 18, 8, '#2b2c2f', 0.5) +
+    many(5, (i) => rect(25.7 + i * 3, 5, 0.5, 8, '#141517')) +
+    rect(21.5, 13, 21, 34, '#a8302b', 0.8) +
+    many(8, (i) =>
+      [23.3, 40.7]
+        .map(
+          (x) => `<circle cx="${x}" cy="${18 + i * 3.1}" r=".95" fill="#5e1b18" stroke="#dcdddd" stroke-width=".6"/>`,
+        )
+        .join(''),
+    ) +
+    rect(28, 14.5, 7.6, 3, '#1d1e20', 0.4) +
+    many(7, (i) => rect(26.7, 20.2 + i * 1.5, 10.6, 0.7, '#c4c8cd')) +
+    rect(28.4, 19.4, 7.2, 11.4, '#242528', 0.4) +
+    rect(28.4, 33.4, 2.6, 3.6, '#7dff8a', 0.3) +
+    rect(33, 33.4, 2.6, 3.6, '#ffc15a', 0.3) +
+    rect(27, 39.4, 10, 8.4, '#c3c6ca', 1.6) +
+    rect(28.2, 46.6, 7.6, 1.2, '#1d1e20', 0.6),
+  oscillator:
+    [
+      [15.5, 4.6],
+      [46.9, 4.6],
+      [15.5, 38.4],
+      [46.9, 38.4],
+    ]
+      .map(([x, y]) => rect(x, y, 1.6, 5, '#b9bcc1'))
+      .join('') +
+    '<path d="M12.5 7.5h39a4.5 4.5 0 0 1 4.5 4.5v24a4.5 4.5 0 0 1-4.5 4.5H8V12a4.5 4.5 0 0 1 4.5-4.5z" fill="#a9a79f"/>' +
+    rect(10.4, 9.9, 43.2, 28.2, '#cbc9c1', 3.4) +
+    '<text x="32" y="23" font-size="8" text-anchor="middle" fill="#2f2e2c">1.0000</text><text x="32" y="31.5" font-size="6.4" text-anchor="middle" fill="#2f2e2c">MHz</text><circle cx="13.6" cy="34.8" r="1.2" fill="#2f2e2c"/>',
+  crystal:
+    rect(26.4, 35, 1.5, 12, '#b9bcc1') +
+    rect(36.1, 35, 1.5, 12, '#b9bcc1') +
+    '<path d="M22 5.5a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v28H22z" fill="#cbc9c1"/>' +
+    rect(20.6, 32.6, 22.8, 3.4, '#a9a79f', 1) +
+    '<text transform="translate(35 18) rotate(-90)" font-size="7.4" text-anchor="middle" fill="#2f2e2c">1.8432</text>',
   'buzzer-active': buzzer(''),
   'buzzer-passive': buzzer(
     '<path d="M50 17.5q3.6 6.5 0 13M54.6 14.6q5.2 9.4 0 18.8" fill="none" stroke="#8c9096" stroke-width="1.5" stroke-linecap="round"/>',

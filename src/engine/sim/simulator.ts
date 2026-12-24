@@ -15,6 +15,7 @@ import {
   PICO_POWER,
   powerSideVolts,
   SEGMENT_PINS,
+  speedOf,
   TFT_PINS,
   type PartDef,
   type TransistorDef,
@@ -37,6 +38,7 @@ import {
   type ChipIO,
   type ChipModel,
   type ChipState,
+  type Clock,
   type Drive,
   type Family,
   type FamilyTraits,
@@ -44,12 +46,15 @@ import {
 } from './chips';
 import { Ear, EAR_WIDTH } from './ear';
 import { Network, type NetCurve } from './electrical';
+import { Computer, readLog, type Fitted } from './machine';
+import { OSCILLATOR_MODEL, OSCILLATOR_OUT, type Oscillator } from './oscillator';
 import { AMP_MODEL, type AmpState } from './amp';
 import { NANO_REGULATORS, PICO_REGULATORS } from './board-power';
 import { NANO_LED_HEADER, NANO_MODEL, NANO_POWER } from './nano';
 import { PICO_MODEL } from './pico/chip';
 import { TFT_MODEL, type TftState } from './tft';
 import { MODULE_MODELS, type ModuleState } from './modules';
+import { USB_SERIAL_PIN, UsbSerial } from './modules/usb-serial';
 import { noise } from './modules/noise';
 import { LCD_BACKLIGHT, LCD_MODEL, LCD_V0, lcdReading, type LcdReading } from './lcd';
 
@@ -407,6 +412,7 @@ interface SupplyRun {
 /** What to say when a source is wired so it's held at two voltages at once. */
 function shortOf(source: Source, doc: CircuitDoc): string {
   if (source.kind === 'nano') return 'Short circuit on the 5V, 3V3 or GND pin. Power cut.';
+  if (source.kind === 'serial') return 'Short circuit on the VCC or GND pin. Power cut.';
   if (source.kind === 'pico') return 'Short circuit on the VBUS, 3V3 or GND pin. Power cut.';
   if (source.kind === 'supply') return 'Short circuit: + is wired to another supply. Power cut.';
   const state = doc.parts.find((p) => p.id === source.id)?.state;
@@ -512,6 +518,8 @@ class ChipRun implements ChipIO {
   links: BusLink[] = [];
   i2c: I2cBus[] = [];
   handed = false;
+  machine: Computer | undefined;
+  unheard = false;
 
   constructor(
     readonly part: PartDoc,
@@ -528,6 +536,7 @@ class ChipRun implements ChipIO {
     private readonly next: (chip: ChipRun) => number,
     private readonly answering: (chip: ChipRun, pin: number) => boolean,
     private readonly held: (control: string) => boolean,
+    readonly clockOf: (pin: number, other?: number) => Clock | undefined,
   ) {
     this.oneWay = new Set(model.oneWay);
     this.joins = (model.joins ?? []).map(([a, b], k) =>
@@ -770,6 +779,9 @@ export class Simulator {
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
   private resistors: { id: Id; a: number; b: number; ohms: number }[] = [];
+  private crystals: { a: number; b: number; hz: number }[] = [];
+  /** Whether everything is to go by on its wires, for looking at it a moment at a time. */
+  private close = false;
   /** Power pins of boards that give only so much, and since when each has given more. */
   private feeds: { partId: Id; net: number; name: string; amps: number }[] = [];
   private overSince = new Map<number, number>();
@@ -906,6 +918,7 @@ export class Simulator {
     this.caps = [];
     this.transistors = [];
     this.resistors = [];
+    this.crystals = [];
     this.feeds = [];
     this.draws = [];
     this.boardOf.clear();
@@ -1010,6 +1023,8 @@ export class Simulator {
           break;
         case 'module': {
           const model = MODULE_MODELS[def.id];
+          if (def.id === 'crystal') this.crystals.push({ a: nets[0], b: nets[1], hz: speedOf(part) });
+          if (def.id === 'usb-serial') feed(USB_SERIAL_PIN.vcc, 'the serial adapter’s VCC pin', RAIL_AMPS.usb);
           if (model) this.addChip(part, model, nets);
           break;
         }
@@ -1083,6 +1098,11 @@ export class Simulator {
     const key = (refs: readonly HoleRef[]): string => refs.map((r) => `${r.board}:${r.hole}`).join();
     if (key(holes) === key(this.watching)) return;
     this.watching = [...holes];
+    this.relink();
+  }
+
+  /** Works out again who hands what to whom. */
+  private relink(): void {
     if (!this.net) return;
     this.linkBuses();
     // Each takes the wires as they are now: ones handed over till now, and ones that will be from here on.
@@ -1151,6 +1171,17 @@ export class Simulator {
 
   /** Runs the circuit on by `seconds`, or until the budget runs out. Returns the time actually covered. */
   advance(seconds: number, budget: Budget = {}): number {
+    this.lookClosely(false);
+    return this.goOn(seconds, budget);
+  }
+
+  private lookClosely(close: boolean): void {
+    if (close === this.close) return;
+    this.close = close;
+    if (this.chips.some((c) => c.model.bus)) this.relink();
+  }
+
+  private goOn(seconds: number, budget: Budget = {}): number {
     // Running backwards would send every capacitor's exponential the wrong way, off to infinity.
     if (!(seconds >= 0)) return 0;
     const net = this.net;
@@ -1218,8 +1249,9 @@ export class Simulator {
    * Returns the time covered.
    */
   stepToNext(fallback: number): number {
+    this.lookClosely(true);
     const next = this.nextEventTime;
-    return this.advance((next < Infinity ? Math.max(0, next - this.time) : fallback) + 1e-12);
+    return this.goOn((next < Infinity ? Math.max(0, next - this.time) : fallback) + 1e-12);
   }
 
   /** Whether anything changes as time goes by: something charging, or something about to switch. */
@@ -1296,6 +1328,10 @@ export class Simulator {
     const state = this.chips.find((c) => c.part.id === id)?.state;
     if (typeof text === 'string') state?.avr?.type(text);
     state?.pico?.type(text);
+    if (state?.module instanceof UsbSerial) {
+      state.module.type(text);
+      state.wake = this.time;
+    }
   }
 
   /** Ends a frame: lights show how bright they were on average since the last one. */
@@ -1727,7 +1763,8 @@ export class Simulator {
 
   /** A CPU's bus log: a row per clock cycle it has run since it was powered on. */
   busOf(part: PartDoc): readonly BusRecord[] | null {
-    return this.chips.find((c) => c.part.id === part.id)?.state?.bus ?? null;
+    const state = this.chips.find((c) => c.part.id === part.id)?.state;
+    return state ? readLog(state, this.time) : null;
   }
 
   // ---- internals ----
@@ -1758,6 +1795,7 @@ export class Simulator {
       (c) => this.nextWake(c),
       (c, pin) => this.answers(c, pin),
       (control) => pressed.has(`${part.id}:${control}`),
+      (pin, other) => this.clockAt(chip.nets[pin], other === undefined ? -1 : chip.nets[other]),
     );
     for (const { anode, cathode, vf, ohms } of model.diodes ?? [])
       if (chip.nets[anode] >= 0 && chip.nets[cathode] >= 0)
@@ -1821,6 +1859,7 @@ export class Simulator {
       chip.links = [];
       chip.i2c = [];
       chip.handed = false;
+      chip.machine = undefined;
     }
     const at = new Map<number, { chip: ChipRun; pin: number }[]>();
     for (const chip of this.chips)
@@ -1884,6 +1923,7 @@ export class Simulator {
           this.noteTold(n, level, at);
         chip.links.push({ mode: 'wire', clock: pin, data: pin, select: 0, deliver, bare: true });
       }
+    this.joinComputers(at, watched);
     // The circuit counts those itself till it's told again.
     const { told } = this;
     this.told = new Uint8Array(this.users.length);
@@ -1893,6 +1933,49 @@ export class Simulator {
       this.edgeLevel[n] = -1;
       this.noteLevel(n);
     });
+  }
+
+  /** Finds the 6502s that can run ahead with all that's round them (see machine.ts), and who needs which clock. */
+  private joinComputers(at: ReadonlyMap<number, { chip: ChipRun; pin: number }[]>, watched: ReadonlySet<number>): void {
+    for (const chip of this.chips) {
+      if (chip.model !== OSCILLATOR_MODEL) continue;
+      const n = chip.nets[OSCILLATOR_OUT];
+      const on = (at.get(n) ?? []).filter((m) => m.chip !== chip);
+      const alone = this.users[n] === on.length + 1 && !watched.has(n);
+      chip.unheard = alone && on.every((m) => m.chip.model.times?.includes(m.pin));
+      const its = chip.state?.module as Oscillator | undefined;
+      if (its) its.kept = false;
+    }
+    if (this.close) return;
+    const around = {
+      chips: this.chips,
+      users: this.users,
+      fixed: this.fixed,
+      watched,
+      mark: (chip: Fitted) => this.mark(chip as ChipRun),
+      tally: (n: number, rises: number, high: number, span: number) => {
+        if (n < 0) return;
+        this.rises[n] += rises;
+        if (rises) this.lastRise[n] = this.time;
+        // As it stands, the circuit counts it as high the whole time or not at all.
+        this.highTotal[n] += high - (this.edgeLevel[n] === 1 ? span : 0);
+      },
+    };
+    for (const chip of this.chips)
+      if (chip.model.bus) {
+        chip.machine = Computer.round(chip, around) ?? undefined;
+        chip.machine?.takeUp();
+      }
+  }
+
+  /** The clock on net `n`: an oscillator's, or a crystal's between there and net `other`. */
+  private clockAt(n: number, other: number): Clock | undefined {
+    if (n < 0) return undefined;
+    const crystal = this.crystals.find(({ a, b }) => (a === n && b === other) || (b === n && a === other));
+    if (crystal) return { hz: crystal.hz, from: Infinity };
+    const chip = this.chips.find((c) => c.model === OSCILLATOR_MODEL && c.nets[OSCILLATOR_OUT] === n);
+    const its = chip?.powered && (chip.state?.module as Oscillator | undefined);
+    return its ? { hz: speedOf(chip!.part), from: its.kept ? Infinity : its.from } : undefined;
   }
 
   /** Counts net `n` going to `level`, as the chip that hands it over says, which can be a little ahead. */
@@ -2226,6 +2309,7 @@ export class Simulator {
     chip.prev.set(chip.levels);
     for (const pin of model.inputs) {
       const v = chip.volts(pin);
+      if (chip.powered && model.holds?.includes(pin) && !Number.isFinite(v)) continue;
       // A floating TTL input reads high; a floating CMOS input is anyone's guess, call it low.
       chip.levels[pin] = Number.isFinite(v) ? (v > switchPoint(chip, pin) ? 1 : 0) : fam.input ? 1 : 0;
     }
@@ -2344,6 +2428,13 @@ export class Simulator {
     for (const [key, kept] of this.kept) if (!now.has(key)) problems.push(kept.problem);
   }
 
+  /** Whether a chip with power, other than this one, has an output on a net, on now or not. */
+  private canDrive(net: number, but: ChipRun): boolean {
+    return this.chips.some(
+      (chip) => chip !== but && chip.powered && chip.model.outputs.some((pin) => chip.nets[pin] === net),
+    );
+  }
+
   /** Finds chips without power, inputs left open and outputs that clash. Returns the nets of the clashes. */
   private diagnose(readings: Map<Id, ChipReading>, problems: Problem[]): Set<number> {
     const clashes = new Set<number>();
@@ -2381,8 +2472,13 @@ export class Simulator {
       }
       if (def.kind === 'lcd' || def.kind === 'module') continue;
       if (def.kind === 'dip' && !chip.fam.input && chip.model.family !== 'NE555' && !chip.model.passive) {
+        // One that another chip can drive is wired: a bus nobody is on just now, as between two clocks.
         const floating = chip.model.inputs.filter(
-          (pin) => chip.drives[pin] < 0 && !Number.isFinite(volts[chip.nets[pin]]),
+          (pin) =>
+            chip.drives[pin] < 0 &&
+            !Number.isFinite(volts[chip.nets[pin]]) &&
+            !chip.model.spare?.includes(pin) &&
+            !this.canDrive(chip.nets[pin], chip),
         );
         if (floating.length) {
           const msg = `Input${floating.length > 1 ? 's' : ''} not connected: pin${floating.length > 1 ? 's' : ''} ${floating.join(', ')}.`;

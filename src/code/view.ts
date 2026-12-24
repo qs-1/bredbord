@@ -11,6 +11,7 @@ import { SerialGraph } from './graph';
 import { LANGUAGES } from './languages';
 import type { Language } from './language';
 import type { Choice, CodeRequest, CodeState } from './protocol';
+import { TerminalView } from './terminal';
 import { THEMES, themeOf } from './themes';
 
 export interface CodeViewOptions {
@@ -54,6 +55,7 @@ export class CodeView {
   private readonly as = { text: el('button', '', 'Text'), graph: el('button', '', 'Graph') };
   private graphed = false;
   private readonly typing = el('input');
+  private readonly terminal: TerminalView;
   private readonly status = el('div', 'code-status');
   private readonly keys = el('div', 'code-keys');
   private readonly picker = el('input');
@@ -134,7 +136,17 @@ export class CodeView {
     this.as.graph.addEventListener('click', () => this.showAs(true));
     this.serialBox.append(head, this.printed, this.graph.root, this.typing);
     this.showAs(false);
-    root.append(this.tools, this.code, this.program, this.serialBox, this.status, this.keys, this.picker);
+    this.terminal = new TerminalView(options.send, touch);
+    root.append(
+      this.tools,
+      this.code,
+      this.program,
+      this.serialBox,
+      this.status,
+      this.terminal.root,
+      this.keys,
+      this.picker,
+    );
     this.editor = new Editor(
       this.code,
       SOURCE_MAX,
@@ -194,14 +206,18 @@ export class CodeView {
     if (editor) this.showCode(state, editor);
     else this.loaded = '';
     this.showSerial(state.serial);
+    this.terminal.root.hidden = !state.terminal;
+    if (state.terminal) this.terminal.show(state.terminal);
     if (this.noted >= 0 && state.note.n !== this.noted) this.say(state.note.text);
     this.noted = state.note.n;
     this.showStatus();
   }
 
-  /** Puts the cursor in the code, where a keyboard is at hand anyway. */
+  /** Puts the cursor in the code or the terminal, where a keyboard is at hand anyway. */
   focus(): void {
-    if (this.state?.editor && !this.root.classList.contains('touch')) this.editor.view.focus();
+    if (this.root.classList.contains('touch')) return;
+    if (this.state?.editor) this.editor.view.focus();
+    else if (this.state?.terminal) this.terminal.focus();
   }
 
   // ---- what's round the code ----
@@ -247,7 +263,7 @@ export class CodeView {
     this.code.hidden = !editor;
     this.menu.hidden = true;
 
-    this.program.hidden = !!editor;
+    this.program.hidden = !!editor || !!state.terminal;
     this.program.replaceChildren();
     if (!part) this.program.append(el('p', '', 'Nothing on the desk runs a program yet.'));
     for (const c of choices?.list ?? []) this.program.append(this.choice(c));

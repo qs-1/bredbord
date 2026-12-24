@@ -56,7 +56,7 @@ describe('the drawing of what’s inside a part', () => {
   it('is there for every chip that isn’t a processor or a big memory', () => {
     const drawn = Object.keys(CHIP_MODELS).filter((id) => PARTS[id]?.kind === 'dip');
     const without = drawn.filter((id) => !GATE_LAYOUTS[id] && !BLOCK_LAYOUTS[id]);
-    expect(without.sort()).toEqual(['28C16', '62256', 'AT28C256', 'W65C02S']);
+    expect(without.sort()).toEqual(['28C16', '62256', 'AT28C256', 'W65C02S', 'W65C22', 'W65C51']);
   });
 
   it('has the same gate on a chip’s tile as inside it', () => {

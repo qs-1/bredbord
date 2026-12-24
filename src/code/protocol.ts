@@ -24,6 +24,17 @@ export interface Fact {
   rows: [name: string, value: string][];
 }
 
+/** A terminal on a serial line. */
+export interface TerminalState {
+  /** How fast it's set to go, in baud, and what it can be set to. */
+  baud: number;
+  bauds: readonly number[];
+  /** What it shows, or null with the power off: every line there is, and which letter of it the cursor is on. */
+  screen: { text: string; cursor: number } | null;
+  /** What's wrong with what it hears, if anything is. */
+  trouble: string;
+}
+
 export interface CodeState {
   /** Which circuit this is about, so code typed for one can't land in the next. */
   circuit: number;
@@ -51,6 +62,7 @@ export interface CodeState {
   note: { n: number; text: string };
   /** What it has printed; null with the power off; absent if it can't print. */
   serial?: string | null;
+  terminal?: TerminalState;
 }
 
 export type CodeRequest =
@@ -62,5 +74,9 @@ export type CodeRequest =
   | { do: 'pick'; id: string }
   /** Typed into the serial monitor. */
   | { do: 'serial'; text: string }
+  /** Typed into the terminal, its speed, and wiping it clean. */
+  | { do: 'keys'; text: string }
+  | { do: 'baud'; baud: number }
+  | { do: 'clear' }
   /** A file's bytes, base64. */
   | { do: 'file'; name: string; data: string };

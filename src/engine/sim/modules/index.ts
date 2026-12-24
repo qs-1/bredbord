@@ -2,6 +2,7 @@
 
 import type { ChipModel } from '../chips';
 import { BME280_MODEL } from './bme280';
+import { CRYSTAL_MODEL } from './crystal';
 import { DS18B20_MODEL } from './ds18b20';
 import { DS3231_MODEL } from './ds3231';
 import { DHT11, DHT22, dhtModel } from './dht';
@@ -28,6 +29,8 @@ import { STEPPER_MODEL } from './stepper';
 import { THERMISTOR_MODEL } from './thermistor';
 import { TM1637_MODEL } from './tm1637';
 import { TMP36_MODEL } from './tmp36';
+import { USB_SERIAL_MODEL } from './usb-serial';
+import { OSCILLATOR_MODEL } from '../oscillator';
 
 /** What a module's model keeps while it has power (`ChipState.module`). */
 export interface ModuleState {
@@ -44,6 +47,9 @@ export interface ModuleState {
 
 export const MODULE_MODELS: Readonly<Record<string, ChipModel>> = {
   'oled-ssd1306': SSD1306_MODEL,
+  oscillator: OSCILLATOR_MODEL,
+  crystal: CRYSTAL_MODEL,
+  'usb-serial': USB_SERIAL_MODEL,
   'servo-sg90': SERVO_MODEL,
   'motor-dc': MOTOR_MODEL,
   'stepper-28byj48': STEPPER_MODEL,

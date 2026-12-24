@@ -244,6 +244,32 @@ export interface ModuleDef extends PartBase {
   /** It lies on the desk beside the board, plugged in by its lead, so it always faces off the edge nearer its pins. */
   readonly beside?: true;
   readonly senses?: readonly Sense[];
+  /** What the part's value sets, for one that has it: how fast it goes. */
+  readonly speed?: Speed;
+}
+
+/** How fast a module goes: those made or set to, and what one is until it's changed. */
+export interface Speed {
+  readonly label: string;
+  readonly unit: 'Hz' | 'baud';
+  readonly choices: readonly number[];
+  readonly usual: number;
+}
+
+/** 1.8432 MHz, 19200 baud. */
+export const formatSpeed = (speed: number, unit: Speed['unit']): string =>
+  unit === 'baud'
+    ? `${speed} baud`
+    : speed >= 1e6
+      ? `${speed / 1e6} MHz`
+      : speed >= 1e3
+        ? `${speed / 1e3} kHz`
+        : `${speed} Hz`;
+
+/** How fast a part with a `speed` goes. */
+export function speedOf(part: { readonly def: string; readonly value?: number }): number {
+  const def = PARTS[part.def];
+  return part.value ?? (def?.kind === 'module' && def.speed ? def.speed.usual : 0);
 }
 
 /** Something a sensor can notice, as a slider on its card. */
@@ -500,6 +526,19 @@ const MEMORY_32K_PINS = [
 
 const GATES = ['1A', '1B', '1Y', '2A', '2B', '2Y', 'GND', '3Y', '3A', '3B', '4Y', '4A', '4B', 'VCC'];
 const GATES_3 = ['1A', '1B', '2A', '2B', '2C', '2Y', 'GND', '3Y', '3A', '3B', '3C', '1Y', '1C', 'VCC'];
+
+/** `name` with 0, 1 and so on after it. */
+const numbered = (name: string, count: number): string[] => Array.from({ length: count }, (_, i) => `${name}${i}`);
+
+const VIA_PINS = [
+  ...['VSS', ...numbered('PA', 8), ...numbered('PB', 8), 'CB1', 'CB2', 'VDD'],
+  ...['IRQB', 'RWB', 'CS2B', 'CS1', 'PHI2', ...numbered('D', 8).reverse(), 'RESB', ...numbered('RS', 4).reverse()],
+  ...['CA2', 'CA1'],
+];
+const ACIA_PINS = [
+  ...['VSS', 'CS0', 'CS1B', 'RESB', 'RXC', 'XTLI', 'XTLO', 'RTSB', 'CTSB', 'TXD', 'DTRB', 'RXD', 'RS0', 'RS1'],
+  ...['VDD', 'DCDB', 'DSRB', ...numbered('D', 8), 'IRQB', 'PHI2', 'RWB'],
+];
 
 function dip(
   id: string,
@@ -941,6 +980,8 @@ export const PART_LIST: readonly PartDef[] = [
   dip('W65C02S', 'W65C02S6TPG-14', '8-bit microprocessor', CPU_PINS, 'cpu', true),
   dip('AT28C256', 'AT28C256-15PU', '32K × 8 EEPROM', MEMORY_32K_PINS, 'memory', true),
   dip('62256', 'HM62256BLP-7', '32K × 8 static RAM', MEMORY_32K_PINS, 'memory', true),
+  dip('W65C22', 'W65C22S6TPG-14', 'Two 8-bit ports and two timers', VIA_PINS, 'memory', true),
+  dip('W65C51', 'W65C51N6TPG-14', 'Serial port', ACIA_PINS, 'memory', true),
   dip(
     '28C16',
     'AT28C16-15PC',
@@ -1094,6 +1135,40 @@ export const PART_LIST: readonly PartDef[] = [
     title: 'I2S amplifier',
     subtitle: 'MAX98357A, with a speaker',
     pinNames: AMP_PIN_NAMES,
+  },
+  {
+    kind: 'module',
+    id: 'oscillator',
+    title: 'Crystal oscillator',
+    subtitle: 'A steady square wave',
+    pinNames: ['NC', 'GND', 'OUT', 'VCC'],
+    ref: 'X',
+    across: { pins: 14, wide: false, legs: [1, 7, 8, 14] },
+    speed: { label: 'Frequency', unit: 'Hz', usual: 1e6, choices: [1e6, 1843200, 2e6, 4e6, 8e6, 1e7, 1.6e7] },
+  },
+  {
+    kind: 'module',
+    id: 'crystal',
+    title: 'Crystal',
+    subtitle: 'Sets a chip’s speed',
+    pinNames: ['1', '2'],
+    ref: 'Y',
+    apart: 2,
+    speed: { label: 'Frequency', unit: 'Hz', usual: 1843200, choices: [1843200, 2457600, 3686400, 4e6, 8e6, 1.6e7] },
+  },
+  {
+    kind: 'module',
+    id: 'usb-serial',
+    title: 'USB serial adapter',
+    subtitle: 'A terminal to type into',
+    pinNames: ['GND', 'CTS', 'VCC', 'TXD', 'RXD', 'DTR'],
+    beside: true,
+    speed: {
+      label: 'Speed',
+      unit: 'baud',
+      usual: 19200,
+      choices: [300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200],
+    },
   },
   {
     kind: 'module',
@@ -1453,6 +1528,8 @@ export function defaultValue(def: PartDef): number | undefined {
       return 1000000;
     case 'network':
       return 1000;
+    case 'module':
+      return def.speed?.usual;
     default:
       return undefined;
   }

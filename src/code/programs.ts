@@ -1,12 +1,13 @@
 // What each programmable part runs, and how it gets there: the one list the cards, the Code panel and the
 // phone app go by. A part on it has a Code button on its card, and Code shows whatever its entry has: an
-// editor (`code`), ready-made programs to choose from, a file to load, facts, a serial monitor.
+// editor (`code`), ready-made programs to choose from, a file to load, facts, a serial monitor. The serial adapter is
+// on it too, for its terminal.
 
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
 import { AsmError } from '../engine/asm65c02';
 import type { PartDoc } from '../engine/circuit';
-import { PARTS } from '../engine/parts';
+import { formatSpeed, PARTS, speedOf } from '../engine/parts';
 import { encodeBytes } from '../engine/roms';
 import { buildRom, COUNTER_SOURCE } from '../engine/roms6502';
 import { CHIP_MODELS } from '../engine/sim/chips';
@@ -78,6 +79,8 @@ export interface Programmable {
   serial?(bench: Bench): string | null;
   /** Sends it what's typed into the serial monitor. */
   type?(bench: Bench, text: string): void;
+  /** It's a terminal: nothing to program, but somewhere to type. */
+  terminal?: true;
 }
 
 /** Changes the part in the circuit. */
@@ -270,8 +273,14 @@ const PICO: Programmable = {
   type: ({ sim, part }, text) => sim.typeSerial(part.id, text),
 };
 
+const TERMINAL: Programmable = {
+  runs: ({ part }) => formatSpeed(speedOf(part), 'baud'),
+  terminal: true,
+};
+
 /** How a part is programmed, or null if it isn't. */
 export function programmable(part: PartDoc): Programmable | null {
+  if (part.def === 'usb-serial') return TERMINAL;
   const kind = PARTS[part.def]?.kind;
   if (kind === 'nano') return NANO;
   if (kind === 'pico') return PICO;

@@ -12,6 +12,7 @@ import {
   ELECTROLYTIC_VALUES,
   formatFarads,
   formatOhms,
+  formatSpeed,
   NETWORK_VALUES,
   PARTS,
   buttonPairs,
@@ -147,6 +148,8 @@ const CHIP_NOTES: Record<string, string> = {
   LM741: 'One op-amp, the classic, which wants 10 V or more across its supply pins',
   LM393: 'Two comparators. Their outputs only pull down, so give each a resistor up to +',
   W65C02S: 'A 6502 processor',
+  W65C22: 'Two 8-bit ports, two timers and a shift register for a 6502',
+  W65C51: 'A serial port for a 6502',
   AT28C256: '32K EEPROM',
   '28C16': '2K EEPROM',
   '62256': '32K RAM',
@@ -1034,6 +1037,19 @@ export class Inspector {
         return '';
       case 'module':
         card.note(def.subtitle);
+        if (def.speed) {
+          const { label, unit, choices } = def.speed;
+          card.row(
+            label,
+            valueSelect(
+              choices,
+              value ?? def.speed.usual,
+              (v) => formatSpeed(v, unit),
+              (v) => t.setValue(v),
+              label,
+            ),
+          );
+        }
         if (part) {
           const says = card.note('');
           card.live(() => {
@@ -1317,7 +1333,11 @@ export class Inspector {
     if (!program) return;
     const { store, sim } = this.deps;
     const b = el('button', 'codebtn');
-    b.append(icon('code', true), el('b', '', 'Code'), el('span', '', program.runs({ store, sim, part })));
+    b.append(
+      icon(program.terminal ? 'terminal' : 'code', true),
+      el('b', '', program.terminal ? 'Terminal' : 'Code'),
+      el('span', '', program.runs({ store, sim, part })),
+    );
     b.addEventListener('click', () => this.deps.openCode(part.id));
     card.body.append(b);
   }

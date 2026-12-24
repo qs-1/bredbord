@@ -67,6 +67,7 @@ const accountReady = (): Promise<Account> =>
       done(a);
     });
   });
+import { programmable } from '../code/programs';
 import { CodePanel } from './codepanel';
 import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
@@ -1312,6 +1313,9 @@ export class UI {
             this.example = true;
             this.store.hold(true);
           });
+          // One that's there to be typed into opens with its terminal.
+          const terminal = !PHONE && doc.parts.find((p) => programmable(p)?.terminal);
+          if (terminal) this.code.open(terminal.id);
           return true;
         }).then(() => undefined),
       () => this.toast('Couldn’t load that example. Check the connection and try again'),

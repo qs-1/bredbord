@@ -77,6 +77,8 @@ export interface Lie {
 
 export interface ModuleModel {
   shapes: readonly Shape[];
+  /** What's printed on it that goes by the part's value (`ModuleDef.speed`). The same value gives the same shapes. */
+  marked?: (value: number) => readonly Shape[];
   rooms: readonly Room[];
   /** What can be pressed on it, by the name its chip knows it by (`ChipIO.pressed`): held down while the mouse is. */
   controls?: readonly { name: string; room: Room }[];
@@ -272,6 +274,15 @@ export const boardRooms = (spec: Pick<BoardSpec, 'x0' | 'x1' | 'z0' | 'z1' | 'pi
   { x0: spec.x0, x1: spec.x1, z0: spec.z0, z1: spec.z1, top, bottom: SPACER },
   { x0: (-spec.pins.length * PITCH) / 2, x1: (spec.pins.length * PITCH) / 2, z0: -1.25, z1: 1.25, top: SPACER },
 ];
+
+/** Makes something for a value the first time that's asked for. */
+export function forEach<T>(make: (value: number) => T): (value: number) => T {
+  const made = new Map<number, T>();
+  return (value) => {
+    if (!made.has(value)) made.set(value, make(value));
+    return made.get(value)!;
+  };
+}
 
 /** Makes something the first time it's asked for. */
 export function once<T>(make: () => T): () => T {

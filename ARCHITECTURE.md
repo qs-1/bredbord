@@ -212,6 +212,17 @@ data), so dummy reads, stack traffic and page-crossing penalties appear on the p
 the same as on a real W65C02S. It passes Klaus Dormann's 6502 functional test and 65C02 extended
 opcode test (`tests/dormann.test.ts`, run in CI).
 
+**A 6502 computer** (`machine.ts`): a million clocks a second is too many to put on the wires one by one. So where a
+6502 has only memories, a W65C22, a W65C51 and gates round it, `Computer` works out from the wiring which addresses each
+one answers to, and runs them together ahead of the circuit with a second core (`fast65.ts`) that keeps count of clocks.
+It stops at whatever the rest can see: a port that changes, an interrupt, a byte on the serial line, a button. With a
+probe on its bus, or anything there it doesn't know, it's back to clock by clock. Both ways have to come to the same,
+and `tests/machine.test.ts` runs programs both ways to see that they do.
+
+`w65c22.ts` and `w65c51.ts` are the two chips, `serial.ts` the bits of a serial line, and `terminal.ts` (`src/engine/`)
+what the USB adapter's terminal shows. Microsoft BASIC is assembled from their source by `firmware/basic/build.mjs` into
+`basic6502.ts`, which a program takes in with `.include "basic"`.
+
 **Modules** (`src/engine/sim/modules/`) are the same kind of model, one file each, written from the datasheet: a sensor
 answers on its wire with the real timing, at whatever temperature or distance its card is set to (`around.ts`). Parts
 on I2C are written once as a device (`i2c.ts`), whether their bytes come edge by edge or whole.

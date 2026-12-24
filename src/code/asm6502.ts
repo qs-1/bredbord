@@ -10,6 +10,7 @@ const DIRECTIVES: Readonly<Record<string, string>> = {
   '.byte': 'Bytes',
   '.word': '16-bit words',
   '.ascii': 'Text',
+  '.include': '"basic": Microsoft BASIC',
 };
 
 /** What each instruction does; the numbered ones (BBR0–7…) go by their letters. */

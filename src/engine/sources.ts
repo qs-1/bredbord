@@ -5,6 +5,7 @@
 import type { CircuitDoc, HoleRef, Id, PartDoc } from './circuit';
 import type { Connectivity } from './netlist';
 import { PARTS, PICO_POWER, powerSideVolts } from './parts';
+import { USB_SERIAL_PIN } from './sim/modules/usb-serial';
 import { NANO_POWER } from './sim/nano';
 
 /** What a Nano's 5V and 3V3 pins, and a Pico's VBUS and 3V3, are held at. */
@@ -12,7 +13,7 @@ export const BOARD_VOLTS = { v5: 5, v3: 3.3 } as const;
 
 export interface Source {
   id: Id;
-  kind: 'power' | 'nano' | 'pico' | 'supply' | 'generator';
+  kind: 'power' | 'nano' | 'pico' | 'serial' | 'supply' | 'generator';
   /** Each hole it holds, and at what, volts above its own ground. */
   holds: readonly { at: HoleRef; volts: number }[];
 }
@@ -21,8 +22,9 @@ export interface Source {
 export function sourcesOf(doc: CircuitDoc, conn: Connectivity, on: (part: PartDoc) => boolean): Source[] {
   const out: Source[] = [];
   for (const part of doc.parts) {
-    const kind = PARTS[part.def]?.kind;
-    if ((kind !== 'power' && kind !== 'nano' && kind !== 'pico') || part.unplugged || !on(part)) continue;
+    const kind = part.def === 'usb-serial' ? 'serial' : PARTS[part.def]?.kind;
+    if (kind !== 'power' && kind !== 'nano' && kind !== 'pico' && kind !== 'serial') continue;
+    if (part.unplugged || !on(part)) continue;
     const { pins } = part;
     if (pins.some((ref) => conn.netOf(ref) < 0)) continue;
     const pin = (n: number, volts: number): Source['holds'][number] => ({ at: pins[n - 1], volts });
@@ -39,11 +41,13 @@ export function sourcesOf(doc: CircuitDoc, conn: Connectivity, on: (part: PartDo
               pin(PICO_POWER.v3, BOARD_VOLTS.v3),
               ...PICO_POWER.gnd.map((n) => pin(n, 0)),
             ]
-          : // Each side's jumper picks what its + rail gets, or leaves it unconnected; − is always ground.
-            ([0, 1] as const).flatMap((side) => {
-              const volts = powerSideVolts(part.state, side);
-              return [...(volts === null ? [] : [pin(2 * side + 1, volts)]), pin(2 * side + 2, 0)];
-            });
+          : kind === 'serial'
+            ? [pin(USB_SERIAL_PIN.vcc, BOARD_VOLTS.v5), pin(USB_SERIAL_PIN.gnd, 0)]
+            : // Each side's jumper picks what its + rail gets, or leaves it unconnected; − is always ground.
+              ([0, 1] as const).flatMap((side) => {
+                const volts = powerSideVolts(part.state, side);
+                return [...(volts === null ? [] : [pin(2 * side + 1, volts)]), pin(2 * side + 2, 0)];
+              });
     out.push({ id: part.id, kind, holds });
   }
   for (const s of doc.supplies ?? []) {

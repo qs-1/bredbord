@@ -1,13 +1,13 @@
 // The parts list as a CSV file, to buy the parts from: one row per kind of part at one value, with the
 // reference names the desk gives them (R1, U2), how many, what it is and a few words on it. Resistors,
-// capacitors and potentiometers are split by value, as a shop sells them. Breadboards are in it, as
+// capacitors, potentiometers, crystals and oscillators are split by value, as a shop sells them. Breadboards are in it, as
 // BB1, BB2: a body and two rails of its size are one breadboard, clipped together or not; what's left
 // over is a breadboard with no rails or a power rail on its own. The
 // bench instruments aren't: you own those, you don't buy them for a circuit.
 
 import { pieceOf, RAIL_HOLES, railStrip, type BoardType } from '../engine/breadboard';
 import type { BoardDoc, CircuitDoc, PartDoc } from '../engine/circuit';
-import { formatFarads, formatOhms, PARTS } from '../engine/parts';
+import { formatFarads, formatOhms, formatSpeed, PARTS, speedOf } from '../engine/parts';
 import { partName } from '../ui/part-picture';
 import { PICTURES } from '../ui/pictures';
 import { partRef } from '../ui/refs';
@@ -25,6 +25,12 @@ function partLabel(p: PartDoc): string | null {
       return `${formatOhms(p.value ?? 1e6)} potentiometer`;
     case 'capacitor':
       return `${formatFarads(p.value ?? 1e-6)} ${def.style === 'electrolytic' ? 'electrolytic' : 'ceramic'} capacitor`;
+    case 'module': {
+      // An oscillator or a crystal is bought for its frequency; an adapter goes at any speed.
+      if (def.speed?.unit !== 'Hz') return partName(p.def);
+      const name = partName(p.def);
+      return `${formatSpeed(speedOf(p), 'Hz')} ${name[0].toLowerCase()}${name.slice(1)}`;
+    }
     default:
       return partName(p.def);
   }

@@ -5,7 +5,8 @@
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
 import { SOURCE_MAX, type Id, type PartDoc } from '../engine/circuit';
-import { PARTS } from '../engine/parts';
+import { PARTS, speedOf, type ModuleDef } from '../engine/parts';
+import type { Terminal } from '../engine/terminal';
 import { partRef } from '../ui/refs';
 import { programmable, type Bench, type Build } from './programs';
 import type { CodeRequest, CodeState } from './protocol';
@@ -36,6 +37,10 @@ export class CodeSession {
   private writing = false;
   private sent = '';
   private sentSource = '';
+  /** What the terminal had shown when it was last looked at, and the frame it's looked at again. */
+  private seen: Terminal | null = null;
+  private seenChanges = 0;
+  private watching = 0;
 
   constructor(
     private readonly store: Store,
@@ -62,6 +67,29 @@ export class CodeSession {
   close(): void {
     this.keep();
     this.on = false;
+    if (this.watching) cancelAnimationFrame(this.watching);
+    this.watching = 0;
+    this.seen = null;
+  }
+
+  /** The terminal that's shown: the part's own, or that of the computer it's the program of. */
+  private terminalPart(bench: Bench): PartDoc | null {
+    const program = programmable(bench.part);
+    if (program?.terminal) return bench.part;
+    if (program?.code?.on !== 'chip') return null;
+    return this.store.doc.parts.find((p) => programmable(p)?.terminal) ?? null;
+  }
+
+  /** A terminal answers what's typed at once, not when the panel's readings are next brought up to date. */
+  private watch(terminal: Terminal | null): void {
+    this.seen = terminal;
+    this.seenChanges = terminal?.changes ?? 0;
+    if (!terminal || this.watching) return;
+    const look = (): void => {
+      this.watching = this.seen ? requestAnimationFrame(look) : 0;
+      if (this.seen && this.seen.changes !== this.seenChanges) this.refresh();
+    };
+    this.watching = requestAnimationFrame(look);
   }
 
   /** Sends the view what to show, if it has changed. */
@@ -80,10 +108,23 @@ export class CodeSession {
   handle(m: CodeRequest): void {
     if (m.do === 'source') return this.typed(m);
     if (m.do === 'open') return this.open(m.part);
-    this.keep();
+    // Letters come one at a time, and have nothing to do with the code.
+    if (m.do !== 'keys') this.keep();
     const bench = this.bench();
     const program = bench && programmable(bench.part);
     if (!bench || !program) return;
+    if (m.do === 'keys' || m.do === 'baud' || m.do === 'clear') {
+      const part = this.terminalPart(bench);
+      if (!part) return;
+      if (m.do === 'keys') return this.sim.typeSerial(part.id, m.text);
+      if (m.do === 'clear') this.sim.serialAdapter(part.id)?.terminal.clear();
+      else
+        this.store.update((doc) => {
+          const p = doc.parts.find((x) => x.id === part.id);
+          if (p) p.value = m.baud;
+        });
+      return this.refresh();
+    }
     if (m.do === 'write') this.write(bench);
     else if (m.do === 'pick') program.choices?.pick(bench, m.id);
     else if (m.do === 'serial') program.type?.(bench, m.text);
@@ -226,6 +267,16 @@ export class CodeSession {
     if (file) state.file = { label: file.label, accept: file.accept };
     if (facts) state.facts = facts(bench).filter((f) => f.rows.length);
     if (serial) state.serial = serial(bench);
+    const terminal = this.terminalPart(bench);
+    const adapter = terminal && this.sim.isOn ? this.sim.serialAdapter(terminal.id) : null;
+    this.watch(adapter?.terminal ?? null);
+    if (terminal)
+      state.terminal = {
+        baud: speedOf(terminal),
+        bauds: (PARTS[terminal.def] as ModuleDef).speed?.choices ?? [],
+        screen: adapter && adapter.terminal.screen,
+        trouble: adapter?.trouble()?.message ?? '',
+      };
     return state;
   }
 }

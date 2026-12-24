@@ -3,7 +3,7 @@ import { ENCODE, OPERAND_BYTES, OPS, type Mode } from './opcodes65c02';
 // Assembler and disassembler for the W65C02S.
 //
 // Source: one instruction per line. `label:`, `NAME = expr`, `; comment`, `.org expr`,
-// `.byte e,e,..`, `.word e,e,..`, `.ascii "text"`. Numbers are $hex, %binary or decimal; an
+// `.byte e,e,..`, `.word e,e,..`, `.ascii "text"`, `.include "name"` (one of the ready-made pieces). Numbers are $hex, %binary or decimal; an
 // expression is a number or label, optionally `<` / `>` for its low / high byte, optionally `+n` / `-n`.
 // Operands: #imm  zp  abs  zp,X  abs,X  zp,Y  abs,Y  (zp,X)  (zp),Y  (zp)  (abs)  (abs,X)  A  label.
 // BBRn / BBSn take `zp,target`.
@@ -40,6 +40,13 @@ export interface Assembled {
   labels: ReadonlyMap<string, number>;
 }
 
+/** Something ready-made that a program can ask for by name: what goes where, and the labels it brings. */
+export interface Piece {
+  at: number;
+  bytes: Uint8Array;
+  labels: Readonly<Record<string, number>>;
+}
+
 const EXPR = /^([<>])?(\$[0-9a-fA-F]+|%[01]+|\d+|[A-Za-z_]\w*)(?:\s*([+-])\s*(\$[0-9a-fA-F]+|%[01]+|\d+))?$/;
 
 function literal(s: string): number {
@@ -64,7 +71,11 @@ function splitArgs(s: string): string[] {
   return out;
 }
 
-export function assembleToMemory(lines: readonly string[], origin = 0x8000): Assembled {
+export function assembleToMemory(
+  lines: readonly string[],
+  origin = 0x8000,
+  pieces: Readonly<Record<string, () => Piece>> = {},
+): Assembled {
   const labels = new Map<string, number>();
   const memory = new Uint8Array(0x10000).fill(0xea);
   let start = 0x10000;
@@ -128,6 +139,18 @@ export function assembleToMemory(lines: readonly string[], origin = 0x8000): Ass
         const m = /^"(.*)"$/.exec(arg);
         if (!m) throw new AsmError(lineNo, '.ascii needs "text"');
         return [...m[1]].forEach((c) => emit(c.charCodeAt(0)));
+      }
+      if (word === '.INCLUDE') {
+        const name = /^"(.*)"$/.exec(arg)?.[1].toLowerCase() ?? '';
+        if (!Object.hasOwn(pieces, name)) {
+          const known = Object.keys(pieces).map((n) => `"${n}"`);
+          throw new AsmError(lineNo, `.include needs ${known.join(' or ') || 'a name'}`);
+        }
+        const piece = pieces[name]();
+        pc = piece.at;
+        piece.bytes.forEach(emit);
+        for (const [label, v] of Object.entries(piece.labels)) labels.set(label, v);
+        return;
       }
 
       const modes = ENCODE.get(word);

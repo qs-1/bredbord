@@ -10,6 +10,7 @@ import { setSpillLights, type SpillLight } from '../grounding';
 import { boxObstacle, type Obstacle } from '../routing';
 import { cached, centroid, placement } from '../solids';
 import { BME280 } from './bme280';
+import { CRYSTAL, OSCILLATOR } from './crystal';
 import { ACTIVE_BUZZER, PASSIVE_BUZZER } from './buzzer';
 import { SPEAKER } from './speaker';
 import { DHT11, DHT22 } from './dht';
@@ -35,6 +36,7 @@ import { THERMISTOR } from './thermistor';
 import { to220 } from './to220';
 import { to92 } from './to92';
 import { CLOCK_DISPLAY } from './tm1637';
+import { USB_SERIAL } from './usb-serial';
 
 export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'oled-ssd1306': OLED,
@@ -69,6 +71,9 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'keypad-4x4': KEYPAD,
   'joystick-ky023': JOYSTICK,
   'sensor-ir': IR_REMOTE,
+  oscillator: OSCILLATOR,
+  crystal: CRYSTAL,
+  'usb-serial': USB_SERIAL,
 };
 
 /** Off row a of a full breadboard, for one beside the board whose board isn't known. */
@@ -132,9 +137,14 @@ export function moduleControlAt(
   return name;
 }
 
-export function modulePieces(def: ModuleDef, pins: readonly THREE.Vector3[], facing?: number): Piece[] {
+export function modulePieces(
+  def: ModuleDef,
+  pins: readonly THREE.Vector3[],
+  facing?: number,
+  value = def.speed?.usual ?? 0,
+): Piece[] {
   const look = lookOf(def, facing);
-  const { shapes, lead } = look;
+  const { shapes, lead, marked } = look;
   const id = look === MODULE_VIEWS[def.id] ? def.id : `${def.id}-far`;
   const pieces = (of: readonly Shape[], matrix: THREE.Matrix4, which = ''): Piece[] =>
     of.map(({ name, geometry, material }) => {
@@ -147,6 +157,7 @@ export function modulePieces(def: ModuleDef, pins: readonly THREE.Vector3[], fac
       };
     });
   const own = pieces(shapes, framed(def, pins, facing));
+  if (marked) own.push(...pieces(marked(value), framed(def, pins, facing), `-${value}`));
   if (!lead) return own;
   const lie = lieOf(pins, facing);
   return [...own, ...pieces(lead.shapes(lie), standing(def, pins, facing), `-${lie.out}${lie.crossed ? '-x' : ''}`)];

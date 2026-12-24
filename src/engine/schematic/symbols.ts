@@ -4,7 +4,7 @@
 
 import type { GeneratorDoc, PartDoc } from '../circuit';
 import { isSound, WAVE_NAMES } from '../generator';
-import { buttonPairs, formatFarads, PARTS, type PartDef } from '../parts';
+import { buttonPairs, formatFarads, formatSpeed, PARTS, speedOf, type PartDef } from '../parts';
 import { formatFrequency, formatVolts } from '../scope';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../sim/chips';
 import { KAPPA, Pen, primBox, type Box, type Prim } from './draw';
@@ -108,6 +108,11 @@ function capacitor(value: string, polar: boolean): Sym {
   const body: Prim[] = [{ k: 'path', ink: 'sym', d: pen.d }];
   if (polar) body.push({ k: 'path', ink: 'sym', d: new Pen().line(10, -7, 14, -7).line(12, -9, 12, -5).d });
   return twoLegged(body, value);
+}
+
+function crystal(value: string): Sym {
+  const pen = new Pen().line(10, 0, 15, 0).line(15, -8, 15, 8).line(25, -8, 25, 8).line(25, 0, 30, 0);
+  return twoLegged([{ k: 'path', ink: 'sym', d: pen.rect(17.5, -10, 5, 20).d }], value);
 }
 
 function loudspeaker(value: string): Sym {
@@ -750,7 +755,7 @@ function amp(def: PartDef & { kind: 'amp' }): Sym {
 }
 
 /** Any module: what powers it above and below, and the rest of its pins down the left in the order they're on it. */
-function moduleBox(def: PartDef & { kind: 'module' }): Sym {
+function moduleBox(def: PartDef & { kind: 'module' }, part: PartDoc): Sym {
   const names = pinNames(def);
   const all = names.map((name, i): BoxPin => ({ pins: [i], name }));
   const plus = (n: string): boolean => /^(VCC|VIN|VDD|V\+|\+|5V|3V3|3Vo)$/i.test(n);
@@ -762,7 +767,8 @@ function moduleBox(def: PartDef & { kind: 'module' }): Sym {
       top: all.filter((p) => plus(p.name)),
       bottom: all.filter((p) => minus(p.name)),
     },
-    def.title.toUpperCase(),
+    // One that keeps time goes by how fast.
+    def.speed?.unit === 'Hz' ? formatSpeed(speedOf(part), 'Hz') : def.title.toUpperCase(),
   );
 }
 
@@ -826,7 +832,8 @@ export function partSymbol(part: PartDoc): Sym | null {
     case 'amp':
       return amp(def);
     case 'module':
-      return def.id === 'speaker-8ohm' ? loudspeaker('8 ohm') : moduleBox(def);
+      if (def.id === 'speaker-8ohm') return loudspeaker('8 ohm');
+      return def.id === 'crystal' ? crystal(formatSpeed(speedOf(part), 'Hz')) : moduleBox(def, part);
     case 'power':
       return powerModule();
   }
