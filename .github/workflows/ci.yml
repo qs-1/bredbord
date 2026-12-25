@@ -2,8 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
+
+# A newer push to a branch makes an older run of it pointless.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
@@ -23,6 +27,10 @@ jobs:
           restore-keys: tests-
       - run: npm ci
       - run: npm run format:check
-      - run: npm run typecheck
-      - run: npx vite build
-      - run: npm run test:all
+      # Each of these runs whatever the one before it found, so one run says all there is to say.
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - if: ${{ !cancelled() }}
+        run: npx vite build
+      - if: ${{ !cancelled() }}
+        run: npm run test:all
