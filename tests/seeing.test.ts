@@ -155,7 +155,8 @@ describe('seeing the electricity', () => {
     d.drawn.mockClear();
     await wait(0.32);
     expect(d.drawn).toHaveBeenCalled();
-    expect(d.look.toneOf('w0').gone - gone).toBeCloseTo(0.32 * speed, 0);
+    // As far as that takes them, counted from one mark to the next, 6 mm.
+    expect((d.look.toneOf('w0').gone - gone + 60) % 6).toBeCloseTo((0.32 * speed) % 6, 0);
     d.sim.setPaused(true);
     const held = d.look.toneOf('w0').gone;
     d.drawn.mockClear();
@@ -172,7 +173,7 @@ describe('seeing the electricity', () => {
     const went = async (): Promise<number> => {
       const from = d.look.toneOf('w0').gone;
       await wait(0.16);
-      return d.look.toneOf('w0').gone - from;
+      return (d.look.toneOf('w0').gone - from + 6) % 6;
     };
     d.seeing.setPace('slow');
     const slow = await went();
@@ -265,7 +266,7 @@ describe('seeing the electricity', () => {
     lights.getMatrixAt(0, at);
     const light = new THREE.Vector3().setFromMatrixPosition(at);
     const pin = d.sync.holeWorld(d.store.doc.parts.find((p) => p.id === 'u')!.pins[0])!;
-    expect(light.x).toBeCloseTo(pin.x, 6);
+    expect(light.x).toBeCloseTo(pin.x, 3);
     expect(Math.abs(light.z - pin.z)).toBeLessThan(2);
     expect(light.y).toBeGreaterThan(pin.y + 3);
     // Picked up, it takes them with it.

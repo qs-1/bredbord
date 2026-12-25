@@ -319,6 +319,22 @@ frame (or slower, at a chosen speed), and averages LED brightness over each fram
 therefore looks dimmer, and multiplexed displays look steady. A circuit that can't keep up gets more of each second and
 the drawing less, easing in and out (`pace.ts`).
 
+**Seeing the electricity** (`src/app/seeing.ts`, the E key) draws every wire in the colour of its voltage, with marks that
+go along it as the current does, and lights each logic pin of a chip. It's kept in the browser, not in the circuit, and
+off, nothing of it is worked out or drawn.
+
+- The simulator knows a net's voltage but not which of its wires carries what. `Simulator.legs` says what every leg
+  gives and draws. `WireFlow` (`src/engine/flow.ts`) has that find its way through the strips and wires, and where wires
+  make a ring, shares it as if each had the same resistance. A new kind of part has to be in `legs`; every example is
+  tested for all its current coming back to where it came from.
+- What a source gives isn't known by itself: its pins at one voltage are a hub, whose current is what's left over once
+  the rest of the net is counted. Where two sources feed a net side by side nobody can say which gives how much, so
+  those wires show no current, and neither do any whose legs don't add up.
+- `Currents` (`src/engine/sim/currents.ts`) looks at the legs at some 50 moments picked at random between one reading and
+  the next, so what switches fast shows as its average.
+- `WireLook` (`src/view/wire-look.ts`) draws all the wires as one mesh. A small picture has a dot for each wire, its
+  colour and how far its marks have gone, which the shader reads: only that is sent again as they change.
+
 **Reading wires.** `src/engine/decode.ts` reads I2C, SPI, serial and LED colours off probed wires, the way a logic
 analyser does, and the panel under the desk (`src/ui/dock.ts`) puts them in words under the traces.
 

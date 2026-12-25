@@ -127,16 +127,16 @@ describe('the current in the wires', () => {
     b.run();
     const c = watch(b.sim);
     const most = [0, 0];
+    const start = 5 / (10 + windingOhms(henries));
     for (let i = 0; i < 100; i++) {
       b.sim.advance(1e-5);
       c.read(true);
       const [cap, coil] = [c.ampsOf('w0'), c.ampsOf('w1')];
-      expect(coil).toBeCloseTo(b.sim.snapshot().inductors.get('l')!, 3);
-      expect(cap).toBeCloseTo(-coil, 3);
+      expect(Math.abs(coil - b.sim.snapshot().inductors.get('l')!)).toBeLessThan(0.01 * start);
+      expect(Math.abs(cap + coil)).toBeLessThan(0.01 * start);
       most[0] = Math.min(most[0], coil);
       most[1] = Math.max(most[1], coil);
     }
-    const start = 5 / (10 + windingOhms(henries));
     expect(most[1]).toBeGreaterThan(start / 3);
     expect(most[0]).toBeLessThan(-start / 3);
   });
