@@ -16,6 +16,8 @@ const E = 4;
 const BACKLIGHT = 8;
 /** The cursor's blink, which nothing on the bus says to redraw. */
 const BLINK = 0.4096;
+/** Which blink it is at a moment. Right at the start of one, dividing can come out a hair short of it. */
+const blinkAt = (time: number): number => Math.floor(time / BLINK + 1e-9);
 /** What the backlight takes off the supply before it lights, volts, and the resistor behind it. */
 const LIGHT = { volts: 2.2, ohms: 100, full: 0.012 };
 
@@ -34,7 +36,7 @@ export class Lcd1602I2c implements I2cModule {
 
   /** The power's on, or something round it has changed. */
   at(now: number, vcc: number, contrast: number): void {
-    const blinks = this.lcd?.display && this.lcd.blink && Math.floor(now / BLINK) !== Math.floor(this.now / BLINK);
+    const blinks = this.lcd?.display && this.lcd.blink && blinkAt(now) !== blinkAt(this.now);
     if (!this.lcd || blinks || vcc !== this.vcc || contrast !== this.contrast) this.seq++;
     this.lcd ??= powerUp(now);
     this.vcc = vcc;
@@ -101,6 +103,6 @@ export const LCD1602_I2C_MODEL = i2cModel({
   eval(io, module, s) {
     const lcd = module as Lcd1602I2c;
     lcd.at(io.now, io.vcc, lcd.around.of(io).contrast / 100);
-    s.wake = (Math.floor(io.now / BLINK) + 1) * BLINK;
+    s.wake = (blinkAt(io.now) + 1) * BLINK;
   },
 });
