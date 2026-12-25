@@ -115,7 +115,6 @@ class Player {
   private readonly view: View;
   private readonly store: Store;
   private readonly sync: SceneSync;
-  private readonly sim: Simulation;
   private readonly tools: Tools;
   private readonly schematic: LazySchematic;
   private readonly views: ViewButtons;
@@ -138,7 +137,7 @@ class Player {
     const view = (this.view = new View(canvas, { low, held: true }));
     const store = (this.store = new Store(doc));
     const sync = (this.sync = new SceneSync(view, store));
-    const sim = (this.sim = new Simulation(store, sync, view));
+    const sim = new Simulation(store, sync, view);
     const tools = (this.tools = new Tools(view, store, sync, sim, canvas));
     tools.visit();
     tools.toast = toast;

@@ -713,6 +713,7 @@ function openPlayer(): void {
     window.clearTimeout(late);
     wait.remove();
     frame.focus();
+    tellPlayer = () => send({ type: 'about', about: played(c) });
     tellPlayer();
     if (local) return send({ type: 'circuit', doc: c.doc });
     // As it is now: what a list's row came with may be older.
@@ -722,7 +723,6 @@ function openPlayer(): void {
     });
   };
   window.addEventListener('message', onMessage);
-  tellPlayer = () => send({ type: 'about', about: played(c) });
 
   // The page under it can't be reached with the keyboard meanwhile, or scrolled.
   const under = [...document.body.children].filter((e): e is HTMLElement => e instanceof HTMLElement);

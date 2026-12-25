@@ -4,7 +4,7 @@
 html:not(.phone) .play {
   grid-template-rows: 48px minmax(0, 1fr);
 }
-.play {
+.app.play {
   min-width: 0;
 }
 .play .bar1 {

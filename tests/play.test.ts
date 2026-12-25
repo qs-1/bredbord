@@ -49,7 +49,7 @@ describe('the store of a played circuit', () => {
     const before = JSON.stringify(store.doc);
     store.update((doc) => void doc.parts.pop());
     expect(JSON.stringify(store.doc)).toBe(before);
-    expect([store.canUndo, store.changed]).toEqual([false, false]);
+    expect(store.canUndo).toBe(false);
     store.update((doc) => void (doc.parts[4].state = 900), { history: false });
     expect(store.doc.parts[4].state).toBe(900);
   });

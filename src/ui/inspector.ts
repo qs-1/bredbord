@@ -1081,11 +1081,11 @@ export class Inspector {
       case 'module':
         card.note(def.subtitle);
         if (def.speed) {
-          const { label, unit, choices } = def.speed;
-          card.setting(label, formatSpeed(value ?? def.speed.usual, unit), () =>
+          const { label, unit, choices, usual } = def.speed;
+          card.setting(label, formatSpeed(value ?? usual, unit), () =>
             valueSelect(
               choices,
-              value ?? def.speed.usual,
+              value ?? usual,
               (v) => formatSpeed(v, unit),
               (v) => t.setValue(v),
               label,
