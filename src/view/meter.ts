@@ -25,7 +25,8 @@ import {
   type MeterInputs,
   type MeterMode,
 } from '../engine/meter';
-import { boxObstacle, type Obstacle } from './routing';
+import { BOARD_HEIGHT as H } from '../engine/breadboard';
+import { boxObstacle, discObstacle, type Obstacle } from './routing';
 import { groundAll } from './grounding';
 import { fillPoly, segments, SEGMENTS } from './instrument';
 
@@ -33,13 +34,13 @@ import { fillPoly, segments, SEGMENTS } from './instrument';
 const SLICES = 8;
 
 /**
- * What wires keep out of: if the meter is tilted, low at the front and high at the back, it's a
- * staircase of boxes under its top (dial and jacks included), not one box as tall as its back. `z0` is
- * where it stands on the desk.
+ * What wires keep out of: the case as far up as its face, in steps if it's tilted, with the display, the buttons and
+ * the dial standing out of that. Not the jacks: a lead comes out of one and goes off over the front of the face, and
+ * with the whole case as tall as the dial it would have to hop over it first. `z0` is where it stands on the desk.
  */
 export function meterObstacles(box: THREE.Box3, z0: number): Obstacle[] {
   const L = METER_BODY.z / 2;
-  const top = METER_TOP;
+  const top = METER_FACE_Y + 0.6;
   const front = meterToDesk(0, top, L);
   const back = meterToDesk(0, top, -L);
   // Height of the top at desk z: along the line from its back edge to its front edge.
@@ -51,8 +52,20 @@ export function meterObstacles(box: THREE.Box3, z0: number): Obstacle[] {
   for (let k = 0; k < SLICES; k++) {
     const a = box.min.z + ((box.max.z - box.min.z) * k) / SLICES;
     const b = box.min.z + ((box.max.z - box.min.z) * (k + 1)) / SLICES;
-    out.push(boxObstacle(box.min.x, box.max.x, a, b, Math.min(box.max.y, Math.max(heightAt(a), heightAt(b)) + 1), 0));
+    out.push(boxObstacle(box.min.x, box.max.x, a, b, Math.max(heightAt(a), heightAt(b)), 0));
   }
+  const x0 = (box.min.x + box.max.x) / 2;
+  /** Something standing out of the face, up to `y` in the meter's own space. */
+  const upTo = (y: number, z: number): { y: number; z: number } => {
+    const p = meterToDesk(0, y, z);
+    return { y: p.y * METER_SCALE, z: z0 + p.z * METER_SCALE };
+  };
+  const { bezel, buttons, dial } = METER_LAYOUT;
+  const [far, near] = [upTo(top, bezel.z - bezel.h / 2), upTo(METER_FACE_Y + 2, buttons.z + 3.5)];
+  const half = (bezel.w / 2) * METER_SCALE;
+  out.push(boxObstacle(x0 - half, x0 + half, far.z, near.z, near.y, H));
+  const knob = upTo(METER_TOP, dial.z);
+  out.push(discObstacle(new THREE.Vector3(x0, 0, knob.z), (DIAL_R + 0.4) * METER_SCALE, knob.y, H));
   return out;
 }
 
