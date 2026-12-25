@@ -914,6 +914,8 @@ export class Simulator {
   private edgeLevel = new Int8Array(0);
   /** Nets that a chip says the edges of itself: see `noteTold`. */
   private told = new Uint8Array(0);
+  /** And those whose edges are added so many at a time, what's on them having been handed over. */
+  private tallied = new Uint8Array(0);
   /** The lowest it has been since it last went low, or the highest since it last went high. */
   private edgePeak = new Float64Array(0);
   private rises = new Float64Array(0);
@@ -2206,6 +2208,7 @@ export class Simulator {
     // The circuit counts those itself till it's told again.
     const { told } = this;
     this.told = new Uint8Array(this.users.length);
+    this.tallied = new Uint8Array(this.users.length);
     told.forEach((was, n) => {
       if (!was || n >= this.edgeLevel.length) return;
       if (this.edgeLevel[n] === 1) this.highTotal[n] += this.time - this.highFrom[n];
@@ -2235,7 +2238,7 @@ export class Simulator {
       tally: (n: number, rises: number, high: number, span: number) => {
         if (n < 0) return;
         this.rises[n] += rises;
-        if (rises) this.lastRise[n] = this.time;
+        if (rises) [this.lastRise[n], this.tallied[n]] = [this.time, 1];
         // As it stands, the circuit counts it as high the whole time or not at all.
         this.highTotal[n] += high - (this.edgeLevel[n] === 1 ? span : 0);
       },
@@ -2313,7 +2316,7 @@ export class Simulator {
             [sda, onSda],
             [scl, onScl],
           ] as const) {
-            if (rises) this.lastRise[n] = this.time;
+            if (rises) [this.lastRise[n], this.tallied[n]] = [this.time, 1];
             this.rises[n] += rises;
             this.highTotal[n] -= low;
           }
@@ -2517,6 +2520,14 @@ export class Simulator {
   edges(n: number): { rises: number; lastRise: number; high: number } {
     const high = this.highTotal[n] + (this.edgeLevel[n] === 1 ? this.time - this.highFrom[n] : 0);
     return { rises: this.rises[n], lastRise: this.lastRise[n], high };
+  }
+
+  /**
+   * Whether net `n` has edges that are only counted: the circuit isn't gone through them, so whatever voltage it's at
+   * between two of them says nothing.
+   */
+  onlyCounted(n: number): boolean {
+    return !!(this.told[n] || this.tallied[n]);
   }
 
   /** Lets the chips react, a gate delay at a time, until nothing changes. False if it never stops. */

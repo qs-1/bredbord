@@ -5,7 +5,6 @@ import { expect, it, vi } from 'vitest';
 import { Checker } from '../src/engine/check';
 import { Connectivity } from '../src/engine/netlist';
 import { TFT_PIN_NAMES } from '../src/engine/parts';
-import { Currents } from '../src/engine/sim/currents';
 import type { Pixels } from '../src/engine/sim/modules/pixels';
 import { h } from './helpers/bench';
 import { onNano, onPico, type OnBoard, type Rig } from './helpers/rig';
@@ -169,23 +168,25 @@ it('sends colours to a pin with nothing on it without the circuit being shown ea
   expect(bare.events).toBeLessThan(probed.events / 8);
 });
 
-it('is known not to have been looked at, for whoever says what’s in its wires', async () => {
-  for (const probed of [false, true]) {
-    const rig = await onNano(`${SEND} void loop() { strip.show(); }`, [STICK]);
-    const pin = h(`b${rig.column('D6')}`);
-    if (probed) rig.sim.lookAt([pin]);
-    rig.run(0.005);
-    const currents = new Currents(rig.sim);
-    rig.sim.between = (from, to) => currents.follow(from, to);
-    const net = rig.sim.netOf(pin);
-    const { rises } = rig.sim.edges(net);
-    for (let k = 0; k < 7; k++) {
-      rig.run(0.003);
-      currents.read(false);
+it('says which wires’ edges it only counts, a strip of LEDs’ and an I2C bus’s, and not once there’s a probe on them', async () => {
+  const LCD: OnBoard = { def: 'lcd-1602-i2c', to: { GND: 'GND', VCC: '5V', SDA: 'A4', SCL: 'A5' } };
+  const say = `#include <Wire.h>
+    void setup() { Wire.begin(); }
+    void loop() { Wire.beginTransmission(0x27); Wire.write(8); Wire.endTransmission(); }`;
+  for (const [sketch, part, hole] of [
+    [`${SEND} void loop() { strip.show(); }`, STICK, 'b35'],
+    [say, LCD, 'b37'],
+  ] as const)
+    for (const probed of [false, true]) {
+      const rig = await onNano(sketch, [part]);
+      const { sim } = rig;
+      if (probed) sim.lookAt([h(hole)]);
+      rig.run(0.05);
+      const [net, ground] = [hole, 'b34'].map((at) => sim.netOf(h(at)));
+      expect(sim.edges(net).rises).toBeGreaterThan(100);
+      expect(sim.onlyCounted(net)).toBe(!probed);
+      expect(sim.onlyCounted(ground)).toBe(false);
     }
-    expect(rig.sim.edges(net).rises - rises).toBeGreaterThan(1000);
-    expect(currents.isStill(net)).toBe(!probed);
-  }
 });
 
 it('shows a slow signal on a pin with nothing on it at its own times', async () => {
