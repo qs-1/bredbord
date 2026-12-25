@@ -1,6 +1,7 @@
 // The key to the wires' colours while the electricity shows: which colour is what voltage, what grey means, and how
 // fast the marks go. And what's said of a wire that's pointed at.
 
+import { describeSwitching } from '../app/tools/describe';
 import { isPace, type Pace, type Seeing, type WireReading } from '../app/seeing';
 import { scaleMarks } from '../engine/electricity';
 import { NOTHING_COLOR, VOLT_COLORS } from '../view/wire-look';
@@ -20,8 +21,9 @@ export const markText = (volts: number): string => `${Number(volts.toFixed(2))} 
 const NO_AMPS = 1e-6;
 
 /** What there is in a wire, for a card: one line of it. */
-export function wireReads({ volts, amps, average }: WireReading): string {
+export function wireReads({ volts, amps, average, unseen }: WireReading): string {
   if (!Number.isFinite(volts)) return 'On nothing, so it has no voltage';
+  if (unseen) return describeSwitching(unseen);
   const v = formatAmount(volts, 'V');
   const mean = average ? ' on average' : '';
   if (Number.isNaN(amps)) return `${v}${mean}, amps can’t be told`;

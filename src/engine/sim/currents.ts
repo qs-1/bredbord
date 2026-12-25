@@ -13,6 +13,8 @@ const LOOKS = 48;
 const FOLLOWS = 0.4;
 /** Two readings of a wire this near each other, as a share of what's in it or in amps, are the same. */
 const SAME = { share: 1e-3, amps: 1e-7 } as const;
+/** So many readings long a net's voltage has to stay within so much to count as not moving, volts. */
+const STILL = { readings: 5, volts: 1e-3 } as const;
 
 export class Currents {
   private generation = -1;
@@ -31,6 +33,9 @@ export class Currents {
   private readTime = 0;
   /** The average voltage of each net, as last read. */
   private mean = new Float64Array(0);
+  /** What each was at the last look at which it had moved, and for how many readings it hasn't since. */
+  private held = new Float64Array(0);
+  private calm = new Uint8Array(0);
   /** What each wire is said to carry, what was last found, and how many times over that has been the same, up to 2. */
   private shown = new Float64Array(0);
   private found = new Float64Array(0);
@@ -48,11 +53,16 @@ export class Currents {
     this.every = Math.max(this.every, (to - from) / LOOKS);
     if (this.next < from || this.next > from + 4 * this.every) this.next = from + this.every * this.chance();
     while (this.next <= to) {
-      const { volts, amps, now, every } = this;
+      const { volts, amps, now, every, held, calm } = this;
       const at = this.sim.readAll(this.next);
       this.look();
       for (let n = 0; n < amps.length; n++) amps[n] += every * now[n];
-      for (let n = 0; n < volts.length; n++) volts[n] += every * at[n];
+      for (let n = 0; n < volts.length; n++) {
+        volts[n] += every * at[n];
+        if (Math.abs(at[n] - held[n]) <= STILL.volts) continue;
+        held[n] = at[n];
+        calm[n] = 0;
+      }
       this.time += every;
       this.next += every * (0.5 + this.chance());
       // Time goes by faster than it did when that was settled on: there are to be only so many.
@@ -81,6 +91,7 @@ export class Currents {
       for (let n = 0; n < volts.length; n++) {
         const v = volts[n] / this.time;
         mean[n] = Number.isFinite(mean[n]) ? mean[n] + share * (v - mean[n]) : v;
+        this.calm[n] = Math.min(STILL.readings, this.calm[n] + 1);
       }
     }
     // Turned while it goes, a knob has it put together again and again: what was last seen stays till there's more.
@@ -102,6 +113,11 @@ export class Currents {
   /** The average voltage of a net over the last readings. */
   meanOf(net: number): number {
     return this.mean[net] ?? NaN;
+  }
+
+  /** Whether a net's voltage hasn't been seen to move for a while. */
+  isStill(net: number): boolean {
+    return this.calm[net] === STILL.readings;
   }
 
   /** How much of what the sources give isn't found going back into them, amps, for tests: none of it. */
@@ -179,6 +195,8 @@ export class Currents {
       this.alike = new Uint8Array(wires.length);
       this.volts = new Float64Array(nets);
       this.mean = new Float64Array(nets).fill(NaN);
+      this.held = new Float64Array(nets).fill(NaN);
+      this.calm = new Uint8Array(nets);
     }
     this.forget();
   }

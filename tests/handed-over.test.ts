@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { Checker } from '../src/engine/check';
 import { Connectivity } from '../src/engine/netlist';
 import { TFT_PIN_NAMES } from '../src/engine/parts';
+import { Currents } from '../src/engine/sim/currents';
 import type { Pixels } from '../src/engine/sim/modules/pixels';
 import { h } from './helpers/bench';
 import { onNano, onPico, type OnBoard, type Rig } from './helpers/rig';
@@ -166,6 +167,25 @@ it('sends colours to a pin with nothing on it without the circuit being shown ea
   expect(Math.abs(bare.rises / probed.rises - 1)).toBeLessThan(0.05);
   expect(Math.abs(bare.high / probed.high - 1)).toBeLessThan(0.05);
   expect(bare.events).toBeLessThan(probed.events / 8);
+});
+
+it('is known not to have been looked at, for whoever says what’s in its wires', async () => {
+  for (const probed of [false, true]) {
+    const rig = await onNano(`${SEND} void loop() { strip.show(); }`, [STICK]);
+    const pin = h(`b${rig.column('D6')}`);
+    if (probed) rig.sim.lookAt([pin]);
+    rig.run(0.005);
+    const currents = new Currents(rig.sim);
+    rig.sim.between = (from, to) => currents.follow(from, to);
+    const net = rig.sim.netOf(pin);
+    const { rises } = rig.sim.edges(net);
+    for (let k = 0; k < 7; k++) {
+      rig.run(0.003);
+      currents.read(false);
+    }
+    expect(rig.sim.edges(net).rises - rises).toBeGreaterThan(1000);
+    expect(currents.isStill(net)).toBe(!probed);
+  }
 });
 
 it('shows a slow signal on a pin with nothing on it at its own times', async () => {

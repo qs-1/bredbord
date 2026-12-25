@@ -333,6 +333,8 @@ off, nothing of it is worked out or drawn.
 - `Currents` (`src/engine/sim/currents.ts`) looks at the legs at some 50 moments picked at random between one reading and
   the next, so what switches fast shows as its average, smoothed from reading to reading. A wire whose current has
   come out the same three times running isn't smoothed: a light that has gone out has no current.
+- A bus that's handed over whole, or a 6502's, stands still in the circuit while its edges are only counted. Its wires
+  are coloured by how much of the time they're high, and show no current (`InWires.unseen`).
 - `WireLook` (`src/view/wire-look.ts`) draws all the wires as one mesh. A small picture has a dot for each wire, its
   colour and how far its marks have gone, which the shader reads: only that is sent again as they change.
 

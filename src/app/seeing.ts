@@ -13,7 +13,7 @@ import { electricSample } from '../view/sample';
 import type { View } from '../view/view';
 import { voltColor, WireLook } from '../view/wire-look';
 import type { SceneSync } from './scene-sync';
-import type { InWires, Simulation } from './simulation';
+import type { InWires, Simulation, Switching } from './simulation';
 import type { Store } from './store';
 
 /** How fast the marks go: what's asked for times how fast the current has them go. */
@@ -27,6 +27,8 @@ export interface WireReading {
   amps: number;
   /** It switches faster than can be seen, so that's what they are on average. */
   average?: boolean;
+  /** Too fast for the circuit to be gone through as closely: how it switches is all that's known. */
+  unseen?: Switching | null;
 }
 
 /** How long the highest and lowest voltages there have been count for the scale, ms: up to twice this. */
@@ -115,7 +117,9 @@ export class Seeing {
   reading(id: Id): WireReading | null {
     const now = this.shown ? this.sim.inWires() : null;
     const wire = now && this.wireNets.find((w) => w.id === id);
-    return wire ? { volts: now.volts(wire.net), amps: now.amps(id), average: now.switches(wire.net) } : null;
+    if (!wire) return null;
+    const { net } = wire;
+    return { volts: now.volts(net), amps: now.amps(id), average: now.switches(net), unseen: now.unseen(net) };
   }
 
   /** Does something with the desk as it is without this: draws a picture of a circuit to keep. */
@@ -176,12 +180,13 @@ export class Seeing {
       this.wireNets.map(({ net }) => now.voltsNow(net)),
     );
     let changed = false;
-    this.wireNets.forEach(({ id }, k) => {
+    this.wireNets.forEach(({ id, net }, k) => {
       const v = wires[k];
-      const color = Number.isFinite(v)
-        ? voltColor(Math.round(onScale(v, this.scale) * SHADES) / SHADES, this.color)
-        : null;
-      if (this.look.paint(id, color, markSpeed(now.amps(id) || 0))) changed = true;
+      const unseen = now.unseen(net);
+      // As far up the scale as the share of the time it's high.
+      const up = unseen ? unseen.duty : onScale(v, this.scale);
+      const color = Number.isFinite(v) ? voltColor(Math.round(up * SHADES) / SHADES, this.color) : null;
+      if (this.look.paint(id, color, unseen ? 0 : markSpeed(now.amps(id) || 0))) changed = true;
     });
     this.pinNets.forEach((net, i) => {
       if (this.pins.show(i, levelOf(now, net))) changed = true;

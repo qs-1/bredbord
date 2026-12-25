@@ -65,6 +65,9 @@ describe('what’s said of a wire', () => {
     expect(wireReads({ volts: NaN, amps: 0 })).toBe('On nothing, so it has no voltage');
     expect(wireReads({ volts: 5, amps: NaN })).toBe('5.00 V, amps can’t be told');
     expect(wireReads({ volts: 2.5, amps: 0.01, average: true })).toBe('2.50 V, 10.0 mA on average');
+    expect(wireReads({ volts: 0, amps: 0, average: true, unseen: { hz: 4e5, duty: 0.4 } })).toBe(
+      'Switching, 400 kHz, 40 % high',
+    );
     expect(wireReads({ volts: 2.5, amps: NaN, average: true })).toBe('2.50 V on average, amps can’t be told');
   });
 });

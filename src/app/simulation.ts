@@ -160,6 +160,11 @@ export interface InWires {
   /** Its voltage this very moment, however fast it switches. */
   voltsNow(net: number): number;
   switches(net: number): boolean;
+  /**
+   * How it switches, if the circuit doesn't go through that: a bus that's handed over whole, say. It stands still at
+   * one voltage meanwhile, which isn't what's on it, and what goes through its wires isn't known.
+   */
+  unseen(net: number): Switching | null;
   /** What goes through a wire from its first end to its second, amps; NaN if that can't be told. */
   amps(wire: Id): number;
   /** The voltages what powers it holds nets at. */
@@ -305,6 +310,7 @@ export class Simulation {
       volts: (n) => (switchingNets[n] ? currents.meanOf(n) : (volts[n] ?? NaN)),
       voltsNow: (n) => volts[n] ?? NaN,
       switches: (n) => !!switchingNets[n],
+      unseen: (n) => (currents.isStill(n) ? (switchingNets[n] ?? null) : null),
       amps: (id) => currents.ampsOf(id),
       rails: wired.rails,
     };
