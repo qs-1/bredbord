@@ -126,12 +126,15 @@ function advance(timed: Timed, now: number): number {
   return (timed.t = THREE.MathUtils.clamp((now - timed.start) / timed.duration, 0, 1));
 }
 
-/** A glide from `from` to `to`, off at the speed this one had. */
-const carryOn = (from: number, to: number, was: Glide | undefined, then: Timed | null, duration: number): Glide => ({
-  from,
-  to,
-  speed: was && then ? (glideSpeed(was, then.t) * duration) / then.duration : 0,
-});
+/**
+ * A glide from `from` to `to`, off at the speed this one had. Going the same way that's no faster than it can still
+ * stop at `to` from: a second press as it arrived took the camera round past where it was going, and back.
+ */
+const carryOn = (from: number, to: number, was: Glide | undefined, then: Timed | null, duration: number): Glide => {
+  const speed = was && then ? (glideSpeed(was, then.t) * duration) / then.duration : 0;
+  const most = 3 * Math.abs(to - from);
+  return { from, to, speed: speed * (to - from) > 0 ? THREE.MathUtils.clamp(speed, -most, most) : speed };
+};
 
 /** Told when the view goes to 2D or back. */
 type ModeListener = (is2D: boolean) => void;
@@ -1000,15 +1003,18 @@ export class View {
   }
 
   /**
-   * Looks at the same spot from as far, from the side `from` points to: from the edge of the desk, or from above,
-   * which is 2D.
+   * Looks at the same spot from as far, in 3D, from the side `from` points to: from the edge of the desk, or from
+   * straight above with the back of the desk up. 2D is seen from there already.
    */
   lookFromSide(from: THREE.Vector3): void {
-    if (from.y > 0.5) return this.set2D(true);
+    const above = from.y > 0.5;
+    if (above && this.flat) return;
     const { target, distance } = this.heading();
+    const dir = above ? TOP_DOWN : new THREE.Vector3().setFromSphericalCoords(1, LOWEST, Math.atan2(from.x, from.z));
     const animate = !lessMotion();
     this.setMode(false, animate);
-    const dir = new THREE.Vector3().setFromSphericalCoords(1, LOWEST, Math.atan2(from.x, from.z));
+    // Or what's left of a drag's own glide would take it on past there.
+    this.stopGliding();
     this.glideTo(target, dir, distance, animate ? TURN_MS : 0);
   }
 

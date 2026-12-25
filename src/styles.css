@@ -836,22 +836,19 @@ kbd {
   justify-items: start;
   z-index: 10;
 }
-/* the little desk in the corner: which way it's seen from */
+/* the little desk in the corner: which way it's seen from. This is the room for it, from the camera buttons on. */
 .gizmo {
   position: absolute;
+  left: 48px;
   right: calc(var(--pw) + 12px);
   top: 12px;
-  width: 84px;
   height: 84px;
-  border-radius: 50%;
   z-index: 6;
-  cursor: grab;
-  touch-action: none;
+  container-type: inline-size;
+  pointer-events: none;
   transition:
-    background-color 0.12s var(--ease),
     right 0.16s var(--ease),
-    opacity 0.2s var(--ease),
-    visibility 0.2s;
+    top 0.16s var(--ease);
 }
 /* Beside the card while there is one, as they have the same corner. */
 .desk:has(.card.open) .gizmo {
@@ -863,12 +860,48 @@ kbd {
 .desk:has(.card.xwide.open) .gizmo {
   right: calc(var(--pw) + 412px);
 }
-.gizmo:hover,
-.gizmo.turning {
+/* Folded, the card gives the corner back: 8 px under its chip, which is 39 px tall. */
+.desk:has(.card.mini.open) .gizmo {
+  right: calc(var(--pw) + 12px);
+  top: 59px;
+}
+/* As long as the card takes to fold, or the Code panel to open. */
+.coding .gizmo {
+  transition-duration: 0.22s;
+}
+.desk:has(.card.refolding) .gizmo {
+  transition-duration: 0.28s;
+}
+.code-sizing .gizmo {
+  transition: none;
+}
+.gizmo .ball {
+  position: absolute;
+  right: 0;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+  transition:
+    background-color 0.12s var(--ease),
+    opacity 0.2s var(--ease),
+    visibility 0.2s;
+}
+/* A narrow window has no room for it beside an open card. */
+@container (width < 84px) {
+  .gizmo .ball {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+.gizmo .ball:hover,
+.gizmo .ball.turning {
   background: rgba(31, 29, 26, 0.07);
 }
-.gizmo.turning,
-.gizmo.turning button {
+.gizmo .ball.turning,
+.gizmo .ball.turning button {
   cursor: grabbing;
 }
 .gizmo canvas {
@@ -908,7 +941,7 @@ kbd {
   color: #fff;
 }
 /* gone in 2D, where nothing turns */
-.gizmo[inert] {
+.gizmo[inert] .ball {
   opacity: 0;
   visibility: hidden;
 }
@@ -2745,7 +2778,8 @@ a.primary {
 @media (prefers-reduced-motion: reduce) {
   .codep,
   .coding .parts,
-  .coding:not(.code-sizing) :is(.card, .dock) {
+  .coding:not(.code-sizing) :is(.card, .dock),
+  .gizmo {
     transition: none;
   }
   .card .hd .cfold .ic {

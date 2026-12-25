@@ -464,6 +464,8 @@ export class Inspector {
     writeFlag('cardMin', this.mini);
     box.getAnimations().forEach((a) => a.cancel());
     box.classList.remove('folding');
+    // The view ball moves in step with it, and sets off as soon as the card is measured.
+    box.classList.toggle('refolding', !still());
     box.classList.toggle('mini', this.mini);
     const hd = box.querySelector<HTMLElement>('.hd');
     if (hd) this.syncFold(hd);
@@ -479,7 +481,7 @@ export class Inspector {
       ],
       { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     );
-    fold.onfinish = () => box.classList.remove('folding');
+    fold.onfinish = () => box.classList.remove('folding', 'refolding');
     return true;
   }
 
