@@ -672,6 +672,15 @@ export class Stepped {
     return this.remembers(k, t);
   }
 
+  /** How fast the voltage across capacitor `k` is changing at time `t`, volts a second. */
+  capacitorRate(k: number, t: number): number {
+    const s = this.stretch!;
+    const n = s.steps && t > s.t[0] ? this.stepAt(s, t) : 0;
+    // At rest, what it was changing by at the last is too little to see but still written down.
+    if (this.rests && n === s.steps - 1) return 0;
+    return this.along(s.f, k, t);
+  }
+
   /** What amplifier `k`'s output gives at time `t`, the last one read. */
   ampAmps(k: number, t: number): number {
     const out = this.volts[this.aO[k]];
@@ -693,12 +702,17 @@ export class Stepped {
   }
 
   private remembers(k: number, t: number): number {
+    return this.along(this.stretch!.y, k, t);
+  }
+
+  /** The `k`th of what's written down at each step in `list`, a number for each thing remembered, at time `t`. */
+  private along(list: Float64Array, k: number, t: number): number {
     const s = this.stretch!;
     const M = this.y.length;
-    if (!s.steps || t <= s.t[0]) return s.y[k];
+    if (!s.steps || t <= s.t[0]) return list[k];
     const n = this.stepAt(s, t);
     const u = Math.min(1, (t - s.t[n]) / (s.t[n + 1] - s.t[n]));
-    return (1 - u) * s.y[n * M + k] + u * s.y[(n + 1) * M + k];
+    return (1 - u) * list[n * M + k] + u * list[(n + 1) * M + k];
   }
 
   private stepAt(s: Stretch, t: number): number {

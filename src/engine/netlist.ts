@@ -53,6 +53,13 @@ export class Connectivity {
     return i < 0 ? -1 : this.find(i);
   }
 
+  /** The strip of metal a hole is on, wires left out (stable only within this snapshot), or -1 as for `netOf`. */
+  stripOf(ref: HoleRef): number {
+    const slot = this.slotById.get(ref.board);
+    const hole = slot?.spec.hole(ref.hole);
+    return slot && hole ? slot.offset + slot.spec.groups[hole.group][0] : -1;
+  }
+
   connected(a: HoleRef, b: HoleRef): boolean {
     const net = this.netOf(a);
     return net >= 0 && net === this.netOf(b);

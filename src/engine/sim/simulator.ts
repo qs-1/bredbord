@@ -388,11 +388,27 @@ const IDLE_AMPS: Record<Family, number> = {
 /** More events than this within a microsecond of circuit time means it's switching too fast to follow. */
 const ZENO_EVENTS = 20000;
 const noop = (): void => {};
+const NOTHING = new Float64Array(0);
 /** How close (as a fraction of the limit) a bench supply holds its current before it counts as at the limit. */
 const CC_TOLERANCE = 0.002;
 /** While a supply holds its current, how soon it looks again (seconds), and the longest it waits once steady. */
 const CC_RECHECK = 1e-4;
 const CC_RECHECK_MAX = 0.05;
+
+/**
+ * What goes on at some legs just now: puts the amps each gives the holes it's in on to `into`, or takes off what it
+ * draws from them, by the number of the place it's in.
+ */
+export type Legs = (into: Float64Array) => void;
+
+/** `amps` drawn at one place and given back at another; a place that's -1 isn't counted. */
+const flows =
+  (from: number, to: number, amps: () => number): Legs =>
+  (into) => {
+    const i = amps();
+    if (from >= 0) into[from] -= i;
+    if (to >= 0) into[to] += i;
+  };
 
 export interface LedReading {
   current: number;
@@ -705,6 +721,43 @@ class ChipRun implements ChipIO {
     return this.held(control);
   }
 
+  /** Its first diode in the network, the ones its model lists following on from there. */
+  firstDiode = 0;
+
+  /**
+   * What its pins give and draw, `at` saying where each is (-1 for none). What its outputs give comes in at its supply
+   * and what they take goes out at its ground, with what it uses itself. `draw`: the branch that stands for all it
+   * takes, where it's on a supply that nothing holds.
+   */
+  *legs(at: (pin: number) => number, draw: number): Generator<Legs> {
+    const { model, network: net } = this;
+    for (const [k, [a, b]] of (model.joins ?? []).entries()) yield flows(at(a), at(b), () => this.amps(k));
+    for (const [k, { anode, cathode }] of [...(model.diodes ?? []), ...(model.leds ?? [])].entries())
+      yield flows(at(anode), at(cathode), () => net.diodeCurrent(this.firstDiode + k));
+    if (model.passive) return;
+    const slots = [...this.slots].flatMap((slot, pin) => (slot < 0 ? [] : [{ slot, to: at(pin) }]));
+    const outs = this.amplifiers.map(({ index }, k) => ({ index, to: at(model.amplifiers!.units[k].out) }));
+    for (const [k, { bias }] of this.amplifiers.entries()) {
+      const { plus, minus } = model.amplifiers!.units[k];
+      slots.push({ slot: bias[0], to: at(plus) }, { slot: bias[1], to: at(minus) });
+    }
+    const [vcc, gnd] = [at(model.vcc), at(model.gnd)];
+    yield (into) => {
+      if (!this.powered) return;
+      let [given, taken] = [0, 0];
+      const goes = (i: number, to: number): void => {
+        if (to >= 0) into[to] += i;
+        if (i > 0) given += i;
+        else taken -= i;
+      };
+      for (const { slot, to } of slots) goes(net.slotCurrent(slot), to);
+      for (const { index, to } of outs) goes(net.ampCurrent(index), to);
+      const own = draw < 0 ? IDLE_AMPS[model.family] : Math.max(0, net.branchCurrent(draw) - given);
+      if (vcc >= 0) into[vcc] -= given + own;
+      if (gnd >= 0) into[gnd] += taken + own;
+    };
+  }
+
   wrote(): void {
     this.onWrite(this.part.id);
   }
@@ -830,6 +883,12 @@ export class Simulator {
    * `shorted`: its leads are joined.
    */
   private supplies: SupplyRun[] = [];
+  /** What gives it power, while it's on. */
+  private sources: readonly Source[] = [];
+  /** For each part, where the conductances and diodes it's made of start in the network. */
+  private starts: (Network['counts'] | undefined)[] = [];
+  /** The jacks of meters that let current through to COM, and the branch each does it by. */
+  private jacks: { id: Id; hole: string; branch: number }[] = [];
   /** Signal generators in use: where each puts its wave, what its GND is at, and until when the wave goes on as it is. */
   private generators: { doc: GeneratorDoc; drive: number; ground: number; until: number }[] = [];
   /** When a supply holding its current looks again, and how long it waits between looks. */
@@ -920,6 +979,9 @@ export class Simulator {
     const before = this.supplies;
     this.supplies = [];
     this.generators = [];
+    this.starts = [];
+    this.jacks = [];
+    this.sources = levels.clash ? [] : sources;
     if (levels.clash) {
       problems.push({ partId: levels.clash.id, message: shortOf(levels.clash, doc) });
       fixed.clear();
@@ -1005,6 +1067,7 @@ export class Simulator {
       const def = PARTS[part.def];
       const nets = partNets[k];
       if (!def || nets.some((n) => n < 0)) return;
+      this.starts[k] = net.counts;
       const feed = (pin: number, name: string, amps: number): void =>
         void this.feeds.push({ partId: part.id, net: nets[pin - 1], name, amps });
       switch (def.kind) {
@@ -1112,13 +1175,19 @@ export class Simulator {
     for (const meter of doc.meters ?? []) {
       const com = netOf({ board: meter.id, hole: 'COM' });
       const volts = netOf({ board: meter.id, hole: 'V' });
-      if (com >= 0 && volts >= 0 && volts !== com) net.addLoad(volts, com, 1 / METER_OHMS);
+      const jack = (hole: string): void => void this.jacks.push({ id: meter.id, hole, branch: net.counts.branches });
+      if (com >= 0 && volts >= 0 && volts !== com) {
+        jack('V');
+        net.addLoad(volts, com, 1 / METER_OHMS);
+      }
       for (const [hole, ohms] of [
         ['mA', SHUNT_MA],
         ['A', SHUNT_A],
       ] as const) {
         const n = netOf({ board: meter.id, hole });
-        if (com >= 0 && n >= 0 && n !== com) net.addBranch(n, com, 1 / ohms);
+        if (com < 0 || n < 0 || n === com) continue;
+        jack(hole);
+        net.addBranch(n, com, 1 / ohms);
       }
     }
 
@@ -1136,6 +1205,135 @@ export class Simulator {
     net.predict(this.time, this.thresholdsOf);
     this.resetWindow();
     this.watcher?.();
+  }
+
+  /** What the circuit is made of that `legs` goes by, or null with no power. */
+  get wired(): { doc: CircuitDoc; conn: Connectivity; sources: readonly Source[]; rails: Iterable<number> } | null {
+    if (!this.net || !this.doc || !this.conn) return null;
+    // One with its leads joined gives what it's set to, which is known; the rest give whatever they're asked for.
+    const shorted = new Set(this.supplies.flatMap((s) => (s.shorted ? [s.doc.id] : [])));
+    const sources = this.sources.filter(
+      ({ id, kind }) => kind !== 'battery' && kind !== 'generator' && !shorted.has(id),
+    );
+    return { doc: this.doc, conn: this.conn, sources, rails: this.rails.values() };
+  }
+
+  /**
+   * What every leg in the circuit gives and draws, to be asked at any moment till it's rebuilt. `at` gives the place
+   * each is in, for a hole and what's plugged in to it, or -1 for one that needn't be counted. All of it but what
+   * `wired.sources` give, which is whatever's left over.
+   */
+  legs(at: (hole: HoleRef, of: Id) => number): Legs[] {
+    const { net, doc } = this;
+    if (!net || !doc) return [];
+    const out: Legs[] = [];
+    const chips = new Map<Id, ChipRun[]>();
+    for (const chip of this.chips) {
+      const id = this.boardOf.get(chip.part.id) ?? chip.part.id;
+      chips.set(id, [...(chips.get(id) ?? []), chip]);
+    }
+    const drawn = new Map(this.draws.map(({ chip, branch }) => [chip, branch]));
+    const byId = <T extends { id: Id }>(list: readonly T[]): Map<Id, T> => new Map(list.map((x) => [x.id, x]));
+    const [transistors, caps, lights] = [byId(this.transistors), byId(this.caps), byId(this.lights)] as const;
+    doc.parts.forEach((part, k) => {
+      const def = PARTS[part.def];
+      const start = this.starts[k];
+      if (!def || !start) return;
+      const pin = (n: number): number => (n > 0 ? at(part.pins[n - 1], part.id) : -1);
+      const branch = (a: number, b: number, i: number): void =>
+        void out.push(flows(pin(a), pin(b), () => net.branchCurrent(i)));
+      for (const chip of chips.get(part.id) ?? []) out.push(...chip.legs(pin, drawn.get(chip) ?? -1));
+      switch (def.kind) {
+        case 'transistor': {
+          const { index } = transistors.get(part.id)!;
+          const [emitter, base, collector] = [1, 2, 3].map(pin);
+          out.push((into) => {
+            const i = net.transistorCurrents(index);
+            const way = def.pnp ? -1 : 1;
+            if (base >= 0) into[base] -= way * i.base;
+            if (collector >= 0) into[collector] -= way * i.collector;
+            if (emitter >= 0) into[emitter] += way * (i.base + i.collector);
+          });
+          break;
+        }
+        case 'capacitor': {
+          const { index } = caps.get(part.id)!;
+          out.push(flows(pin(1), pin(2), () => net.capacitorCurrent(index)));
+          break;
+        }
+        case 'inductor':
+          // All of it goes through the wire it's wound of, the first branch of its two.
+          branch(1, 2, start.branches);
+          break;
+        case 'nano':
+        case 'pico':
+        case 'esp32':
+          // Without its USB, its grounds are joined on the board.
+          if (part.unplugged) {
+            const [first, ...rest] = BOARDS[def.kind].gnd;
+            rest.forEach((n, i) => branch(first, n, start.branches + i));
+          }
+          break;
+        case 'lcd':
+        case 'tft': {
+          const { anode, cathode } =
+            def.kind === 'lcd' ? LCD_BACKLIGHT : { anode: TFT_PINS.led, cathode: TFT_PINS.gnd };
+          const { diode } = lights.get(part.id)!;
+          out.push(flows(pin(anode), pin(cathode), () => net.diodeCurrent(diode)));
+          break;
+        }
+        case 'dip':
+        case 'module':
+        case 'amp':
+        case 'power':
+          break;
+        default: {
+          // Made again on nothing but its own pins, to see which of them each thing in it runs between.
+          const own = new Network(part.pins.length, new Map());
+          const nets = part.pins.map((_, i) => i);
+          addPassive(own, part, def, nets, this.pressed);
+          const { branches, diodes } = own.counts;
+          for (let i = 0; i < branches; i++) {
+            const [a, b] = own.branchEnds(i);
+            branch(a + 1, b + 1, start.branches + i);
+          }
+          for (let i = 0; i < diodes; i++) {
+            const [a, b] = own.diodeEnds(i);
+            out.push(flows(pin(a + 1), pin(b + 1), () => net.diodeCurrent(start.diodes + i)));
+          }
+          const contact = this.contacts.get(part.id);
+          if (contact) {
+            const [[a], [c]] = buttonPairs(part.pins);
+            branch(a + 1, c + 1, contact.branch);
+          }
+        }
+      }
+    });
+    for (const { id, hole, branch } of this.jacks)
+      out.push(flows(at({ board: id, hole }, id), at({ board: id, hole: 'COM' }, id), () => net.branchCurrent(branch)));
+    for (const { doc: g, drive } of this.generators)
+      out.push(
+        flows(at({ board: g.id, hole: 'GND' }, g.id), at({ board: g.id, hole: 'OUT' }, g.id), () =>
+          net.driveCurrent(drive, this.readAt),
+        ),
+      );
+    for (const s of this.supplies) {
+      const { id, limit } = s.doc;
+      if (s.shorted) out.push(flows(at({ board: id, hole: '-' }, id), at({ board: id, hole: '+' }, id), () => limit));
+    }
+    return out;
+  }
+
+  private readAt = 0;
+
+  /**
+   * Every net's voltage at time `t`, now or, from `between`, before what's next to switch does: the list itself, which
+   * goes on changing. What `legs` say is as of then too.
+   */
+  readAll(t = this.time): Float64Array {
+    this.readAt = t;
+    this.net?.advanceTo(t);
+    return this.net?.volts ?? NOTHING;
   }
 
   /** Holes someone is watching (a probe, a scope's leads): the nets they're on show every edge. */
@@ -1877,6 +2075,7 @@ export class Simulator {
       (control) => pressed.has(`${part.id}:${control}`),
       (pin, other) => this.clockAt(chip.nets[pin], other === undefined ? -1 : chip.nets[other]),
     );
+    chip.firstDiode = net.counts.diodes;
     for (const { anode, cathode, vf, ohms } of model.diodes ?? [])
       if (chip.nets[anode] >= 0 && chip.nets[cathode] >= 0)
         net.addDiode(chip.nets[anode], chip.nets[cathode], vf, 1 / ohms);

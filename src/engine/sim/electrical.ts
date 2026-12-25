@@ -26,7 +26,7 @@
 import type { Curve } from '../recording';
 import { eigen } from './eigen';
 import { Stepped, THERMAL, type Junction } from './stepped/stepped';
-import { type Wave } from './wave';
+import { waveAt, type Wave } from './wave';
 
 /** Conductance of a diode that's off. */
 const G_OFF = 1e-9;
@@ -377,6 +377,21 @@ export class Network {
     return k;
   }
 
+  /** How many conductances there are so far, and diodes: the next of each gets that number. */
+  get counts(): { branches: number; diodes: number } {
+    return { branches: this.bA.length, diodes: this.dA.length };
+  }
+
+  /** The nets conductance `k` runs between, as it was added. */
+  branchEnds(k: number): readonly [number, number] {
+    return [this.bA[k], this.bB[k]];
+  }
+
+  /** A diode's anode and cathode. */
+  diodeEnds(k: number): readonly [number, number] {
+    return [this.dA[k], this.dB[k]];
+  }
+
   /** Changes a valve: `g` times what there is over `vf` across it goes through it, or with `g` 0, nothing. */
   setValve(k: number, g: number, vf: number): void {
     const from = g ? vf : Infinity;
@@ -510,6 +525,11 @@ export class Network {
     this.vWave[k] = wave;
     const c = this.vCluster[k];
     if (c !== undefined && c >= 0) this.markDirty(this.clusters[c]);
+  }
+
+  /** What drive `k` puts into its net at time `t`, amps, the net's voltage having been read then. */
+  driveCurrent(k: number, t: number): number {
+    return this.vG[k] * (waveAt(this.vWave[k], t) - this.at(this.vNet[k]));
   }
 
   /** Works out the clusters and solves everything as of time `t`. */
@@ -1084,6 +1104,29 @@ export class Network {
     this.modesAt(s, s.evaluatedAt);
     for (let l = 0; l < M; l++) v += s.U[j * M + l] * s.e[l];
     return v;
+  }
+
+  /** What goes into a capacitor at its first net and out at its second, amps, as last read: what's charging it. */
+  capacitorCurrent(k: number): number {
+    const g = this.kGroup[k];
+    const c = g < 0 ? -1 : this.gCluster[g];
+    const s = c < 0 ? null : this.clusters[c].t!;
+    if (!s?.configured) return 0;
+    const j = this.gLocal[g];
+    const { run } = this.clusters[c].s ?? {};
+    let rate = 0;
+    if (run) rate = run.capacitorRate(j, s.evaluatedAt);
+    else {
+      const { U, e, lambda, omega } = s;
+      const M = e.length;
+      this.modesAt(s, s.evaluatedAt);
+      for (let l = 0; l < M; l++) {
+        // Each of a ringing pair is turned into the other as it goes.
+        const other = omega[l] > 0 ? e[l + 1] : omega[l] < 0 ? e[l - 1] : 0;
+        rate += U[j * M + l] * (omega[l] * other - lambda[l] * e[l]);
+      }
+    }
+    return this.kSign[k] * this.kC[k] * rate;
   }
 
   /**
