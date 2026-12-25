@@ -1411,7 +1411,8 @@ export class Simulator {
       if (this.wearOut()) return done;
       if (budget.deadline !== undefined && performance.now() > budget.deadline) return done;
     }
-    return seconds;
+    // The last bit, however small: whoever counts on getting to a moment gets there.
+    return done + this.goOn(seconds - done, budget);
   }
 
   private lookClosely(close: boolean): void {
@@ -1637,7 +1638,8 @@ export class Simulator {
         transistors.set(t.id, { base, collector, overCurrent: collector > t.def.maxAmps });
       }
       for (const c of this.caps) capacitors.set(c.id, net.capacitorVolts(c.index));
-      this.tell(this.harms(through), problems);
+      const hot = this.tell(this.harms(through), problems);
+      for (const key of this.hotSince.keys()) if (key[0] === '~' && !hot.has(key)) this.hotSince.delete(key);
       for (const { id, index, loose } of this.coils) {
         inductors.set(id, net.coilAmps(index));
         // With nowhere else to go its current makes whatever voltage it takes. A coil that rings with a capacitor
@@ -1832,8 +1834,11 @@ export class Simulator {
     return Math.max(0, amps);
   }
 
-  /** Lists what's getting too much: of each part and kind of trouble the worst, and heat once it has lasted. */
-  private tell(harms: Iterable<Harm>, problems: Problem[]): void {
+  /**
+   * Lists what's getting too much: of each part and kind of trouble the worst, and heat once it has lasted. Returns what's
+   * hot, by its key in `hotSince`.
+   */
+  private tell(harms: Iterable<Harm>, problems: Problem[]): Set<string> {
     const worst = new Map<string, Harm>();
     const hot = new Set<string>();
     for (const harm of harms) {
@@ -1844,8 +1849,8 @@ export class Simulator {
       const kind = `${harm.id}|${harm.message.split(':')[0]}`;
       if (!(harm.at <= (worst.get(kind)?.at ?? 0))) worst.set(kind, harm);
     }
-    for (const key of this.hotSince.keys()) if (key[0] === '~' && !hot.has(key)) this.hotSince.delete(key);
     for (const { id, message, at } of worst.values()) problems.push({ partId: id, message, keep: at });
+    return hot;
   }
 
   /**

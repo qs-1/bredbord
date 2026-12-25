@@ -78,6 +78,15 @@ describe('how long a part lasts', () => {
     expect(dead).toBe(0);
   });
 
+  it('gets to the moment it’s asked for, to the last bit', () => {
+    const b = lamp(220);
+    b.run();
+    b.sim.advance(0.2);
+    const was = b.sim.time;
+    b.sim.advance(1e-15);
+    expect(b.sim.time).toBeGreaterThan(was);
+  });
+
   it('never comes with burning out switched off, which every circuit starts with', () => {
     const b = lamp();
     b.sim.burning = false;

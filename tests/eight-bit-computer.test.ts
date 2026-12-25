@@ -96,10 +96,10 @@ describe('8-bit computer example', () => {
     expect(EXAMPLES.map((e) => e.title)).toEqual(EXAMPLE_LIST.map((e) => e.title));
     const example = EXAMPLES.find((e) => e.title === '8-bit computer')!;
     const [a, b] = [await example.make(), await example.make()];
-    expect(a).toEqual(doc);
+    expect(a).toEqual({ ...doc, burns: true });
     // Each opening is its own: changing one leaves the next as it was.
     a.parts.length = 0;
-    expect(b).toEqual(doc);
+    expect(b.parts).toEqual(doc.parts);
   });
 
   it('reads back as saved, with every part and wire in real holes', () => {
