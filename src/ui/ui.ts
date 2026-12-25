@@ -74,12 +74,16 @@ import { PageWindow } from './page-window';
 import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
 import { whileBusy } from '../loading';
-import { $, capitalise, download, el, safeFileName, setText } from './dom';
+import { $, capitalise, download, el, forFingers, safeFileName, setText } from './dom';
 import { Gizmo } from './gizmo';
 import { HoldChips } from './hold-chips';
 import { HoverCard } from './hover';
 import { Inspector, WIRE_CSS } from './inspector';
 import { Issues } from './issues';
+import { Lessons } from './lessons';
+import { lessonInfo, LESSONS } from '../lessons/list';
+import { loadLesson } from '../lessons/load';
+import { keepProgress, lessonIn, readProgress } from '../lessons/progress';
 import type { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
 import { icon, logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
@@ -112,6 +116,7 @@ export class UI {
   private readonly code: CodePanel;
   private readonly page: PageWindow;
   private readonly schematic: SchematicView;
+  private readonly lessons: Lessons;
   private toastTimer = 0;
   private wiresHidden = false;
   /** What to do once the "save first?" popup is answered. */
@@ -182,6 +187,13 @@ export class UI {
     this.hover = new HoverCard(store, tools, sync, sim);
     this.selectionBar = new SelectionBar(tools, view);
 
+    this.lessons = new Lessons({
+      ...{ store, tools, sync, sim, library: this.library, phone: PHONE },
+      toast: (m) => this.toast(m),
+      open: (id) => void this.openLesson(id),
+      fit: () => view.fit(sync.boardsBox()),
+    });
+
     this.bindBar1();
     this.bindMenu();
     this.bindBar2();
@@ -232,7 +244,10 @@ export class UI {
     store.subscribe(() => this.refresh());
     sim.onChange(() => this.refresh());
     sim.live?.onChange(() => this.inspector.refresh());
-    sim.onFrame(() => this.refreshClock());
+    sim.onFrame(() => {
+      this.refreshClock();
+      this.lessons.look();
+    });
     view.onCameraChange(() => this.syncViewButtons());
     this.refresh();
     this.syncViewButtons();
@@ -287,6 +302,8 @@ export class UI {
       url.searchParams.delete('example');
       history.replaceState(null, '', url);
     }
+    // A lesson, from the page of them or a link somebody was sent. It stays in the address while it's up.
+    const askedLesson = params.get('lesson');
     this.opened = code
       ? Promise.race([this.openShared(code).catch(() => undefined), new Promise<void>((r) => setTimeout(r, 15000))])
       : askedExample
@@ -294,7 +311,10 @@ export class UI {
           this.openExample(askedExample).then(() => {
             if (this.example && !this.sim.isOn) this.tools.toggleRunning();
           })
-        : here;
+        : askedLesson
+          ? this.openLesson(askedLesson)
+          : here;
+    void this.opened.then(() => this.followLesson());
   }
 
   // ---- My circuits: the desk's circuit is one of a list, kept in the account when signed in ----
@@ -308,6 +328,8 @@ export class UI {
    * switches or looking around doesn't count.
    */
   private example = false;
+  /** The lesson that begins with the circuit there, which isn't one of My circuits till it's changed either. */
+  private exampleLesson: string | null = null;
   /** It was changed and there's no room for it. */
   private exampleUnkept = false;
   /**
@@ -547,6 +569,8 @@ export class UI {
     }
     this.example = false;
     this.exampleUnkept = false;
+    if (this.exampleLesson) keepProgress(this.exampleLesson, { circuit: id });
+    this.exampleLesson = null;
     setCurrent(id);
     this.keeper.took(id, doc);
     this.store.hold(false, true);
@@ -564,6 +588,7 @@ export class UI {
   /** Back from looking at an example: autosave goes on, as whatever is put on the desk next is kept. */
   private leaveExample(): void {
     this.example = false;
+    this.exampleLesson = null;
     this.exampleUnkept = false;
     this.store.hold(false);
   }
@@ -692,6 +717,18 @@ export class UI {
         list.append(b);
       }
     }
+    const lessons = $('#menu-lessons');
+    lessons.prepend(
+      ...LESSONS.map(({ id, title }) => {
+        const b = el('button', 'mi', title);
+        b.setAttribute('role', 'menuitem');
+        b.addEventListener('click', () => {
+          closeMenus();
+          void this.openLesson(id);
+        });
+        return b;
+      }),
+    );
     document.querySelectorAll<HTMLElement>('[data-file]').forEach((b) =>
       b.addEventListener('click', () => {
         closeMenus();
@@ -857,6 +894,8 @@ export class UI {
     // Only the side panel counts; the selection card is ignored (owner).
     this.view.coveredRight = () =>
       PHONE ? 0 : this.code.isOpen ? CODE_WIDTH : work.classList.contains('collapsed') ? 0 : PANEL_WIDTH;
+    this.view.coveredLeft = () => this.lessons.left;
+    this.view.coveredTop = () => this.lessons.top;
   }
 
   /** The phone layout: the parts list and the card as sheets from the bottom, and the More menu. */
@@ -1012,6 +1051,10 @@ export class UI {
       if (k === 's' && !e.shiftKey) {
         e.preventDefault();
         this.schematic.toggle();
+        return;
+      }
+      if (this.lessons.key(k, e.shiftKey)) {
+        e.preventDefault();
         return;
       }
       if (e.key === '/') {
@@ -1303,6 +1346,7 @@ export class UI {
     this.tools.powerOff();
     this.tools.dropUnfinished();
     this.swapping++;
+    this.lessons.wait(true);
     this.swap = whileBusy($('#desk'), 'Opening the circuit', () => {
       try {
         swapping?.();
@@ -1312,7 +1356,10 @@ export class UI {
       }
       // A phone starts from straight above, as the app does.
       this.view.fit(this.sync.boardsBox(), false);
-    }).then(() => this.pictureSoon(2500));
+    }).then(() => {
+      this.pictureSoon(2500);
+      return this.followLesson();
+    });
     return this.swap;
   }
   /** Settles once the last circuit on its way is on the desk. */
@@ -1325,19 +1372,59 @@ export class UI {
   private openExample(example: (typeof EXAMPLES)[number]): Promise<void> {
     return Promise.resolve(example.make()).then(
       (doc) =>
-        this.leaveDesk(async () => {
-          this.takePicture();
-          await this.swapIn(doc, () => {
-            this.example = true;
-            this.store.hold(true);
-          });
+        this.showExample(doc).then((there) => {
           // One that's there to be typed into opens with its terminal.
-          const terminal = !PHONE && doc.parts.find((p) => programmable(p)?.terminal);
+          const terminal = there && !PHONE && doc.parts.find((p) => programmable(p)?.terminal);
           if (terminal) this.code.open(terminal.id);
-          return true;
-        }).then(() => undefined),
+        }),
       () => this.toast('Couldn’t load that example. Check the connection and try again'),
     );
+  }
+
+  /** Whether it got there: not if there was something to ask about the circuit that was on the desk. */
+  private showExample(doc: CircuitDoc, lesson: string | null = null): Promise<boolean> {
+    return this.leaveDesk(async () => {
+      this.takePicture();
+      await this.swapIn(doc, () => {
+        this.example = true;
+        this.exampleLesson = lesson;
+        // From the first step, with a circuit of its own once there's something in it to keep.
+        if (lesson) {
+          keepProgress(lesson, { done: 0, circuit: undefined, shut: undefined });
+          // Its panel too, if it's this one that's up.
+          void this.lessons.show(null);
+        }
+        this.store.hold(true);
+      });
+      return true;
+    });
+  }
+
+  // ---- lessons: a circuit to start from, as an example is, with a panel that says what to do ----
+
+  /** Goes on with a lesson in the circuit it was being built in, or begins it with one of its own. */
+  private async openLesson(id: string): Promise<void> {
+    const info = lessonInfo(id);
+    if (!info) return this.toast('There’s no lesson at that link. The menu has them all');
+    const lesson = await loadLesson(id).catch(() => null);
+    if (!lesson) return this.toast('Couldn’t load that lesson. Check the connection and try again');
+    const kept = readProgress()[id];
+    let begun = 0;
+    if (kept?.circuit && kept.done < lesson.steps.length && this.ours(kept.circuit)) {
+      begun = kept.done;
+      keepProgress(id, { shut: undefined });
+      if (this.example || kept.circuit !== currentId()) await this.switchTo(kept.circuit);
+      else await this.followLesson();
+    } else await this.showExample({ ...lesson.start, name: `Lesson: ${info.title}` }, id);
+    // What there is to see is seen with the power on, except where turning it on is the first thing to do.
+    if (this.lessons.up === id && !this.sim.isOn && (!lesson.off || begun)) this.tools.toggleRunning();
+  }
+
+  /** Puts up the panel of the lesson that's being done in the desk's circuit, or takes it away. */
+  private followLesson(): Promise<void> {
+    if (!this.example) return this.lessons.show(lessonIn(currentId() ?? ''));
+    const id = this.exampleLesson;
+    return this.lessons.show(id && !readProgress()[id]?.shut ? id : null);
   }
 
   // ---- shared links: Edit (your own) and Remix (someone else's) from a circuit's page ----
@@ -1487,6 +1574,7 @@ export class UI {
     this.refreshHint();
     this.inspector.refresh();
     this.selectionBar.refresh();
+    this.lessons.look();
   }
 
   private refreshTools(): void {
@@ -1585,9 +1673,7 @@ export class UI {
   /** The hint bar while something is under way, with Cancel; why a spot won't do takes its place. */
   private refreshHint(): void {
     const t = this.tools;
-    let text = t.notice || t.task;
-    // Fingers tap; they don't click.
-    if (matchMedia('(pointer: coarse)').matches) text = text.replace(/\bClick\b/g, 'Tap').replace(/\bclick\b/g, 'tap');
+    const text = forFingers(t.notice || t.task);
     const hint = $('#hint');
     hint.classList.toggle('show', !!text);
     // On a phone the card steps aside while something is being put down, so the hint and its Cancel show.

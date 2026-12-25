@@ -1,7 +1,11 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
-import { isPhone } from './middleware';
+import { isLesson, isPhone } from './middleware';
+import { lessonInfo, LESSONS } from './src/lessons/list';
+import { lessonPage, lessonsPage } from './src/site/lessons-html';
 
 /**
  * Addresses Vercel handles itself (vercel.json), done the same way in development: /app without its
@@ -10,19 +14,48 @@ import { isPhone } from './middleware';
 const appSlash: Plugin = {
   name: 'app-slash',
   configureServer(server) {
+    // In development a lesson's page is made as it's asked for, from the page of them all.
+    server.middlewares.use((req, _res, next) => {
+      const [path] = (req.url ?? '').split('?');
+      if (lessonInfo(LESSON.exec(path)?.[1] ?? '')) req.url = '/lessons/index.html';
+      next();
+    });
     server.middlewares.use(redirect);
   },
   configurePreviewServer(server) {
     server.middlewares.use(redirect);
   },
 };
+/** The page of lessons, and a page for each that a search engine finds by what it teaches: /lessons/light. */
+const LESSON = /^\/lessons\/([a-z-]+)\/?$/;
+let outDir = 'dist';
+const lessonPages: Plugin = {
+  name: 'lesson-pages',
+  configResolved(config) {
+    outDir = resolve(config.root, config.build.outDir);
+  },
+  transformIndexHtml: {
+    order: 'pre',
+    handler(html, { path, originalUrl }) {
+      if (path !== '/lessons/index.html') return html;
+      const lesson = lessonInfo(LESSON.exec((originalUrl ?? '').split('?')[0])?.[1] ?? '');
+      return lesson ? lessonPage(html, lesson) : lessonsPage(html);
+    },
+  },
+  // From the built page, with its links to the built scripts and styles in it.
+  writeBundle() {
+    const html = readFileSync(resolve(outDir, 'lessons/index.html'), 'utf8');
+    for (const lesson of LESSONS) writeFileSync(resolve(outDir, `lessons/${lesson.id}.html`), lessonPage(html, lesson));
+  },
+};
+
 /** The addresses middleware.ts sends phones from. */
 const PHONE_PAGES = /^\/(community|mine|account|about|edit|app)\/?$|^\/c(\/.*)?$|^\/u\/.+/;
 
 function redirect(req: IncomingMessage, res: ServerResponse, next: () => void): void {
   const [path, query] = (req.url ?? '').split(/(?=\?)/);
   // Phones: the phone version of the site (public/m/), as middleware.ts does on Vercel.
-  if (PHONE_PAGES.test(path) && isPhone(req.headers['user-agent'] ?? null)) {
+  if (PHONE_PAGES.test(path) && !isLesson(req.url ?? '') && isPhone(req.headers['user-agent'] ?? null)) {
     req.url = '/m/index.html';
     return next();
   }
@@ -34,7 +67,12 @@ function redirect(req: IncomingMessage, res: ServerResponse, next: () => void): 
     req.url = `/u/index.html${query ?? ''}`;
     return next();
   }
-  for (const page of ['/privacy', '/community', '/account', '/mine'])
+  const lesson = LESSON.exec(path)?.[1];
+  if (lesson) {
+    req.url = `/lessons/${lesson}.html`;
+    return next();
+  }
+  for (const page of ['/privacy', '/community', '/lessons', '/account', '/mine'])
     if (path === page || path === `${page}/`) {
       req.url = `${page}/index.html${query ?? ''}`;
       return next();
@@ -46,7 +84,7 @@ function redirect(req: IncomingMessage, res: ServerResponse, next: () => void): 
 }
 
 export default defineConfig({
-  plugins: [appSlash],
+  plugins: [appSlash, lessonPages],
   server: { port: 5173, strictPort: true },
   test: { include: ['tests/**/*.test.ts'] },
   // Changes with every build, so caches of what the 3D models look like (part thumbnails) start afresh.
@@ -61,6 +99,7 @@ export default defineConfig({
         shared: 'c/index.html',
         privacy: 'privacy/index.html',
         community: 'community/index.html',
+        lessons: 'lessons/index.html',
         person: 'u/index.html',
         account: 'account/index.html',
         mine: 'mine/index.html',

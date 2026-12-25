@@ -325,6 +325,26 @@ analyser does, and the panel under the desk (`src/ui/dock.ts`) puts them in word
 **The schematic** (`src/engine/schematic/`, `src/ui/schematic-view.ts`) is laid out from the circuit alone, sheet by
 sheet, as SVG on the page and as PDF to keep.
 
+## Lessons
+
+A lesson (`src/lessons/all/`, one file each, fetched when it's opened) is data: a circuit to start from, the
+parts panel's tiles it needs, and steps. `lesson.ts` is the format, and `list.ts` has what the list of them says.
+Each step has what to do, why it worked, a hint, what the hint points at, and what has to be true to go on.
+
+What's true is never a comparison with a right answer. `check.ts` works out what it can from the wiring when the
+circuit changes ("an LED the right way round with 220 Ω to 1 kΩ in line, from + to −"), and watches the rest as it
+runs ("lit only while the button's down"), so any way of building it that works will do. When something is nearly
+right it says what's wrong, and the simulator's own problems come before anything a step asks for. `facts.ts` turns
+the lessons' names for places ('+', 'NE555.OUT', 'led.-') into nets, and `spots.ts` into free holes to light up.
+`tests/lessons.test.ts` builds each lesson step by step, and wrong ones that mustn't pass.
+
+`src/ui/lesson-panel.ts` is the panel, and `src/ui/lessons.ts` decides which is up. A lesson goes on the desk as an
+example does: it joins My circuits on the first change, and the circuit that was there stays as it was. How far each
+one is, and which circuit it's in, is kept in this browser (`progress.ts`). `/app/?lesson=light` opens one.
+
+To add one: a file in `all/`, a line in `load.ts`, `list.ts` and `public/sitemap.xml`, and in the tests a circuit
+that's right and a few that are wrong.
+
 ## The Code panel
 
 `src/code/` is the editor, the same one on the desktop and the phone. What a part runs is said once, in
@@ -434,6 +454,8 @@ Community. Pages, each its own Vite page so none of them loads the simulator (on
 | Address      | Files                                                | What            |
 | ------------ | ---------------------------------------------------- | --------------- |
 | `/community` | `community/index.html`, `src/site/community-page.ts` | public circuits |
+| `/lessons` | `lessons/index.html`, `src/site/lessons-page.ts` | the lessons |
+| `/lessons/<name>` | made from `/lessons` by `vite.config.ts` | one lesson |
 | `/c/<code>`  | `c/index.html`, `src/shared/shared.ts`               | one circuit     |
 | `/mine`      | `mine/index.html`, `src/site/mine-page.ts`           | your circuits   |
 | `/u/<name>`  | `u/index.html`, `src/site/profile-page.ts`           | a person's page |

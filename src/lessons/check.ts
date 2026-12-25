@@ -59,7 +59,9 @@ interface Seen {
   /** Lit while no button was down, and while one was. */
   up?: boolean;
   down?: boolean;
+  /** Lit through a transistor, and with little going into its base. */
   through?: boolean;
+  gently?: boolean;
   /** When the button was let go with the LED lit, and how long it has been lit since. */
   letGo?: number;
   lasted?: number;
@@ -331,12 +333,16 @@ export class Watcher {
     const lit = this.litNow(world).size > 0;
     if (buttons.some((b) => world.pressed(b.id))) {
       seen.down = lit;
-      seen.through = [...world.result.transistors.values()].some((t) => t.collector > 1e-3 && t.base < t.collector / 2);
+      const working = [...world.result.transistors.values()].filter((t) => t.collector > 1e-3);
+      seen.through = working.length > 0;
+      seen.gently = working.some((t) => t.base < t.collector / 2);
     } else seen.up = lit;
     if (seen.up) return wrong('It’s lit with the button up. The current has to go through the button to get to it.');
     if (seen.down === false) return wrong('The button has been down and it stayed dark.');
     if (seen.down && through && !seen.through)
       return wrong('It lights, but its current comes through the button. It should go through the transistor.');
+    if (seen.down && through && !seen.gently)
+      return wrong('It lights, but far too much current goes into the B leg. Put a 10 kΩ resistor in line with it.');
     return seen.up === false && seen.down ? YES : NO;
   }
 

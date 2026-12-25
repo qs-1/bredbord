@@ -714,7 +714,8 @@ kbd {
 /* ---------- work area ---------- */
 /* The desk always fills the whole work area. The parts panel, the Code panel and the dock float over
    it, so opening, closing or resizing them never moves or resizes the view.
-   --pw: how much of the right side a panel covers; --dh: how tall the dock is. */
+   --pw: how much of the right side a panel covers; --lw: how much of the left a lesson does; --dh: how tall the
+   dock is. */
 .work {
   position: relative;
   display: grid;
@@ -722,6 +723,7 @@ kbd {
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   --pw: 296px;
+  --lw: 0px;
   --dh: 0px;
 }
 .work > * {
@@ -759,7 +761,7 @@ kbd {
 }
 .empty {
   position: absolute;
-  left: 0;
+  left: var(--lw, 0px);
   right: var(--pw);
   top: 44%;
   margin: 0;
@@ -793,12 +795,15 @@ kbd {
 .empty > * {
   pointer-events: auto;
 }
-#open-examples {
+#open-examples,
+.empty a {
+  color: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-color: var(--line-2);
 }
 #open-examples:hover,
+.empty a:hover,
 #open-examples[aria-expanded='true'] {
   text-decoration-color: var(--ink);
 }
@@ -839,7 +844,7 @@ kbd {
 /* the little desk in the corner: which way it's seen from. This is the room for it, from the camera buttons on. */
 .gizmo {
   position: absolute;
-  left: 48px;
+  left: max(48px, var(--lw, 0px));
   right: calc(var(--pw) + 12px);
   top: 12px;
   height: 84px;
@@ -1949,7 +1954,7 @@ a.primary {
 /* ---------- hint: what's in progress, and Esc to cancel it ---------- */
 .hint {
   position: absolute;
-  left: calc((100% - var(--pw)) / 2);
+  left: calc((100% - var(--pw) + var(--lw, 0px)) / 2);
   bottom: calc(var(--dh) + 16px);
   transform: translateX(-50%);
   background: var(--ink);
@@ -1985,10 +1990,10 @@ a.primary {
 /* a short message: after a keyboard toggle, or what something just did */
 .toast {
   position: absolute;
-  left: calc((100% - var(--pw)) / 2);
+  left: calc((100% - var(--pw) + var(--lw, 0px)) / 2);
   top: 12px;
   transform: translate(-50%, -6px);
-  max-width: min(560px, calc(100% - var(--pw) - 120px));
+  max-width: min(560px, calc(100% - var(--pw) - var(--lw, 0px) - 120px));
   background: var(--ink);
   color: #fff;
   padding: 6px 12px;

@@ -1,0 +1,54 @@
+/* The page of lessons: a plain numbered list, a line under each. */
+.prose .lessons {
+  list-style: none;
+  margin: 24px 0;
+  padding: 0;
+  counter-reset: lesson;
+}
+.prose .lessons li {
+  margin: 0;
+  border-top: 1px solid var(--line);
+  counter-increment: lesson;
+}
+.lessons li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.lessons a {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  padding: 12px 8px 12px 4px;
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 0.12s var(--ease);
+}
+.lessons a:hover {
+  background: var(--raised);
+}
+.lessons a::before {
+  content: counter(lesson);
+  grid-row: 1 / 3;
+  color: var(--ink-3);
+  text-align: right;
+}
+.lessons b {
+  font-weight: 500;
+}
+.lessons span {
+  grid-column: 2;
+  color: var(--ink-2);
+}
+.lessons small {
+  grid-area: 1 / 3;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.lessons .done small {
+  color: var(--ink);
+}
+.lesson-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 24px;
+}

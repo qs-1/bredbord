@@ -626,7 +626,7 @@ export class View {
   /** The nearest spot to `target` to look at in 2D with some of what's on the desk in view. */
   private withinView(target: THREE.Vector3, perPixel: number): THREE.Vector3 {
     if (this.contents.isEmpty()) return target.clone();
-    const { covered, below } = this.visibleArea();
+    const { covered, left, below, above } = this.visibleArea();
     const { min, max } = this.contents;
     const [w, h] = [this.canvas.clientWidth * perPixel, this.canvas.clientHeight * perPixel];
     const hold = (at: number, near: number, far: number, low: number, high: number): number => {
@@ -634,8 +634,8 @@ export class View {
       // Its near side no further on than where the far edge of the view leaves it that much room, and the other way.
       return THREE.MathUtils.clamp(at, low + kept - far, high - kept - near);
     };
-    const x = hold(target.x, -w / 2, w / 2 - covered * perPixel, min.x, max.x);
-    const z = hold(target.z, -h / 2, h / 2 - below * perPixel, min.z, max.z);
+    const x = hold(target.x, -w / 2 + left * perPixel, w / 2 - covered * perPixel, min.x, max.x);
+    const z = hold(target.z, -h / 2 + above * perPixel, h / 2 - below * perPixel, min.z, max.z);
     return new THREE.Vector3(x, target.y, z);
   }
 
@@ -857,15 +857,31 @@ export class View {
   /** Pixels along the bottom of the canvas hidden behind the dock. */
   coveredBottom: () => number = () => 0;
 
-  /** The shape of the part of the canvas not behind a panel or the dock, and how much is hidden. */
-  private visibleArea(): { aspect: number; covered: number; below: number; visible: number } {
+  /** Pixels down the left of the canvas, and along its top, that a lesson's panel is over. */
+  coveredLeft: () => number = () => 0;
+  coveredTop: () => number = () => 0;
+
+  /** The shape of the part of the canvas not behind a panel or the dock, and how much is hidden on each side. */
+  private visibleArea(): {
+    aspect: number;
+    covered: number;
+    left: number;
+    below: number;
+    above: number;
+    visible: number;
+  } {
     const w = this.canvas.clientWidth || 1;
     const h = this.canvas.clientHeight || 1;
     // A picture keeps the 4:3 middle of the canvas (see `picture`), whatever panels the app has up.
-    if (this.framing) return { aspect: 4 / 3, covered: 0, below: 0, visible: Math.min(1, (w * 3) / 4 / h) };
+    if (this.framing)
+      return { aspect: 4 / 3, covered: 0, left: 0, below: 0, above: 0, visible: Math.min(1, (w * 3) / 4 / h) };
     const covered = THREE.MathUtils.clamp(this.coveredRight(), 0, w / 2);
     const below = THREE.MathUtils.clamp(this.coveredBottom(), 0, h * 0.6);
-    return { aspect: (w - covered) / (h - below), covered, below, visible: (h - below) / h };
+    // However much is hidden, a quarter of the desk is left to look at.
+    const left = THREE.MathUtils.clamp(this.coveredLeft(), 0, w * 0.75 - covered);
+    const above = THREE.MathUtils.clamp(this.coveredTop(), 0, h * 0.75 - below);
+    const tall = h - below - above;
+    return { aspect: (w - covered - left) / tall, covered, left, below, above, visible: tall / h };
   }
 
   /**
@@ -873,16 +889,16 @@ export class View {
    * `center` lands in the middle of the visible part of the canvas rather than behind a panel.
    */
   private lookFrom(center: THREE.Vector3, dir: THREE.Vector3, distance: number, animate: boolean): void {
-    const { covered, below } = this.visibleArea();
+    const { covered, left, below, above } = this.visibleArea();
     const perPixel =
       (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)) / (this.canvas.clientHeight || 1);
     const right = new THREE.Vector3(0, 1, 0).cross(dir);
     const target = center.clone();
     if (right.lengthSq() > 1e-12) {
       right.normalize();
-      target.addScaledVector(right, (covered / 2) * perPixel);
+      target.addScaledVector(right, ((covered - left) / 2) * perPixel);
       // Up the screen: the middle of what's left above the dock.
-      target.addScaledVector(dir.clone().cross(right).normalize(), -(below / 2) * perPixel);
+      target.addScaledVector(dir.clone().cross(right).normalize(), ((above - below) / 2) * perPixel);
     }
     const pos = target.clone().addScaledVector(dir, distance);
     if (animate) this.animateTo(pos, target);

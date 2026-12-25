@@ -654,6 +654,8 @@ describe('working in 2D', () => {
       is2D: true,
       mmPerPixel: () => 2.54 / apart,
       coveredRight: () => 0,
+      coveredLeft: () => 0,
+      coveredTop: () => 0,
       coveredBottom: () => 0,
       zoomAt: note('zoomAt'),
       startGlides: () => {},

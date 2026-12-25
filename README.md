@@ -14,6 +14,10 @@ There's also an Android app, with the same simulator and Community: [bredbord-ap
 
 On a phone, the site opens the app's own screens in the browser.
 
+## Lessons
+
+[Ten lessons](https://bredbord.vercel.app/lessons) go from lighting an LED to a 555 that blinks, a lock made of NAND gates and a light in Arduino code, for somebody who's never built a circuit. Each step is checked by what the circuit does, so any way of building it that works will do.
+
 ## Parts
 
 ![Every part](media/parts.png)

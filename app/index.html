@@ -215,6 +215,15 @@
                 </div>
               </div>
             </div>
+            <div class="sub">
+              <button class="mi" role="menuitem" aria-haspopup="menu">
+                <span class="ic sm" data-ic="book"></span>Lessons<span class="ic sm end" data-ic="chevl"></span>
+              </button>
+              <div class="menu" id="menu-lessons" role="menu">
+                <div class="msep"></div>
+                <a class="mi" role="menuitem" href="/lessons">All lessons</a>
+              </div>
+            </div>
             <div class="sub big" id="sub-keys">
               <button class="mi" role="menuitem" aria-haspopup="dialog">
                 <span class="ic sm" data-ic="help"></span>Shortcuts<span class="ic sm end" data-ic="chevl"></span>
@@ -311,6 +320,15 @@
                       <dd>Lock: only move what's selected</dd>
                       <dt><span class="keycap">Esc</span></dt>
                       <dd>Cancel</dd>
+                    </dl>
+                    <h5>In a lesson</h5>
+                    <dl class="keys">
+                      <dt><span class="keycap">J</span></dt>
+                      <dd>The next step, with Shift the one before</dd>
+                      <dt><span class="keycap">I</span></dt>
+                      <dd>Hint</dd>
+                      <dt><span class="keycap">U</span></dt>
+                      <dd>Fold its panel to its name, or open it</dd>
                     </dl>
                   </div>
                 </div>
@@ -442,7 +460,7 @@
           <section class="desk" id="desk" aria-label="Desk">
             <canvas id="viewport" tabindex="-1"></canvas>
             <p class="empty" id="empty" hidden>
-              Pick a breadboard from the parts list, or
+              Pick a breadboard from the parts list, <a href="/lessons">do a lesson</a>, or
               <span class="mw"
                 ><button id="open-examples" data-menu="ex" aria-haspopup="menu" aria-expanded="false">
                   open an example</button

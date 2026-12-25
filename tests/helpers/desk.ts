@@ -47,6 +47,8 @@ export function desk(doc?: CircuitDoc) {
       rayFrom: () => new THREE.Ray(pointer.clone().setY(400), new THREE.Vector3(0, -1, 0)),
       turnShadows: (lay: (() => void) | null) => lay?.(),
       coveredRight: () => 0,
+      coveredLeft: () => 0,
+      coveredTop: () => 0,
       coveredBottom: () => 0,
       // Near enough to tell one hole from the next with a finger.
       mmPerPixel: () => 0.05,

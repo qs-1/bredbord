@@ -35,8 +35,26 @@ export default {
       onTheWay: true,
     },
     {
+      say: 'Now a 10 µF capacitor from pin 2 to a − row, its + leg at pin 2.',
+      why: 'The voltage it watches is the one on this capacitor. It goes up as the capacitor fills and down as it empties.',
+      need: [
+        {
+          is: 'between',
+          part: 'capacitor',
+          ways: [
+            ['NE555.TRIG', '-'],
+            ['NE555.THR', '-'],
+          ],
+          value: [4.7e-6, 47e-6],
+        },
+      ],
+      hint: 'The electrolytic one. Click it to set it to 10 µF.',
+      at: ['NE555.TRIG', '-'],
+      onTheWay: true,
+    },
+    {
       say: 'Two resistors: 1 kΩ from a + row to pin 7 (DIS), and 47 kΩ from pin 7 to pin 6.',
-      why: 'The voltage it watches will come through these. How big they are is half of what sets the beat.',
+      why: 'The capacitor fills through both, slowly, till the 555 sees two thirds of 5 V. Then pin 7 empties it down to one third, and so on for ever.',
       need: [
         { is: 'between', part: 'resistor', ways: [['NE555.DIS', '+']], value: [1000, 10000] },
         {
@@ -51,24 +69,6 @@ export default {
       ],
       hint: 'Pins 6 and 7 are side by side: put the 47 kΩ from pin 7 to the lit hole further along, and a wire from there to pin 6.',
       at: ['NE555.DIS', 'NE555.THR', 'c19', '+'],
-      onTheWay: true,
-    },
-    {
-      say: 'A 10 µF capacitor from pin 2 to a − row, its + leg at pin 2.',
-      why: 'It fills through the resistors till the 555 sees two thirds of 5 V, then empties into pin 7 till it’s down to one third, and so on for ever.',
-      need: [
-        {
-          is: 'between',
-          part: 'capacitor',
-          ways: [
-            ['NE555.TRIG', '-'],
-            ['NE555.THR', '-'],
-          ],
-          value: [4.7e-6, 47e-6],
-        },
-      ],
-      hint: 'The electrolytic one. Click it to set it to 10 µF.',
-      at: ['NE555.TRIG', '-'],
       onTheWay: true,
     },
     {

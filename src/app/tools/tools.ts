@@ -516,6 +516,8 @@ export class Tools {
   polarityOnHover = true;
   /** Pins pointed at on the card's pin list, whose legs glow on the desk. */
   private cardPins: { id: Id; pins: readonly number[] } | null = null;
+  /** Holes a lesson's hint is about. */
+  private shown: readonly HoleRef[] = [];
   /** The pin of a chip the pointer is on, on the desk: lit the same way, with the hole's card and its row on the chip's card. */
   private deskPin: { id: Id; pin: number } | null = null;
   /** What's under way that a click finishes or Esc cancels, in a few words for the hint bar; '' when nothing is. */
@@ -1966,8 +1968,8 @@ export class Tools {
       if (before < edge) return -(Math.min(1, (edge - before) / edge) ** 2);
       return after < edge ? Math.min(1, (edge - after) / edge) ** 2 : 0;
     };
-    const x = push(e.clientX, r.left, r.right - this.view.coveredRight());
-    const y = push(e.clientY, r.top, r.bottom - this.view.coveredBottom());
+    const x = push(e.clientX, r.left + this.view.coveredLeft(), r.right - this.view.coveredRight());
+    const y = push(e.clientY, r.top + this.view.coveredTop(), r.bottom - this.view.coveredBottom());
     return x || y ? { x, y } : null;
   }
 
@@ -2670,14 +2672,50 @@ export class Tools {
   private inSight(): boolean {
     const on = this.selectionOnScreen();
     if (!on) return false;
+    return this.uncovered((on.left + on.right) / 2, (on.top + on.bottom) / 2);
+  }
+
+  /** Whether a spot on the screen is on the part of the desk that no panel covers. */
+  private uncovered(x: number, y: number): boolean {
     const desk = this.canvas.getBoundingClientRect();
-    const [x, y] = [(on.left + on.right) / 2, (on.top + on.bottom) / 2];
+    const { view } = this;
     return (
-      x > desk.left &&
-      x < desk.right - this.view.coveredRight() &&
-      y > desk.top &&
-      y < desk.bottom - this.view.coveredBottom()
+      x > desk.left + view.coveredLeft() &&
+      x < desk.right - view.coveredRight() &&
+      y > desk.top + view.coveredTop() &&
+      y < desk.bottom - view.coveredBottom()
     );
+  }
+
+  /**
+   * Lights up the holes and the parts a lesson's hint is about, and with `go`, moves the view to them if any is out
+   * of sight. None turns it off.
+   */
+  showWhere(holes: readonly HoleRef[], parts: readonly ItemRef[], go = false): void {
+    this.shown = holes;
+    this.point(parts);
+    this.updateHighlights();
+    this.view.invalidate();
+    if (!go) return;
+    const box = new THREE.Box3();
+    for (const p of this.shownPoints()) box.expandByPoint(p);
+    for (const { id } of parts) {
+      const bounds = this.sync.partBounds(id);
+      if (bounds) box.union(bounds);
+    }
+    if (box.isEmpty()) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const seen = [box.min, box.max].every((corner) => {
+      const p = corner.clone().project(this.view.camera);
+      return (
+        p.z <= 1 && this.uncovered(rect.left + ((p.x + 1) / 2) * rect.width, rect.top + ((1 - p.y) / 2) * rect.height)
+      );
+    });
+    if (!seen) this.view.centreOn(box.getCenter(new THREE.Vector3()));
+  }
+
+  private shownPoints(): THREE.Vector3[] {
+    return this.shown.flatMap((ref) => this.sync.holeWorld(ref) ?? []);
   }
 
   /** The Select button (for fingers): a drag on the desk draws a box, and a tap adds to what's selected. */
@@ -4253,7 +4291,7 @@ export class Tools {
           : [];
     const mid = sel ? this.runUnderPointer() : null;
     this.highlights.setHandles(handles, sel?.kind === 'part', mid ? [mid] : []);
-    this.highlights.setPins(this.cardPinPoints());
+    this.highlights.setPins([...this.cardPinPoints(), ...this.shownPoints()]);
     this.highlights.setTaken(this.deskTaken());
     // A board isn't boxed just for being under the pointer: it nearly always is.
     const [listed] = this.pointed;

@@ -37,6 +37,9 @@ interface Entry {
 
 /** The list of what's on the desk, among the sections of parts to put there. */
 const ON_DESK = 'On this desk';
+/** The parts the lesson that's up needs, and no others. */
+const OF_LESSON = 'This lesson';
+type Shown = 'All parts' | Section | typeof OF_LESSON;
 
 export class Library {
   /** The colour the LED tile places; it follows the last colour picked for an LED. */
@@ -47,9 +50,10 @@ export class Library {
   private deskList: DeskList | null = null;
   private readonly search = $<HTMLInputElement>('#q');
   private readonly entries: Entry[] = [];
-  private section: 'All parts' | Section | typeof ON_DESK = 'All parts';
+  private section: Shown | typeof ON_DESK = 'All parts';
   /** The section to go back to from the list of what's on the desk. */
-  private before: 'All parts' | Section = 'All parts';
+  private before: Shown = 'All parts';
+  private needed: readonly string[] | null = null;
   private recent: string[] = [];
   private activeKey = '';
   /** A drag just ended on a tile: its click isn't a pick. */
@@ -105,6 +109,18 @@ export class Library {
     this.renderSections();
     this.render();
     this.list.scrollTop = 0;
+  }
+
+  /** The tiles a lesson needs, by id: only they show, unless something else is picked from the menu. Null when it's over. */
+  set lesson(tiles: readonly string[] | null) {
+    if (!tiles && !this.needed) return;
+    this.needed = tiles;
+    if (tiles) this.show(OF_LESSON);
+    else if (this.section === OF_LESSON) this.show('All parts');
+    else {
+      if (this.before === OF_LESSON) this.before = 'All parts';
+      this.renderSections();
+    }
   }
 
   get showsDesk(): boolean {
@@ -200,7 +216,7 @@ export class Library {
     const item = (n: string, key = ''): string =>
       `<button class="mi${n === this.section ? ' cur' : ''}" data-cat="${n}">${n}${key && `<kbd>${key}</kbd>`}</button>`;
     $('#menu-cat').innerHTML =
-      `${item(ON_DESK, 'D')}<div class="msep"></div>${['All parts', ...SECTIONS].map((n) => item(n)).join('')}`;
+      `${item(ON_DESK, 'D')}<div class="msep"></div>${[...(this.needed ? [OF_LESSON] : []), 'All parts', ...SECTIONS].map((n) => item(n)).join('')}`;
   }
 
   private tileHTML(e: Entry): string {
@@ -213,7 +229,8 @@ export class Library {
     this.deskBox.hidden = !desk;
     if (desk) return this.deskList?.search(this.search.value);
     const q = this.search.value.trim().toLowerCase();
-    const found = searchParts(this.entries, q);
+    const lesson = this.section === OF_LESSON ? this.needed : null;
+    const found = searchParts(lesson && !q ? this.entries.filter((x) => lesson.includes(x.id)) : this.entries, q);
     // "Blue LED" brings out a blue one.
     this.ledColor = colorIn(q) ?? this.ledColor;
     let html = '';
@@ -224,7 +241,7 @@ export class Library {
         .map((x) => this.tileHTML(x))
         .join('')}</div></div>`;
     for (const name of SECTIONS) {
-      if (!q && this.section !== 'All parts' && this.section !== name) continue;
+      if (!q && !lesson && this.section !== 'All parts' && this.section !== name) continue;
       const hits = found.filter((x) => x.section === name);
       if (!hits.length) continue;
       html += `<div class="sect"><h3>${name}</h3><div class="grid">${hits.map((x) => this.tileHTML(x)).join('')}</div></div>`;

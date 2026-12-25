@@ -37,7 +37,7 @@ else begin();
 
 function begin(): void {
   // Opening a circuit from its page: the last one's name mustn't show while it comes in.
-  if (/[?&](edit|remix|c|example|open)=|[?&]new\b/.test(location.search))
+  if (/[?&](edit|remix|c|example|open|lesson)=|[?&]new\b/.test(location.search))
     document.documentElement.classList.add('opening');
   paintChrome();
   // The parts panel, the wire colour and the account button don't need the desk: they show while it loads.

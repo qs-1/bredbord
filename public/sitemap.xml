@@ -9,4 +9,37 @@
   <url>
     <loc>https://bredbord.vercel.app/community</loc>
   </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/light</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/button</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/brightness</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/two-lights</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/dimmer</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/fade</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/transistor</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/blink</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/lock</loc>
+  </url>
+  <url>
+    <loc>https://bredbord.vercel.app/lessons/nano</loc>
+  </url>
 </urlset>

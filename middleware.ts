@@ -21,6 +21,9 @@ export function isPhone(userAgent: string | null): boolean {
   return /Mobi|iPhone|iPod/i.test(userAgent);
 }
 
+/** The desk with a lesson on it, which the phone version doesn't have: a phone gets the site's own desk for it. */
+export const isLesson = (address: string): boolean => /\/app\/?\?(.*&)?lesson=/.test(address);
+
 /** What a chat shows of a shared circuit. */
 export interface Preview {
   title: string;
@@ -113,7 +116,7 @@ export default async function middleware(request: Request): Promise<Response | u
       return undefined;
     }
   }
-  if (!isPhone(agent)) return undefined;
+  if (!isPhone(agent) || isLesson(request.url)) return undefined;
   // Shown in place of the page asked for; the address stays as it is, and the screens read it.
   return new Response(null, {
     headers: { 'x-middleware-rewrite': new URL('/m/index.html', request.url).toString() },

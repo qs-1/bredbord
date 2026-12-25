@@ -87,8 +87,8 @@ const RIGHT: Record<string, readonly Doing[]> = {
     (l) => l.put('NE555', 'f12 f13 f14 f15 e15 e14 e13 e12'),
     (l) => l.wire('a12 T+10', 'j12 B-11'),
     (l) => l.wire('j15 B+13', 'g13 d14'),
-    (l) => l.put('resistor', 'T+11 a13', { value: 1000 }).put('resistor', 'b13 b19', { value: 47_000 }).wire('a19 a14'),
     (l) => l.put('cap-electrolytic', 'j13 B-12', { value: 10e-6 }),
+    (l) => l.put('resistor', 'T+11 a13', { value: 1000 }).put('resistor', 'b13 b19', { value: 47_000 }).wire('a19 a14'),
     (l) => l.put('resistor', 'j14 j20', { value: 470 }).put('led-red', 'h20 h21').wire('j21 B-18'),
   ],
   lock: [
@@ -195,7 +195,7 @@ const WRONG: Record<string, readonly [why: string, steps: number, act: Doing, sa
       'no resistor to its B leg',
       3,
       (l) => l.put('button', 'e5 f5 e7 f7').wire('a5 T+5', 'a7 a15').press(),
-      /^Too much base current/,
+      /too much current goes into the B leg/,
     ],
     [
       'its E leg and C leg swapped',
@@ -207,14 +207,18 @@ const WRONG: Record<string, readonly [why: string, steps: number, act: Doing, sa
     ['power the wrong way round', 1, (l) => l.wire('a12 T-10', 'j12 B+11'), /backwards|joined to −/],
     [
       'a capacitor so small that it blinks too fast to see',
-      4,
+      3,
       (l) =>
         l
           .put('cap-ceramic', 'j13 B-12', { value: 100e-9 })
+          .put('resistor', 'T+11 a13', { value: 1000 })
+          .put('resistor', 'b13 b19', { value: 47_000 })
+          .wire('a19 a14')
           .put('resistor', 'j14 j20', { value: 470 })
           .put('led-red', 'h20 h21')
           .wire('j21 B-18')
-          .wait(12),
+          .wait(6),
+      /is 0\.1 µF/,
     ],
     [
       'pins 2 and 6 not joined',
