@@ -138,6 +138,8 @@ interface Stretch {
   readonly i: Float64Array;
   readonly iMid: Float64Array;
   readonly q: Float64Array;
+  /** The charge that has gone through each conductance that's metered, likewise. */
+  readonly c: Float64Array;
 }
 
 interface Coils {
@@ -159,6 +161,8 @@ export class Stepped {
   current = new Float64Array(0);
   /** Charge through each junction since `begin`. */
   charge = new Float64Array(0);
+  /** And through each conductance that's metered, in the order they were asked for. */
+  carried = new Float64Array(0);
   /** Steps taken, looks at the junctions, steps taken again shorter, and steps given up on. */
   readonly work = { steps: 0, passes: 0, retries: 0, missed: 0 };
 
@@ -166,6 +170,7 @@ export class Stepped {
   private readonly gB: number[] = [];
   private readonly gG: number[] = [];
   private readonly gV: number[] = [];
+  private readonly metered: number[] = [];
   private readonly sNet: number[] = [];
   private readonly sG: number[] = [];
   private readonly sWave: Wave[] = [];
@@ -265,12 +270,16 @@ export class Stepped {
   private h = 0;
   private stretch: Stretch | null = null;
   private chargeFrom = new Float64Array(0);
+  private carriedFrom = new Float64Array(0);
   private plan = 8;
   private leap = MOMENT;
   /** When it was last disturbed, how long from then till it may rest, and whether it does. */
   private since = 0;
   private wait = SOON;
   private rests = false;
+  /** When it was last solved as it was at one moment, and what it remembered as it came there. */
+  private settledAt = NaN;
+  private cameWith = new Float64Array(0);
   /** The longest step that still shows a tone it makes by itself. */
   private finest = Infinity;
   /** Where everything the kernel has in its memory is, for when it's made. */
@@ -294,6 +303,11 @@ export class Stepped {
     this.gB.push(b);
     this.gG.push(g);
     return this.gV.push(v) - 1;
+  }
+
+  /** Has the charge through conductance `k` added up: where it's to be found in `carried`. */
+  meter(k: number): number {
+    return this.metered.push(k) - 1;
   }
 
   source(net: number, g: number, wave: Wave): number {
@@ -434,9 +448,12 @@ export class Stepped {
     else {
       this.stretch.steps = 0;
       this.stretch.q.fill(0);
+      this.stretch.c.fill(0);
       this.chargeFrom.fill(0);
+      this.carriedFrom.fill(0);
       this.j.fill(0);
     }
+    this.settledAt = NaN;
     const nC = this.cA.length;
     for (let c = 0; c < nC; c++) this.y[c] = this.cV[c];
     this.windings.flat().forEach((w, i) => (this.y[nC + i] = w.amps ?? 0));
@@ -533,6 +550,7 @@ export class Stepped {
     if (!s.steps || t <= s.t[0]) {
       for (let i = 0; i < m; i++) this.volts[i] = s.x[i];
       for (let d = 0; d < nJ; d++) [this.current[d], this.charge[d]] = [s.i[d], this.chargeFrom[d]];
+      this.carried.set(this.carriedFrom);
       return;
     }
     const n = this.stepAt(s, t);
@@ -546,6 +564,9 @@ export class Stepped {
       this.current[d] = i < Math.min(s.i[at], s.iMid[at], s.i[next]) ? (1 - u) * s.i[at] + u * s.i[next] : i;
       this.charge[d] = this.chargeFrom[d] + (1 - u) * s.q[at] + u * s.q[next];
     }
+    const nG = this.metered.length;
+    for (let i = 0; i < nG; i++)
+      this.carried[i] = this.carriedFrom[i] + (1 - u) * s.c[n * nG + i] + u * s.c[(n + 1) * nG + i];
   }
 
   /** Net `i`'s voltage at time `t`, as `read` has it, and nothing else: whoever draws one net reads it at every step. */
@@ -714,9 +735,13 @@ export class Stepped {
   /** Starts another stretch where the last one ended, in its place: nothing reads one that's over. */
   private newStretch(): void {
     const { m, x, y, f, jI, chargeFrom } = this;
-    const [M, nJ] = [y.length, jI.length];
-    const s = (this.stretch ??= makeStretch(m, M, nJ));
+    const [M, nJ, nG] = [y.length, jI.length, this.metered.length];
+    const s = (this.stretch ??= makeStretch(m, M, nJ, nG));
     const last = s.steps * nJ;
+    for (let i = 0; i < nG; i++) {
+      this.carriedFrom[i] += s.c[s.steps * nG + i];
+      s.c[i] = 0;
+    }
     s.steps = 0;
     s.t[0] = this.t;
     for (let i = 0; i < m; i++) s.x[i] = x[i];
@@ -937,7 +962,17 @@ export class Stepped {
       s.iMid[n * nJ + d] = s.i[n * nJ + d];
       s.q[(n + 1) * nJ + d] = s.q[n * nJ + d] + (t - s.t[n]) * s.i[n * nJ + d];
     }
+    const nG = this.metered.length;
+    for (let i = 0; i < nG; i++)
+      s.c[(n + 1) * nG + i] = s.c[n * nG + i] + (t - s.t[n]) * this.carries(this.metered[i], s.x, n * this.m);
     s.t[n + 1] = this.t = t;
+  }
+
+  /** What conductance `k` carries, amps, with the nets at what `list` has for them from `at` on. */
+  private carries(k: number, list: Float64Array, at: number): number {
+    const { m, volts } = this;
+    const [a, b] = [this.gA[k], this.gB[k]];
+    return this.gG[k] * ((a < m ? list[at + a] : volts[a]) - (b < m ? list[at + b] : volts[b]) - this.gV[k]);
   }
 
   /** The junctions' voltages, from the nets' and the currents. */
@@ -956,8 +991,15 @@ export class Stepped {
     }
   }
 
-  /** Solves it as it is this moment, what it remembers held, and starts a new stretch from there. */
+  /**
+   * Solves it as it is this moment, what it remembers held, and starts a new stretch from there. That takes a `MOMENT`,
+   * which a small capacitor on a lot of current notices. So a part that looks again and again in the same moment has it
+   * start from the same each time: it would run away from it otherwise, and never settle.
+   */
   private settleNow(): void {
+    if (this.settledAt === this.t) this.y.set(this.cameWith);
+    else this.cameWith.set(this.y);
+    this.settledAt = this.t;
     this.known = 0;
     let k = MOMENT;
     const before = this.j.slice();
@@ -1073,6 +1115,12 @@ export class Stepped {
       const at = n * nJ + d;
       s.i[at + nJ] = jI[d];
       s.q[at + nJ] = s.q[at] + h * (W * (s.i[at] + s.iMid[at]) + D * jI[d]);
+    }
+    const nG = this.metered.length;
+    for (let i = 0; i < nG; i++) {
+      const g = this.metered[i];
+      const amps = W * (this.carries(g, s.x, from) + this.carries(g, s.mid, from)) + D * this.carries(g, s.x, from + m);
+      s.c[(n + 1) * nG + i] = s.c[n * nG + i] + h * amps;
     }
     this.work.steps++;
   }
@@ -1250,6 +1298,8 @@ export class Stepped {
     this.past = [0, 0, 0].map(() => new Float64Array(nJ));
     this.jSlope = Float64Array.from({ length: nJ }, (_, d) => (d < nD ? this.dOf[d].slope : THERMAL));
     [this.current, this.charge, this.chargeFrom] = [0, 0, 0].map(() => new Float64Array(nJ));
+    [this.carried, this.carriedFrom] = [0, 0].map(() => new Float64Array(this.metered.length));
+    this.cameWith = new Float64Array(M);
     [this.fixedA, this.fixedB] = [new Float64Array(el.rhs), new Float64Array(m)];
     this.x.set(this.volts);
     for (let d = 0; d < nD; d++) this.powerDiode(d);
@@ -1666,11 +1716,11 @@ export class Stepped {
   }
 }
 
-function makeStretch(m: number, M: number, junctions: number): Stretch {
+function makeStretch(m: number, M: number, junctions: number, metered: number): Stretch {
   const rows = (width: number): Float64Array => new Float64Array((STRETCH + 1) * width);
   return {
     ...{ steps: 0, t: rows(1), x: rows(m), mid: rows(m), y: rows(M), f: rows(M) },
-    ...{ i: rows(junctions), iMid: rows(junctions), q: rows(junctions) },
+    ...{ i: rows(junctions), iMid: rows(junctions), q: rows(junctions), c: rows(metered) },
   };
 }
 

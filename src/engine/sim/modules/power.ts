@@ -96,6 +96,11 @@ const [PASS, OUT, DRAW] = [0, 1, 2];
 /** The current it needs for itself, as a resistance from its input to ground. */
 const IDLE_G = 1 / 2000;
 const OUT_G = 50;
+/**
+ * This much coming back into its output is something else holding it up, amps, and letting go of it then takes it more
+ * than this far over its voltage. Any less of a current and it could be on neither side of the two, to and fro for ever.
+ */
+const [PUSHED, ABOVE] = [1e-4, 1e-6];
 /** An output this close to where it's going counts as there, volts: a milliamp's worth. */
 const SETTLED = 1e-3 / OUT_G;
 /** The soonest and the longest till it looks again at a current that changes little by little, seconds. */
@@ -181,7 +186,7 @@ export function regulator(pins: Pins, volts: number, drop: number, limit: number
       else r.state = vin >= enough && (was !== 'low' || vout >= volts) ? 'even' : 'low';
       const { state } = r;
       // Something else holding its output up: nothing flows back through it.
-      r.held = state === 'even' && was === 'even' && (r.held ? vout > volts + 1e-6 : given < -1e-6);
+      r.held = state === 'even' && was === 'even' && (r.held ? vout > volts + ABOVE : given < -PUSHED);
       // Currents that hold still, and yet get less if the input falls: what feeds it may be at a limit of its own.
       if (state === 'low') io.join!(PASS, 2, least);
       else if (state === 'full') io.join!(PASS, limit / Math.max(NEARLY, vin - vout - least), least);

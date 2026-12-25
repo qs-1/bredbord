@@ -390,6 +390,12 @@ const ZENO_EVENTS = 20000;
 const noop = (): void => {};
 /** How close (as a fraction of the limit) a bench supply holds its current before it counts as at the limit. */
 const CC_TOLERANCE = 0.002;
+/**
+ * A bench supply that has a coil on it: its own resistance, what it takes back without its voltage rising, and the diode
+ * across it that a real one has, which a coil's current goes round by when the supply won't give as much.
+ */
+const [SUPPLY_OHMS, SUPPLY_TAKES] = [1e-3, 1000];
+const SUPPLY_DIODE = { vf: 0.7, ohms: 0.02 } as const;
 /** While a supply holds its current, how soon it looks again (seconds), and the longest it waits once steady. */
 const CC_RECHECK = 1e-4;
 const CC_RECHECK_MAX = 0.05;
@@ -434,6 +440,8 @@ interface SupplyRun {
   volts: number;
   /** Which of its terminals nothing else holds, so it can move to keep to the current limit; null for neither. */
   free: 'plus' | 'minus' | null;
+  /** With a coil on it, what gives its voltage in the network (see `giveFreely`); -1 for one that's simply held at it. */
+  amp: number;
   shorted: boolean;
 }
 
@@ -576,6 +584,7 @@ class ChipRun implements ChipIO {
           ? network.addValve(nets[a], nets[b])
           : network.addBranch(nets[a], nets[b], 0),
     );
+    for (const k of model.counts ?? []) if (this.joins[k] >= 0) network.tally(this.joins[k]);
     const spec = model.amplifiers;
     this.amplifiers = (spec?.units ?? []).map(({ plus, minus, out }) => ({
       index: network.addAmp(nets[plus], nets[minus], nets[out], spec!.gain, 1 / spec!.ohms, spec!),
@@ -668,6 +677,14 @@ class ChipRun implements ChipIO {
   amps(k: number): number {
     if (this.joins[k] < 0) return 0;
     return this.oneWay.has(k) ? this.network.diodeCurrent(this.joins[k]) : this.network.branchCurrent(this.joins[k]);
+  }
+
+  carried(k: number): number {
+    return this.network.chargeThrough(this.joins[k]);
+  }
+
+  swing(k: number, over?: boolean): { low: number; high: number } {
+    return this.network.swing(this.joins[k], over);
   }
 
   gives(k: number): number {
@@ -940,6 +957,7 @@ export class Simulator {
           minus,
           volts: joined ? 0 : supply.volts,
           free: joined ? null : ends.get(plus) === 1 ? 'plus' : ends.get(minus) === 1 ? 'minus' : null,
+          amp: -1,
           shorted: joined,
         });
       }
@@ -1122,6 +1140,7 @@ export class Simulator {
       }
     }
 
+    this.giveFreely();
     this.partNets = partNets;
     this.doc = doc;
     this.linkBuses();
@@ -1544,21 +1563,27 @@ export class Simulator {
           });
       }
       for (const s of this.supplies) {
+        const held = s.amp >= 0 && net.ampAtLimit(s.amp);
+        const volts = held ? Math.max(0, net.volts[s.plus] - net.volts[s.minus]) : s.volts;
         const reading = {
-          volts: s.volts,
+          volts,
           amps: s.shorted ? s.doc.limit : this.givenBy(s),
-          cc: s.shorted || s.volts < s.doc.volts - 1e-3,
+          cc: s.shorted || held || volts < s.doc.volts - 1e-3,
         };
         supplies.set(s.doc.id, reading);
         // Not harm, but it's why the circuit gets less than the supply is set to. Not while a big capacitor
-        // charging is all that holds it there: that's over in a moment.
-        if (s.shorted || (reading.cc && this.givenBy(s, true) >= s.doc.limit * (1 - CC_TOLERANCE)))
+        // charging is all that holds it there: that's over in a moment. With a coil about there's no telling
+        // where it's heading, so while anything moves it has to have lasted.
+        const full = reading.cc && this.givenBy(s, true) >= s.doc.limit * (1 - CC_TOLERANCE);
+        const moves = held && net.rateAt(s.free === 'minus' ? s.minus : s.plus, this.time) > 0;
+        const lasts = this.staysHot(s.doc.id, full && moves);
+        if (s.shorted || (full && (lasts || !moves)))
           problems.push({
             partId: s.doc.id,
             message: s.shorted
               ? 'At its current limit: + and − are joined.'
-              : `At its current limit: giving ${s.volts.toFixed(1)} V of the ${s.doc.volts} V set.`,
-            keep: s.doc.volts - s.volts,
+              : `At its current limit: giving ${volts.toFixed(1)} V of the ${s.doc.volts} V set.`,
+            keep: s.doc.volts - volts,
           });
       }
       for (const chip of this.clocked) {
@@ -1596,8 +1621,9 @@ export class Simulator {
         const board = this.boardOf.get(chip.part.id);
         if (!board) modules.set(chip.part.id, module);
         const { heat, ...trouble } = module.trouble?.() ?? { message: '' };
-        if (trouble.message && (this.staysHot(chip.part.id, !!heat) || !heat))
-          problems.push({ partId: board ?? chip.part.id, ...trouble });
+        // Asked every time, so that what has gone away starts again from nothing when it comes back.
+        const lasts = this.staysHot(chip.part.id, !!heat);
+        if (trouble.message && (lasts || !heat)) problems.push({ partId: board ?? chip.part.id, ...trouble });
       }
       for (const chip of this.chips) {
         const lcd = chip.model === LCD_MODEL && chip.powered ? chip.state?.lcd : undefined;
@@ -1658,6 +1684,38 @@ export class Simulator {
   }
 
   /**
+   * What `regulate` does goes by how much less a circuit draws at a lower voltage. A coil draws the same whatever the
+   * voltage, and gets where that takes it by and by. So a supply with a coil on it isn't held at its voltage and moved:
+   * it's an amplifier that gives that much and no more than its limit of current, worked out with all that's on it.
+   */
+  private giveFreely(): void {
+    const net = this.net!;
+    for (let found = true; found;) {
+      found = false;
+      for (const s of this.supplies) {
+        const [at, other, way] = s.free === 'minus' ? [s.minus, s.plus, -1] : [s.plus, s.minus, 1];
+        if (!s.free || s.amp >= 0 || !net.leadsToCoil(at)) continue;
+        const level = net.volts[other] + way * s.doc.volts;
+        const [source, sink] = way > 0 ? [s.doc.limit, SUPPLY_TAKES] : [SUPPLY_TAKES, s.doc.limit];
+        s.volts = s.doc.volts;
+        s.amp = net.addAmp(other, other, at, 1, 1 / SUPPLY_OHMS);
+        net.setAmp(s.amp, { high: level, low: level, mid: level, source, sink });
+        net.addDiode(s.minus, s.plus, SUPPLY_DIODE.vf, 1 / SUPPLY_DIODE.ohms);
+        net.letGo(at);
+        this.fixed.delete(at);
+        for (const chip of this.chips) {
+          const [plus, minus] = [chip.nets[chip.model.vcc], chip.nets[chip.model.gnd]];
+          if (chip.model.passive || plus === minus || (plus !== at && minus !== at)) continue;
+          if (!this.draws.some((d) => d.chip === chip))
+            this.draws.push({ chip, branch: net.addBranch(plus, minus, 0), amps: 0 });
+        }
+        // Another that this one leads to has the coil on it as well now.
+        found = true;
+      }
+    }
+  }
+
+  /**
    * Each bench supply over its current limit lowers its voltage until the circuit draws just the limit,
    * and one holding its current raises it back towards the set voltage as the load allows. Tries are
    * solved without the chips reacting (a try far too low mustn't reset them); the chips then settle at
@@ -1669,7 +1727,7 @@ export class Simulator {
     let holding = false;
     let moved = false;
     for (const s of this.supplies) {
-      if (!s.free) continue;
+      if (!s.free || s.amp >= 0) continue;
       const set = s.doc.volts;
       const limit = s.doc.limit;
       const high = limit * (1 + CC_TOLERANCE);
@@ -1722,8 +1780,9 @@ export class Simulator {
 
   /** What a supply gives: what goes out of its +, or comes back to its − if its + has another source on it. */
   private givenBy(s: SupplyRun, settled = false): number {
-    if (s.free !== 'minus') return this.supplyCurrent(s.plus, settled);
     const net = this.net!;
+    if (s.amp >= 0) return Math.max(0, (s.free === 'minus' ? -1 : 1) * net.ampCurrent(s.amp));
+    if (s.free !== 'minus') return this.supplyCurrent(s.plus, settled);
     let amps = -net.outflow(s.minus, settled);
     for (const chip of this.chips) {
       if (!chip.powered || chip.model.passive || chip.nets[chip.model.gnd] !== s.minus) continue;

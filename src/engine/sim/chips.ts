@@ -200,6 +200,10 @@ export interface ChipIO {
   join?(k: number, siemens: number, volts?: number): void;
   /** The current through link `k`, amps, from its first pin to its second. */
   amps?(k: number): number;
+  /** The charge that has gone through it so far, coulombs, if it's one of its model's `counts`. */
+  carried?(k: number): number;
+  /** The least and the most amps there have been in such a one since it was last told to start `over`. */
+  swing?(k: number, over?: boolean): { low: number; high: number };
   /** What the output of amplifier `k` of its model's `amplifiers` gives once capacitors have charged, amps; below 0 it takes. */
   gives?(k: number): number;
   /** Whether a button on the part itself (a keypad's key) is being pressed, by its name (see ModuleModel.controls). */
@@ -479,6 +483,8 @@ export interface ChipModel {
    * winding, a resistance that follows the light. Without power they're open, or as `rest` leaves them.
    */
   joins?: readonly (readonly [number, number])[];
+  /** Which of its `joins`, by number, it's told the charge through: none that only go one way. */
+  counts?: readonly number[];
   /** The two pins it makes a sound of the voltage across, for a module whose `sound` is an `Ear`. */
   hears?: readonly [number, number];
   /**

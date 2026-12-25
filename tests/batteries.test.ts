@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { BATTERIES, insideOhms, insideVolts } from '../src/engine/batteries';
 import { Checker } from '../src/engine/check';
 import { Connectivity } from '../src/engine/netlist';
+import { windingOhms } from '../src/engine/parts';
 import { buildNets } from '../src/engine/schematic/nets';
 import type { BatteryState } from '../src/engine/sim/modules/battery';
+import type { Motor } from '../src/engine/sim/modules/motor';
 import { canPower } from '../src/engine/sources';
-import { Bench } from './helpers/bench';
+import { Bench, h } from './helpers/bench';
 import { firmware } from './helpers/sketch';
 
 /** A board with nothing on it to power it but the batteries it's given, each by its + and − holes. */
@@ -21,6 +23,22 @@ class Cells extends Bench {
   }
   state(id: string): BatteryState {
     return this.sim.snapshot().modules.get(id) as BatteryState;
+  }
+  /** A signal generator's 0 to 5 V square wave on `hole`, high first. */
+  square(hz: number, hole: string): this {
+    this.doc.generators = [{ id: 'g1', x: 0, z: 0, wave: 'square', hz, volts: 5, offset: 2.5 }];
+    this.doc.wires.push(
+      { id: 'g1o', a: { board: 'g1', hole: 'OUT' }, b: h(hole), color: 'red' },
+      { id: 'g1g', a: { board: 'g1', hole: 'GND' }, b: h('T-1'), color: 'black' },
+    );
+    return this;
+  }
+  /** Runs it `times` × `seconds`, looking at it each time as the desk does. */
+  frames(times: number, seconds: number): string[] {
+    return Array.from({ length: times }, () => {
+      this.sim.advance(seconds);
+      return this.state('bt').says();
+    });
   }
   says(): string[] {
     return this.sim.snapshot().problems.map((p) => p.message);
@@ -228,5 +246,188 @@ describe('chips on batteries', () => {
     expect(b.v('e5')).toBeGreaterThan(4.5);
     expect(b.state('bt').amps * 1000).toBeGreaterThan(20);
     expect(b.says()).toEqual([]);
+  });
+});
+
+describe('what a battery has given', () => {
+  /** Coulombs it gives while `during` goes on. */
+  const given = (b: Cells, during: () => void): number => {
+    const before = b.state('bt').left;
+    during();
+    return (before - b.state('bt').left) * 3.6 * b.state('bt').of.mAh;
+  };
+  const within = (a: number, b: number, share: number): void =>
+    expect(Math.abs(a / b - 1), `${a} for ${b}`).toBeLessThan(share);
+
+  it.each([10, 100, 1000, 10_000])('is right with a coil switched at %i Hz', (hz) => {
+    // 100 Ω and 10 mH to a MOSFET, and a diode back to + that the coil's current goes round by while that's off.
+    const b = new Cells().cell('bt', 'battery-9v', 'T+1', 'T-1', 80);
+    b.part('r', 'resistor', ['T+10', 'a10'], { value: 100 }).part('l', 'inductor', ['b10', 'a30'], { value: 10e-3 });
+    b.part('d', '1N4007', ['c30', 'T+20']).part('q', 'IRLZ44N', ['a31', 'b30', 'a32']).wire('b32', 'T-30');
+    b.square(hz, 'b31').run();
+    // By hand: on, the current heads for `most`; off, for as far below nothing as the diode's 0.7 V is worth.
+    const round = 100 + windingOhms(10e-3);
+    const all = round + insideOhms(nine, 0.8) + 0.025;
+    const [most, below] = [insideVolts(nine, 0.8) / all, 0.7 / round];
+    const [on, off] = [10e-3 / all, 10e-3 / round];
+    const half = 0.5 / hz;
+    let low = 0;
+    for (let k = 0; k < 100; k++) {
+      const high = most - (most - low) * Math.exp(-half / on);
+      low = Math.max(0, (high + below) * Math.exp(-half / off) - below);
+    }
+    const each = most * half - on * (most - low) * (1 - Math.exp(-half / on));
+    b.sim.advance(10 / hz);
+    // In one go, and stopping now and then at no moment in particular.
+    within(
+      given(b, () => b.sim.advance(5 / hz)),
+      5 * each,
+      0.03,
+    );
+    within(
+      given(b, () => b.frames(17, 5 / hz / 17)),
+      5 * each,
+      0.03,
+    );
+  });
+
+  it('is right for a boost converter, and its card says how long that lasts', () => {
+    const b = new Cells().cell('bt', 'battery-2aa', 'T+1', 'T-1');
+    b.part('l', 'inductor', ['T+10', 'a10'], { value: 1e-3 }).part('d', '1N4007', ['b10', 'a15']);
+    b.part('c', 'cap-electrolytic', ['b15', 'T-15'], { value: 10e-6 });
+    b.part('rl', 'resistor', ['c15', 'T-20'], { value: 2200 });
+    b.part('q', 'IRLZ44N', ['a30', 'a31', 'a32']).wire('b31', 'c10').wire('b32', 'T-30');
+    b.square(1000, 'b30').run();
+    b.sim.advance(0.15);
+    const used = given(b, () => b.sim.advance(0.02)) / 20;
+    // By hand: half a millisecond of filling the coil, then what it gives on its way back down to nothing.
+    const two = BATTERIES['battery-2aa'];
+    const ohms = windingOhms(1e-3) + insideOhms(two, 1) + 0.025;
+    const [most, tau] = [insideVolts(two, 1) / ohms, 1e-3 / ohms];
+    const peak = most * (1 - Math.exp(-0.5e-3 / tau));
+    const filling = most * 0.5e-3 - tau * peak;
+    const over = b.v('d15') + 0.8 + (peak * ohms) / 2 - insideVolts(two, 1);
+    expect(over).toBeGreaterThan(10);
+    const each = filling + (peak * ((1e-3 * peak) / over)) / 2;
+    within(used, each, 0.03);
+    // 2500 mAh at about 250 mA.
+    const hours = 2.5 / (each * 1000);
+    expect(hours).toBeLessThan(24);
+    for (const said of b.frames(10, 1 / 60)) {
+      const [, amps, left] = /^\d\.\d V, (\d+) mA, about (\d+) h left$/.exec(said) ?? [];
+      within(Number(amps) / 1000, each * 1000, 0.1);
+      expect(Math.abs(Number(left) - hours), said).toBeLessThan(1.6);
+    }
+  });
+
+  it('is right for a motor that gets up to speed', () => {
+    const b = new Cells().cell('bt', 'battery-9v', 'T+1', 'T-1', 80).part('m', 'motor-dc', ['T+10', 'T-10']);
+    b.run();
+    const used = given(b, () => b.frames(60, 1 / 60));
+    // By hand: 4.64 mN·m for each amp is what turned its 2e-7 kg·m² that fast, and what its brushes took: 45 mA, and
+    // 25 mA more at 942 radians a second.
+    const { speed, turns } = b.sim.snapshot().modules.get('m') as Motor;
+    expect(speed).toBeGreaterThan(1000);
+    within(used, (2e-7 * speed) / 4.64e-3 + 0.045 * b.sim.time + (0.025 / 942) * turns * 2 * Math.PI, 0.05);
+  });
+
+  it('is all of what’s in a capacitor once that’s full, looked at or not', () => {
+    for (const pieces of [1, 60]) {
+      const b = new Cells().cell('bt', 'battery-9v', 'T+1', 'T-1', 80);
+      b.part('r', 'resistor', ['T+10', 'a10'], { value: 100 });
+      b.part('c', 'cap-electrolytic', ['b10', 'T-10'], { value: 1e-3 });
+      b.run();
+      const used = given(b, () => b.frames(pieces, 2 / pieces));
+      within(used, 1e-3 * insideVolts(nine, 0.8), 0.005);
+    }
+  });
+
+  it('goes on being counted when the circuit is changed', () => {
+    const b = new Cells().cell('bt', 'battery-9v', 'T+1', 'T-1', 80);
+    b.part('r', 'resistor', ['T+10', 'T-10'], { value: 1000 }).run();
+    const used = given(b, () => {
+      for (let k = 0; k < 10; k++) {
+        b.sim.advance(1);
+        b.wire(`a${40 + k}`, `b${40 + k}`).run();
+      }
+    });
+    within(used, (10 * insideVolts(nine, 0.8)) / (1000 + insideOhms(nine, 0.8)), 0.005);
+  });
+});
+
+describe('a battery’s card', () => {
+  const NOTHING = '9.5 V, nothing drawn';
+  const milliamps = (said: string): number => Number(/, (\d+) mA,/.exec(said)?.[1]);
+  /** 100 Ω that a MOSFET switches. */
+  const switched = (hz: number): Cells => {
+    const b = new Cells().cell('bt', 'battery-9v', 'T+1', 'T-1').part('r', 'resistor', ['T+10', 'a10'], { value: 100 });
+    b.part('q', 'IRLZ44N', ['a30', 'a31', 'a32']).wire('b31', 'b10').wire('b32', 'T-30').square(hz, 'b30').run();
+    return b;
+  };
+  const on = (fresh / (100 + insideOhms(nine, 1))) * 1000;
+
+  it('follows a steady load put on and taken off at once', () => {
+    const b = new Cells().cell('bt', 'battery-9v', 'T+1', 'T-1');
+    b.run();
+    expect(b.state('bt').says()).toBe(NOTHING);
+    expect(new Set(b.frames(5, 0.1))).toEqual(new Set([NOTHING]));
+    for (let k = 0; k < 2; k++) {
+      b.part('r', 'resistor', ['T+10', 'T-10'], { value: 470 }).run();
+      const steady = '9.4 V, 20 mA, about 27 h left';
+      expect(b.state('bt').says()).toBe(steady);
+      expect(new Set(b.frames(5, 1 / 60))).toEqual(new Set([steady]));
+      b.doc.parts.pop();
+      b.run();
+      expect(b.state('bt').says()).toBe(NOTHING);
+      expect(new Set(b.frames(5, 1 / 60))).toEqual(new Set([NOTHING]));
+    }
+  });
+
+  it('follows one that something in the circuit puts on and takes off for a while', () => {
+    // On for 1.25 s, then off for as long.
+    const b = switched(0.4);
+    expect(milliamps(b.state('bt').says())).toBeCloseTo(on, 0);
+    b.sim.advance(1.27);
+    expect(b.state('bt').says()).toBe(NOTHING);
+    b.sim.advance(1.25);
+    expect(milliamps(b.state('bt').says())).toBeCloseTo(on, 0);
+  });
+
+  it.each([10, 100, 1000])('goes by the average of what’s switched at %i Hz', (hz) => {
+    const b = switched(hz);
+    b.sim.advance(1.003);
+    for (const said of b.frames(12, 1 / 60)) expect(Math.abs(milliamps(said) / (on / 2) - 1), said).toBeLessThan(0.08);
+  });
+});
+
+describe('a capacitor filling up from a battery', () => {
+  it('is no short circuit, and what goes on is', () => {
+    const b = new Cells().cell('bt', 'battery-9v', 'T+1', 'T-1');
+    b.part('c', 'cap-ceramic', ['T+10', 'T-10'], { value: 330e-9 });
+    b.part('r', 'resistor', ['T+15', 'T-15'], { value: 1000 }).run();
+    expect(b.state('bt').amps).toBeGreaterThan(5);
+    expect(b.says()).toEqual([]);
+    b.sim.advance(0.5);
+    expect(b.says()).toEqual([]);
+    b.part('short', 'resistor', ['T+20', 'T-20'], { value: 0.1 }).run();
+    b.sim.advance(0.01);
+    expect(b.says().some((m) => m.startsWith('Its + and − are joined: 5.2 A.'))).toBe(true);
+  });
+
+  it('by way of a regulator with a coil behind it settles, and there’s nothing to say about it', () => {
+    const b = new Cells().cell('bt', 'battery-9v', 'T+1', 'T-1').part('u', 'L7805', ['a10', 'a11', 'a12']);
+    b.wire('b10', 'T+10').wire('b11', 'T-10');
+    b.part('ci', 'cap-ceramic', ['c10', 'T-13'], { value: 330e-9 });
+    b.part('co', 'cap-electrolytic', ['c12', 'T-14'], { value: 10e-6 });
+    b.part('r', 'resistor', ['d12', 'a20'], { value: 100 }).part('l', 'inductor', ['b20', 'T-22'], { value: 10e-3 });
+    b.run();
+    expect(b.says()).toEqual([]);
+    for (let k = 0; k < 60; k++) {
+      b.sim.advance(1e-3);
+      expect(b.says()).toEqual([]);
+    }
+    expect(b.sim.snapshot().settled).toBe(true);
+    expect(b.v('e12')).toBeCloseTo(5, 2);
+    expect(b.sim.snapshot().inductors.get('l')).toBeCloseTo(5 / (100 + windingOhms(10e-3)), 4);
   });
 });
