@@ -317,14 +317,8 @@ export class Watcher {
     const amps = Math.max(0, ...[...result.leds.values()].map((l) => l.current));
     if (within(amps, value)) return YES;
     if (amps < 1e-6) return NO;
-    const [low, high] = value;
-    const aim =
-      high === Infinity
-        ? `at least ${milliamps(low)}`
-        : low === 0
-          ? `less than ${milliamps(high)}`
-          : `${milliamps(low)} to ${milliamps(high)}`;
-    return { ok: false, note: `${milliamps(amps)} goes through the LED now. It should be ${aim}.` };
+    const [low, high] = value.map(milliamps);
+    return { ok: false, note: `${milliamps(amps)} goes through the LED now. It should be ${low} to ${high}.` };
   }
 
   private pressed({ through }: Of<'pressed'>, world: World, seen: Seen): Found {

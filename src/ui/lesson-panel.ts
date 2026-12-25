@@ -239,7 +239,6 @@ export class LessonPanel {
     this.waiting = '';
     setText(this.count, step ? `${this.at + 1} of ${steps.length}` : '');
     this.tick.hidden = !!step && !isDone;
-    this.root.classList.toggle('done', !step || isDone);
     this.back.disabled = this.at === 0;
     this.hint.hidden = !step || isDone;
     this.next.hidden = !step;

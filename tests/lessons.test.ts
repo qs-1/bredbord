@@ -358,6 +358,22 @@ describe('Lessons', () => {
     }
   });
 
+  it('can ask for a voltage somewhere', async () => {
+    const { start } = (await loadLesson('dimmer'))!;
+    const text = { say: '', why: '', hint: '', at: [] };
+    const l = new Learner({
+      start,
+      parts: [],
+      steps: [{ ...text, need: [{ is: 'volts', at: 'pot.2', value: [2, 3] }] }],
+    });
+    l.put('pot', 'd14 d15 d16', { value: 10_000, state: 900 });
+    expect(l.verdict).toEqual({ done: false });
+    l.wire('a14 T+12', 'a16 T-14');
+    expect(l.verdict.wrong).toMatch(/middle leg is at \d\.\d V\. It should be 2 to 3 V\.$/);
+    l.set('pot', { state: 500 });
+    expect(l.verdict).toEqual({ done: true });
+  });
+
   it('forget what a circuit did once it’s wired differently', async () => {
     const l = await upTo('button', RIGHT.button.slice(0, 3));
     l.press(0.1);
