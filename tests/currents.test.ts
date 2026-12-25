@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BOARDS, isBoard } from '../src/engine/boards';
 import type { CircuitDoc } from '../src/engine/circuit';
 import { readDoc } from '../src/engine/document';
@@ -166,6 +166,56 @@ describe('the current in the wires', () => {
     expect(out).toBeGreaterThan(1.5);
     expect(out).toBeLessThan(3);
     expect(c.meanOf(b.sim.netOf(h('a40')))).toBeCloseTo(out, 1);
+  });
+
+  it('is gone at once from a light that goes out, and soon with something fast beside it too', () => {
+    const lit = (): Bench =>
+      new Bench()
+        .wire('T+10', 'a10')
+        .part('sw', 'button', ['e10', 'e12', 'f10', 'f12'])
+        .part('r', 'resistor', ['a12', 'a16'], { value: 220 })
+        .part('led', 'led-red', ['b16', 'b17'])
+        .wire('a17', 'T-17');
+    const beside = (b: Bench): Bench =>
+      b
+        .part('osc', 'oscillator', ['e40', 'e46', 'f46', 'f40'], { value: 1e4 })
+        .toRail('j40', 'B+', 40)
+        .toRail('a46', 'T-', 46)
+        .wire('j46', 'a50')
+        .part('r2', 'resistor', ['b50', 'b55'], { value: 1000 })
+        .wire('a55', 'T-55');
+    for (const [b, fast, readings] of [
+      [lit(), false, 2],
+      [beside(lit()), true, 6],
+    ] as const) {
+      b.run(['sw']);
+      const c = watch(b.sim);
+      const read = (times: number): void => {
+        for (let k = 0; k < times; k++) {
+          b.sim.advance(0.02);
+          c.read(false, fast);
+        }
+      };
+      read(6);
+      expect(c.ampsOf('w1')).toBeGreaterThan(5e-3);
+      b.run();
+      read(readings);
+      // A tenth of what still moves a mark.
+      expect(Math.abs(c.ampsOf('w1'))).toBeLessThan(5e-7);
+    }
+  });
+
+  it('isn’t looked at any more often than usual once the circuit goes on after a tiny step', () => {
+    const b = new Bench().part('osc', 'oscillator', ['e20', 'e26', 'f26', 'f20'], { value: 1e6 });
+    b.toRail('j20', 'B+', 20).toRail('a26', 'T-', 26);
+    b.run();
+    const c = watch(b.sim);
+    b.sim.advance(1e-9);
+    c.read(true);
+    const looks = vi.spyOn(b.sim, 'readAll');
+    c.follow(b.sim.time, b.sim.time + 0.016);
+    expect(looks.mock.calls.length).toBeGreaterThan(20);
+    expect(looks.mock.calls.length).toBeLessThan(150);
   });
 
   it('isn’t told of a wire where two supplies share what’s asked of them', () => {

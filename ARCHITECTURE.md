@@ -331,7 +331,8 @@ off, nothing of it is worked out or drawn.
   the rest of the net is counted. Where two sources feed a net side by side nobody can say which gives how much, so
   those wires show no current, and neither do any whose legs don't add up.
 - `Currents` (`src/engine/sim/currents.ts`) looks at the legs at some 50 moments picked at random between one reading and
-  the next, so what switches fast shows as its average.
+  the next, so what switches fast shows as its average, smoothed from reading to reading. A wire whose current has
+  come out the same three times running isn't smoothed: a light that has gone out has no current.
 - `WireLook` (`src/view/wire-look.ts`) draws all the wires as one mesh. A small picture has a dot for each wire, its
   colour and how far its marks have gone, which the shader reads: only that is sent again as they change.
 

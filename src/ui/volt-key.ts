@@ -20,11 +20,12 @@ export const markText = (volts: number): string => `${Number(volts.toFixed(2))} 
 const NO_AMPS = 1e-6;
 
 /** What there is in a wire, for a card: one line of it. */
-export function wireReads({ volts, amps }: WireReading): string {
+export function wireReads({ volts, amps, average }: WireReading): string {
   if (!Number.isFinite(volts)) return 'On nothing, so it has no voltage';
   const v = formatAmount(volts, 'V');
-  if (Number.isNaN(amps)) return `${v}, amps can’t be told`;
-  return Math.abs(amps) < NO_AMPS ? `${v}, no current` : `${v}, ${formatAmount(Math.abs(amps), 'A')}`;
+  const mean = average ? ' on average' : '';
+  if (Number.isNaN(amps)) return `${v}${mean}, amps can’t be told`;
+  return `${v}, ${Math.abs(amps) < NO_AMPS ? 'no current' : formatAmount(Math.abs(amps), 'A')}${mean}`;
 }
 
 export class VoltKey {

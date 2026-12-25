@@ -1253,7 +1253,7 @@ export class Simulation {
     this.playSound();
     if (!readouts) return;
     this.lastReadout = performance.now();
-    this.currents?.read(this.paused || !this.sim.active);
+    this.currents?.read(this.paused || !this.sim.active, this.switchingNets.some(Boolean));
     this.showSupplies();
     for (const fn of this.listeners) fn();
   }

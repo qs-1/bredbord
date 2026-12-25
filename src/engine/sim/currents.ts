@@ -9,8 +9,10 @@ import type { Legs, Simulator } from './simulator';
 
 /** Moments looked at from one reading to the next. */
 const LOOKS = 48;
-/** How far each reading goes from the last towards what has been found since, in a circuit that goes on switching. */
+/** How far each reading goes from the last towards what has been found since, where something switches fast. */
 const FOLLOWS = 0.4;
+/** Two readings of a wire this near each other, as a share of what's in it or in amps, are the same. */
+const SAME = { share: 1e-3, amps: 1e-7 } as const;
 
 export class Currents {
   private generation = -1;
@@ -29,6 +31,10 @@ export class Currents {
   private readTime = 0;
   /** The average voltage of each net, as last read. */
   private mean = new Float64Array(0);
+  /** What each wire is said to carry, what was last found, and how many times over that has been the same, up to 2. */
+  private shown = new Float64Array(0);
+  private found = new Float64Array(0);
+  private alike = new Uint8Array(0);
   private fresh = true;
   private seed = 1;
 
@@ -38,6 +44,8 @@ export class Currents {
   follow(from: number, to: number): void {
     if (this.generation !== this.sim.generation) this.rebuild();
     if (!this.flow) return;
+    // After a step or two by hand it can be far too often: all of this is to take no more looks than usual.
+    this.every = Math.max(this.every, (to - from) / LOOKS);
     if (this.next < from || this.next > from + 4 * this.every) this.next = from + this.every * this.chance();
     while (this.next <= to) {
       const { volts, amps, now, every } = this;
@@ -52,20 +60,24 @@ export class Currents {
     }
   }
 
-  /** Works out every wire's current. `still`: nothing in the circuit moves by itself, so it's as it is this moment. */
-  read(still: boolean): void {
+  /**
+   * Works out every wire's current. `still`: nothing in the circuit moves by itself, so it's as it is this moment.
+   * `fast`: something in it switches faster than can be seen, so that no two readings come out quite the same.
+   */
+  read(still: boolean, fast = true): void {
     const { sim } = this;
     if (this.generation !== sim.generation) this.rebuild();
     const { flow, now, amps, volts, mean } = this;
     if (!flow) return;
-    if (still || (!this.time && this.fresh)) {
+    const share = this.fresh || still || !fast ? 1 : FOLLOWS;
+    const atOnce = still || (!this.time && this.fresh);
+    if (atOnce) {
       const at = sim.readAll();
       this.look();
       flow.into.set(now);
       mean.set(at.subarray(0, mean.length));
     } else if (this.time) {
-      const share = this.fresh ? 1 : FOLLOWS;
-      for (let n = 0; n < amps.length; n++) flow.into[n] += share * (amps[n] / this.time - flow.into[n]);
+      for (let n = 0; n < amps.length; n++) flow.into[n] = amps[n] / this.time;
       for (let n = 0; n < volts.length; n++) {
         const v = volts[n] / this.time;
         mean[n] = Number.isFinite(mean[n]) ? mean[n] + share * (v - mean[n]) : v;
@@ -74,7 +86,8 @@ export class Currents {
     // Turned while it goes, a knob has it put together again and again: what was last seen stays till there's more.
     else return;
     flow.solve();
-    this.fresh = still;
+    this.show(flow.amps, share);
+    this.fresh = atOnce;
     const gone = sim.time - this.readTime;
     if (gone > 0) this.every = gone / LOOKS;
     this.readTime = sim.time;
@@ -83,7 +96,7 @@ export class Currents {
 
   /** What goes through a wire, amps from its first end to its second: NaN if that can't be told, or it isn't there. */
   ampsOf(wire: Id): number {
-    return this.flow?.amps[this.ids.get(wire) ?? -1] ?? NaN;
+    return this.flow ? (this.shown[this.ids.get(wire) ?? -1] ?? NaN) : NaN;
   }
 
   /** The average voltage of a net over the last readings. */
@@ -94,6 +107,20 @@ export class Currents {
   /** How much of what the sources give isn't found going back into them, amps, for tests: none of it. */
   get gap(): number {
     return this.flow?.gap ?? 0;
+  }
+
+  /**
+   * Goes `share` of the way to what was found in each wire. One where that has been the same for a while is all the way
+   * there: with a light that has gone out beside something fast, the marks would go on for seconds.
+   */
+  private show(amps: Float64Array, share: number): void {
+    const { shown, found, alike } = this;
+    amps.forEach((i, k) => {
+      const same = Math.abs(i - found[k]) <= SAME.amps + SAME.share * Math.abs(i);
+      alike[k] = same ? Math.min(2, alike[k] + 1) : 0;
+      found[k] = i;
+      shown[k] = share === 1 || alike[k] === 2 || Number.isNaN(shown[k]) ? i : shown[k] + share * (i - shown[k]);
+    });
   }
 
   private look(): void {
@@ -147,6 +174,9 @@ export class Currents {
       this.fresh = true;
       this.now = new Float64Array(flow.into.length);
       this.amps = new Float64Array(flow.into.length);
+      this.shown = new Float64Array(wires.length).fill(NaN);
+      this.found = new Float64Array(wires.length).fill(NaN);
+      this.alike = new Uint8Array(wires.length);
       this.volts = new Float64Array(nets);
       this.mean = new Float64Array(nets).fill(NaN);
     }

@@ -62,6 +62,8 @@ export class HoverCard {
     });
     canvas.addEventListener('pointerleave', () => this.hide());
     canvas.addEventListener('pointerdown', () => this.hide());
+    // Turned off with E, or with the power, it has nothing more to say of the wire pointed at.
+    seeing.onChange(() => this.refresh());
   }
 
   private pointed(): Pointed | null {

@@ -64,6 +64,8 @@ describe('what’s said of a wire', () => {
     expect(wireReads({ volts: 0, amps: 0 })).toBe('0 V, no current');
     expect(wireReads({ volts: NaN, amps: 0 })).toBe('On nothing, so it has no voltage');
     expect(wireReads({ volts: 5, amps: NaN })).toBe('5.00 V, amps can’t be told');
+    expect(wireReads({ volts: 2.5, amps: 0.01, average: true })).toBe('2.50 V, 10.0 mA on average');
+    expect(wireReads({ volts: 2.5, amps: NaN, average: true })).toBe('2.50 V on average, amps can’t be told');
   });
 });
 
@@ -288,7 +290,8 @@ describe('seeing the electricity', () => {
     d.seeing.set(true);
     await wait(1);
     expect(d.pins.levels[0]).toBe('half');
-    const { volts } = d.seeing.reading('w4')!;
+    const { volts, average } = d.seeing.reading('w4')!;
+    expect(average).toBe(true);
     expect(volts).toBeGreaterThan(1.5);
     expect(volts).toBeLessThan(3.5);
   });

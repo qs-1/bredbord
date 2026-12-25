@@ -25,6 +25,8 @@ export const isPace = (s: string | null): s is Pace => s !== null && Object.hasO
 export interface WireReading {
   volts: number;
   amps: number;
+  /** It switches faster than can be seen, so that's what they are on average. */
+  average?: boolean;
 }
 
 /** How long the highest and lowest voltages there have been count for the scale, ms: up to twice this. */
@@ -113,7 +115,7 @@ export class Seeing {
   reading(id: Id): WireReading | null {
     const now = this.shown ? this.sim.inWires() : null;
     const wire = now && this.wireNets.find((w) => w.id === id);
-    return wire ? { volts: now.volts(wire.net), amps: now.amps(id) } : null;
+    return wire ? { volts: now.volts(wire.net), amps: now.amps(id), average: now.switches(wire.net) } : null;
   }
 
   /** Does something with the desk as it is without this: draws a picture of a circuit to keep. */
@@ -215,7 +217,8 @@ export class Seeing {
   /** Fits the scale to what the circuit runs on, and to anything in it that has gone past that lately. */
   private fit(rails: readonly number[], wires: readonly number[]): void {
     const time = performance.now();
-    const key = rails.join();
+    // An edit can put them in another order, or make two of one, and that's no reason to start again.
+    const key = [...new Set(rails)].sort().join();
     if (key !== this.rails) {
       this.rails = key;
       this.range = [Infinity, -Infinity];
