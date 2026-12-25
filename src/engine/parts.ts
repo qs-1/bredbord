@@ -137,6 +137,9 @@ export interface DiodeDef extends PartBase {
   readonly curve?: { readonly amps: number; readonly slope: number; readonly ohms: number };
   /** A Zener's voltage: backwards it holds off anything less, and conducts past it. */
   readonly zener?: number;
+  /** The current it's rated for, amps, and for a Zener the heat, watts. */
+  readonly maxAmps: number;
+  readonly watts?: number;
 }
 
 /** Three legs in a row: end, wiper, end. `value` is the full resistance; `state` the knob, 0–1000. */
@@ -1129,6 +1132,7 @@ export const PART_LIST: readonly PartDef[] = [
     ohms: 4,
     glass: true,
     curve: { amps: 2.52e-9, slope: 0.0453, ohms: 0.568 },
+    maxAmps: 0.2,
   },
   {
     kind: 'diode',
@@ -1139,6 +1143,7 @@ export const PART_LIST: readonly PartDef[] = [
     ohms: 0.3,
     glass: false,
     curve: { amps: 7.03e-9, slope: 0.0467, ohms: 0.034 },
+    maxAmps: 1,
   },
   {
     kind: 'diode',
@@ -1149,6 +1154,8 @@ export const PART_LIST: readonly PartDef[] = [
     ohms: 1,
     glass: true,
     zener: 5.1,
+    maxAmps: 0.2,
+    watts: 1,
   },
   {
     kind: 'transistor',

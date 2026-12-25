@@ -20,6 +20,16 @@ describe('optionsOf', () => {
     expect(o[0].choices[0].value).toBe('330.5');
     expect(o[0].choices.some((c) => c.value === '470')).toBe(true);
   });
+  it('has a new one put in for a burnt-out part, and for all of them when there are more', () => {
+    const burnt = { ...part('led-red'), burnt: [{ by: 'amps', at: 1, made: 0.02 }] } as PartDoc;
+    expect(optionsOf(burnt, false, 1)[0]).toMatchObject({ id: 'renew', look: 'buttons' });
+    expect(optionsOf(burnt, false, 1)[0].choices.map((c) => c.value)).toEqual(['one']);
+    expect(optionsOf(burnt, false, 2)[0].choices.map((c) => c.value)).toEqual(['one', 'all']);
+  });
+  it('resets a board that has a button for it on the real one', () => {
+    const resets = (def: string): boolean => optionsOf(part(def)).some((o) => o.id === 'reset');
+    expect(['nano', 'esp32', 'pico'].map(resets)).toEqual([true, true, false]);
+  });
   it('gives a capacitor its value', () => {
     expect(optionsOf(part('cap-ceramic'))[0].current).toBe(String(100e-9));
   });

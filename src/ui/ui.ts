@@ -75,6 +75,7 @@ import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
 import { whileBusy } from '../loading';
 import { $, capitalise, download, el, safeFileName, setText } from './dom';
+import { burntNews } from './refs';
 import { Gizmo } from './gizmo';
 import { HoldChips } from './hold-chips';
 import { HoverCard } from './hover';
@@ -222,6 +223,10 @@ export class UI {
       };
     this.setWires(readSetting('wireStyle') === 'classic' ? 'classic' : 'tidy', false);
 
+    sim.pauseOnBurn = readFlag('pauseOnBurn', false);
+    sim.canBurn = readFlag('burnOut', true);
+    this.syncChecks();
+    sim.onBurn((dead) => this.toast(burntNews(store.doc, dead, sim.pauseOnBurn)));
     tools.toast = (message) => this.toast(message);
     this.notes.toast = (message) => this.toast(message);
     tools.onNoteAdded = (at) => this.notes.start(at);
@@ -760,6 +765,16 @@ export class UI {
       writeFlag('magnifier', this.tools.magnifier);
       this.syncChecks();
     });
+    $('#set-burn').addEventListener('click', () => {
+      this.sim.setBurning(!this.burnsHere);
+      writeFlag('burnOut', this.sim.canBurn);
+      this.syncChecks();
+    });
+    $('#set-burn-pause').addEventListener('click', () => {
+      this.sim.pauseOnBurn = !this.sim.pauseOnBurn;
+      writeFlag('pauseOnBurn', this.sim.pauseOnBurn);
+      this.syncChecks();
+    });
     $('[data-check="names"]').addEventListener('click', () => {
       this.tools.pinNames = !this.tools.pinNames;
       writeFlag('pinNames', this.tools.pinNames);
@@ -1155,11 +1170,26 @@ export class UI {
     this.syncChecks();
   }
 
+  /** Whether parts burn out on this desk: with nothing on it yet, whether they will. */
+  private get burnsHere(): boolean {
+    return this.sim.canBurn && (this.sim.burning || !this.store.doc.parts.length);
+  }
+
+  /** It goes by the circuit too, so another one can have it the other way. */
+  private syncBurning(): void {
+    if (this.shownBurning === this.burnsHere) return;
+    this.shownBurning = this.burnsHere;
+    $('#set-burn').setAttribute('aria-checked', String(this.shownBurning));
+  }
+  private shownBurning: boolean | null = null;
+
   private syncChecks(): void {
     $('[data-check="hide-wires"]').setAttribute('aria-checked', String(this.wiresHidden));
     $('[data-check="names"]').setAttribute('aria-checked', String(!this.tools.pinNames));
     $('#set-magnifier').setAttribute('aria-checked', String(this.tools.magnifier));
     $('[data-more="set-magnifier"]').setAttribute('aria-checked', String(this.tools.magnifier));
+    this.syncBurning();
+    $('#set-burn-pause').setAttribute('aria-checked', String(this.sim.pauseOnBurn));
     const eye = $('#hide-notes');
     const shut = this.notes.isHidden;
     eye.setAttribute('aria-pressed', String(shut));
@@ -1472,6 +1502,7 @@ export class UI {
     this.refreshTools();
     this.refreshRun();
     this.issues.refresh();
+    this.syncBurning();
     this.hover.refresh();
     this.code.refresh();
     this.page.refresh();

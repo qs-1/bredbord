@@ -6,12 +6,12 @@
 
 import type { ChipModel } from '../chips';
 import { Ear, EAR_HZ, soft, type Hearing } from '../ear';
-import type { ModuleState } from './index';
+import { SPEAKER_WATTS as MOST } from '../../limits';
+import type { ModuleState, Trouble } from './index';
 
 const OHMS = 8;
-/** What it's made for and the most it can take, watts, and the volts at the top of a sine of the first. */
+/** What it's made for, watts, and the volts at the top of a sine of that. */
 const RATED = 0.25;
-const MOST = 0.5;
 const FULL = Math.sqrt(2 * RATED * OHMS);
 const [LOWEST, HIGHEST] = [680, 10_000];
 /** The time its coil takes to warm, seconds: a click is no harm. */
@@ -54,11 +54,12 @@ export class Speaker implements ModuleState {
     const mw = this.watts * 1000;
     return `Playing, ${mw < 1 ? 'under 1' : mw.toFixed(mw < 10 ? 1 : 0)} mW`;
   }
-  trouble(): { message: string; keep?: number } | null {
+  trouble(): Trouble | null {
     if (this.watts <= MOST) return null;
     return {
       message: `Too much power: ${this.watts.toFixed(this.watts < 1 ? 2 : 1)} W, limit ${MOST} W.`,
       keep: this.watts,
+      strain: { by: 'watts', at: this.watts, most: MOST },
     };
   }
 }

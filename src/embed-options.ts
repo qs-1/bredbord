@@ -34,7 +34,8 @@ export interface DeskOption {
    * capacitance or how fast it goes), 'def' (which kind: diode, transistor, display), 'held' (a push button), 'switch' (a
    * slide or push switch, or one of a DIP switch's), 'jumper0' / 'jumper1' (a power module's sides),
    * 'image' (what an Arduino Nano's EEPROM programmer writes), 'around:…' (what's round a sensor to notice, by its
-   * key); and a board's or an instrument's (see embed-bench.ts).
+   * key), 'renew' (a new part for a burnt-out one), 'reset' (a microcontroller's button); and a board's or an
+   * instrument's (see embed-bench.ts).
    */
   id: string;
   label: string;
@@ -124,10 +125,29 @@ const kinds = (label: string, ids: readonly string[], current: string): DeskOpti
   current,
 });
 
-/** `held`: a push button is being held down (the simulation knows, not the circuit). */
-export function optionsOf(part: PartDoc | undefined, held = false): DeskOption[] {
+const buttons = (id: string, label: string, choices: DeskOption['choices']): DeskOption => ({
+  ...{ id, label, look: 'buttons', choices, current: '' },
+});
+
+/**
+ * `held`: a push button is being held down (the simulation knows, not the circuit). `burnt`: how many parts in the
+ * circuit are burnt out.
+ */
+export function optionsOf(part: PartDoc | undefined, held = false, burnt = 0): DeskOption[] {
   const def = part ? PARTS[part.def] : undefined;
   if (!part || !def) return [];
+  const one = { value: 'one', label: 'Put in a new one' };
+  const all = { value: 'all', label: 'Replace all' };
+  return [
+    ...(part.burnt ? [buttons('renew', 'Burnt out', burnt > 1 ? [one, all] : [one])] : []),
+    ...settingsOf(part, def, held),
+    ...(def.kind === 'nano' || def.kind === 'esp32'
+      ? [buttons('reset', 'Program', [{ value: 'reset', label: 'Reset' }])]
+      : []),
+  ];
+}
+
+function settingsOf(part: PartDoc, def: PartDef, held: boolean): DeskOption[] {
   switch (def.kind) {
     case 'led':
       return [

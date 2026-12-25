@@ -5,7 +5,8 @@
 import { BATTERIES, insideOhms, insideVolts, type Battery } from '../../batteries';
 import { aroundOf, PARTS } from '../../parts';
 import type { ChipIO, ChipModel } from '../chips';
-import type { ModuleState } from './index';
+import { BATTERY_TAKES } from '../../limits';
+import type { ModuleState, Trouble } from './index';
 
 const [PLUS, MINUS] = [1, 2];
 /** How much of its charge goes by before its voltage is looked at again. */
@@ -72,15 +73,18 @@ export class BatteryState implements ModuleState {
     return `${volts.toFixed(1)} V, ${amount(amps)}, about ${duration((left * of.mAh) / 1000 / amps)} left`;
   }
 
-  trouble(): { message: string; keep?: number } | null {
+  trouble(): Trouble | null {
     const { amps, volts, left, of } = this;
+    const strain = { by: 'amps', at: amps, most: of.most, takes: BATTERY_TAKES } as const;
     if (left <= 0) return { message: 'Empty. Set its charge back to 100 %.' };
     if (amps > of.most && volts < SHORTED * of.volts)
       return {
         message: `Its + and − are joined: ${amount(amps)}. It gets hot, and is empty in ${duration((left * of.mAh) / 1000 / amps)}.`,
         keep: amps,
+        strain,
       };
-    if (amps > of.most) return { message: `Too much current: ${amount(amps)}, limit ${amount(of.most)}.`, keep: amps };
+    if (amps > of.most)
+      return { message: `Too much current: ${amount(amps)}, limit ${amount(of.most)}.`, keep: amps, strain };
     if (amps < -CHARGED)
       return { message: `Something is charging it: ${amount(-amps)}. It isn’t made for that, and leaks.`, keep: -amps };
     return null;

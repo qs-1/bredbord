@@ -66,7 +66,10 @@ export function desk(doc?: CircuitDoc) {
   } as unknown as HTMLCanvasElement;
   // Switched off, with nothing to say.
   const result = new Proxy({ live: false, problems: [] }, { get: (t, k) => (k in t ? t[k as 'live'] : new Map()) });
-  const sim = new Proxy({ result }, { get: (t, k) => (k in t ? t[k as 'result'] : nothing) }) as unknown as Simulation;
+  const sim = new Proxy(
+    { result, canBurn: false },
+    { get: (t, k) => (k in t ? t[k as 'result'] : nothing) },
+  ) as unknown as Simulation;
   const tools = new Tools(view, store, sync, sim, canvas);
   const said: string[] = [];
   tools.toast = (text) => void said.push(text);

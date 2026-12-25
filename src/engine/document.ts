@@ -10,12 +10,14 @@
 import { isBoard } from './boards';
 import { boardSpec, canTurn, isBoardType, type BoardType } from './breadboard';
 import {
+  BURNT_BY,
   NOTE_MAX,
   NOTE_REACH,
   NOTES_MAX,
   SOURCE_MAX,
   WIRE_COLORS,
   type BoardDoc,
+  type Burnt,
   type CircuitDoc,
   type GeneratorDoc,
   type DeskPoint,
@@ -107,6 +109,7 @@ const KNOWN = {
     meters: true,
     scopes: true,
     generators: true,
+    burns: true,
     nextId: true,
   } satisfies Fields<CircuitDoc>,
   board: { id: true, type: true, x: true, z: true, on: true, turned: true } satisfies Fields<BoardDoc>,
@@ -125,7 +128,10 @@ const KNOWN = {
     source: true,
     around: true,
     unplugged: true,
+    burnt: true,
+    renewed: true,
   } satisfies Fields<PartDoc>,
+  burnt: { by: true, at: true, made: true, pin: true } satisfies Fields<Burnt>,
   supply: { id: true, x: true, z: true, volts: true, limit: true, off: true } satisfies Fields<SupplyDoc>,
   meter: { id: true, x: true, z: true, mode: true } satisfies Fields<MeterDoc>,
   scope: {
@@ -455,6 +461,17 @@ export function readDoc(raw: unknown): ReadResult {
       if (Object.keys(around).length) part.around = around;
     }
     if (p.unplugged === true && isBoard(def.kind)) part.unplugged = true;
+    const isPin = (x: unknown): x is number =>
+      Number.isInteger(x) && (x as number) >= 1 && (x as number) <= pins.length;
+    const burnt = list(p.burnt).flatMap((b): Burnt[] => {
+      if (!isObject(b) || !isNumber(b.at) || !isNumber(b.made) || (b.pin !== undefined && !isPin(b.pin))) return [];
+      const by = knows(b.by, BURNT_BY) ? (b.by as Burnt['by']) : 'amps';
+      return [
+        carryOver<Burnt>({ by, at: b.at, made: b.made, ...(isPin(b.pin) ? { pin: b.pin } : {}) }, b, KNOWN.burnt),
+      ];
+    });
+    if (burnt.length) part.burnt = burnt.slice(0, pins.length + 1);
+    if (Number.isSafeInteger(p.renewed) && (p.renewed as number) > 0) part.renewed = p.renewed as number;
     parts.push(carryOver(part, p, KNOWN.part));
   }
 
@@ -523,6 +540,7 @@ export function readDoc(raw: unknown): ReadResult {
   if (meters.length) out.meters = meters;
   if (scopes.length) out.scopes = scopes;
   if (generators.length) out.generators = generators;
+  if (doc.burns === true) out.burns = true;
   carryOver(out, doc, KNOWN.doc);
 
   const notes: string[] = [];

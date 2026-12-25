@@ -1,6 +1,7 @@
 // Putting one circuit into another: a saved file added to the desk, or a board copied with everything
 // on it. Everything gets a fresh id, so nothing clashes with what's already there.
 
+import { asNew } from './burnt';
 import { allocId, type CircuitDoc, type HoleRef, type Id } from './circuit';
 
 /** What a merge put on the desk, by kind, with their new ids. */
@@ -18,10 +19,15 @@ const prefixOf = (id: Id): string => /^[a-z]+/i.exec(id)?.[0] ?? 'x';
 /**
  * Adds a copy of everything in `from` to `doc`, moved `dx`, `dz` mm on the desk. Ids are new, and
  * every reference (a pin's board, a rail clipped to its board, a wire's ends) follows its renamed
- * object. The name and memory of `doc` stay as they are.
+ * object. The name and memory of `doc` stay as they are. Whether parts burn out goes by the circuit whose parts were
+ * there first.
  */
 export function mergeInto(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: number): Merged {
   const src = structuredClone(from);
+  if (!doc.parts.length && src.parts.length) {
+    if (src.burns) doc.burns = true;
+    else delete doc.burns;
+  }
   const rename = new Map<Id, Id>();
   const fresh = (id: Id): Id => {
     const to = allocId(doc, prefixOf(id));
@@ -85,7 +91,8 @@ export function mergeInto(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: num
 
 /**
  * A board with everything on it, or several, as a circuit of its own: the rails clipped to them, the parts with
- * every leg in them, the wires with both ends in them, and their probes and notes. Wires off to other boards stay behind.
+ * every leg in them, the wires with both ends in them, and their probes and notes. Wires off to other boards stay behind,
+ * and so does what has burnt out: they're new parts.
  */
 export function boardWithParts(doc: CircuitDoc, ...which: Id[]): CircuitDoc | null {
   const boards = doc.boards.filter((b) => which.includes(b.id) || (b.on && which.includes(b.on)));
@@ -95,8 +102,9 @@ export function boardWithParts(doc: CircuitDoc, ...which: Id[]): CircuitDoc | nu
   return structuredClone({
     version: doc.version,
     boards,
-    parts: doc.parts.filter((p) => p.pins.length > 0 && p.pins.every(on)),
+    parts: doc.parts.filter((p) => p.pins.length > 0 && p.pins.every(on)).map(asNew),
     wires: doc.wires.filter((w) => on(w.a) && on(w.b)),
+    ...(doc.burns ? { burns: true as const } : {}),
     ...(doc.probes?.some((p) => on(p.at)) ? { probes: doc.probes.filter((p) => on(p.at)) } : {}),
     ...(doc.notes?.some((n) => on(n.at)) ? { notes: doc.notes.filter((n) => on(n.at)) } : {}),
     nextId: 1,
@@ -111,7 +119,7 @@ const INSTRUMENTS = ['supplies', 'meters', 'scopes', 'generators'] as const;
  * to say where they were.
  */
 export function partsAlone(doc: CircuitDoc, ids: ReadonlySet<Id>): CircuitDoc {
-  const parts = doc.parts.filter((p) => ids.has(p.id));
+  const parts = doc.parts.filter((p) => ids.has(p.id)).map(asNew);
   const wires = doc.wires.filter((w) => ids.has(w.id));
   const on = new Set([...parts.flatMap((p) => p.pins), ...wires.flatMap((w) => [w.a, w.b])].map((r) => r.board));
   const out: CircuitDoc = {

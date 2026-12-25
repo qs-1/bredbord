@@ -1,6 +1,7 @@
 // The chip on each module (`ModuleDef` in parts.ts), by the part's id.
 
 import type { ChipModel } from '../chips';
+import type { Strain } from '../../limits';
 import { BATTERIES } from '../../batteries';
 import { batteryModel } from './battery';
 import { BME280_MODEL } from './bme280';
@@ -34,15 +35,23 @@ import { TMP36_MODEL } from './tmp36';
 import { USB_SERIAL_MODEL } from './usb-serial';
 import { OSCILLATOR_MODEL } from '../oscillator';
 
+export interface Trouble {
+  message: string;
+  keep?: number;
+  heat?: true;
+  strain?: Strain;
+}
+
 /** What a module's model keeps while it has power (`ChipState.module`). */
 export interface ModuleState {
   /** What it's doing, in a few words for its card: "Turned to 90°". */
   says?(): string;
   /**
    * What's harming it or stopping it, as a problem of the circuit's: null for nothing. `keep` as in `Problem`. One
-   * that's `heat` only counts once it has lasted: a capacitor filling makes no difference to a heatsink.
+   * that's `heat` only counts once it has lasted: a capacitor filling makes no difference to a heatsink. `strain` is
+   * for one that kills it in the end.
    */
-  trouble?(): { message: string; keep?: number; heat?: true } | null;
+  trouble?(): Trouble | null;
   /** The sound it makes, for the speakers. */
   readonly sound?: Sounding;
 }

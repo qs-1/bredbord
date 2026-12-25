@@ -16,10 +16,29 @@ import {
   SEGMENT_PINS,
   speedOf,
   TFT_PINS,
+  type DiodeDef,
   type PartDef,
   type TransistorDef,
   windingOhms,
 } from '../parts';
+import { burntText, isDead, pinIsDead, shortedLegs, tooMuch, type Death } from '../burnt';
+import {
+  BACKWARDS_LIMIT,
+  BASE_LIMIT,
+  COIL_WATTS,
+  KICK_VOLTS,
+  LED_LIMIT,
+  LED_MADE,
+  MAX_OUT_AMPS,
+  MAX_VCC,
+  RAIL_AMPS,
+  RESISTOR_STANDS,
+  REVERSE_LIMIT,
+  SLOWLY,
+  TAKES,
+  wear,
+  type Strain,
+} from '../limits';
 import { decodeBytes, encodeBytes } from '../roms';
 import { soundKey } from '../sounds';
 import { levelsOf, sourcesOf, type Source } from '../sources';
@@ -70,9 +89,15 @@ const G_LED = 1 / 12;
 const MAX_PASSES = 400;
 /** A CPU's bus log keeps about this many cycles; the oldest half goes when it's full. */
 const BUS_LOG_MAX = 8192;
-/** Current at which an LED looks fully bright, and where it would start to burn out. */
+/** Current at which an LED looks fully bright. */
 const LED_FULL = 0.012;
-const LED_LIMIT = 0.045;
+/** What's left of a part that's a short circuit now, siemens. */
+const G_SHORTED = 10;
+/**
+ * How often what's getting too much is looked at, seconds of circuit time. Each look comes a bit sooner or later than
+ * that, so that one in step with a fast PWM doesn't take it for always on or always off.
+ */
+const WEAR_EVERY = 0.05;
 /** Logic inputs switch this far either side of their threshold, so a slow edge can't chatter. */
 const HYSTERESIS = 0.02;
 /** Halfway between high and low for a chip's inputs, volts above its ground: the same for all of them. */
@@ -94,9 +119,6 @@ const NO_SUPPLY = 0.3;
  */
 const TRANSISTOR_JUNCTIONS = { emitter: { vf: 0.65, ohms: 50 }, collector: { vf: 0.58, ohms: 5 } };
 
-/** More than this into a base is one with no resistor to hold it back, amps: nothing here needs a tenth of it. */
-const BASE_LIMIT = 0.2;
-
 /** Whether a push button's contacts chatter as they meet and part, as a real one's do; otherwise it's a clean switch. */
 export const bounces = (part: PartDoc): boolean => PARTS[part.def]?.kind === 'button' && !!((part.state ?? 0) & 1);
 
@@ -111,6 +133,25 @@ function chatterTimes(id: Id, at: number, down: boolean): number[] {
   for (let k = 0; k < times; k++)
     edges.push((t += (k % 2 === (down ? 1 : 0) ? 40 : 90) * 1e-6 * (1 + 6 * some(k + 1))));
   return edges;
+}
+
+/** Adds a diode; returns its index in the network, and that of what conducts backwards in a Zener. */
+function addDiode(net: Network, def: DiodeDef, nets: readonly number[]): { forward: number; back: number } {
+  const forward = net.addDiode(nets[0], nets[1], def.vf, 1 / def.ohms, def.curve && { ...def.curve, volts: 0 });
+  return { forward, back: def.zener ? net.addDiode(nets[1], nets[0], def.zener, 1 / ZENER_OHMS) : -1 };
+}
+
+/** How many of a part's pins lead nowhere inside it any more. */
+const lostPins = (part: PartDoc): number => (isDead(part) ? 0 : (part.burnt?.length ?? 0));
+
+/** The nets of a part's legs, but for those burnt out on their own: each leads to `nowhere`, a net with nothing else on it. */
+const livePins = (part: PartDoc, nets: number[], nowhere: () => number): number[] =>
+  part.burnt ? nets.map((n, i) => (n >= 0 && pinIsDead(part, i + 1) ? nowhere() : n)) : nets;
+
+/** What's left of a dead part: nothing, or a short circuit between two of its legs. */
+function addDead(net: Network, def: PartDef, nets: readonly number[]): void {
+  const legs = shortedLegs(def);
+  if (legs) net.addBranch(nets[legs[0]], nets[legs[1]], G_SHORTED);
 }
 
 /** Adds a transistor (legs emitter, base, collector); returns its index in the network. */
@@ -149,8 +190,7 @@ function addPassive(
       light(net.addDiode(nets[0], nets[1], LED_VF[def.color], G_LED), -1);
       return true;
     case 'diode':
-      net.addDiode(nets[0], nets[1], def.vf, 1 / def.ohms, def.curve && { ...def.curve, volts: 0 });
-      if (def.zener) net.addDiode(nets[1], nets[0], def.zener, 1 / ZENER_OHMS);
+      addDiode(net, def, nets);
       return true;
     case 'pot': {
       const ohms = part.value ?? 1e6;
@@ -274,9 +314,10 @@ export function ohmmeterVolts(
   const partNets = doc.parts.map((p) => p.pins.map(netOf));
   // The meter's own source is one more net, held at its test voltage.
   const src = index.size;
-  const count = src + 1;
+  let count = src + 1;
+  const [first, lost] = [count, doc.parts.reduce((n, p) => n + lostPins(p), 0)];
   const net = new Network(
-    count,
+    first + lost,
     new Map([
       [com, 0],
       [src, source.volts],
@@ -285,8 +326,9 @@ export function ohmmeterVolts(
   net.addBranch(src, v, 1 / source.ohms);
   doc.parts.forEach((part, k) => {
     const def = PARTS[part.def];
-    const nets = partNets[k];
-    if (!def || nets.some((n) => n < 0)) return;
+    if (!def || partNets[k].some((n) => n < 0)) return;
+    if (isDead(part)) return addDead(net, def, partNets[k]);
+    const nets = livePins(part, partNets[k], () => count++);
     if (def.kind === 'transistor') addTransistor(net, def, nets);
     else addPassive(net, part, def, nets, pressed);
   });
@@ -312,23 +354,13 @@ export function ohmmeterVolts(
 /** A potentiometer's track never quite reaches zero ohms at its ends. */
 const POT_END = 0.002;
 /**
- * How many times what it's sold for a resistor burns out at. It stands twice that well enough that people rarely
- * notice, so it isn't said before.
- */
-const RESISTOR_STANDS = 2;
-/** What a small coil's wire stands, watts. */
-const COIL_WATTS = 0.5;
-/**
  * What there is across a coil besides: the little its turns and its core leak, as one resistance. It's all that's in
  * the way of the current when a switch opens, so it says how high the voltage goes. A real one is held back about as
  * much by the capacitance between its turns, some 20 pF.
  */
 const looseOhms = (henries: number): number => Math.sqrt(henries / 20e-12);
-/** More than this from a coil whose current is cut off hurts what's round it, volts. */
-const KICK_VOLTS = 60;
 const kick = (volts: number): string => Number(volts.toPrecision(2)).toLocaleString('en-US');
-/** The most a USB port and a power module give out, amps. */
-const RAIL_AMPS = { usb: 0.5, module: 0.7 };
+const milliamps = (amps: number): string => `${(amps * 1000).toFixed(0)} mA`;
 /**
  * What ties a battery's circuit to the 0 V of another that it only shares a wire with, or that an open switch parts
  * it from: next to nothing, so that it has voltages of its own and no current comes round this way.
@@ -342,37 +374,7 @@ const OVERLOAD_AFTER = 0.3;
 const ZENER_OHMS = 7;
 /** A chip's link between two pins is kept in step this finely: smaller changes, as a share of it, are let be. */
 const JOIN_CLOSE = 1e-3;
-/** Electrolytic capacitors complain past this much reverse voltage. */
-const REVERSE_LIMIT = 1;
-/** Supply voltage past which each family is damaged (absolute maximum ratings). */
-const MAX_VCC: Record<Family, number> = {
-  LS: 7,
-  HC: 7,
-  CMOS: 6.25,
-  NE555: 18,
-  AVR: 6,
-  C02: 7,
-  RP2040: 3.63,
-  ESP32: 3.6,
-  ANALOG: 32,
-};
-/**
- * Current one output pin can take before it's damaged (absolute maximum ratings). 74LS, the memories and
- * the 65C02 give no figure, so they get 100 mA, the top of a 74LS's short-circuit current: an LED straight
- * on one of their outputs is fine, as people often wire them.
- */
-const MAX_OUT_AMPS: Record<Family, number> = {
-  LS: 0.1,
-  HC: 0.025,
-  CMOS: 0.1,
-  NE555: 0.2,
-  AVR: 0.04,
-  C02: 0.1,
-  RP2040: 0.05,
-  ESP32: 0.04,
-  // They hold their current themselves.
-  ANALOG: Infinity,
-};
+
 /** What a chip draws from its supply just being powered, amps. */
 const IDLE_AMPS: Record<Family, number> = {
   LS: 0.008,
@@ -418,7 +420,18 @@ export interface Problem {
   hint?: true;
   /** The wire it's about, if it's about one. */
   wireId?: Id;
+  /** It's too late for this one: it has burnt out and needs replacing, or it has cut out till the power has been off. */
+  gone?: 'burnt' | 'cut';
 }
+
+/** Something in a part that's getting more than it stands, and what to say of it. */
+interface Harm extends Strain {
+  id: Id;
+  message: string;
+  /** It only counts once it has lasted. */
+  lasts?: true;
+}
+const keyOf = ({ id, by, pin }: { id: Id; by: string; pin?: number }): string => `${id}|${by}|${pin ?? ''}`;
 
 export interface SupplyReading {
   volts: number;
@@ -713,6 +726,8 @@ class ChipRun implements ChipIO {
 interface Remembered {
   /** What kind of chip it was: another kind with the same id (a different circuit, put on a desk that's on) starts afresh. */
   model: ChipModel;
+  /** And one put in for a dead one starts afresh too. */
+  renewed: number | undefined;
   state: ChipState;
   drives: Int8Array;
   levels: Uint8Array;
@@ -728,6 +743,8 @@ interface Light {
   diode: number;
   /** Segment of a display (a–g, dp), or -1 for an LED. */
   segment: number;
+  /** The pin that's its alone, if it's one of several. */
+  pin?: number;
 }
 
 /** Where a part keeps what its memory holds with the power off. */
@@ -812,16 +829,32 @@ export class Simulator {
   /** Inductors: `ohms` in the wire, and `loose` in what else there is across it. */
   private coils: { id: Id; index: number; ohms: number; loose: number }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
+  private rectifiers: { id: Id; def: DiodeDef; forward: number; back: number }[] = [];
+  /** Every diode whose current is averaged over time: the lights' first, then both ways of each of those. */
+  private measured: readonly number[] = [];
   private staticProblems: Problem[] = [];
   private resistors: { id: Id; a: number; b: number; ohms: number; watts: number }[] = [];
   private crystals: { a: number; b: number; hz: number }[] = [];
   /** Whether everything is to go by on its wires, for looking at it a moment at a time. */
   private close = false;
   /** Power pins of boards that give only so much, and since when each has given more. */
-  private feeds: { partId: Id; net: number; name: string; amps: number }[] = [];
-  private overSince = new Map<number, number>();
-  /** Since when each part has made more heat than it can get rid of. One switched on for a moment at a time isn't hot. */
-  private hotSince = new Map<Id, number>();
+  private feeds: { partId: Id; pin: number; net: number; name: string; amps: number; cuts: string }[] = [];
+  /** Since when each part has had more than it can take for good. One switched on for a moment at a time isn't hot. */
+  private hotSince = new Map<string, number>();
+
+  // ---- what burns out ----
+
+  /** How much of its life each thing that's getting too much has used up, 0 to 1. */
+  private readonly worn = new Map<string, number>();
+  /** What has cut out, by part and pin, and what's said of it, till the power has been off. */
+  private readonly trips = new Map<string, { id: Id; message: string; at: number }>();
+  /** What has gone since somebody last asked. */
+  private gone: { dead: Death[]; cut: boolean } = { dead: [], cut: false };
+  private burns = false;
+  private wornAt = 0;
+  private wornCharge = new Float64Array(0);
+  private looksAt = Infinity;
+  private looks = 0;
   /** Problems to keep listed, seen since the last rebuild, by part and kind, each at its worst. */
   private kept = new Map<string, { problem: Problem; amount: number }>();
   /**
@@ -871,6 +904,8 @@ export class Simulator {
   reset(): void {
     this.memory.clear();
     this.capVolts.clear();
+    this.worn.clear();
+    this.trips.clear();
     this.net = null;
   }
 
@@ -907,13 +942,30 @@ export class Simulator {
         if (n >= 0 && n < users.length) users[n]++;
       }
 
-    const problems: Problem[] = [];
-    const runs = (part: PartDoc): boolean =>
-      PARTS[part.def]?.kind === 'power' ? !!(on ?? (part.state ?? 0) & 1) : on !== false;
-    // A Nano and a Pico are powered over USB whenever the simulation runs, and their pins power the board.
-    const sources = sourcesOf(doc, conn, runs).filter(
-      (s) => (s.kind !== 'supply' && s.kind !== 'generator') || on !== false,
+    if (on === false) this.trips.clear();
+    for (const [key, { id }] of this.trips) {
+      const part = doc.parts.find((p) => p.id === id);
+      // Plugged in again, its USB is good again.
+      if (!part || (part.unplugged && !key.includes('/'))) this.trips.delete(key);
+    }
+    const problems: Problem[] = doc.parts.flatMap((part) =>
+      (part.burnt ?? []).map((b) => ({
+        partId: part.id,
+        message: burntText(part, b),
+        keep: b.at,
+        gone: 'burnt' as const,
+      })),
     );
+    for (const { id, message, at } of this.trips.values())
+      problems.push({ partId: id, message, keep: at, gone: 'cut' });
+    const runs = (part: PartDoc): boolean =>
+      !isDead(part) &&
+      !this.usbHasCut(part) &&
+      (PARTS[part.def]?.kind === 'power' ? !!(on ?? (part.state ?? 0) & 1) : on !== false);
+    // A Nano and a Pico are powered over USB whenever the simulation runs, and their pins power the board.
+    const sources = sourcesOf(doc, conn, runs)
+      .filter((s) => (s.kind !== 'supply' && s.kind !== 'generator') || on !== false)
+      .map((s) => this.lessCut(s, doc));
     const levels = levelsOf(sources, doc, conn);
     const fixed = new Map([...levels.volts].map(([root, volts]) => [netIndex.get(root)!, volts]));
     this.rails = new Map([...levels.near].map(([root, volts]) => [netIndex.get(root)!, volts]));
@@ -957,12 +1009,13 @@ export class Simulator {
     this.caps = [];
     this.coils = [];
     this.transistors = [];
+    this.rectifiers = [];
+    this.measured = [];
     this.resistors = [];
     this.crystals = [];
     this.feeds = [];
     this.draws = [];
     this.boardOf.clear();
-    this.overSince.clear();
     this.hotSince.clear();
     for (const id of this.nvram.keys()) if (!doc.parts.some((p) => p.id === id)) this.nvram.delete(id);
 
@@ -972,13 +1025,21 @@ export class Simulator {
       this.memory.clear();
       this.capVolts.clear();
       this.coilAmps.clear();
+      this.worn.clear();
       this.resetWindow();
       this.resetEdges(0);
       return;
     }
 
+    // Each pin that's burnt out has a net of its own, with nothing but that pin on it.
+    let nowhere = netIndex.size;
+    const lost = doc.parts.reduce((n, p) => n + lostPins(p), 0);
+    if (lost) {
+      this.users = new Int32Array(nowhere + lost + 1).fill(1, nowhere, nowhere + lost);
+      this.users.set(users.subarray(0, nowhere));
+    }
     // Each inductor has a net of its own inside it, between its winding and that wire's resistance.
-    let inside = netIndex.size;
+    let inside = nowhere + lost;
     const count = inside + doc.parts.filter((p) => PARTS[p.def]?.kind === 'inductor').length;
     const net = (this.net = new Network(count, fixed));
     for (const root of levels.loose) net.setSlot(net.addSlot(netIndex.get(root)!, true), G_LOOSE, 0);
@@ -1003,10 +1064,13 @@ export class Simulator {
     this.watched = Array.from({ length: count }, () => []);
     doc.parts.forEach((part, k) => {
       const def = PARTS[part.def];
-      const nets = partNets[k];
-      if (!def || nets.some((n) => n < 0)) return;
-      const feed = (pin: number, name: string, amps: number): void =>
-        void this.feeds.push({ partId: part.id, net: nets[pin - 1], name, amps });
+      if (!def || partNets[k].some((n) => n < 0)) return;
+      if (isDead(part)) return addDead(net, def, partNets[k]);
+      const nets = livePins(part, partNets[k], () => nowhere++);
+      const feed = (pin: number, name: string, amps: number, cuts: string): void => {
+        if (runs(part) && !this.hasCut(part.id, pin))
+          this.feeds.push({ partId: part.id, pin, net: nets[pin - 1], name, amps, cuts });
+      };
       switch (def.kind) {
         case 'resistor':
           this.resistors.push({ id: part.id, a: nets[0], b: nets[1], ohms: part.value ?? 470, watts: def.watts });
@@ -1014,7 +1078,11 @@ export class Simulator {
           break;
         case 'power':
           for (const side of [0, 1] as const)
-            if (powerSideVolts(part.state, side) !== null) feed(side * 2 + 1, 'the power module', RAIL_AMPS.module);
+            if (powerSideVolts(part.state, side) !== null)
+              feed(side * 2 + 1, 'the power module', RAIL_AMPS.module, side ? 'Its bottom side' : 'Its top side');
+          break;
+        case 'diode':
+          this.rectifiers.push({ id: part.id, def, ...addDiode(net, def, nets) });
           break;
         case 'transistor':
           this.transistors.push({ id: part.id, def, index: addTransistor(net, def, nets) });
@@ -1062,8 +1130,9 @@ export class Simulator {
           const board = BOARDS[def.kind];
           if (part.unplugged) this.addRegulators(part, BOARD_REGULATORS[def.kind], board.gnd, nets);
           else {
-            feed(board.v5, `the ${board.name}’s ${pinOf(board, board.v5)} pin`, RAIL_AMPS.usb);
-            feed(board.v3, `the ${board.name}’s ${pinOf(board, board.v3)} pin`, board.amps3);
+            const [v5, v3] = [pinOf(board, board.v5), pinOf(board, board.v3)];
+            feed(board.v5, `the ${board.name}’s ${v5} pin`, RAIL_AMPS.usb, 'Its USB');
+            feed(board.v3, `the ${board.name}’s ${v3} pin`, board.amps3, `Its ${v3} pin`);
           }
           this.addChip(part, BOARD_MODELS[def.kind]!, nets);
           break;
@@ -1074,8 +1143,9 @@ export class Simulator {
         case 'module': {
           const model = MODULE_MODELS[def.id];
           if (def.id === 'crystal') this.crystals.push({ a: nets[0], b: nets[1], hz: speedOf(part) });
-          if (def.id === 'usb-serial') feed(USB_SERIAL_PIN.vcc, 'the serial adapter’s VCC pin', RAIL_AMPS.usb);
-          if (model) this.addChip(part, model, nets);
+          if (def.id === 'usb-serial')
+            feed(USB_SERIAL_PIN.vcc, 'the serial adapter’s VCC pin', RAIL_AMPS.usb, 'Its USB');
+          if (model && !this.hasCut(part.id)) this.addChip(part, model, nets);
           break;
         }
         case 'lcd': {
@@ -1086,6 +1156,7 @@ export class Simulator {
             id: part.id,
             diode: net.addDiode(nets[anode - 1], nets[cathode - 1], vf, 1 / ohms),
             segment: 0,
+            pin: anode,
           });
           break;
         }
@@ -1095,16 +1166,24 @@ export class Simulator {
             id: part.id,
             diode: net.addDiode(nets[TFT_PINS.led - 1], nets[TFT_PINS.gnd - 1], vf, 1 / ohms),
             segment: 0,
+            pin: TFT_PINS.led,
           });
           this.addChip(part, TFT_MODEL, nets);
           break;
         }
         default:
           addPassive(net, part, def, nets, pressed, (diode, segment) =>
-            this.lights.push({ id: part.id, diode, segment }),
+            this.lights.push({
+              ...{ id: part.id, diode, segment },
+              ...(segment < 0 ? {} : { pin: def.kind === 'display' ? SEGMENT_PINS[segment] : segment + 1 }),
+            }),
           );
       }
     });
+    this.measured = [
+      ...this.lights.map((l) => l.diode),
+      ...this.rectifiers.flatMap(({ forward, back }) => (back < 0 ? [forward] : [forward, back])),
+    ];
     this.contacts = contacts;
     this.chatter();
     // Each meter's current jacks are joined to COM through its shunts, whatever its dial says, and its V jack lets a
@@ -1135,7 +1214,101 @@ export class Simulator {
     this.regulate();
     net.predict(this.time, this.thresholdsOf);
     this.resetWindow();
+    this.startWear();
     this.watcher?.();
+  }
+
+  /** Whether parts burn out from getting too much, rather than only being warned about. */
+  get burning(): boolean {
+    return this.burns;
+  }
+  set burning(on: boolean) {
+    if (on === this.burns) return;
+    this.burns = on;
+    this.worn.clear();
+    if (!on) this.trips.clear();
+    this.startWear();
+  }
+
+  /**
+   * What has burnt out since this was last asked, for the document (`burn`), and whether something has cut out. After
+   * either the circuit is to be put together again.
+   */
+  takeGone(): { dead: Death[]; cut: boolean } {
+    const { gone } = this;
+    this.gone = { dead: [], cut: false };
+    return gone;
+  }
+
+  /** Counts from here on what each part gets. */
+  private startWear(): void {
+    const { net } = this;
+    this.wornAt = this.time;
+    this.wornCharge = net ? Float64Array.from(this.measured, (d) => net.dQ[d]) : new Float64Array(0);
+    this.looks++;
+    this.looksAt = this.time + WEAR_EVERY * (0.5 + ((this.looks * 0.618034) % 1));
+  }
+
+  /** Adds up what the time since the last look has done to what's getting too much. True if something has gone. */
+  private wearOut(): boolean {
+    const net = this.net!;
+    net.advanceTo(this.time);
+    const lasted = this.time - this.wornAt;
+    const amps = (i: number): number => (net.dQ[this.measured[i]] - this.wornCharge[i]) / lasted;
+    const worse = new Set<string>();
+    let gone = false;
+    if (lasted > 0)
+      for (const strain of this.wearing(amps)) {
+        const key = keyOf(strain);
+        worse.add(key);
+        const worn = (this.worn.get(key) ?? 0) + wear(strain) * lasted;
+        this.worn.set(key, worn);
+        if (worn < 1) continue;
+        this.worn.delete(key);
+        gone = true;
+        const { id, by, pin, cuts } = strain;
+        const burnt = { by, at: Number(strain.at.toPrecision(3)), made: strain.made ?? strain.most };
+        if (cuts) {
+          this.trips.set(`${id}|${pin ?? ''}`, {
+            id: this.boardOf.get(id) ?? id,
+            message: `${cuts} has cut out: ${tooMuch(burnt)}. Take something off it, then turn the power off and on.`,
+            at: burnt.at,
+          });
+          this.gone.cut = true;
+        } else
+          this.gone.dead.push({
+            id: this.boardOf.get(id) ?? id,
+            burnt: { ...burnt, ...(pin === undefined ? {} : { pin }) },
+          });
+      }
+    // What has had a rest since cools down again.
+    for (const [key, worn] of this.worn) {
+      if (worse.has(key)) continue;
+      const left = worn - lasted / TAKES;
+      if (left > 0) this.worn.set(key, left);
+      else this.worn.delete(key);
+    }
+    this.startWear();
+    return gone;
+  }
+
+  private hasCut(id: Id, pin?: number): boolean {
+    return this.trips.has(`${id}|${pin ?? ''}`);
+  }
+
+  /** Whether the USB that gives a board or a serial adapter its power has cut out. */
+  private usbHasCut(part: PartDoc): boolean {
+    if (!this.trips.size) return false;
+    const kind = PARTS[part.def]?.kind;
+    if (part.def === 'usb-serial') return this.hasCut(part.id, USB_SERIAL_PIN.vcc);
+    return isBoard(kind) && this.hasCut(part.id, BOARDS[kind].v5);
+  }
+
+  /** A source without those of its pins that have cut out. */
+  private lessCut(source: Source, doc: CircuitDoc): Source {
+    const pins = this.trips.size ? doc.parts.find((p) => p.id === source.id)?.pins : undefined;
+    if (!pins) return source;
+    return { ...source, holds: source.holds.filter(({ at }) => !this.hasCut(source.id, pins.indexOf(at) + 1)) };
   }
 
   /** Holes someone is watching (a probe, a scope's leads): the nets they're on show every edge. */
@@ -1225,7 +1398,20 @@ export class Simulator {
   /** Runs the circuit on by `seconds`, or until the budget runs out. Returns the time actually covered. */
   advance(seconds: number, budget: Budget = {}): number {
     this.lookClosely(false);
-    return this.goOn(seconds, budget);
+    if (!this.burns || !this.net || !(seconds >= 0)) return this.goOn(seconds, budget);
+    // As far as the next look at what's getting too much, and on from there. What has gone comes out of the circuit
+    // before it goes any further.
+    let done = 0;
+    while (seconds - done > 1e-12) {
+      const some = Math.min(seconds - done, Math.max(0, this.looksAt - this.time));
+      const ran = this.goOn(some, budget);
+      done += ran;
+      if (ran < some || budget.stop?.()) return done;
+      if (this.time < this.looksAt - 1e-9) continue;
+      if (this.wearOut()) return done;
+      if (budget.deadline !== undefined && performance.now() > budget.deadline) return done;
+    }
+    return seconds;
   }
 
   private lookClosely(close: boolean): void {
@@ -1304,7 +1490,9 @@ export class Simulator {
   stepToNext(fallback: number): number {
     this.lookClosely(true);
     const next = this.nextEventTime;
-    return this.goOn((next < Infinity ? Math.max(0, next - this.time) : fallback) + 1e-12);
+    const ran = this.goOn((next < Infinity ? Math.max(0, next - this.time) : fallback) + 1e-12);
+    if (this.burns && this.net && this.time >= this.looksAt) this.wearOut();
+    return ran;
   }
 
   /** Whether anything changes as time goes by: something charging, or something about to switch. */
@@ -1400,10 +1588,10 @@ export class Simulator {
     net.advanceTo(this.time);
     const span = this.time - this.windowStart;
     if (span <= 0) return;
-    if (!this.average || this.average.length !== this.lights.length)
-      this.average = new Float64Array(this.lights.length);
-    this.lights.forEach((light, i) => {
-      const q = net.dQ[light.diode];
+    if (!this.average || this.average.length !== this.measured.length)
+      this.average = new Float64Array(this.measured.length);
+    this.measured.forEach((diode, i) => {
+      const q = net.dQ[diode];
       this.average![i] = (q - this.windowCharge[i]) / span;
       this.windowCharge[i] = q;
     });
@@ -1429,8 +1617,9 @@ export class Simulator {
     const amps = new Map<Id, AmpState>();
     const modules = new Map<Id, object>();
     if (net) {
+      const through = (i: number): number => this.average?.[i] ?? net.diodeCurrent(this.measured[i]);
       this.lights.forEach((light, i) => {
-        const current = this.average ? this.average[i] : net.diodeCurrent(light.diode);
+        const current = through(i);
         const reading = {
           current,
           brightness: Math.min(1, (current / LED_FULL) ** 0.55),
@@ -1443,65 +1632,14 @@ export class Simulator {
           list[light.segment] = reading;
         }
       });
-      for (const [id, r] of leds) {
-        if (r.overCurrent)
-          problems.push({
-            partId: id,
-            message: `Too much current: ${(r.current * 1000).toFixed(0)} mA, limit ${LED_LIMIT * 1000} mA.`,
-            keep: r.current,
-          });
-      }
-      const ofModules = new Set(this.chips.flatMap((c) => (c.model.leds ? [c.part.id] : [])));
-      for (const [id, list] of segments) {
-        const worst = Math.max(...list.map((r) => r.current));
-        if (worst > LED_LIMIT)
-          problems.push({
-            partId: id,
-            message: `Too much current in ${ofModules.has(id) ? 'one of its LEDs' : 'a segment'}: ${(worst * 1000).toFixed(0)} mA, limit ${LED_LIMIT * 1000} mA.`,
-            keep: worst,
-          });
-      }
       for (const t of this.transistors) {
         const { base, collector } = net.transistorCurrents(t.index);
-        const reading = { base, collector, overCurrent: collector > t.def.maxAmps };
-        transistors.set(t.id, reading);
-        if (reading.overCurrent) {
-          problems.push({
-            partId: t.id,
-            message: `Too much collector current: ${(collector * 1000).toFixed(0)} mA, limit ${t.def.maxAmps * 1000} mA.`,
-            keep: collector,
-          });
-        }
-        if (base > BASE_LIMIT)
-          problems.push({
-            partId: t.id,
-            message: `Too much base current: ${(base * 1000).toFixed(0)} mA. Put a resistor in line with its base, such as 1 kΩ.`,
-            keep: base,
-          });
+        transistors.set(t.id, { base, collector, overCurrent: collector > t.def.maxAmps });
       }
-      for (const r of this.resistors) {
-        const watts = (net.steady[r.a] - net.steady[r.b]) ** 2 / r.ohms;
-        if (this.staysHot(r.id, watts > RESISTOR_STANDS * r.watts))
-          problems.push({
-            partId: r.id,
-            message: `Too hot: ${watts.toFixed(1)} W in a resistor made for ${formatWatts(r.watts)}.`,
-            keep: watts,
-          });
-      }
-      this.overloads(problems);
-      for (const c of this.caps) {
-        const v = net.capacitorVolts(c.index);
-        capacitors.set(c.id, v);
-        if (c.polarised && v < -REVERSE_LIMIT) {
-          problems.push({ partId: c.id, message: `Reversed: − is ${(-v).toFixed(1)} V above +.`, keep: -v });
-        }
-      }
-      for (const { id, index, ohms, loose } of this.coils) {
-        const amps = net.coilAmps(index);
-        inductors.set(id, amps);
-        const watts = amps ** 2 * ohms;
-        if (this.staysHot(id, watts > COIL_WATTS))
-          problems.push({ partId: id, message: `Too hot: ${watts.toFixed(1)} W in its thin wire.`, keep: watts });
+      for (const c of this.caps) capacitors.set(c.id, net.capacitorVolts(c.index));
+      this.tell(this.harms(through), problems);
+      for (const { id, index, loose } of this.coils) {
+        inductors.set(id, net.coilAmps(index));
         // With nowhere else to go its current makes whatever voltage it takes. A coil that rings with a capacitor
         // has high ones too, but far less for the current in it.
         const peak = net.coilPeak(index);
@@ -1514,35 +1652,6 @@ export class Simulator {
       }
       for (const chip of this.chips)
         if (!this.boardOf.has(chip.part.id)) chips.set(chip.part.id, { powered: chip.powered, problems: [] });
-      for (const chip of this.chips) {
-        const vcc = chip.model.passive ? 0 : net.volts[chip.nets[chip.model.vcc]] - chip.gnd;
-        const limit = chip.model.maxVcc ?? MAX_VCC[chip.model.family];
-        if (chip.powered && vcc > limit) {
-          problems.push({
-            partId: chip.part.id,
-            message: `Supply too high: ${vcc.toFixed(1)} V, limit ${limit} V.`,
-            keep: vcc,
-          });
-        }
-      }
-      // Some boards' pins aren't 5 V tolerant. Only a real voltage counts: a pin joined to nothing has none.
-      for (const chip of this.chips) {
-        const board = boardOf(PARTS[chip.part.def]);
-        if (!chip.powered || !board?.most || chip.model === NANO_MODEL) continue;
-        let worst = { pin: 0, volts: board.most };
-        for (const [i, name] of board.pins.entries()) {
-          if (!board.io.test(name) && !board.reset?.test(name)) continue;
-          const pin = i + 1;
-          const volts = net.volts[chip.nets[pin]] - chip.gnd;
-          if (volts > worst.volts) worst = { pin, volts };
-        }
-        if (worst.pin)
-          problems.push({
-            partId: chip.part.id,
-            message: `Too much voltage: ${worst.volts.toFixed(1)} V on ${pinOf(board, worst.pin)}, limit 3.3 V.`,
-            keep: worst.volts,
-          });
-      }
       for (const s of this.supplies) {
         const reading = {
           volts: s.volts,
@@ -1595,7 +1704,7 @@ export class Simulator {
         if (!module) continue;
         const board = this.boardOf.get(chip.part.id);
         if (!board) modules.set(chip.part.id, module);
-        const { heat, ...trouble } = module.trouble?.() ?? { message: '' };
+        const { heat, strain: _strain, ...trouble } = module.trouble?.() ?? { message: '' };
         if (trouble.message && (this.staysHot(chip.part.id, !!heat) || !heat))
           problems.push({ partId: board ?? chip.part.id, ...trouble });
       }
@@ -1612,18 +1721,7 @@ export class Simulator {
           });
       }
       // Outputs on a rail or fighting each other have a message of their own already.
-      const clashes = this.diagnose(chips, problems);
-      for (const chip of this.chips) {
-        if (!chip.powered) continue;
-        const worst = this.outputAmps(chip, clashes);
-        const limit = MAX_OUT_AMPS[chip.model.family];
-        if (worst.amps > limit)
-          problems.push({
-            partId: chip.part.id,
-            message: `Too much output current: ${(worst.amps * 1000).toFixed(0)} mA on pin ${worst.pin}, limit ${limit * 1000} mA.`,
-            keep: worst.amps,
-          });
-      }
+      this.tell(this.outputs(this.diagnose(chips, problems)), problems);
       if (this.tooFast) problems.push({ message: 'Switching too fast to simulate.' });
       else if (this.oscillating) problems.push({ message: 'Doesn’t settle: a logic loop keeps flipping.' });
       this.keepListed(problems);
@@ -1734,22 +1832,148 @@ export class Simulator {
     return Math.max(0, amps);
   }
 
-  /**
-   * The output pin carrying the most current, once capacitors have charged: the moment a capacitor on an
-   * output charges takes a surge that does a chip no harm.
-   */
-  private outputAmps(chip: ChipRun, skip: ReadonlySet<number>): { pin: number; amps: number } {
-    const steady = this.net!.steady;
-    const { fam } = chip;
-    let worst = { pin: 0, amps: 0 };
-    for (let pin = 1; pin < chip.slots.length; pin++) {
-      const d = chip.drives[pin];
-      if (chip.slots[pin] < 0 || d < 0 || skip.has(chip.nets[pin])) continue;
-      const v = steady[chip.nets[pin]];
-      const amps = d ? (chip.gnd + fam.voh(chip.vcc) - v) / fam.roh : (v - chip.gnd - fam.vol) / fam.rol;
-      if (amps > worst.amps) worst = { pin, amps };
+  /** Lists what's getting too much: of each part and kind of trouble the worst, and heat once it has lasted. */
+  private tell(harms: Iterable<Harm>, problems: Problem[]): void {
+    const worst = new Map<string, Harm>();
+    const hot = new Set<string>();
+    for (const harm of harms) {
+      if (harm.lasts) {
+        hot.add(`~${keyOf(harm)}`);
+        if (!this.staysHot(`~${keyOf(harm)}`, true)) continue;
+      }
+      const kind = `${harm.id}|${harm.message.split(':')[0]}`;
+      if (!(harm.at <= (worst.get(kind)?.at ?? 0))) worst.set(kind, harm);
     }
-    return worst;
+    for (const key of this.hotSince.keys()) if (key[0] === '~' && !hot.has(key)) this.hotSince.delete(key);
+    for (const { id, message, at } of worst.values()) problems.push({ partId: id, message, keep: at });
+  }
+
+  /**
+   * Everything getting more than it stands (see limits.ts), but for what a module says of itself. `through` gives the
+   * current in each diode of `measured`, averaged over as long as there's been to look at it.
+   */
+  private *harms(through: (i: number) => number): Generator<Harm> {
+    const net = this.net!;
+    const ofModules = new Set(this.chips.flatMap((c) => (c.model.leds ? [c.part.id] : [])));
+    for (const [i, { id, segment, pin }] of this.lights.entries()) {
+      const at = through(i);
+      if (!(at > LED_LIMIT)) continue;
+      const which = segment < 0 ? '' : ofModules.has(id) ? ' in one of its LEDs' : ' in a segment';
+      const message = `Too much current${which}: ${milliamps(at)}, limit ${milliamps(LED_LIMIT)}.`;
+      yield { id, by: 'amps', at, most: LED_LIMIT, made: LED_MADE, pin, message };
+    }
+    let next = this.lights.length;
+    for (const { id, def, back } of this.rectifiers) {
+      const [amps, most] = [through(next++), def.maxAmps];
+      if (amps > most) {
+        const shown = amps < 1 ? milliamps(amps) : `${amps.toFixed(1)} A`;
+        const message = `Too much current: ${shown}, limit ${most < 1 ? milliamps(most) : `${most} A`}.`;
+        yield { id, by: 'amps', at: amps, most, lasts: true, message };
+      }
+      if (back < 0) continue;
+      const watts = through(next++) * def.zener!;
+      if (watts > def.watts!) {
+        const message = `Too hot: ${watts.toFixed(1)} W, limit ${def.watts} W. Put more resistance in line.`;
+        yield { id, by: 'watts', at: watts, most: def.watts!, lasts: true, message };
+      }
+    }
+    for (const { id, def, index } of this.transistors) {
+      const { base, collector } = net.transistorCurrents(index);
+      if (collector > def.maxAmps) {
+        const message = `Too much collector current: ${milliamps(collector)}, limit ${milliamps(def.maxAmps)}.`;
+        yield { id, by: 'amps', at: collector, most: def.maxAmps, message };
+      }
+      if (base > BASE_LIMIT) {
+        const message = `Too much base current: ${milliamps(base)}. Put a resistor in line with its base, such as 1 kΩ.`;
+        yield { id, by: 'amps', at: base, most: BASE_LIMIT, pin: 2, message };
+      }
+    }
+    for (const { id, a, b, ohms, watts: made } of this.resistors) {
+      const at = (net.steady[a] - net.steady[b]) ** 2 / ohms;
+      if (!(at > RESISTOR_STANDS * made)) continue;
+      const message = `Too hot: ${at.toFixed(1)} W in a resistor made for ${formatWatts(made)}.`;
+      yield { id, by: 'watts', at, most: RESISTOR_STANDS * made, made, lasts: true, message };
+    }
+    yield* this.overloads();
+    for (const { id, index, polarised } of this.caps) {
+      const at = polarised ? -net.capacitorVolts(index) : 0;
+      if (!(at > REVERSE_LIMIT)) continue;
+      const message = `Reversed: − is ${at.toFixed(1)} V above +.`;
+      yield { id, by: 'reversed', at, most: REVERSE_LIMIT, made: 0, takes: SLOWLY, message };
+    }
+    for (const { id, index, ohms } of this.coils) {
+      const at = net.coilAmps(index) ** 2 * ohms;
+      if (at > COIL_WATTS)
+        yield {
+          id,
+          by: 'watts',
+          at,
+          most: COIL_WATTS,
+          lasts: true,
+          message: `Too hot: ${at.toFixed(1)} W in its thin wire.`,
+        };
+    }
+    for (const chip of this.chips) {
+      if (!chip.powered || chip.model.passive) continue;
+      const { id } = chip.part;
+      const vcc = net.volts[chip.nets[chip.model.vcc]] - chip.gnd;
+      const most = chip.model.maxVcc ?? MAX_VCC[chip.model.family];
+      if (vcc > most)
+        yield { id, by: 'volts', at: vcc, most, message: `Supply too high: ${vcc.toFixed(1)} V, limit ${most} V.` };
+      // Some boards' pins aren't 5 V tolerant. Only a real voltage counts: a pin joined to nothing has none.
+      const board = boardOf(PARTS[chip.part.def]);
+      if (!board?.most) continue;
+      for (const [i, name] of board.pins.entries()) {
+        if (!board.io.test(name) && !board.reset?.test(name)) continue;
+        const at = net.volts[chip.nets[i + 1]] - chip.gnd;
+        if (!(at > board.most)) continue;
+        const message = `Too much voltage: ${at.toFixed(1)} V on ${pinOf(board, i + 1)}, limit 3.3 V.`;
+        yield { id, by: 'volts', at, most: board.most, made: 3.3, pin: i + 1, message };
+      }
+    }
+  }
+
+  /**
+   * Output pins giving more than they can, once capacitors have charged: the moment a capacitor on an output charges
+   * takes a surge that does a chip no harm. Those on the nets in `skip` are left out.
+   */
+  private *outputs(skip?: ReadonlySet<number>): Generator<Harm> {
+    const steady = this.net!.steady;
+    for (const chip of this.chips) {
+      if (!chip.powered) continue;
+      const { fam, part, model } = chip;
+      const most = MAX_OUT_AMPS[model.family];
+      for (let pin = 1; pin < chip.slots.length; pin++) {
+        const d = chip.drives[pin];
+        if (chip.slots[pin] < 0 || d < 0 || skip?.has(chip.nets[pin])) continue;
+        const v = steady[chip.nets[pin]];
+        const at = d ? (chip.gnd + fam.voh(chip.vcc) - v) / fam.roh : (v - chip.gnd - fam.vol) / fam.rol;
+        if (!(at > most)) continue;
+        const message = `Too much output current: ${milliamps(at)} on pin ${pin}, limit ${milliamps(most)}.`;
+        yield { id: part.id, by: 'amps', at, most, pin, takes: SLOWLY, message };
+      }
+    }
+  }
+
+  /** Everything that's being worn out just now. */
+  private *wearing(through: (i: number) => number): Generator<Strain & { id: Id }> {
+    yield* this.harms(through);
+    yield* this.outputs();
+    for (const chip of this.chips) {
+      const { id } = chip.part;
+      const module = chip.powered ? (chip.state?.module as ModuleState | undefined) : undefined;
+      const strain = module?.trouble?.()?.strain;
+      if (strain) yield { id, ...strain };
+      const at = this.backwards(chip);
+      if (at > BACKWARDS_LIMIT) yield { id, by: 'reversed', at, most: BACKWARDS_LIMIT, made: 0 };
+    }
+  }
+
+  /** How far a chip's ground is above its supply, volts: more than nothing is the wrong way round. */
+  private backwards(chip: ChipRun): number {
+    if (chip.powered || chip.model.passive) return 0;
+    const { volts } = this.net!;
+    return volts[chip.nets[chip.model.gnd]] - volts[chip.nets[chip.model.vcc]] || 0;
   }
 
   private waits = false;
@@ -1762,7 +1986,7 @@ export class Simulator {
   }
 
   /** Whether something that's `hot` right now has been since long enough ago to matter. */
-  private staysHot(id: Id, hot: boolean): boolean {
+  private staysHot(id: string, hot: boolean): boolean {
     if (!hot) {
       this.hotSince.delete(id);
       return false;
@@ -1772,25 +1996,16 @@ export class Simulator {
     return this.lasted(since);
   }
 
-  /** Power pins giving more than their board can, for longer than it takes something to start. */
-  private overloads(problems: Problem[]): void {
+  /** Power pins giving more than their board can, which only counts once it's longer than it takes something to start. */
+  private *overloads(): Generator<Harm> {
     const shared = (n: number): boolean =>
       this.feeds.filter((f) => f.net === n).length + this.supplies.filter((s) => s.plus === n).length > 1;
-    for (const { partId, net, name, amps } of this.feeds) {
-      const now = shared(net) ? 0 : this.supplyCurrent(net, true);
-      if (!(now > amps)) {
-        this.overSince.delete(net);
-        continue;
-      }
-      const since = this.overSince.get(net) ?? this.time;
-      this.overSince.set(net, since);
-      if (!this.lasted(since)) continue;
-      const shown = now < 1 ? `${(now * 1000).toFixed(0)} mA` : `${now.toFixed(1)} A`;
-      problems.push({
-        partId,
-        message: `Too much current from ${name}: ${shown}, limit ${amps * 1000} mA.`,
-        keep: now,
-      });
+    for (const { partId: id, pin, net, name, amps: most, cuts } of this.feeds) {
+      const at = shared(net) ? 0 : this.supplyCurrent(net, true);
+      if (!(at > most)) continue;
+      const shown = at < 1 ? milliamps(at) : `${at.toFixed(1)} A`;
+      const message = `Too much current from ${name}: ${shown}, limit ${most * 1000} mA.`;
+      yield { id, by: 'amps', at, most, pin, cuts, lasts: true, message };
     }
   }
 
@@ -1854,6 +2069,7 @@ export class Simulator {
     for (const pin of grounds.slice(1)) this.net!.addBranch(nets[grounds[0] - 1], nets[pin - 1], G_CONTACT);
     models.forEach((model, i) => {
       const id = `${part.id}/regulator ${i + 1}`;
+      if (this.hasCut(id)) return;
       this.boardOf.set(id, part.id);
       this.addChip({ ...part, id }, model, nets);
     });
@@ -1885,10 +2101,11 @@ export class Simulator {
         id: part.id,
         diode: net.addDiode(chip.nets[anode], chip.nets[cathode], vf, 1 / ohms),
         segment,
+        pin: model.leds!.every((l) => l.anode === anode) ? cathode : anode,
       }),
     );
     const remembered = this.memory.get(part.id);
-    if (remembered?.model === model) {
+    if (remembered?.model === model && remembered.renewed === part.renewed) {
       chip.powered = true;
       chip.state = remembered.state;
       chip.drives.set(remembered.drives);
@@ -2241,6 +2458,7 @@ export class Simulator {
       if (chip.powered && chip.state) {
         this.memory.set(chip.part.id, {
           model: chip.model,
+          renewed: chip.part.renewed,
           state: chip.state,
           drives: chip.drives.slice(),
           levels: chip.levels.slice(),
@@ -2255,7 +2473,7 @@ export class Simulator {
 
   private resetWindow(): void {
     this.windowStart = this.time;
-    this.windowCharge = new Float64Array(this.lights.length);
+    this.windowCharge = new Float64Array(this.measured.length);
     this.average = null;
   }
 
@@ -2532,6 +2750,8 @@ export class Simulator {
       const reading = readings.get(chip.part.id);
       if (!reading) continue;
       const board = boardOf(def);
+      // Its USB has cut out, which has been said.
+      if (!chip.powered && problems.some((p) => p.partId === chip.part.id && p.gone === 'cut')) continue;
       if (!chip.powered && chip.part.unplugged && board) {
         // What's wrong with what it's given has been said.
         if (problems.some((p) => p.partId === chip.part.id)) continue;
@@ -2565,6 +2785,7 @@ export class Simulator {
             chip.drives[pin] < 0 &&
             !Number.isFinite(volts[chip.nets[pin]]) &&
             !chip.model.spare?.includes(pin) &&
+            !pinIsDead(chip.part, pin) &&
             !this.canDrive(chip.nets[pin], chip),
         );
         if (floating.length) {

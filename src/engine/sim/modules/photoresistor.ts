@@ -7,7 +7,8 @@
 import { formatOhms } from '../../parts';
 import type { ChipIO, ChipModel } from '../chips';
 import { Around } from './around';
-import type { ModuleState } from './index';
+import { PHOTORESISTOR_WATTS } from '../../limits';
+import type { ModuleState, Trouble } from './index';
 
 const DARK = 1e6;
 const AT_10_LUX = 10e3;
@@ -18,8 +19,6 @@ const LAMP_OFF = 0.01;
 const LAG = 25e-3;
 const STEP = 2e-3;
 const NEAR = 0.003;
-/** The heat it stands, watts. */
-const MOST = 0.1;
 
 let lampOff = false;
 /** Whether the lamp over the desk is on. The circuit has to be put together again for it to show. */
@@ -34,9 +33,13 @@ const conducts = (lux: number): number => 1 / DARK + (lux / 10) ** GAMMA / AT_10
 export const roughly = (ohms: number): string => formatOhms(Number(ohms.toPrecision(3)));
 
 /** What's wrong with a sensor that's a resistance and gets `watts` of heat, where it stands `most`. */
-export const cooked = (watts: number, most: number): { message: string; keep: number } | null =>
+export const cooked = (watts: number, most: number): Trouble | null =>
   watts > most * 1.05
-    ? { message: `Too hot: ${watts.toFixed(2)} W, limit ${most} W. Put more resistance with it.`, keep: watts }
+    ? {
+        message: `Too hot: ${watts.toFixed(2)} W, limit ${most} W. Put more resistance with it.`,
+        keep: watts,
+        strain: { by: 'watts', at: watts, most },
+      }
     : null;
 
 /** The heat in a link of `siemens` between its two pins. */
@@ -67,8 +70,8 @@ class Photoresistor implements ModuleState {
     const lux = `${Number(this.lux.toPrecision(2)).toLocaleString('en')} lux`;
     return `${roughly(1 / this.siemens)}, ${lux}${lampOff ? ' with the lamp off' : ''}`;
   }
-  trouble(): { message: string; keep: number } | null {
-    return cooked(this.watts, MOST);
+  trouble(): Trouble | null {
+    return cooked(this.watts, PHOTORESISTOR_WATTS);
   }
 }
 

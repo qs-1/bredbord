@@ -42,6 +42,7 @@ import type { Store } from '../app/store';
 import { programmable } from '../code/programs';
 import type { Switching } from '../app/simulation';
 import { readSound } from '../app/sound-file';
+import { burntParts, burntText, isDead } from '../engine/burnt';
 import { generatorWave } from '../app/tools/edits';
 import { describeSwitching } from '../app/tools/describe';
 import {
@@ -335,7 +336,8 @@ export class Inspector {
         // What a Pico runs isn't in the document, and Doom's details come once it's loaded.
         const runs =
           PARTS[part.def]?.kind === 'pico' ? `${sim.picoFirmwareName(part.id)}|${sim.picoProgram(part.id)?.name}` : '';
-        return `part|${JSON.stringify(shape)}|${live}|${sim.isOn}|${runs}`;
+        const others = part.burnt ? burntParts(doc).length > 1 : false;
+        return `part|${JSON.stringify(shape)}|${live}|${sim.isOn}|${runs}|${others}`;
       }
     }
   }
@@ -585,12 +587,30 @@ export class Inspector {
     this.troubles(id, card);
   }
 
-  /** What the simulator finds wrong with a part or a bench supply. */
+  /** What the simulator finds wrong with a part or a bench supply, and what has burnt out in it, power on or off. */
   private troubles(id: Id, card: Card): void {
-    const { sim } = this.deps;
-    card.warnings(() =>
-      sim.result.live ? sim.result.problems.filter((p) => p.partId === id).map((p) => p.message) : [],
-    );
+    const { sim, store, tools } = this.deps;
+    const part = store.doc.parts.find((p) => p.id === id);
+    const burnt = part?.burnt?.map((b) => burntText(part, b)) ?? [];
+    card.warnings(() => {
+      const { live, problems } = sim.result;
+      const others = problems.filter((p) => p.partId === id && p.gone !== 'burnt' && (live || (sim.isOn && p.gone)));
+      return [...burnt, ...others.map((p) => p.message)];
+    });
+    if (!burnt.length || tools.playOnly) return;
+    const acts = el('div', 'grp cardgrp');
+    const one = el('button', '', 'Put in a new one');
+    one.dataset.tip = 'A new part here, set the same';
+    one.dataset.key = 'B';
+    one.addEventListener('click', () => tools.replaceBurnt(id));
+    acts.append(one);
+    if (burntParts(store.doc).length > 1) {
+      const all = el('button', '', 'Replace all');
+      all.dataset.tip = 'New parts for all that are burnt out';
+      all.addEventListener('click', () => tools.replaceBurnt());
+      acts.append(all);
+    }
+    card.body.append(acts);
   }
 
   private generatorCard(id: Id, card: Card): void {
@@ -1073,6 +1093,7 @@ export class Inspector {
         if (part) {
           this.cable(part, card, '5 V on its 5V pin');
           this.doing(part.id, card);
+          this.resetButton(part.id, card);
           this.wifi(part.id, card);
         }
         card.fold('Pins', (into) =>
@@ -1388,6 +1409,20 @@ export class Inspector {
     card.reading('Doing', () => (sim.isOn ? sim.boardStatus(id) || 'Starting' : 'Nothing, the power is off'));
   }
 
+  /** The reset button that's on the board too, for one that's hard to hit. */
+  private resetButton(id: Id, card: Card): void {
+    const { sim } = this.deps;
+    const acts = el('div', 'grp cardgrp');
+    const reset = el('button', '', 'Reset');
+    reset.dataset.tip = 'Start its program again, as the button on it does';
+    reset.addEventListener('click', () => sim.restart(id));
+    const update = (): void => void (reset.disabled = !sim.isOn);
+    update();
+    card.live(update);
+    acts.append(reset);
+    card.body.append(acts);
+  }
+
   /** The network it can join, and the page it serves there. */
   private wifi(id: Id, card: Card): void {
     const { sim, openPage } = this.deps;
@@ -1467,11 +1502,13 @@ export class Inspector {
     card.reading('Doing', () => {
       if (!sim.isOn) return 'Nothing, the power is off';
       const mcu = sim.result.mcus.get(part.id);
+      if (isDead(part)) return 'Nothing, it’s burnt out';
       if (!mcu) return 'Starting';
       if (mcu.progress === undefined) return 'Running';
       if (mcu.progress >= 1) return 'Done';
       return `${sketch.usesImage ? 'Programming' : 'Reading'}, ${Math.floor(mcu.progress * 100)} %`;
     });
+    this.resetButton(part.id, card);
   }
 
   /** A potentiometer's knob as a slider, following the knob when it's turned on the board. */

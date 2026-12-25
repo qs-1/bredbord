@@ -4,7 +4,8 @@
 // curve is followed by its tangent where it's at, so the circuit round it settles in a few steps.
 
 import type { ChipIO, ChipModel, ChipState } from '../chips';
-import type { ModuleState } from './index';
+import { BARE_WATTS } from '../../limits';
+import type { ModuleState, Trouble } from './index';
 
 // ---- IRLZ44N: gate, drain, source ----
 
@@ -18,8 +19,17 @@ const LEAK = 1e-9;
 /** Volts from gate to source, and shares of how far that's past VTH from drain to source, to look at it again at. */
 const GATES = [1.7, 1.75, 1.8, 1.9, 2, 2.2, 2.5, 3, 4];
 const DRAINS = [1, 0.5, 0.25, 0.1, 0.03, 0.01];
-/** The heat a TO-220 gets rid of with nothing bolted to it, watts. */
-const BARE_WATTS = 2.5;
+
+/** One in a TO-220 that's making more heat than that gets rid of. */
+const tooHot = (watts: number, cuts?: string): Trouble | null =>
+  watts <= BARE_WATTS
+    ? null
+    : {
+        message: `Too hot: ${watts.toFixed(1)} W, limit ${BARE_WATTS} W without a heatsink.`,
+        keep: watts,
+        heat: true,
+        strain: { by: 'watts', at: watts, most: BARE_WATTS, ...(cuts ? { cuts } : {}) },
+      };
 
 class Mosfet implements ModuleState {
   /** Gate to source, volts: with nothing on the gate it stays as it was, since nothing drains it. */
@@ -37,11 +47,8 @@ class Mosfet implements ModuleState {
     if (this.vgs <= VTH) return 'Off';
     return this.volts < 0.3 ? 'On' : 'Partly on';
   }
-  trouble(): { message: string; keep: number; heat: true } | null {
-    const watts = Math.abs(this.volts * this.amps);
-    if (watts <= BARE_WATTS) return null;
-    const message = `Too hot: ${watts.toFixed(1)} W, limit ${BARE_WATTS} W without a heatsink.`;
-    return { message, keep: watts, heat: true };
+  trouble(): Trouble | null {
+    return tooHot(Math.abs(this.volts * this.amps));
   }
 }
 
@@ -125,11 +132,8 @@ export class Regulator implements ModuleState {
     if (this.state === 'low') return `Input too low: giving ${this.vout.toFixed(1)} V`;
     return `Giving ${this.vout.toFixed(1)} V, ${(this.amps * 1000).toFixed(0)} mA`;
   }
-  trouble(): { message: string; keep: number; heat: true } | null {
-    const watts = (this.vin - this.vout) * this.amps;
-    if (watts <= BARE_WATTS) return null;
-    const message = `Too hot: ${watts.toFixed(1)} W, limit ${BARE_WATTS} W without a heatsink.`;
-    return { message, keep: watts, heat: true };
+  trouble(): Trouble | null {
+    return tooHot((this.vin - this.vout) * this.amps, 'It');
   }
 }
 

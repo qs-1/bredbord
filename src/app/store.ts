@@ -173,11 +173,16 @@ export class Store {
 }
 
 /**
- * Carries switch, knob and power positions, what memories hold and the programs put in parts over from
- * the current document into one from the history: undo takes back edits, not things the circuit or its
+ * Carries switch, knob and power positions, what memories hold, the programs put in parts and what has burnt out
+ * over from the current document into one from the history: undo takes back edits, not things the circuit or its
  * user did with it.
  */
 function keepSwitches(current: CircuitDoc, target: CircuitDoc): CircuitDoc {
+  // Whether parts burn out is a setting of the circuit, which starts when its first part goes on.
+  if (current.parts.length && target.parts.length) {
+    if (current.burns) target.burns = true;
+    else delete target.burns;
+  }
   const parts = new Map(current.parts.map((p) => [p.id, p]));
   for (const p of target.parts) {
     const now = parts.get(p.id);
@@ -186,6 +191,10 @@ function keepSwitches(current: CircuitDoc, target: CircuitDoc): CircuitDoc {
     for (const field of ['data', 'eeprom', 'source', 'firmware', 'firmwareName'] as const)
       if (now[field] === undefined) delete p[field];
       else p[field] = now[field];
+    // Another one put in for it since, or not yet: this is that one, as it was.
+    if (now.renewed !== p.renewed) continue;
+    if (now.burnt) p.burnt = now.burnt;
+    else delete p.burnt;
   }
   return target;
 }

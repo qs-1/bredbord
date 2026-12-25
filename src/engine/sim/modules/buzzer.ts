@@ -4,7 +4,8 @@
 
 import type { ChipIO, ChipModel } from '../chips';
 import { Voice, VOICE_HZ } from '../sound';
-import type { ModuleState } from './index';
+import { BUZZER_VOLTS } from '../../limits';
+import type { ModuleState, Trouble } from './index';
 
 const [PLUS, MINUS] = [1, 2];
 /** How loud they get, against an amplifier's full 1. */
@@ -22,7 +23,6 @@ const across = (io: ChipIO): number => {
 /** What its oscillator needs before it starts, volts, and what it's made for. */
 const STARTS = 1.6;
 const RATED = 5;
-const MOST = 8;
 const BEEP_HZ = 2300;
 
 export class ActiveBuzzer implements ModuleState {
@@ -58,9 +58,13 @@ export class ActiveBuzzer implements ModuleState {
   says(): string {
     return this.beeping ? 'Beeping' : 'Quiet';
   }
-  trouble(): { message: string; keep?: number } | null {
-    if (this.volts > MOST)
-      return { message: `Too much voltage: ${this.volts.toFixed(1)} V, limit ${MOST} V.`, keep: this.volts };
+  trouble(): Trouble | null {
+    if (this.volts > BUZZER_VOLTS)
+      return {
+        message: `Too much voltage: ${this.volts.toFixed(1)} V, limit ${BUZZER_VOLTS} V.`,
+        keep: this.volts,
+        strain: { by: 'volts', at: this.volts, most: BUZZER_VOLTS },
+      };
     if (this.volts < -STARTS) return { message: 'Backwards: its + leg goes to the higher voltage.' };
     return null;
   }

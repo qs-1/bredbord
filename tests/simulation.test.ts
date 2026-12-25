@@ -13,6 +13,9 @@ import type { ScopeShown } from '../src/view/scope';
 import type { View } from '../src/view/view';
 import { Bench, h, pinHole, rail, railNear, sameStrip } from './helpers/bench';
 
+const pops = vi.hoisted(() => ({ playPop: vi.fn() }));
+vi.mock('../src/app/pop', () => pops);
+
 /** The desk's running circuit, with nothing drawn: what's drawn is only asked where things are. */
 function desk(doc: CircuitDoc): {
   store: Store;
@@ -21,11 +24,15 @@ function desk(doc: CircuitDoc): {
   carry: (id: string | null) => void;
   /** What each scope was last given to show. */
   shown: Map<string, ScopeShown>;
+  /** Where smoke has gone up. */
+  smoke: THREE.Vector3[];
 } {
   const store = new Store(doc);
   let hidden: string | null = null;
   const shown = new Map<string, ScopeShown>();
+  const smoke: THREE.Vector3[] = [];
   const sync = {
+    burntAt: () => new THREE.Vector3(1, 2, 3),
     connectivity: new Connectivity(store.doc),
     layoutVersion: 0,
     onHiddenChange: null as (() => void) | null,
@@ -42,12 +49,14 @@ function desk(doc: CircuitDoc): {
     stats: { lastRender: 0, took: 0 },
     invalidate: () => {},
     onLamp: () => {},
+    puff: (at: THREE.Vector3) => void smoke.push(at),
   } as unknown as View;
   const sim = new Simulation(store, sync as unknown as SceneSync, view);
   return {
     store,
     sim,
     shown,
+    smoke,
     carry: (id) => {
       hidden = id;
       sync.onHiddenChange!();
@@ -378,6 +387,82 @@ describe('the running circuit on the desk', () => {
     store.replace(with28C16(55));
     wait(1);
     expect(first()).toBe(55);
+  });
+
+  describe('with a part that gets too much', () => {
+    /** An LED straight across 5 V. */
+    const over = (burns = true) => {
+      const { doc } = new Bench()
+        .wire(rail('T+', 9), 'b10')
+        .part('led', 'led-red', ['a10', 'a11'])
+        .wire('b11', rail('T-', 14));
+      if (burns) doc.burns = true;
+      pops.playPop.mockClear();
+      const all = desk(doc);
+      return { ...all, burnt: () => !!all.store.doc.parts.find((p) => p.id === 'led')!.burnt };
+    };
+
+    it('has it burn out with one pop and one puff, and goes on without it', () => {
+      const { sim, smoke, burnt } = over();
+      const told = vi.fn();
+      sim.onBurn(told);
+      sim.canBurn = true;
+      sim.setRunning(true);
+      wait(1);
+      expect(burnt()).toBe(true);
+      expect(told).toHaveBeenCalledTimes(1);
+      expect(smoke).toHaveLength(1);
+      expect(pops.playPop).toHaveBeenCalledTimes(1);
+      expect(sim.isPaused).toBe(false);
+      const at = sim.time;
+      wait(1);
+      // One frame after another still, not two for each from then on.
+      expect(sim.time - at).toBeGreaterThan(0.8);
+      expect(sim.time - at).toBeLessThan(1.1);
+      // Why nothing lights is said once, without hints on top.
+      wait(HINT_AFTER / 1000 + 1);
+      expect(sim.result.problems.map((p) => p.gone)).toEqual(['burnt']);
+    });
+
+    it('stops there if it’s to, and only then', () => {
+      const { sim, burnt } = over();
+      sim.canBurn = true;
+      sim.pauseOnBurn = true;
+      sim.setRunning(true);
+      wait(1);
+      expect(burnt()).toBe(true);
+      expect(sim.isPaused).toBe(true);
+      const at = sim.time;
+      wait(1);
+      expect(sim.time).toBe(at);
+      sim.setPaused(false);
+      wait(1);
+      expect(sim.time).toBeGreaterThan(at);
+    });
+
+    it('leaves it be with the setting off, and in a circuit from before, till that has it turned on', () => {
+      const off = over();
+      off.sim.setRunning(true);
+      wait(3);
+      expect(off.burnt()).toBe(false);
+
+      const old = over(false);
+      old.sim.canBurn = true;
+      old.sim.setRunning(true);
+      wait(3);
+      expect(old.burnt()).toBe(false);
+      expect(old.store.doc.burns).toBeUndefined();
+      expect(old.sim.result.problems[0].message).toMatch(/^Too much current: /);
+      old.sim.setBurning(true);
+      expect(old.store.doc.burns).toBe(true);
+      wait(3);
+      expect(old.burnt()).toBe(true);
+      expect(pops.playPop).toHaveBeenCalledTimes(1);
+      // Turned off, what's dead stays so.
+      old.sim.setBurning(false);
+      expect(old.burnt()).toBe(true);
+      expect(old.sim.burning).toBe(false);
+    });
   });
 
   it('stops at a breakpoint as a loaded TTL output goes high', () => {

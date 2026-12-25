@@ -75,10 +75,21 @@ import { GENERATOR_SIZE, wavesOf } from '../../engine/generator';
 import { SUPPLY_SIZE } from '../../engine/supply';
 import { writeFlag } from '../settings';
 import type { ScreenTag } from '../../ui/tags';
-import { buildPart, buttonCapAt, potKnobAt, powerJumperAt, pushKnobAt, slideLeverAt } from '../../view/components';
+import {
+  buildPart,
+  buttonCapAt,
+  hasReset,
+  potKnobAt,
+  powerJumperAt,
+  pushKnobAt,
+  resetButtonAt,
+  slideLeverAt,
+} from '../../view/components';
 import { facingOf } from '../../view/facing';
 import { STICK } from '../../engine/sim/modules/joystick';
+
 import { moduleControlAt } from '../../view/modules';
+import { burntParts, renew } from '../../engine/burnt';
 import { owned } from '../../view/geometry';
 import { Markers, MAX_PROBES, ProbePins, type MarkerTone } from '../../view/markers';
 import { ghostify } from '../../view/materials';
@@ -105,6 +116,7 @@ import {
 } from './desk';
 import {
   addDeskItem,
+  addParts,
   addSupplyWithLeads,
   applyRailResize,
   boardWouldMove,
@@ -566,6 +578,15 @@ export class Tools {
     return name && `${id}:${name}`;
   }
 
+  /** Whether the pointer is on the reset button of board `id`, if it has one and there's anything to reset. */
+  private onReset(id: Id): boolean {
+    const kind = this.fit.partDef(id)?.kind ?? '';
+    if (!hasReset(kind) || !this.sim.isOn) return false;
+    const pins = this.fit.part(id)?.pins.map((r) => this.sync.holeWorld(r));
+    if (!pins || !pins.every((p) => !!p)) return false;
+    return resetButtonAt(kind, pins as THREE.Vector3[], this.view.rayFrom(this.ndc));
+  }
+
   /** Whether the pointer is on potentiometer `id`'s knob, rather than its body. */
   private onPotKnob(id: Id): boolean {
     const pins = this.fit.part(id)?.pins.map((r) => this.sync.holeWorld(r));
@@ -1007,7 +1028,10 @@ export class Tools {
       this.refresh();
       return;
     }
-    this.updateSelectedPart((part) => (part.def = def.id));
+    this.updateSelectedPart((part) => {
+      part.def = def.id;
+      renew(part);
+    });
   }
 
   /**
@@ -1028,7 +1052,9 @@ export class Tools {
     }
     this.updateSelectedPart((part) => {
       const was = PARTS[part.def];
-      if (was && pinCount(was) === pinCount(def)) part.def = def.id;
+      if (!was || pinCount(was) !== pinCount(def)) return;
+      part.def = def.id;
+      renew(part);
     });
   }
 
@@ -1040,10 +1066,21 @@ export class Tools {
       this.refresh();
       return;
     }
+    // Another value is another part, so one that was burnt out is replaced by it.
     this.updateSelectedPart((part) => {
       part.value = value;
       this.values.set(part.def, value);
+      renew(part);
     });
+  }
+
+  /** B: new parts in place of burnt-out ones, with the same settings: what's selected, if that is one, or all of them. */
+  replaceBurnt(which?: Id): void {
+    if (this.playOnly) return;
+    const burnt = burntParts(this.store.doc).map((p) => p.id);
+    if (!burnt.length) return this.toast('Nothing is burnt out');
+    const ids = which && burnt.includes(which) ? [which] : burnt;
+    this.store.update((doc) => doc.parts.filter((p) => ids.includes(p.id)).forEach(renew));
   }
 
   /** P: start or stop the simulation. */
@@ -1536,9 +1573,7 @@ export class Tools {
       return;
     }
     let items: ItemRef[] = [];
-    this.store.update((doc) => {
-      items = copies.targets.flatMap((t) => pasteInto(doc, clip, t));
-    });
+    this.addParts((doc) => (items = copies.targets.flatMap((t) => pasteInto(doc, clip, t))));
     this.setMode('select');
     this.setGroup(items);
     this.refresh();
@@ -1788,6 +1823,11 @@ export class Tools {
   }
 
   // ---- lookups ----
+
+  /** Puts parts in, as one undo step. */
+  private addParts(add: (doc: CircuitDoc) => void): void {
+    this.store.update((doc) => addParts(doc, this.sim.canBurn, add));
+  }
 
   private updateSelectedPart(change: (part: PartDoc) => void): void {
     const sel = this.selection;
@@ -2256,6 +2296,7 @@ export class Tools {
       }
       return;
     }
+    if (item.kind === 'part' && this.onReset(item.id)) return this.sim.restart(item.id);
     const control = def?.kind === 'module' ? this.moduleControl(item.id) : null;
     if (control) {
       if (this.sim.isHeld(control)) this.sim.unhold(control);
@@ -3034,6 +3075,9 @@ export class Tools {
       case 'r':
         this.rotate();
         return true;
+      case 'b':
+        this.replaceBurnt(this.selection?.id);
+        return true;
       case 'delete':
       case 'backspace':
         if (this.mode === 'wire' && this.bends.length) {
@@ -3308,7 +3352,7 @@ export class Tools {
     const value = this.valueFor(def);
     this.pending = null;
     let id = '';
-    this.store.update(
+    this.addParts(
       (doc) =>
         void doc.parts.push({
           id: (id = allocId(doc, 'p')),
@@ -3787,9 +3831,7 @@ export class Tools {
       return;
     }
     let items: ItemRef[] = [];
-    this.store.update((doc) => {
-      items = pasteInto(doc, clip, t);
-    });
+    this.addParts((doc) => (items = pasteInto(doc, clip, t)));
     this.pasting = null;
     this.setGroup(items);
     this.refresh();
@@ -3997,6 +4039,7 @@ export class Tools {
     const kind = item.kind === 'part' ? this.fit.partDef(item.id)?.kind : undefined;
     if (kind === 'button' && this.onButtonCap(item.id)) return 'pointer';
     if (kind === 'module' && this.moduleControl(item.id)) return 'pointer';
+    if (kind && this.onReset(item.id)) return 'pointer';
     if (kind === 'slide' && this.onSlideLever(item.id)) return 'pointer';
     if (kind === 'pushswitch' && this.onPushKnob(item.id)) return 'pointer';
     if (kind === 'pot' && this.onPotKnob(item.id)) return 'pointer';

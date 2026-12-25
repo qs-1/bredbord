@@ -9,9 +9,10 @@ import register from './examples/4-bit-register.breadboard.json';
 import computerClock from './examples/8-bit-computer-clock.breadboard.json';
 import hello from './examples/6502-hello-world.breadboard.json';
 
+// Nothing in any of them gets more than it stands (tests/examples-last.test.ts), so what's changed in one can burn out.
 const example = (i: number, saved: unknown) => ({
   title: EXAMPLE_LIST[i].title,
-  make: (): CircuitDoc => structuredClone(saved) as CircuitDoc,
+  make: (): CircuitDoc => ({ ...(structuredClone(saved) as CircuitDoc), burns: true }),
 });
 /** One that's fetched when it's opened, so the desk opens no slower for it. */
 const later = (i: number, load: () => Promise<{ default: unknown }>) => ({

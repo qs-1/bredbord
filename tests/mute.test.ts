@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AmpSound, isMuted, setMuted } from '../src/app/pico/host';
+import { playPop } from '../src/app/pop';
 
 let made: FakeContext[] = [];
 class FakeContext {
@@ -52,4 +53,27 @@ it('makes no sound while it’s muted, and goes on once it isn’t', () => {
   sound.play(SOME, 48_000);
   expect(made[1].started).toBe(1);
   sound.close();
+});
+
+it('pops once as something burns out, lets go of the speakers after, and never asks for them while muted', async () => {
+  let ended: (() => void) | undefined;
+  class Ending extends FakeContext {
+    override createBufferSource = (): object => ({
+      connect: () => {},
+      start: () => this.started++,
+      set onended(fn: () => void) {
+        ended = fn;
+      },
+    });
+  }
+  vi.stubGlobal('AudioContext', Ending);
+  setMuted(true);
+  playPop();
+  expect(made).toHaveLength(0);
+  setMuted(false);
+  playPop();
+  await Promise.resolve();
+  expect(made.map((c) => c.started)).toEqual([1]);
+  ended!();
+  expect(made[0].state).toBe('closed');
 });

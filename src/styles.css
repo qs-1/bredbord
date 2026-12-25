@@ -2389,6 +2389,21 @@ a.primary {
   display: block;
   font-weight: 500;
 }
+.probrow + .prob,
+.probrow + .probrow {
+  margin-top: 2px;
+}
+.renew {
+  height: 26px;
+  margin: 0 10px 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  font-size: 12.5px;
+}
+.renew:hover {
+  background: var(--raised);
+}
 .prob span {
   display: block;
   color: var(--ink-3);

@@ -44,6 +44,18 @@ import type { DeskTile } from './desk';
 const round1 = (v: number): number => Math.round(v * 10) / 10;
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
+/**
+ * Adds parts with `add`. In a circuit that had none, whether they burn out from now on goes by `burns`: that's one put
+ * together anew, where one that's there already goes on as it was.
+ */
+export function addParts(doc: CircuitDoc, burns: boolean, add: (doc: CircuitDoc) => void): void {
+  const first = !doc.parts.length;
+  add(doc);
+  if (!first || !doc.parts.length) return;
+  if (burns) doc.burns = true;
+  else delete doc.burns;
+}
+
 /** Puts a new board or bench instrument on the desk with its middle at `at`. Returns the instrument, to select. */
 export function addDeskItem(
   doc: CircuitDoc,

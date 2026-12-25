@@ -93,4 +93,27 @@ describe('the problems button', () => {
     list.refresh();
     expect(node('#probs').hidden).toBe(true);
   });
+
+  it('has a button to replace what has burnt out by it, and one for all of it once there’s more', () => {
+    const { doc } = new Bench().part('led', 'led-red', ['a10', 'a11']).part('r', 'resistor', ['b11', 'b14']);
+    const dead = (partId: string): Problem => ({ partId, message: `Burnt out: ${partId}.`, gone: 'burnt' });
+    const sim = { isOn: true, result: { problems: [dead('led')] } };
+    const tools = { select: vi.fn(), replaceBurnt: vi.fn(), playOnly: false };
+    const list = new issues.Issues({ doc } as Store, tools as unknown as Tools, sim as unknown as Simulation);
+    list.refresh();
+    const rows = () => node('#menu-probs').children;
+    expect(rows()).toHaveLength(1);
+    rows()[0].children[1].clicked!();
+    sim.result.problems = [dead('led'), dead('r')];
+    list.refresh();
+    expect(rows()).toHaveLength(3);
+    rows()[2].clicked!();
+    expect(tools.replaceBurnt.mock.calls).toEqual([['led'], [undefined]]);
+    // Where the circuit is only played there's nothing to put in.
+    tools.playOnly = true;
+    sim.result.problems = [dead('r'), dead('led')];
+    list.refresh();
+    expect(rows().map((r) => r.children.length)).toEqual([2, 2]);
+    expect(rows()[0].children[1].clicked).toBe(null);
+  });
 });

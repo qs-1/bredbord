@@ -5,6 +5,7 @@
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
+import type { Id } from '../engine/circuit';
 import { PARTS } from '../engine/parts';
 import type { Problem } from '../engine/sim/simulator';
 import { $, el } from './dom';
@@ -69,9 +70,26 @@ export class Issues {
             this.tools.select({ kind, id }, true);
           });
         else b.disabled = true;
-        return b;
+        if (p.gone !== 'burnt' || this.tools.playOnly) return b;
+        const row = el('div', 'probrow');
+        row.append(b, this.renew('Put in a new one', p.partId));
+        return row;
       }),
     );
+    const burnt = new Set(problems.flatMap((p) => (p.gone === 'burnt' ? [p.partId] : [])));
+    if (burnt.size > 1 && !this.tools.playOnly) this.menu.append(this.renew('Replace all'));
+  }
+
+  /** A button that replaces a burnt-out part, or without one all of them. */
+  private renew(text: string, id?: Id): HTMLElement {
+    const b = el('button', 'renew', text);
+    b.dataset.key = 'B';
+    b.dataset.tip = id ? 'A new part here, set the same' : 'New parts for all that are burnt out';
+    b.addEventListener('click', () => {
+      closeMenus();
+      this.tools.replaceBurnt(id);
+    });
+    return b;
   }
 
   /** The part or wire a problem is about: its reference name and what it is. */

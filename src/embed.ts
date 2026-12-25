@@ -19,12 +19,13 @@ import { Simulation } from './app/simulation';
 import { Store } from './app/store';
 import { Tools } from './app/tools/tools';
 import type { BoardType } from './engine/breadboard';
-import { emptyDoc, WIRE_COLORS, type CircuitDoc, type WireColor } from './engine/circuit';
+import { burntParts, burntText, isDead } from './engine/burnt';
+import { emptyDoc, WIRE_COLORS, type CircuitDoc, type PartDoc, type WireColor } from './engine/circuit';
 import { readDoc } from './engine/document';
 import { defaultValue, displayId, PARTS, type LedColor } from './engine/parts';
 import { readValue, splitValue, VALUE_EXAMPLE } from './engine/values';
 import { LED_COLORS, optionsOf, pinsOf, subtitleOf, valueUnit, type DeskOption, type DeskPins } from './embed-options';
-import { partRef, supplyRef, wireRef } from './ui/refs';
+import { burntNews, partRef, supplyRef, wireRef } from './ui/refs';
 import type { Problem } from './engine/sim/simulator';
 import { PROBE_COLORS } from './view/markers';
 import { applyBench, benchOf } from './embed-bench';
@@ -139,7 +140,12 @@ export type ToDesk =
       wires?: 'tidy' | 'classic';
       /** Nothing on the desk makes a sound. */
       muted?: boolean;
-    };
+      /** Whether parts can burn out, in circuits that have it on (`burns`), and whether time stops when one does. */
+      burnOut?: boolean;
+      pauseOnBurn?: boolean;
+    }
+  /** Has parts burn out in the circuit on the desk, or not; and in new ones. */
+  | { type: 'burns'; on: boolean };
 
 export type FromDesk =
   | { type: 'ready' }
@@ -186,8 +192,10 @@ export type FromDesk =
       about: { text: string; datasheet?: string } | null;
       /** What's wrong with the one selected thing, while the power's on ('' when nothing is). */
       warning: string;
-      /** Everything wrong while the power's on: what, and whose it is ("U2, 74LS173"). */
-      problems: { text: string; owner: string }[];
+      /** Everything wrong while the power's on: what, and whose it is ("U2, 74LS173"). `burnt`: it needs replacing. */
+      problems: { text: string; owner: string; burnt?: true }[];
+      /** Whether parts burn out on this desk: with nothing on it yet, whether they will. */
+      burns: boolean;
       /** Select several is on. */
       selecting: boolean;
       /** There's something to paste. */
@@ -287,6 +295,7 @@ async function start(): Promise<void> {
   else tools.touching = true;
   tools.toast = (text) => post({ type: 'toast', text });
   view.onSlow = () => post({ type: 'slow' });
+  sim.onBurn((dead) => tools.toast(burntNews(store.doc, dead, sim.pauseOnBurn)));
   // Notes on the board: read only in the circuit page's player; in the app, typed into on the desk.
   const notes = new NoteLayer(document.body, view, store, sync, playing);
   notes.toast = tools.toast;
@@ -320,6 +329,7 @@ async function start(): Promise<void> {
     if (kind === 'nano') {
       const mcu = sim.result.mcus.get(id);
       const part = store.doc.parts.find((p) => p.id === id);
+      if (part && isDead(part)) return 'Nothing, it’s burnt out';
       if (!mcu) return 'Starting';
       if (mcu.progress === undefined) return 'Running';
       if (mcu.progress >= 1) return 'Done';
@@ -347,6 +357,13 @@ async function start(): Promise<void> {
     if (partId && doc.supplies?.some((x) => x.id === partId)) return `${supplyRef(doc, partId)}, bench supply`;
     return 'The whole circuit';
   };
+
+  /** What's wrong with one thing. What has burnt out in it is so with the power off too. */
+  const warningOf = (id: string, part: PartDoc | undefined, problems: readonly Problem[]): string =>
+    [
+      ...(part?.burnt?.map((b) => burntText(part, b)) ?? []),
+      ...problems.filter((p) => p.partId === id && p.gone !== 'burnt').map((p) => p.message),
+    ].join('. ');
 
   let last = '';
   /** A card is moving over the desk in the app (its message hush): nothing is sent till it rests. */
@@ -421,17 +438,19 @@ async function start(): Promise<void> {
       code: many === 1 && part ? (programmable(part)?.runs({ store, sim, part }) ?? null) : null,
       terminal: many === 1 && !!part && !!programmable(part)?.terminal,
       knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
-      options: many === 1 ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id))) : [],
+      options:
+        many === 1
+          ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id), burntParts(store.doc).length))
+          : [],
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
       about: many === 1 && part && PARTS[part.def] ? aboutPart(PARTS[part.def]) : null,
-      warning:
-        many === 1 && sel
-          ? problems
-              .filter((p) => p.partId === sel.id)
-              .map((p) => p.message)
-              .join('. ')
-          : '',
-      problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p) })),
+      warning: many === 1 && sel ? warningOf(sel.id, part, problems) : '',
+      problems: problems.map((p) => ({
+        text: p.message,
+        owner: ownerOf(p),
+        ...(p.gone === 'burnt' ? { burnt: true as const } : {}),
+      })),
+      burns: sim.canBurn && (sim.burning || !store.doc.parts.length),
       selecting: tools.selecting,
       canPaste: tools.canPaste,
       copies: tools.puttingCopies ? { grid: tools.copying.grid, most: tools.copying.most } : null,
@@ -609,6 +628,10 @@ async function start(): Promise<void> {
         if (def.kind === 'dipswitch') sim.toggleSwitch(part.id, n);
         else if (((part.state ?? 0) & 1) !== n) sim.toggleSwitch(part.id, 0);
         return;
+      case 'renew':
+        return tools.replaceBurnt(value === 'all' ? undefined : part.id);
+      case 'reset':
+        return sim.restart(part.id);
       case 'jumper0':
       case 'jumper1':
         return sim.setPowerJumper(part.id, id === 'jumper0' ? 0 : 1, n);
@@ -802,9 +825,15 @@ async function start(): Promise<void> {
           setMuted(!!m.muted);
           if (tracesOn) sendTraces();
         }
+        // Played on a page nothing burns out: there'd be no putting in a new one.
+        sim.canBurn = !!m.burnOut && !playing;
+        sim.pauseOnBurn = !!m.pauseOnBurn;
         view.setLow(m.graphics === 'low');
         view.invalidateShadows();
         return;
+      case 'burns':
+        if (!playing) sim.setBurning(m.on);
+        return state();
       case 'option':
         return applyOption(m.id, m.value);
       case 'pin': {

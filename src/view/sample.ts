@@ -9,6 +9,7 @@ import { boardPiece } from './board';
 import { partPieces } from './components';
 import { Glow } from './glow';
 import { LED_HEX } from './materials';
+import { Smoke } from './smoke';
 import { WireLayer } from './wires';
 
 /** Between them these have every material parts are made of. */
@@ -43,7 +44,9 @@ export function sample(): THREE.Group {
     { kind: 'led', size: 5, ...light },
     { kind: 'segment', segment: 0, ...light },
   ]);
+  const smoke = new Smoke();
+  smoke.mesh.visible = true;
   const group = new THREE.Group();
-  group.add(batcher.group, wires.group, glow.group);
+  group.add(batcher.group, wires.group, glow.group, smoke.mesh);
   return group;
 }

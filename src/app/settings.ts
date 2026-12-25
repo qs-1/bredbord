@@ -16,6 +16,8 @@ const KEYS = {
   wheel: 'bredbord/wheel',
   lampOff: 'bredbord/lamp-off',
   muted: 'bredbord/muted',
+  burnOut: 'bredbord/burn-out',
+  pauseOnBurn: 'bredbord/pause-on-burn',
   recentParts: 'breadboard-sim/recent-parts',
   folded: 'breadboard-sim/folded',
   hideWires: 'breadboard-sim/hide-wires',

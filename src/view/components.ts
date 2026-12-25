@@ -47,7 +47,7 @@ import {
   cementTexture,
 } from './textures';
 import type { BoardKind } from '../engine/boards';
-import { ESP32_LIGHTS, esp32Obstacles, esp32Pieces } from './esp32';
+import { ESP32_LIGHTS, ESP32_RESET, esp32Obstacles, esp32Pieces } from './esp32';
 import { moduleAtRest, modulePieces, moduleObstacles } from './modules';
 import { boxObstacle, capsuleObstacle, discObstacle, LEG_REACH, type Obstacle } from './routing';
 import { block, cached, centroid, HOLE_DEPTH, mergeGeometries, midpoint, placement, turned } from './solids';
@@ -1881,6 +1881,22 @@ function nanoParts(): {
       new THREE.CylinderGeometry(0.85, 0.85, 0.7, 16).translate(-3.5, NANO_TOP + 1.95, 0),
     ),
   };
+}
+
+/** Where the reset button is on each board that has one: the middle of its cap in the board's frame, and its reach, mm. */
+const RESETS = {
+  nano: { x: -3.5, y: NANO_TOP + 2.3, z: 0, reach: 1.8 },
+  esp32: ESP32_RESET,
+} as const;
+
+export const hasReset = (kind: string): kind is keyof typeof RESETS => Object.hasOwn(RESETS, kind);
+
+/** Whether `ray` meets the reset button of a board with its pins at `pins`. */
+export function resetButtonAt(kind: keyof typeof RESETS, pins: readonly V[], ray: THREE.Ray): boolean {
+  const { x, y, z, reach } = RESETS[kind];
+  const local = ray.clone().applyMatrix4(placement(pins[0], pins[pins.length / 2 - 1], centroid(pins)).invert());
+  const at = local.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+  return !!at && Math.hypot(at.x - x, at.z - z) < reach;
 }
 
 function nanoPieces(pins: readonly V[]): Piece[] {

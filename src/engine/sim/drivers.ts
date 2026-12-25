@@ -3,7 +3,8 @@
 // it, each with the volts it loses on the way.
 
 import type { ChipIO, ChipModel } from './chips';
-import type { ModuleState } from './modules';
+import { L293D_AMPS, SLOWLY, ULN_AMPS } from '../limits';
+import type { ModuleState, Trouble } from './modules';
 
 /** The most one of a chip's outputs is carrying, amps, and which it is. */
 function worst(io: ChipIO, links: readonly { k: number; pin: number }[]): { amps: number; pin: number } {
@@ -16,13 +17,11 @@ function worst(io: ChipIO, links: readonly { k: number; pin: number }[]): { amps
 }
 
 /** Its limits are what it stands for good: a motor's capacitor filling is over long before it warms. */
-const tooMuch = (
-  { amps, pin }: { amps: number; pin: number },
-  limit: number,
-): { message: string; keep: number; heat: true } => ({
+const tooMuch = ({ amps, pin }: { amps: number; pin: number }, limit: number): Trouble => ({
   message: `Too much output current: ${(amps * 1000).toFixed(0)} mA on pin ${pin}, limit ${limit * 1000} mA.`,
   keep: amps,
   heat: true,
+  strain: { by: 'amps', at: amps, most: limit, pin, takes: SLOWLY },
 });
 
 /** A resistance that says where an output is with nothing on it. */
@@ -41,7 +40,6 @@ const GND = 4;
 /** What its output transistors lose, volts and ohms: 1.4 V at 0.6 A to push, and 1.2 V to pull. */
 const PUSH = { vf: 1, g: 1 / 0.67 };
 const PULL = { vf: 0.8, g: 1 / 0.67 };
-const L293D_AMPS = 0.6;
 
 /** Four links to an output: its push and its pull, and the same two weakly for when it carries nothing. */
 const LINKS = 4;
@@ -53,7 +51,7 @@ const HALF_LINKS = HALVES.flatMap(({ y }, i) => [
 /** What it says about itself while it has power; a chip's card shows problems only. */
 class L293d implements ModuleState {
   io: ChipIO | null = null;
-  trouble(): { message: string; keep?: number; heat?: true } | null {
+  trouble(): Trouble | null {
     const { io } = this;
     if (!io) return null;
     if (!(io.volts(VCC2) > 1) && (io.get(1) || io.get(9)))
@@ -112,11 +110,10 @@ const outOf = (i: number): number => 16 - i;
 const ON = 1.7;
 /** 0.9 V lost at 100 mA and 1.2 V at 350 mA. */
 const SINK = { vf: 0.78, g: 1 / 1.2 };
-const ULN_AMPS = 0.5;
 
 class Uln2003 implements ModuleState {
   io: ChipIO | null = null;
-  trouble(): { message: string; keep?: number; heat?: true } | null {
+  trouble(): Trouble | null {
     const { io } = this;
     if (!io) return null;
     if (!Number.isFinite(io.volts(E)))

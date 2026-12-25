@@ -10,6 +10,7 @@ import { glideAt, glideSpeed, type Glide } from './glide';
 import { Grounding, GROUNDING, groundUniforms } from './grounding';
 import { holeFlat, setHoleDepth } from './holes';
 import { BOARD_LAYER, Lens } from './lens';
+import { Smoke } from './smoke';
 import { LIGHT_DIRECTION } from './materials';
 import { disposeStudio, studio } from './studio';
 import { setTextureLimits } from './textures';
@@ -189,6 +190,7 @@ export class View {
   /** Soft shadows and the LEDs' light, painted ahead; not on the landing page, whose board turns over. */
   private readonly grounding: Grounding | null;
   private readonly lens = new Lens();
+  private readonly smoke = new Smoke();
   private dirty = true;
   private continuous = 0;
   private tween: Tween | null = null;
@@ -293,7 +295,7 @@ export class View {
     }
     const grounding = transparent ? null : new Grounding(r, s, GROUNDING[options.low ? 'low' : 'high']);
     this.grounding = grounding?.works ? grounding : null;
-    s.add(this.world, this.overlay, this.lens.disc);
+    s.add(this.world, this.overlay, this.lens.disc, this.smoke.mesh);
     for (const lit of [this.key, this.hemi]) lit.layers.enable(BOARD_LAYER);
     this.hemi.color.setHex(LAMP_ON.sky);
     this.hemi.groundColor.setHex(LAMP_ON.ground);
@@ -461,6 +463,11 @@ export class View {
       // What went by the view going to 2D and back did so with the camera still over the picture.
       if (!flat) for (const fn of this.cameraListeners) fn();
     }
+  }
+
+  /** A puff of smoke from a spot on the desk, for whoever hasn't asked for less motion. */
+  puff(at: THREE.Vector3): void {
+    if (!lessMotion()) this.smoke.puff(at, this.maxRatio === 1);
   }
 
   /** Ask for a redraw on the next frame. */
@@ -1192,6 +1199,7 @@ export class View {
     // Soft shadows are painted a little each frame; the desk itself waits for the finished picture.
     if (this.grounding?.step(this.scene, { moving, wait: !!this.turning })) this.dirty = true;
     if (this.lens.step(now)) this.dirty = true;
+    if (this.smoke.step(now, this.lamp * this.lamp)) this.dirty = true;
     if (!moving && !this.dirty && this.continuous === 0) return;
     this.dirty = false;
     if (this.onSlow && this.maxRatio > 1) this.watchPace(now, moving);

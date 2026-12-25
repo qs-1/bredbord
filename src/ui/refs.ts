@@ -1,6 +1,7 @@
 // Reference names, as on a schematic: R1, U2, D3, W4, P1. Numbered by the order things were added to
 // the circuit, per letter, so they stay put while the circuit is edited elsewhere.
 
+import type { Death } from '../engine/burnt';
 import type { CircuitDoc } from '../engine/circuit';
 import { PARTS, type PartDef } from '../engine/parts';
 
@@ -130,3 +131,12 @@ export const scopeRef = (doc: CircuitDoc, id: string): string =>
     (doc.scopes ?? []).map((m) => m.id),
     id,
   )}`;
+
+/** "D1 has burnt out", said as it happens. */
+export function burntNews(doc: CircuitDoc, dead: readonly Death[], paused: boolean): string {
+  const [{ id, burnt }] = dead;
+  const others = new Set(dead.map((d) => d.id)).size - 1;
+  const first = `${burnt.pin === undefined ? '' : 'Something in '}${partRef(doc, id)}`;
+  const all = others ? `${first} and ${others === 1 ? 'one other' : `${others} others`} have` : `${first} has`;
+  return `${paused ? 'Paused: ' : ''}${all} burnt out`;
+}

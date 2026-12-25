@@ -307,6 +307,24 @@ circuit changes or the power goes off, so a problem that only happens while a bl
 doesn't flicker. Output and supply currents are judged once capacitors have charged, so the moment
 one charges doesn't count.
 
+**Burning out.** What each part stands is in `src/engine/limits.ts`, but for what's sold by it, which has it with the
+part. A part's `overloads`, or its model's `trouble`, says how much it gets against that, as a `Strain`, and the warnings
+are written from the same figures. With burning out on, the simulator looks every 50 ms or so of circuit time, and at each
+change, and adds up what that costs each part of its life (`wear`): a fifth over is several seconds, ten times over is at
+once, and it recovers when it gets less.
+
+- What goes is noted in the document (`burnt` on the part: the whole of it, or one pin), outside of undo, and the circuit
+  is put together again without it: open, or a short circuit for a diode, a transistor or a MOSFET (`shortedLegs`). It
+  stays so through power, saving and undo (`keepSwitches` in `store.ts`), till `renew` puts a new one in, which counts up
+  `renewed`: that's how undoing that brings the dead one back, and undoing something else doesn't. Copies are new parts.
+- What looks after itself cuts out instead, till the power has been off (`cuts` on a `Strain`): USB ports, the power
+  module's two sides and the regulators. That isn't in the document.
+- `burns` on the circuit says whether its parts can. It's set as the first part goes on an empty desk, and the examples
+  have it. A circuit from before has none, so it runs what it always ran till somebody ticks the setting with it open. The
+  setting itself is the browser's; both have to be on.
+- `Simulation.loseBurnt` does what's seen and heard: the puff (`src/view/smoke.ts`), the pop (`src/app/pop.ts`), the
+  pause. `src/view/burnt.ts` is how a dead part looks. `tests/examples-last.test.ts` runs every example for a minute.
+
 **Hints** (`src/engine/check.ts`) are for a circuit that does nothing with nothing wrong in any part: an
 LED in backwards, a wire one hole off, a rail that isn't connected, an input nothing holds high or low. They're
 listed after the problems once they've held for 2 seconds with the power on, and not while a part or

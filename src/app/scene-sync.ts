@@ -31,6 +31,7 @@ import {
 import { holesOf, isScopeTerminal, SCOPE_SIZE, type ScopeControl } from '../engine/scope';
 import { InstanceBatcher, piecesBounds, type Piece } from '../view/batcher';
 import { boardPiece } from '../view/board';
+import { burntPieces, burntSpot } from '../view/burnt';
 import { partObstacles, partPieces } from '../view/components';
 import type { View } from '../view/view';
 import { SupplyLayer, supplyObstacles, type SupplyKnob } from '../view/supply';
@@ -244,7 +245,8 @@ export class SceneSync {
       };
       const place = `${p.def}|${p.value ?? ''}|${p.state ?? ''}|${world.map((v) => `${v.x.toFixed(2)},${v.z.toFixed(2)}`).join(';')}`;
       covering.push(place);
-      const signature = `${place}|${options.pressed}|${options.held}|${options.facing ?? ''}`;
+      const burnt = p.burnt?.map((b) => b.pin ?? 'all').join() ?? '';
+      const signature = `${place}|${options.pressed}|${options.held}|${options.facing ?? ''}|${burnt}`;
       const old = this.parts.get(p.id);
       const entry =
         old?.signature === signature
@@ -263,7 +265,7 @@ export class SceneSync {
                     .expandByPoint(new THREE.Vector3(o.maxX, o.top, o.maxZ));
               return {
                 signature,
-                pieces,
+                pieces: burntPieces(def, p, pieces, body, world),
                 bounds,
                 outline: outlineBounds(pieces),
                 legs: pieces.filter((p) => !body.includes(p)),
@@ -584,6 +586,15 @@ export class SceneSync {
   /** A part's body, legs left out (they show where it plugs in well enough), for the box drawn round it. */
   partOutline(id: Id): THREE.Box3 | undefined {
     return this.parts.get(id)?.outline.clone();
+  }
+
+  /** Where on a part something has burnt out, all of it or the bit behind one pin: smoke goes up from there. */
+  burntAt(id: Id, pin?: number): THREE.Vector3 | undefined {
+    const entry = this.parts.get(id);
+    const pins = this.store.doc.parts.find((p) => p.id === id)?.pins.map((r) => this.holeWorld(r));
+    if (!entry || !pins || !pins.every((p) => !!p)) return undefined;
+    const body = entry.pieces.filter((p) => !entry.legs.includes(p));
+    return burntSpot(body, pins as THREE.Vector3[], pin);
   }
 
   /** How high what a part stands on is: the breadboard's surface, or the desk's for one lying beside it. */

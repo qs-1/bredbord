@@ -27,6 +27,7 @@ import { ownUf2, PICO_GPIO_PIN, setOwnUf2, setPicoLead } from '../engine/sim/pic
 import type { BoardWeb } from '../engine/sim/esp32/web';
 import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
+import { burn, isDead, type Death } from '../engine/burnt';
 import { Checker, Hints } from '../engine/check';
 import { LOGIC_HIGH, LOGIC_LOW } from '../engine/sim/chips';
 import { electricalKey, memoryField, Simulator, type Problem, type SimResult } from '../engine/sim/simulator';
@@ -50,6 +51,7 @@ import { liveIn } from '../engine/live-in';
 import type { LiveSound } from './live/live';
 import './esp32/host';
 import { AmpSound, isMuted, keyBytes, onPicoProgram, picoProgramOf } from './pico/host';
+import { playPop } from './pop';
 import { LED_HEX } from '../view/materials';
 import type { View } from '../view/view';
 import type { SceneSync } from './scene-sync';
@@ -198,6 +200,10 @@ export class Simulation {
   private readonly between = new Map<string, { a: HoleRef; b: HoleRef; trace: Recording; asked: number }>();
   private hit: BreakHit | null = null;
   private readonly breakListeners = new Set<(hit: BreakHit) => void>();
+  private readonly burnListeners = new Set<(dead: readonly Death[]) => void>();
+  /** The circuit stops where something burns out, to be looked at: a setting. */
+  pauseOnBurn = false;
+  private mayBurn = false;
   private paused = false;
   private readonly listeners = new Set<() => void>();
   private frame = 0;
@@ -270,6 +276,34 @@ export class Simulation {
     this.breakListeners.add(fn);
   }
 
+  /** Called when parts have burnt out. */
+  onBurn(fn: (dead: readonly Death[]) => void): void {
+    this.burnListeners.add(fn);
+  }
+
+  /** Whether parts can burn out at all, which is a setting. A page that doesn't say so has nothing burn. */
+  get canBurn(): boolean {
+    return this.mayBurn;
+  }
+  set canBurn(on: boolean) {
+    this.mayBurn = on;
+    if (this.sim.burning !== this.burning) this.rebuild();
+  }
+
+  /**
+   * Whether they do in this circuit: it has to have it on too. One from before parts could runs what it always ran,
+   * however hard, till somebody turns it on (`setBurning`) or puts it together anew.
+   */
+  get burning(): boolean {
+    return this.mayBurn && !!this.store.doc.burns;
+  }
+
+  /** Has parts burn out in this circuit from here on, and in new ones; or in none. */
+  setBurning(on: boolean): void {
+    this.canBurn = on;
+    if (on && !this.store.doc.burns) this.store.update((doc) => void (doc.burns = true), { history: false });
+  }
+
   /** How much of the time it's asked for the circuit gets through (1 = all of it). */
   get speed(): number {
     return this.pace.speed;
@@ -324,6 +358,7 @@ export class Simulation {
     if (!this.started) return;
     this.paused = true;
     this.sim.stepToNext(STEP_FALLBACK);
+    this.loseBurnt();
     // Stepping onto a breakpoint's edge is the point of stepping, not a reason to stop.
     this.hit = null;
     this.sim.frame();
@@ -380,6 +415,8 @@ export class Simulation {
 
   /** What a Pico or an ESP32 is doing, while the simulation runs. */
   boardStatus(id: Id): string {
+    const part = this.partOf(id);
+    if (this.started && part && isDead(part)) return 'Nothing, it’s burnt out';
     if (!this.started || !this.result.live) return '';
     const mcu = this.result.mcus.get(id);
     if (!mcu) return 'Starting';
@@ -818,7 +855,7 @@ export class Simulation {
       this.sim.takeWrites();
     }
     const key = electricalKey(this.store.doc);
-    if (key === this.built) return this.follow();
+    if (key === this.built && this.sim.burning === this.burning) return this.follow();
     this.sim.forgetReads();
     this.rebuild(key);
   }
@@ -829,8 +866,32 @@ export class Simulation {
     this.scopeNets = [];
     this.meterNets = [];
     this.built = key;
+    this.sim.burning = this.burning;
     this.sim.update(this.store.doc, this.sync.connectivity, this.pressed, this.started);
     this.follow();
+  }
+
+  /** Takes out of the circuit what has just burnt out, or cut out, and lets it be seen and heard. */
+  private loseBurnt(): void {
+    const { dead, cut } = this.sim.takeGone();
+    if (!dead.length) {
+      if (cut) this.rebuild();
+      return;
+    }
+    // It isn't an edit to undo: only a new part undoes it.
+    this.store.update((doc) => burn(doc, dead), { history: false });
+    for (const { id, burnt } of dead) {
+      const at = this.sync.isHidden(id) ? undefined : this.sync.burntAt(id, burnt.pin);
+      if (at) this.view.puff(at);
+    }
+    playPop();
+    if (this.pauseOnBurn) this.setPaused(true);
+    for (const fn of this.burnListeners) fn(dead);
+  }
+
+  /** Has the next frame run the circuit on, if time goes by and nothing has seen to that yet. */
+  private goOn(): void {
+    if (!this.frame && this.clockRuns) this.frame = requestAnimationFrame((t) => this.tick(t));
   }
 
   /** Finds what the probes, scopes and meters are on, and shows how everything stands. */
@@ -865,9 +926,10 @@ export class Simulation {
     if (!this.ticking) {
       // Nothing in the circuit changes by itself, so only the clock moves on.
       this.sim.advance(asked);
+      this.loseBurnt();
       this.pace.restart();
       for (const fn of this.frameListeners) fn();
-      this.frame = requestAnimationFrame((t) => this.tick(t));
+      this.goOn();
       return;
     }
     // What the last tick showed was drawn as this frame began, before the circuit's turn.
@@ -886,6 +948,7 @@ export class Simulation {
     this.hit = null;
     if (hit) this.paused = true;
     else this.pace.ran(asked, done, performance.now() - began, this.timeScale);
+    this.loseBurnt();
     this.saveWrites();
     this.sample();
     if (show || hit) {
@@ -906,7 +969,7 @@ export class Simulation {
       this.pace.restart();
       this.refresh(true);
     }
-    if (this.clockRuns) this.frame = requestAnimationFrame((t) => this.tick(t));
+    this.goOn();
   }
 
   /** Finds the net under each probe again after the circuit changed. */
@@ -1150,6 +1213,12 @@ export class Simulation {
       return;
     }
     if (this.carrying) return;
+    // Something has burnt out or cut out: that's why, and the rest of what isn't working may well be from that.
+    if (result.problems.some((p) => p.gone)) {
+      this.hints.reset();
+      this.tips = [];
+      return;
+    }
     this.checker ??= new Checker(this.store.doc, this.sync.connectivity);
     const now = performance.now();
     const { hints, next } = this.hints.shown(this.checker.hints(result), now);

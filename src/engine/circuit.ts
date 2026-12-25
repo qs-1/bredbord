@@ -71,10 +71,27 @@ export interface PartDoc {
   around?: Record<string, number>;
   /** A microcontroller's USB cable is out: it goes on what's wired to its VIN or VSYS, or to its 5V or 3V3 pin. */
   unplugged?: true;
+  /** What has burnt out in it, if anything has: see burnt.ts. */
+  burnt?: Burnt[];
+  /** How many times it has been replaced with a new one: what tells the part that's dead from the one put in for it. */
+  renewed?: number;
 }
 
-/** What a part holds and how it's set, apart from where it is. */
-export type PartContents = Omit<PartDoc, 'id' | 'def' | 'pins' | 'value'>;
+export const BURNT_BY = ['amps', 'volts', 'watts', 'reversed'] as const;
+
+/** Something that got more than it stands, and is dead for good. */
+export interface Burnt {
+  /** Too much of what; `reversed` is volts the wrong way round. */
+  by: (typeof BURNT_BY)[number];
+  /** How much of it there was, and how much it's made for: amps, volts or watts. */
+  at: number;
+  made: number;
+  /** Only this pin of it, and what's behind that: an output, one of several LEDs, a transistor's base. Unset, all of it. */
+  pin?: number;
+}
+
+/** What a part holds and how it's set, apart from where it is: what a copy of it starts with. */
+export type PartContents = Omit<PartDoc, 'id' | 'def' | 'pins' | 'value' | 'burnt' | 'renewed'>;
 
 /**
  * A bench power supply standing on the desk. Its terminals are holes like any other, named '+' and
@@ -219,6 +236,11 @@ export interface CircuitDoc {
   meters?: MeterDoc[];
   scopes?: ScopeDoc[];
   generators?: GeneratorDoc[];
+  /**
+   * Parts in it burn out when they get more than they stand. Only a circuit put together since they can has this: one
+   * from before goes on as it did.
+   */
+  burns?: true;
   nextId: number;
 }
 

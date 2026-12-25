@@ -142,6 +142,27 @@ function hush(): void {
   speakers = null;
 }
 
+/** Plays one short sound, now, whatever else is playing. Not while it's muted, or before a browser lets the page play. */
+export function playOnce(samples: Float32Array<ArrayBuffer>, hz: number): void {
+  if (muted) return;
+  const ctx = (speakers ??= new AudioContext());
+  const play = (): void => {
+    // Muted meanwhile, or let go of: too late for it.
+    if (ctx !== speakers || ctx.state !== 'running') return;
+    const buffer = ctx.createBuffer(1, samples.length, hz);
+    buffer.copyToChannel(samples, 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    // With nothing else to play, the speakers are let go of after it.
+    source.onended = () => {
+      if (!players && ctx === speakers) hush();
+    };
+    source.start();
+  };
+  ctx.resume().then(play, () => {});
+}
+
 /** What an amplifier or a buzzer plays: chunks laid end to end a little ahead of time, so one that's late leaves no gap. */
 export class AmpSound {
   /** Where the next chunk goes, counted in the speakers' own samples. */

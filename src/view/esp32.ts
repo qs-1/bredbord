@@ -37,6 +37,9 @@ export const ESP32_LIGHTS = {
   led: new THREE.Vector3(11.1, PCB_TOP + 0.3, 4.6),
 } as const;
 
+/** Its EN button, which resets it: the middle of its cap, and how far round that it's pressed, mm. */
+export const ESP32_RESET = { x: 20.7, y: PCB_TOP + 1.75, z: 7.4, reach: 1.9 } as const;
+
 /** The radio module: its own little board, from x0 to the antenna's end, and the can over the chip. */
 const MODULE = { x0: -24, x1: 1.5, half: 9, thick: 0.8 };
 const CAN = { x0: -17.3, x1: 0.4, half: 7.9, height: 2.3 };
@@ -139,7 +142,7 @@ const transistor = (x: number): Smd =>
   });
 
 const PARTS: readonly Smd[] = [
-  button(20.7, 7.4),
+  button(ESP32_RESET.x, ESP32_RESET.z),
   button(20.7, -7.4),
   // The USB chip.
   flatChip([14.6, 0], { size: 5, height: 0.85, pitch: 0.5, sides: 7, pads: 0.7, marks: ['SILABS', 'CP2102', '2041A'] }),

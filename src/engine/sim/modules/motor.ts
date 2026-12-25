@@ -4,7 +4,8 @@
 
 import { aroundOf, PARTS } from '../../parts';
 import type { ChipIO, ChipModel } from '../chips';
-import type { ModuleState } from './index';
+import { MOTOR_TAKES, MOTOR_VOLTS } from '../../limits';
+import type { ModuleState, Trouble } from './index';
 
 const [A, B] = [1, 2];
 export const MOTOR_ID = 'motor-dc';
@@ -21,8 +22,6 @@ const DRAG = (K * 0.025) / 942;
 const INERTIA = 2e-7;
 /** Holding the shaft as hard as can be takes a bit more than it can push at 5 V. */
 const HOLD = K * 0.65;
-/** What it stands, volts. */
-const MOST = 9;
 
 const STEP = 1e-3;
 /** How far its own voltage may run on before the circuit hears of it, and how small a drift is let be, volts. */
@@ -86,10 +85,14 @@ export class Motor implements ModuleState {
     if (!this.still) return 'Starting';
     return this.load > STICKS ? 'Held still' : 'Not enough to turn it';
   }
-  trouble(): { message: string; keep: number } | null {
+  trouble(): Trouble | null {
     const volts = Math.abs(this.volts);
-    return volts > MOST * 1.05
-      ? { message: `Too much voltage: ${volts.toFixed(1)} V, limit ${MOST} V.`, keep: volts }
+    return volts > MOTOR_VOLTS * 1.05
+      ? {
+          message: `Too much voltage: ${volts.toFixed(1)} V, limit ${MOTOR_VOLTS} V.`,
+          keep: volts,
+          strain: { by: 'volts', at: volts, most: MOTOR_VOLTS * 1.05, made: MOTOR_VOLTS, takes: MOTOR_TAKES },
+        }
       : null;
   }
 }

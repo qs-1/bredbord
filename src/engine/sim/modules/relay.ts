@@ -4,7 +4,8 @@
 
 import type { ChipIO, ChipModel } from '../chips';
 import { Voice, VOICE_HZ } from '../sound';
-import type { ModuleState } from './index';
+import { RELAY, SLOWLY } from '../../limits';
+import type { ModuleState, Trouble } from './index';
 
 /** Its pins in the order of the part's: the DIP's 1, 4, 6, 8, 9, 11, 13 and 16. */
 const [COIL_A, COM1, NC1, NO1, NO2, NC2, COM2, COIL_B] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -17,10 +18,8 @@ const DROPS = 0.75;
 /** How quickly the coil's current follows its voltage, and how long the contacts take to cross, seconds. */
 const LAG = 2.5e-3;
 const TRAVEL = { in: 2e-3, out: 1e-3 };
-/** Contacts, siemens; what they carry, amps; and what the coil stands, volts. */
+/** Contacts, siemens. */
 const CLOSED = 20;
-const MOST_AMPS = 2;
-const MOST_VOLTS = 7.5;
 
 export class Relay implements ModuleState {
   readonly sound = new Voice();
@@ -77,13 +76,22 @@ export class Relay implements ModuleState {
   says(): string {
     return this.on ? 'Pulled in: COM to NO' : 'At rest: COM to NC';
   }
-  trouble(): { message: string; keep: number } | null {
+  trouble(): Trouble | null {
+    const { coilVolts, contactAmps } = RELAY;
     const volts = Math.abs(this.volts);
-    if (volts > MOST_VOLTS)
-      return { message: `Too much voltage on its coil: ${volts.toFixed(1)} V, limit ${MOST_VOLTS} V.`, keep: volts };
+    if (volts > coilVolts)
+      return {
+        message: `Too much voltage on its coil: ${volts.toFixed(1)} V, limit ${coilVolts} V.`,
+        keep: volts,
+        strain: { by: 'volts', at: volts, most: coilVolts, takes: SLOWLY },
+      };
     const amps = Math.max(...[1, 2, 3, 4].map((k) => Math.abs(this.io?.amps?.(k) ?? 0)));
-    return amps > MOST_AMPS
-      ? { message: `Too much current through its contacts: ${amps.toFixed(1)} A, limit ${MOST_AMPS} A.`, keep: amps }
+    return amps > contactAmps
+      ? {
+          message: `Too much current through its contacts: ${amps.toFixed(1)} A, limit ${contactAmps} A.`,
+          keep: amps,
+          strain: { by: 'amps', at: amps, most: contactAmps, takes: SLOWLY },
+        }
       : null;
   }
 }
