@@ -1,12 +1,12 @@
 // A circuit's page, /c/<code>: its picture, title, maker, description and parts. Play over the picture
 // runs the circuit in a frame over the whole page (src/play): everything there can be tried and looked at,
-// and nothing changed. /c/<code>?play opens it straight away, and Back comes back here. Below the title: Edit on your own circuit (opens it itself
-// in the simulator) or Remix on someone else's (a credited copy in My circuits), a like with its count,
-// and copy link. The ⋯ menu holds Report (and Hide, for the admin), or on your own circuit who can see
-// it, Duplicate and Delete. The simulator fetches the circuit again by its code, so nothing large goes through the
-// address. Opened from a list (Community, someone's page), ‹ and ›, the arrow keys and a sideways swipe
-// step through it, drawing each circuit in place from the list's own rows (browse.ts). How it all fits
-// together: docs/COMMUNITY.md.
+// and nothing changed. /c/<code>?play opens it straight away, and Back comes back here. Below the title:
+// Edit on your own circuit (opens it itself in the simulator) or Remix on someone else's (a credited copy
+// in My circuits), a like with its count, and copy link. The ⋯ menu holds Report (and Hide, for the admin),
+// or on your own circuit who can see it, Duplicate and Delete. The simulator fetches the circuit again by
+// its code, so nothing large goes through the address. Opened from a list (Community, someone's page),
+// ‹ and ›, the arrow keys and a sideways swipe step through it, drawing each circuit in place from the
+// list's own rows (browse.ts). How it all fits together: docs/COMMUNITY.md.
 //
 // One of your own circuits that isn't shared (private, or kept only in this browser) has its page at
 // /c/?mine=<id>, drawn from this browser: its picture, name, description, parts and Play, with Open in
@@ -128,7 +128,7 @@ function startMine(id: string): void {
     return;
   }
   // Shared: its own link's page, with likes and everything.
-  if (c.remote && c.visibility !== 'me') return location.replace(`/c/${c.remote.code}`);
+  if (c.remote && c.visibility !== 'me') return location.replace(`/c/${c.remote.code}${asksToPlay() ? '?play' : ''}`);
   local = true;
   trail = null;
   draw({
@@ -582,7 +582,7 @@ function ahead(): void {
 function keysAndSwipes(): void {
   const still = (): boolean =>
     !$('page').classList.contains('stepping') ||
-    !!document.querySelector('.player') ||
+    !!playing() ||
     !!document.getElementById('schem') ||
     !!document.querySelector('.modal.open');
   document.addEventListener('keydown', (e) => {
@@ -671,16 +671,28 @@ function playIfAsked(): void {
   if (asksToPlay()) openPlayer();
 }
 
+const playing = (): Element | null => document.querySelector('.player');
+
 window.addEventListener('popstate', () => {
-  if (!asksToPlay()) stopPlayer();
-  else if (current && !document.querySelector('.player')) openPlayer();
+  if (!current) return;
+  // Played, left, and another stepped to: forward again is about the one before, which isn't on the page any more.
+  if (!local && codeFromPath(location.pathname) !== current.link_code) location.reload();
+  else if (!asksToPlay()) stopPlayer();
+  else if (!playing()) openPlayer();
 });
 
 /** Back from the player's own button: the step Play made in the history is used up, if it's there. */
 function leavePlayer(): void {
-  if ((history.state as { bredbord?: string } | null)?.bredbord === 'play') return history.back();
-  history.replaceState(null, '', playAddress(false));
-  stopPlayer();
+  const player = playing();
+  const leave = (): void => {
+    if (!player?.isConnected) return;
+    history.replaceState(null, '', playAddress(false));
+    stopPlayer();
+  };
+  if ((history.state as { bredbord?: string } | null)?.bredbord !== 'play') return leave();
+  history.back();
+  // A page that a board on the desk served has steps of its own in the history, and that was one of them.
+  window.setTimeout(leave, 400);
 }
 
 /** The circuit running over the whole page, in a frame, so that none of the desk is fetched until it's asked for. */
@@ -701,14 +713,22 @@ function openPlayer(): void {
   box.setAttribute('aria-label', about.title);
 
   const send = (m: ToPlayer): void => frame.contentWindow?.postMessage(m, location.origin);
-  const late = window.setTimeout(() => {
+  const isLate = (): void => {
     words.textContent = 'It didn’t load. Check your connection and try again.';
     again.hidden = false;
-  }, PLAYER_MS);
+  };
+  let late = window.setTimeout(isLate, PLAYER_MS);
+  // It says it's ready before it has loaded: loaded and still silent, it's a browser's error page or part of it is missing.
+  frame.addEventListener('load', () => {
+    if (!wait.isConnected) return;
+    window.clearTimeout(late);
+    late = window.setTimeout(isLate, 1000);
+  });
   const onMessage = (e: MessageEvent): void => {
     if (!isFrom(e, frame.contentWindow)) return;
     const m = e.data as FromPlayer;
     if (m.type === 'back') return leavePlayer();
+    if (m.type === 'again') return openPlayer();
     if (m.type !== 'ready') return;
     window.clearTimeout(late);
     wait.remove();

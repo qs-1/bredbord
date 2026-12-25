@@ -29,9 +29,10 @@ function start(): void {
   paintIcons();
   const loading = startLoading();
   const back = (): void => post({ type: 'back' });
+  const again = (): void => post({ type: 'again' });
   document.getElementById('back')!.addEventListener('click', back);
   if (!webglAvailable()) {
-    loading.fail('3d', back);
+    loading.fail('3d', back, again);
     // The page holds a wait over this until it hears from it.
     return post({ type: 'ready' });
   }
@@ -45,7 +46,7 @@ function start(): void {
     if (failed) return;
     failed = true;
     window.clearTimeout(slow);
-    loading.fail(why, back);
+    loading.fail(why, back, again);
   };
 
   let about: PlayedCircuit | null = null;

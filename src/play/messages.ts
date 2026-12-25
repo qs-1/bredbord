@@ -25,7 +25,9 @@ export type FromPlayer =
   /** Its bar shows and it listens: the page sends it the circuit. */
   | { type: 'ready' }
   /** Back to the circuit's page. */
-  | { type: 'back' };
+  | { type: 'back' }
+  /** From the start, in a new frame: with no connection, a frame that loads itself again is a browser's error page. */
+  | { type: 'again' };
 
 /** Whether a message is one of ours: from this site, and from the one window it can come from. */
 export const isFrom = (e: MessageEvent, from: Window | null): boolean =>

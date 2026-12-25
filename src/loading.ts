@@ -39,8 +39,8 @@ export interface Loading {
   /** What's going on, in place of what the page came with. */
   say(words: string): void;
   done(): void;
-  /** `back`: a way out, where the page has one. */
-  fail(why: keyof typeof FAILURES | Failure, back?: () => void): void;
+  /** `back`: a way out, where the page has one. `again`: how it tries again, if not by loading itself again. */
+  fail(why: keyof typeof FAILURES | Failure, back?: () => void, again?: () => void): void;
 }
 
 /** A little seeded random, so the sparks fly the same way each load. */
@@ -209,7 +209,7 @@ export function startLoading(): Loading {
         setTimeout(stop, 400);
       });
     },
-    fail(why, back) {
+    fail(why, back, again = () => location.reload()) {
       stop();
       // The desk can't start at all: the message takes the whole page.
       boot.classList.remove('busy');
@@ -240,7 +240,7 @@ export function startLoading(): Loading {
         acts.append(b);
       };
       if (back) act('btn', 'Back', back);
-      if (!f.final) act('primary', 'Try again', () => location.reload());
+      if (!f.final) act('primary', 'Try again', again);
       box.append(logo, h, p, acts);
       boot.append(box);
       boot.classList.add('show');
