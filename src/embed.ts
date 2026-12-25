@@ -6,10 +6,7 @@
 //   desk → app   ReactNativeWebView.postMessage(`pass`, then JSON of `FromDesk`)
 //
 // Opened in a browser on its own it loads an example, which is how it's tried out without the app.
-//
-// The website's circuit page (/c/<code>) plays a circuit in it too, as /embed/?play inside a frame:
-// run only (see Tools.playOnly), told what to show the same way, and answering its page in
-// postMessage.
+// In the phone version of the website it's in a frame instead, and answers its page in postMessage.
 import { logicLevel } from './engine/sim/chips';
 import './embed.css';
 import { EXAMPLES } from './app/example';
@@ -248,8 +245,6 @@ export type FromDesk =
   | { type: 'escape' };
 
 const host = (window as unknown as { ReactNativeWebView?: { postMessage(data: string): void } }).ReactNativeWebView;
-/** Played on a circuit's page, in a frame: run only, and the page is who it talks to. */
-const playing = new URLSearchParams(location.search).has('play');
 const framed = !host && window.parent !== window;
 /**
  * Said before every message to the app, which holds the page to the first one it hears: Android gives every frame in
@@ -282,13 +277,12 @@ async function start(): Promise<void> {
     state();
   });
   view.coveredBottom = () => page.height;
-  // In the app every press is a finger's, from the first one. Played on a page, it's whatever it is.
-  if (playing) tools.playOnly = true;
-  else tools.touching = true;
+  // In the app every press is a finger's, from the first one.
+  tools.touching = true;
   tools.toast = (text) => post({ type: 'toast', text });
   view.onSlow = () => post({ type: 'slow' });
-  // Notes on the board: read only in the circuit page's player; in the app, typed into on the desk.
-  const notes = new NoteLayer(document.body, view, store, sync, playing);
+  // Notes on the board are typed into on the desk.
+  const notes = new NoteLayer(document.body, view, store, sync);
   notes.toast = tools.toast;
   tools.onNoteAdded = (at) => notes.start(at);
   tools.onToggleNotes = () => notes.toggle();
@@ -542,9 +536,9 @@ async function start(): Promise<void> {
   });
   document.addEventListener('visibilitychange', () => document.hidden && docs.sendNow());
 
-  /** In the app a circuit opens in 2D, the easiest to work in on a phone. Played on a page, in 3D. */
+  /** A circuit opens in 2D, the easiest to work in on a phone. */
   const look = (): void => {
-    view.set2D(!playing, false);
+    view.set2D(true, false);
     view.fit(sync.boardsBox(), false);
   };
 
@@ -780,7 +774,7 @@ async function start(): Promise<void> {
       case 'top':
         return view.set2D(m.on);
       case 'look':
-        tools.playOnly = m.on || playing;
+        tools.playOnly = m.on;
         if (m.on) tools.deselect();
         return state();
       case 'hush':

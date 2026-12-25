@@ -26,7 +26,7 @@ export interface Fact {
 
 /** A terminal on a serial line. */
 export interface TerminalState {
-  /** How fast it's set to go, in baud, and what it can be set to. */
+  /** How fast it's set to go, in baud, and what it can be set to: nothing, where that isn't to be changed. */
   baud: number;
   bauds: readonly number[];
   /** What it shows, or null with the power off: every line there is, and which letter of it the cursor is on. */
@@ -36,6 +36,10 @@ export interface TerminalState {
 }
 
 export interface CodeState {
+  /** To read and to type into, with nothing that changes the program: the circuit is only being played. */
+  readOnly?: true;
+  /** Why there's no code to read, where there's none. */
+  missing?: string;
   /** Which circuit this is about, so code typed for one can't land in the next. */
   circuit: number;
   /** Every part that can be programmed; `part` is the one shown, null when there are none. */

@@ -130,12 +130,14 @@ export class TerminalView {
       this.speeds = speeds;
       const all = bauds.includes(baud) ? bauds : [...bauds, baud].sort((a, b) => a - b);
       this.bauds.replaceChildren(
-        select(
-          all.map((b) => [b, `${b} baud`] as const),
-          baud,
-          (b) => this.send({ do: 'baud', baud: b }),
-          'Speed',
-        ),
+        bauds.length
+          ? select(
+              all.map((b) => [b, `${b} baud`] as const),
+              baud,
+              (b) => this.send({ do: 'baud', baud: b }),
+              'Speed',
+            )
+          : `${baud} baud`,
       );
     }
     setText(this.trouble, trouble);

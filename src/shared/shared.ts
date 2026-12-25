@@ -1,6 +1,6 @@
 // A circuit's page, /c/<code>: its picture, title, maker, description and parts. Play over the picture
-// runs the circuit right there, run only (power, buttons, knobs; nothing can be changed), in the desk
-// on its own (/embed/?play) inside a frame. Below the title: Edit on your own circuit (opens it itself
+// runs the circuit in a frame over the whole page (src/play): everything there can be tried and looked at,
+// and nothing changed. /c/<code>?play opens it straight away, and Back comes back here. Below the title: Edit on your own circuit (opens it itself
 // in the simulator) or Remix on someone else's (a credited copy in My circuits), a like with its count,
 // and copy link. The ⋯ menu holds Report (and Hide, for the admin), or on your own circuit who can see
 // it, Duplicate and Delete. The simulator fetches the circuit again by its code, so nothing large goes through the
@@ -34,6 +34,7 @@ import {
 } from '../app/circuits';
 import { deleteNote } from '../site/my-circuits';
 import { startSync, syncNow } from '../community/sync';
+import { isFrom, type FromPlayer, type PlayedCircuit, type ToPlayer } from '../play/messages';
 import { CircuitsUI } from '../ui/circuits-ui';
 import { readPicture } from '../app/pictures';
 import { boardsOf, downloadPartsCsv } from './bom';
@@ -198,6 +199,7 @@ function startMine(id: string): void {
   startSync();
   paintIcons();
   done();
+  playIfAsked();
 }
 
 /** Your own circuit that isn't shared: Only me once it's in your account, Kept in this browser until then. */
@@ -259,6 +261,7 @@ async function start(): Promise<void> {
   }
   wire();
   done();
+  playIfAsked();
 }
 
 /**
@@ -415,8 +418,10 @@ function forAccount(a: Account): void {
   const go = $<HTMLAnchorElement>('go');
   go.href = `/app/?${mine ? 'edit' : 'remix'}=${encodeURIComponent(current.link_code)}`;
   go.innerHTML = `${iconHTML(mine ? 'edit' : 'remix')}${mine ? 'Edit' : 'Remix'}`;
+  go.dataset.tip = mine ? 'Open it to change it' : 'A copy of your own to change. This one stays as it is';
   moreMenu(current, a);
   paintSeen(mine);
+  tellPlayer();
   $('acts').hidden = false;
   checkLiked(a);
 }
@@ -577,7 +582,7 @@ function ahead(): void {
 function keysAndSwipes(): void {
   const still = (): boolean =>
     !$('page').classList.contains('stepping') ||
-    $('pic').classList.contains('full') ||
+    !!document.querySelector('.player') ||
     !!document.getElementById('schem') ||
     !!document.querySelector('.modal.open');
   document.addEventListener('keydown', (e) => {
@@ -599,7 +604,7 @@ function keysAndSwipes(): void {
         p.clientX > 24 &&
         p.clientX < innerWidth - 24 &&
         !still() &&
-        !(e.target as Element).closest?.('.menu, .pbar');
+        !(e.target as Element).closest?.('.menu');
       x0 = p.clientX;
       y0 = p.clientY;
       t0 = e.timeStamp;
@@ -623,94 +628,117 @@ function keysAndSwipes(): void {
 
 // ---------- Play ----------
 
-let stopPlayer: () => void = () => {};
+/** Long enough for the slowest connection to bring the player's first small piece. */
+const PLAYER_MS = 20_000;
 
-/** Play: the circuit runs where its picture was, run only, with Power and full screen over it. */
-function play(): void {
-  const c = current;
-  const g = gen;
-  const title = c.title.trim() || 'Untitled circuit';
-  const box = $('pic');
-  const playButton = $<HTMLButtonElement>('play');
-  playButton.hidden = true;
-  const frame = document.createElement('iframe');
-  frame.title = `${title}, running`;
-  const send = (m: unknown): void => frame.contentWindow?.postMessage(JSON.stringify(m), location.origin);
-  const wait = h('div', { className: 'pwait', role: 'status' }, 'Starting…');
-  const power = button('', 'pbtn', () => send({ type: 'power' }));
-  power.innerHTML = `${iconHTML('power')}<span>Power</span>`;
-  power.setAttribute('aria-pressed', 'false');
-  // Notes on the board show while playing; this hides them (only there when the circuit has some).
-  let notesShown = true;
-  const notes = button('', 'pbtn', () => send({ type: 'notes', on: !notesShown }));
-  notes.innerHTML = `${iconHTML('note')}<span>Notes</span>`;
-  notes.hidden = true;
-  const full = button('', 'pbtn ib', () => fullScreen(box));
-  full.innerHTML = iconHTML('fit');
-  full.setAttribute('aria-label', 'Full screen');
-  full.dataset.tip = 'Full screen';
-  const bar = h('div', { className: 'pbar' }, power, h('span', { className: 'grow' }), notes, full);
-  bar.hidden = true;
-  const onMessage = (e: MessageEvent): void => {
-    if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
-    let m: { type: string; on?: boolean; text?: string; notes?: number; notesShown?: boolean };
-    try {
-      m = JSON.parse(String(e.data)) as typeof m;
-    } catch {
-      return;
-    }
-    if (m.type === 'ready' && local) send({ type: 'load', doc: c.doc });
-    else if (m.type === 'ready')
-      void fetchCircuit(c.link_code).then((r) => {
-        if (g !== gen) return;
-        if (r.kind === 'found') send({ type: 'load', doc: r.circuit.doc });
-        else {
-          stopPlayer();
-          toast('Couldn’t load it to play. Try again');
-        }
-      });
-    else if (m.type === 'loaded') {
-      wait.remove();
-      bar.hidden = false;
-      box.classList.add('running');
-      frame.focus();
-    } else if (m.type === 'state') {
-      power.classList.toggle('on', !!m.on);
-      power.setAttribute('aria-pressed', String(!!m.on));
-      notesShown = m.notesShown !== false;
-      notes.hidden = !m.notes;
-      notes.setAttribute('aria-pressed', String(notesShown));
-      notes.dataset.tip = notesShown ? 'Hide notes' : 'Show notes';
-    } else if (m.type === 'toast' && m.text) toast(m.text);
-    else if (m.type === 'escape' && box.classList.contains('full')) fullScreen(box);
-  };
-  window.addEventListener('message', onMessage);
-  stopPlayer = () => {
-    window.removeEventListener('message', onMessage);
-    frame.remove();
-    bar.remove();
-    wait.remove();
-    box.classList.remove('running');
-    if (box.classList.contains('full')) fullScreen(box);
-    playButton.hidden = false;
-    stopPlayer = () => {};
-  };
-  frame.src = '/embed/?play';
-  box.append(frame, bar, wait);
+let stopPlayer: () => void = () => {};
+/** Says again what the circuit is, once it's known whose it is. */
+let tellPlayer: () => void = () => {};
+
+/** Whether the address asks for the circuit to be played, and the address with that said or not. */
+const asksToPlay = (): boolean => new URLSearchParams(location.search).has('play');
+function playAddress(on: boolean): string {
+  const rest = new URLSearchParams(location.search);
+  rest.delete('play');
+  const search = [rest.toString(), on ? 'play' : ''].filter(Boolean).join('&');
+  return location.pathname + (search && `?${search}`);
 }
 
-/** The player fills the whole window (not the screen, so the browser stays as it is); again, or Esc, puts it back. */
-function fullScreen(box: HTMLElement): void {
-  const on = box.classList.toggle('full');
-  document.body.classList.toggle('noscroll', on);
-  if (!on) return;
-  const esc = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape' || !box.classList.contains('full')) return;
-    box.classList.remove('full');
-    document.body.classList.remove('noscroll');
-    window.removeEventListener('keydown', esc);
+/** What the player says next to the desk. */
+function played(c: RemoteCircuit): PlayedCircuit {
+  const uid = getAccount().session?.user.id;
+  const own = local || (!!uid && uid === c.owner);
+  const { username } = c.maker ?? {};
+  const change = local ? $<HTMLAnchorElement>('go').href : `/app/?${own ? 'edit' : 'remix'}=${c.link_code}`;
+  return {
+    title: c.title.trim() || 'Untitled circuit',
+    by: username ?? (local ? '' : 'someone on Bredbord'),
+    byHref: username ? `/u/${encodeURIComponent(username)}` : null,
+    when: local ? '' : `shared ${ago(c.created_at)}`,
+    description: c.description.trim(),
+    changeHref: change,
+    own,
   };
-  window.addEventListener('keydown', esc);
+}
+
+/** Play: Back takes it away again, as it would a page of its own. */
+function play(): void {
+  history.pushState({ bredbord: 'play' }, '', playAddress(true));
+  openPlayer();
+}
+
+function playIfAsked(): void {
+  if (asksToPlay()) openPlayer();
+}
+
+window.addEventListener('popstate', () => {
+  if (!asksToPlay()) stopPlayer();
+  else if (current && !document.querySelector('.player')) openPlayer();
+});
+
+/** Back from the player's own button: the step Play made in the history is used up, if it's there. */
+function leavePlayer(): void {
+  if ((history.state as { bredbord?: string } | null)?.bredbord === 'play') return history.back();
+  history.replaceState(null, '', playAddress(false));
+  stopPlayer();
+}
+
+/** The circuit running over the whole page, in a frame, so that none of the desk is fetched until it's asked for. */
+function openPlayer(): void {
+  stopPlayer();
+  closeSchematic();
+  closeMenus();
+  const c = current;
+  const about = played(c);
+  const frame = document.createElement('iframe');
+  frame.title = `${about.title}, running`;
+  frame.allow = 'fullscreen; autoplay';
+  const words = h('p', { role: 'status' }, `Opening “${about.title}”`);
+  const again = button('Try again', 'primary', () => openPlayer());
+  again.hidden = true;
+  const wait = h('div', { className: 'pwait' }, words, h('div', {}, button('Back', 'btn', leavePlayer), again));
+  const box = h('section', { className: 'player' }, frame, wait);
+  box.setAttribute('aria-label', about.title);
+
+  const send = (m: ToPlayer): void => frame.contentWindow?.postMessage(m, location.origin);
+  const late = window.setTimeout(() => {
+    words.textContent = 'It didn’t load. Check your connection and try again.';
+    again.hidden = false;
+  }, PLAYER_MS);
+  const onMessage = (e: MessageEvent): void => {
+    if (!isFrom(e, frame.contentWindow)) return;
+    const m = e.data as FromPlayer;
+    if (m.type === 'back') return leavePlayer();
+    if (m.type !== 'ready') return;
+    window.clearTimeout(late);
+    wait.remove();
+    frame.focus();
+    tellPlayer();
+    if (local) return send({ type: 'circuit', doc: c.doc });
+    // As it is now: what a list's row came with may be older.
+    void fetchCircuit(c.link_code).then((r) => {
+      if (r.kind === 'found') send({ type: 'circuit', doc: r.circuit.doc });
+      else send({ type: 'gone', why: r.kind === 'missing' ? 'missing' : 'offline' });
+    });
+  };
+  window.addEventListener('message', onMessage);
+  tellPlayer = () => send({ type: 'about', about: played(c) });
+
+  // The page under it can't be reached with the keyboard meanwhile, or scrolled.
+  const under = [...document.body.children].filter((e): e is HTMLElement => e instanceof HTMLElement);
+  for (const e of under) e.inert = true;
+  document.body.classList.add('noscroll');
+  frame.src = '/play/';
+  document.body.append(box);
+  stopPlayer = () => {
+    stopPlayer = tellPlayer = () => {};
+    window.clearTimeout(late);
+    window.removeEventListener('message', onMessage);
+    box.remove();
+    for (const e of under) e.inert = false;
+    document.body.classList.remove('noscroll');
+    $('play').focus();
+  };
 }
 
 // ---------- Schematic ----------

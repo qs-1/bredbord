@@ -22,8 +22,8 @@ function bind(id: string, letter: string, isOn: () => boolean, flip: () => void)
   window.addEventListener('keydown', (e) => {
     if (e.key.toLowerCase() !== letter || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if ((e.target as HTMLElement | null)?.closest?.('input, select, textarea, [contenteditable]')) return;
-    // A question on screen (the #ask box) comes first.
-    if ($('#ask').classList.contains('open')) return;
+    // A question on screen comes first.
+    if (document.querySelector('.modal.open')) return;
     toggle();
   });
 }

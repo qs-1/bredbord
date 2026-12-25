@@ -56,6 +56,7 @@ import {
   valueOrOther,
   valueSelect,
   type InspectorDeps,
+  type Option,
 } from './card';
 import {
   blockDrawing,
@@ -86,6 +87,15 @@ import { aboutPart } from './about';
 export { WIRE_CSS };
 
 const NOTHING = { mean: 0, rms: 0 };
+const DIODES: readonly Option<string>[] = [
+  ['1N4148', '1N4148, signal'],
+  ['1N4007', '1N4007, rectifier'],
+  ['1N4733A', '1N4733A, Zener'],
+];
+const NPNS: readonly Option<string>[] = [
+  ['2N3904', '2N3904, 200 mA'],
+  ['2N2222', '2N2222, 600 mA'],
+];
 const LED_COLORS: readonly LedColor[] = ['red', 'green', 'yellow', 'blue', 'white'];
 
 /** Parts that get a card while being placed: the ones with something to choose, or pins to read. */
@@ -356,6 +366,7 @@ export class Inspector {
       body,
       (update) => this.live.push(update),
       (update) => this.slow.push(update),
+      this.deps.readOnly,
     );
     const { tools: t, store } = this.deps;
     const doc = store.doc;
@@ -405,8 +416,7 @@ export class Inspector {
         case 'wire': {
           const w = doc.wires.find((x) => x.id === sel.id)!;
           this.header('Wire', wireRef(doc, w.id), { rotate: false, del: true });
-          card.row(
-            'Colour',
+          card.setting('Colour', capitalise(w.color), () =>
             swatches(WIRE_COLORS, w.color, (c) => t.setWireColor(c), true),
           );
           break;
@@ -450,8 +460,9 @@ export class Inspector {
         if (!b || b.classList.contains('cfold')) this.toggleMini();
       });
     }
-    if (buttons.rotate) hd.append(this.headButton('rotate', 'Rotate', 'R', () => tools.rotate()));
-    if (buttons.del) hd.append(this.headButton('trash', 'Delete', 'Del', () => tools.deleteSelection()));
+    const { readOnly } = this.deps;
+    if (buttons.rotate && !readOnly) hd.append(this.headButton('rotate', 'Rotate', 'R', () => tools.rotate()));
+    if (buttons.del && !readOnly) hd.append(this.headButton('trash', 'Delete', 'Del', () => tools.deleteSelection()));
     this.box.append(hd);
   }
 
@@ -523,15 +534,13 @@ export class Inspector {
     if (strip) {
       const steps: number[] = [];
       for (let h = RAIL_HOLES.min; h <= RAIL_HOLES.max; h += RAIL_HOLES.step) steps.push(h);
-      card.row(
-        'Holes a row',
+      card.setting('Holes a row', String(strip.holes), () =>
         valueSelect(steps, strip.holes, String, (v) => tools.setRailHoles(id, v), 'Holes a row'),
       );
     }
     const piece = pieceOf(type);
     if (piece && piece.piece !== 'core' && piece.parent !== 'bb830-split') {
-      card.row(
-        'Size',
+      card.setting('Size', piece.parent === 'bb400' ? 'Half' : 'Full', () =>
         choice(
           [
             [830, 'Full'],
@@ -603,10 +612,11 @@ export class Inspector {
       $<HTMLInputElement>('#sound-file').click();
     };
     const waits = (w: (typeof WAVES)[number]): boolean => (w === 'file' && !sound) || (w === 'live' && !sim.live?.on);
+    // Somebody else's file or instrument isn't here to play, but one that's playing says what it is.
+    const offered = (w: (typeof WAVES)[number]): boolean =>
+      w === gives || (card.readOnly ? !waits(w) : w !== 'live' || !!sim.live);
     const wave = select(
-      WAVES.filter((w) => w !== 'live' || sim.live).map(
-        (w) => [w, w !== gives && waits(w) ? `${WAVE_NAMES[w]}…` : WAVE_NAMES[w]] as const,
-      ),
+      WAVES.filter(offered).map((w) => [w, w !== gives && waits(w) ? `${WAVE_NAMES[w]}…` : WAVE_NAMES[w]] as const),
       gives,
       (w) => {
         if (!waits(w)) return tools.setGenerator(id, generatorWave(now(), w), true);
@@ -624,9 +634,12 @@ export class Inspector {
       const pair = el('div', 'pair');
       const name = el('span', 'filename', soundName ?? 'No name');
       name.title = soundName ?? '';
-      const other = el('button', 'btn', 'Change');
-      other.addEventListener('click', pick);
-      pair.append(name, other);
+      pair.append(name);
+      if (!card.readOnly) {
+        const other = el('button', 'btn', 'Change');
+        other.addEventListener('click', pick);
+        pair.append(other);
+      }
       card.row('File', pair);
     }
     for (const [key, label, unit] of [
@@ -668,7 +681,8 @@ export class Inspector {
   /** Which microphone or input a generator plays, and how that goes. A circuit never opens one by itself. */
   private inputRows(id: Id, card: Card): void {
     const { live } = this.deps.sim;
-    if (!live) return;
+    if (!live)
+      return void card.note('It plays what’s plugged into its maker’s computer, so nothing comes out of it here');
     if (!live.on) {
       const on = el('button', 'btn', live.asking ? 'Asking the browser' : 'Turn on');
       on.disabled = live.asking;
@@ -765,15 +779,13 @@ export class Inspector {
       case 'dip':
         return this.chipBody(def, part, card);
       case 'led': {
-        card.row(
-          'Colour',
+        card.setting('Colour', capitalise(def.color), () =>
           swatches(LED_COLORS, def.color, (c) => {
             this.onLedColor(c);
             t.setLedColor(c);
           }),
         );
-        card.row(
-          'Size',
+        card.setting('Size', `${value ?? 5} mm`, () =>
           choice(
             [
               [3, '3 mm'],
@@ -792,8 +804,7 @@ export class Inspector {
       }
       case 'resistor':
         this.resistance(value ?? 470, card);
-        card.row(
-          'Made for',
+        card.setting('Made for', formatWatts(def.watts), () =>
           select(
             RESISTOR_SIZES.map((d) => [d.id, formatWatts(d.watts)]),
             def.id,
@@ -811,8 +822,7 @@ export class Inspector {
         return '';
       case 'network':
         card.note('Eight resistors with pin 1 common to all of them');
-        card.row(
-          'Resistance',
+        card.setting('Resistance', formatOhms(value ?? 1000), () =>
           valueOrOther(NETWORK_VALUES, value ?? 1000, formatOhms, 'ohm', (v) => t.setValue(v), 'Resistance'),
         );
         card.fold('Pins', (into) => {
@@ -821,15 +831,13 @@ export class Inspector {
         });
         return '';
       case 'capacitor':
-        card.row(
-          'Capacitance',
+        card.setting('Capacitance', bothWays(value ?? 1e-6), () =>
           valueOrOther(capacitorValues(def), value ?? 1e-6, bothWays, 'farad', (v) => t.setValue(v), 'Capacitance'),
         );
         if (live && part) card.reading('Voltage', () => `${(sim.result.capacitors.get(part.id) ?? 0).toFixed(2)} V`);
         return '';
       case 'inductor':
-        card.row(
-          'Inductance',
+        card.setting('Inductance', formatHenries(value ?? 10e-3), () =>
           valueOrOther(INDUCTOR_VALUES, value ?? 10e-3, formatHenries, 'henry', (v) => t.setValue(v), 'Inductance'),
         );
         card.row('Its wire', `${formatOhms(windingOhms(value ?? 10e-3))}`);
@@ -839,18 +847,8 @@ export class Inspector {
         }
         return '';
       case 'diode':
-        card.row(
-          'Type',
-          select(
-            [
-              ['1N4148', '1N4148, signal'],
-              ['1N4007', '1N4007, rectifier'],
-              ['1N4733A', '1N4733A, Zener'],
-            ],
-            def.id,
-            (id) => t.setDef(id),
-            'Type',
-          ),
+        card.setting('Type', DIODES.find(([id]) => id === def.id)?.[1] ?? def.id, () =>
+          select(DIODES, def.id, (id) => t.setDef(id), 'Type'),
         );
         if (live && part)
           card.reading('Voltage', () => formatAmount(sim.across(part.pins[0], part.pins[1])?.mean ?? 0, 'V'));
@@ -858,17 +856,8 @@ export class Inspector {
       case 'transistor': {
         if (def.pnp) card.row('Type', '2N3906, 200 mA');
         else
-          card.row(
-            'Type',
-            select(
-              [
-                ['2N3904', '2N3904, 200 mA'],
-                ['2N2222', '2N2222, 600 mA'],
-              ],
-              def.id,
-              (id) => t.setDef(id),
-              'Type',
-            ),
+          card.setting('Type', NPNS.find(([id]) => id === def.id)?.[1] ?? def.id, () =>
+            select(NPNS, def.id, (id) => t.setDef(id), 'Type'),
           );
         if (live && part) {
           const [emitter, , collector] = part.pins;
@@ -894,8 +883,7 @@ export class Inspector {
         return '';
       }
       case 'pot':
-        card.row(
-          'Resistance',
+        card.setting('Resistance', formatOhms(value ?? 1e6), () =>
           valueOrOther(POT_VALUES, value ?? 1e6, formatOhms, 'ohm', (v) => t.setValue(v), 'Resistance'),
         );
         if (part) {
@@ -912,12 +900,15 @@ export class Inspector {
           );
           // Kept in step with the button, which a click on the board also lets go of.
           card.live(() => held.setAttribute('aria-checked', String(sim.isHeld(part.id))));
+          card.body.append(held);
+        }
+        if (part && !card.readOnly) {
           const bounce = checkbox(bounces(part), 'Contacts bounce', (on) =>
             this.setPart(part.id, (p) => (p.state = on ? 1 : undefined)),
           );
           bounce.title =
             'A real button’s contacts open and shut a few times in the first milliseconds, so one press can count as several';
-          card.body.append(held, bounce);
+          card.body.append(bounce);
         }
         // Each pair of legs is joined inside (the two facing each other over the channel); pressing joins
         // the pairs. Drawn as on the board, whichever order its legs are listed in: the left pair down the
@@ -1012,8 +1003,7 @@ export class Inspector {
         return '';
       }
       case 'display':
-        card.row(
-          'Type',
+        card.setting('Type', `Common ${def.common}`, () =>
           select(
             [
               ['cathode', 'Common cathode'],
@@ -1024,8 +1014,7 @@ export class Inspector {
             'Type',
           ),
         );
-        card.row(
-          'Colour',
+        card.setting('Colour', capitalise(def.color), () =>
           swatches(LED_COLORS, def.color, (c) => t.setDef(displayId(def.common, c))),
         );
         card.fold('Pins', (into) => into.append(this.segmentLegend(def.common, part?.id ?? null)));
@@ -1093,8 +1082,7 @@ export class Inspector {
         card.note(def.subtitle);
         if (def.speed) {
           const { label, unit, choices } = def.speed;
-          card.row(
-            label,
+          card.setting(label, formatSpeed(value ?? def.speed.usual, unit), () =>
             valueSelect(
               choices,
               value ?? def.speed.usual,
@@ -1158,7 +1146,11 @@ export class Inspector {
   /** Resistance as a number and a unit, with the colour bands it gets. */
   private resistance(ohms: number, card: Card): void {
     const t = this.deps.tools;
-    card.row('Resistance', valueField('ohm', ohms, (v) => t.setValue(v), 'Resistance').pair);
+    card.setting(
+      'Resistance',
+      formatOhms(ohms),
+      () => valueField('ohm', ohms, (v) => t.setValue(v), 'Resistance').pair,
+    );
     const bands = el('div', 'bands');
     resistorBands(ohms).forEach((band, i, all) => {
       const stripe = el('i');
@@ -1261,6 +1253,7 @@ export class Inspector {
       card.live(() => (none.hidden = !!sim.memoryOf(part)));
       return;
     }
+    if (card.readOnly) return;
 
     const write = (bytes: Uint8Array, message: string): void => {
       store.update(
@@ -1430,6 +1423,10 @@ export class Inspector {
 
   /** A microcontroller's USB cable: with it out, it needs power of its own. */
   private cable(part: PartDoc, card: Card, power: string): void {
+    if (card.readOnly) {
+      if (part.unplugged) card.row('USB', 'Unplugged');
+      return;
+    }
     const usb = checkbox(!part.unplugged, 'USB plugged in', (on) =>
       this.setPart(part.id, (p) => {
         if (on) delete p.unplugged;
@@ -1462,7 +1459,7 @@ export class Inspector {
         },
         'Image',
       );
-      card.row('Image', images);
+      card.setting('Image', titles.find(([i]) => i === value)?.[1] ?? 'None', () => images);
     }
     card.reading('Doing', () => {
       if (!sim.isOn) return 'Nothing, the power is off';

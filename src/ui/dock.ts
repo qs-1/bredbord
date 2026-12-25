@@ -184,6 +184,8 @@ export class Dock {
     private readonly sync: SceneSync,
     private readonly sim: Simulation,
     private readonly tool: Tools,
+    /** Shut to its header until it's opened, where there's little room and nobody has said. */
+    startShut = false,
   ) {
     const grip = el('div', 'grip');
     const head = el('div', 'dhead');
@@ -195,7 +197,8 @@ export class Dock {
     this.lanes.append(this.lcol, this.lsvg);
     const h = Number(readSetting('dockHeight'));
     if (h >= MIN_HEIGHT) this.height = h;
-    this.collapsed = readSetting('dockMin') === '1';
+    const min = readSetting('dockMin');
+    this.collapsed = min ? min === '1' : startShut;
 
     this.probesTab.addEventListener('click', () => this.show('probes'));
     this.busTab.addEventListener('click', () => this.show('bus'));
@@ -643,7 +646,9 @@ export class Dock {
       remove.append(icon('close', true));
       remove.addEventListener('click', () => this.tool.removeProbe(p.id));
       // Where it is it stays: what comes up as the mouse goes over the row comes up either side of it.
-      row.append(dot, text, pick, listen, remove);
+      row.append(dot, text, pick, listen);
+      // The probes of a circuit that's only played are there to be read.
+      if (!this.tool.isVisiting) row.append(remove);
       this.lcol.append(row);
       if (decoder || missing) {
         if (role) says.textContent = SPEAKS[role]!;

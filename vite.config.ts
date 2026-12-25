@@ -51,8 +51,8 @@ export default defineConfig({
   test: { include: ['tests/**/*.test.ts'] },
   // Changes with every build, so caches of what the 3D models look like (part thumbnails) start afresh.
   define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
-  // The landing page at /, the workbench at /app/, a shared link's page at /c/<code>, /privacy, and the
-  // desk on its own at /embed/.
+  // The landing page at /, the workbench at /app/, a shared link's page at /c/<code>, what it's played in at
+  // /play/, /privacy, and the desk on its own at /embed/.
   build: {
     rollupOptions: {
       input: {
@@ -64,7 +64,9 @@ export default defineConfig({
         person: 'u/index.html',
         account: 'account/index.html',
         mine: 'mine/index.html',
-        // The desk on its own: a circuit played on its page runs in it, in a frame.
+        // A circuit that's played, in a frame over its page.
+        play: 'play/index.html',
+        // The desk on its own, for the phone app.
         embed: 'embed/index.html',
         // The phone site's schematic and Code editor, each in a frame.
         embedSchematic: 'embed/schematic.html',

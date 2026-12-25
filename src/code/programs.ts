@@ -54,6 +54,8 @@ export interface Programmable {
     language: Language;
     /** What the editor starts with before anything's been written. */
     starter(part: PartDoc): string;
+    /** The code it runs when none was typed here, or null if all there is of it is what was compiled. */
+    own(part: PartDoc): string | null;
     /** What the part is called when saying whether the code is on it: "chip". */
     on: string;
     /** The button that puts the code into the part. */
@@ -103,6 +105,7 @@ const EEPROM: Programmable = {
   code: {
     language: ASM6502,
     starter: () => COUNTER_SOURCE.join('\n'),
+    own: () => null,
     on: 'chip',
     action: 'Write to chip',
     build(source, part) {
@@ -156,6 +159,7 @@ const NANO: Programmable = {
   code: {
     language: ARDUINO,
     starter: sketchSource,
+    own: (part) => (part.firmware ? null : sketchSource(part)),
     action: 'Write to Nano',
     on: 'Nano',
     async build(source, _part, progress) {
@@ -206,6 +210,7 @@ const NANO: Programmable = {
 const micropython = (language: Language, name: string): NonNullable<Programmable['code']> => ({
   language,
   starter: (part) => mainOf(part) ?? language.examples![0].source,
+  own: mainOf,
   on: name,
   action: `Save to ${name}`,
   async build(source, _part, progress) {
@@ -299,6 +304,18 @@ const TERMINAL: Programmable = {
   runs: ({ part }) => formatSpeed(speedOf(part), 'baud'),
   terminal: true,
 };
+
+/**
+ * The code a part really runs, for somebody who came to read it, or why there's none. The editor would open on an
+ * example instead, which isn't what's running.
+ */
+export function sourceOf(part: PartDoc): { source: string } | { missing: string } | null {
+  const code = programmable(part)?.code;
+  if (!code || !(code.runsCode?.(part) ?? true)) return null;
+  const source = part.source ?? code.own(part);
+  if (source !== null) return { source };
+  return { missing: part.data || part.firmware ? 'Its code didn’t come with the circuit' : 'There’s no program on it' };
+}
 
 /** How a part is programmed, or null if it isn't. */
 export function programmable(part: PartDoc): Programmable | null {

@@ -28,9 +28,19 @@ const FAILURES = {
   },
 } as const;
 
+export interface Failure {
+  title: string;
+  text: string;
+  /** Trying again wouldn't help. */
+  final?: boolean;
+}
+
 export interface Loading {
+  /** What's going on, in place of what the page came with. */
+  say(words: string): void;
   done(): void;
-  fail(why: keyof typeof FAILURES): void;
+  /** `back`: a way out, where the page has one. */
+  fail(why: keyof typeof FAILURES | Failure, back?: () => void): void;
 }
 
 /** A little seeded random, so the sparks fly the same way each load. */
@@ -189,6 +199,9 @@ export function startLoading(): Loading {
   };
 
   return {
+    say(words) {
+      document.getElementById('boot-words')!.textContent = words;
+    },
     done() {
       // The desk is drawn under it first, then it fades away; the sparks run on while it does.
       void nextPaint().then(() => {
@@ -196,13 +209,13 @@ export function startLoading(): Loading {
         setTimeout(stop, 400);
       });
     },
-    fail(why) {
+    fail(why, back) {
       stop();
       // The desk can't start at all: the message takes the whole page.
       boot.classList.remove('busy');
       boot.classList.add('failed');
       document.body.append(boot);
-      const f = FAILURES[why];
+      const f: Failure = typeof why === 'string' ? FAILURES[why] : why;
       boot.replaceChildren();
       const box = document.createElement('div');
       box.className = 'box';
@@ -217,11 +230,18 @@ export function startLoading(): Loading {
       h.textContent = f.title;
       const p = document.createElement('p');
       p.textContent = f.text;
-      const again = document.createElement('button');
-      again.className = 'primary';
-      again.textContent = 'Try again';
-      again.addEventListener('click', () => location.reload());
-      box.append(logo, h, p, again);
+      const acts = document.createElement('div');
+      acts.className = 'acts';
+      const act = (cls: string, label: string, run: () => void): void => {
+        const b = document.createElement('button');
+        b.className = cls;
+        b.textContent = label;
+        b.addEventListener('click', run);
+        acts.append(b);
+      };
+      if (back) act('btn', 'Back', back);
+      if (!f.final) act('primary', 'Try again', () => location.reload());
+      box.append(logo, h, p, acts);
       boot.append(box);
       boot.classList.add('show');
     },

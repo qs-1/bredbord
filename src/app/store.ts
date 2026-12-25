@@ -28,6 +28,11 @@ export class Store {
    * circuit that was there before until the example is changed and becomes one of My circuits.
    */
   private held = false;
+  /**
+   * Set where a circuit is only played (src/play): what a hand does at the bench goes in, as flipping a switch does,
+   * and an edit doesn't, whichever button or key it came from.
+   */
+  playedOnly = false;
   /** Set while autosave is failing, so the warning is given once rather than on every change. */
   private saveFailing = false;
 
@@ -89,6 +94,7 @@ export class Store {
       this.emit();
       return;
     }
+    if (this.playedOnly) return;
     const before = structuredClone(this.doc);
     mutate(this.doc);
     // Undone back past the clean point, then edited: that state is gone with the redo history.
@@ -110,11 +116,15 @@ export class Store {
   replace(doc: CircuitDoc): void {
     this.opened++;
     if (this.loadProblem !== null) this.persist = true;
+    // Another circuit altogether isn't an edit to this one.
+    const played = this.playedOnly;
+    this.playedOnly = false;
     this.update((d) => {
       // Nothing of the old one stays behind, not even fields the new one leaves out (probes, a name).
       for (const key of Object.keys(d)) delete (d as unknown as Record<string, unknown>)[key];
       Object.assign(d, structuredClone(doc));
     });
+    this.playedOnly = played;
     this.past = [];
     this.future = [];
     this.cleanAt = 0;

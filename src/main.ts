@@ -32,7 +32,7 @@ function start(): void {
 
 // Play runs on the circuit's own page now; an old /app/?play=<code> link goes there.
 const played = new URLSearchParams(location.search).get('play');
-if (played && /^[A-Za-z0-9_-]{4,64}$/.test(played)) location.replace(`/c/${played}`);
+if (played && /^[A-Za-z0-9_-]{4,64}$/.test(played)) location.replace(`/c/${played}?play`);
 else begin();
 
 function begin(): void {

@@ -18,6 +18,11 @@ export interface InspectorDeps {
   readonly sim: Simulation;
   readonly sync: SceneSync;
   toast(message: string, ms?: number): void;
+  /**
+   * The circuit is somebody else's, to play with and look at (src/play): what a hand does at a bench works, a switch
+   * or a knob or what a sensor feels, and what it's built of is only there to read.
+   */
+  readonly readOnly?: boolean;
   /** Opens the file picker for an EEPROM's image, or one for a Nano to program, to be loaded into part `id`. */
   pickFile(id: Id): void;
   /** Opens the Code panel on this part. */
@@ -62,6 +67,7 @@ export class Card {
     readonly live: Live,
     /** Like `live`, for numbers that change all the time: brought up to date a few times a second while it runs. */
     readonly slow: Live = live,
+    readonly readOnly = false,
   ) {}
 
   row(label: string | HTMLElement, control: HTMLElement | string, into: HTMLElement = this.body): HTMLElement {
@@ -71,6 +77,11 @@ export class Card {
     row.append(typeof control === 'string' ? el('span', 'val', control) : control);
     into.append(row);
     return row;
+  }
+
+  /** A row that changes what the circuit is built of; where that can't be changed, `now` says what it is. */
+  setting(label: string, now: string, control: () => HTMLElement): void {
+    this.row(label, this.readOnly ? now : control());
   }
 
   note(text: string, into: HTMLElement = this.body): HTMLElement {

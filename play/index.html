@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Play – Bredbord</title>
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#fbfaf7" />
+    <!-- The colours before the stylesheet is in, as in app/index.html. -->
+    <style>
+      html,
+      body {
+        background: #fbfaf7;
+      }
+      .desk,
+      #viewport {
+        background: #e9e7e1;
+      }
+    </style>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='0' width='14' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='1' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='1' width='14' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='1' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='2' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='2' width='1' height='1' fill='%23ffffff'/%3E%3Crect x='2' y='2' width='12' height='1' fill='%23e2362a'/%3E%3Crect x='14' y='2' width='1' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='2' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='3' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='3' width='14' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='3' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='4' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='4' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='4' y='4' width='7' height='1' fill='%231f1d1a'/%3E%3Crect x='11' y='4' width='4' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='4' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='5' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='5' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='4' y='5' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='6' y='5' width='4' height='1' fill='%23ffffff'/%3E%3Crect x='10' y='5' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='12' y='5' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='5' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='6' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='6' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='4' y='6' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='6' y='6' width='4' height='1' fill='%23ffffff'/%3E%3Crect x='10' y='6' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='12' y='6' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='6' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='7' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='7' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='4' y='7' width='7' height='1' fill='%231f1d1a'/%3E%3Crect x='11' y='7' width='4' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='7' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='8' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='8' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='4' y='8' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='6' y='8' width='4' height='1' fill='%23ffffff'/%3E%3Crect x='10' y='8' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='12' y='8' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='8' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='9' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='9' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='4' y='9' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='6' y='9' width='4' height='1' fill='%23ffffff'/%3E%3Crect x='10' y='9' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='12' y='9' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='9' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='10' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='10' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='4' y='10' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='6' y='10' width='4' height='1' fill='%23ffffff'/%3E%3Crect x='10' y='10' width='2' height='1' fill='%231f1d1a'/%3E%3Crect x='12' y='10' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='10' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='11' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='11' width='3' height='1' fill='%23ffffff'/%3E%3Crect x='4' y='11' width='7' height='1' fill='%231f1d1a'/%3E%3Crect x='11' y='11' width='4' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='11' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='12' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='12' width='14' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='12' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='13' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='13' width='1' height='1' fill='%23ffffff'/%3E%3Crect x='2' y='13' width='12' height='1' fill='%232a62d8'/%3E%3Crect x='14' y='13' width='1' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='13' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='0' y='14' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='14' width='14' height='1' fill='%23ffffff'/%3E%3Crect x='15' y='14' width='1' height='1' fill='%23c9c3b6'/%3E%3Crect x='1' y='15' width='14' height='1' fill='%23c9c3b6'/%3E%3C/svg%3E"
+    />
+    <script>
+      document.documentElement.classList.add('preload');
+      // Too narrow for the bar and a panel beside the desk: the phone layout, from the first paint.
+      if (innerWidth < 900) document.documentElement.classList.add('phone');
+      try {
+        if (localStorage.getItem('bredbord/about-panel') === 'closed')
+          document.documentElement.classList.add('panel-closed');
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <!-- Somebody's circuit to play with, in a frame over its page (src/shared): the workbench's own desk and cards,
+         with nothing that changes what's built. -->
+    <div class="app play" id="app">
+      <header class="bar1">
+        <button class="ib w" id="back" data-tip="Back to the circuit’s page" aria-label="Back">
+          <span class="ic" data-ic="chevl"></span><span class="no-phone">Back</span>
+        </button>
+        <div class="who"><b id="title"></b><span id="maker"></span></div>
+        <div class="grp run" role="group" aria-label="Running">
+          <div class="mw">
+            <button class="clock" id="clock" data-menu="speed" aria-expanded="false" data-tip="Circuit time and speed">
+              <span class="time" id="time">0.000 s</span><span class="speed" id="speed-l">1×</span
+              ><span class="ic sm" data-ic="chev"></span>
+            </button>
+            <div class="menu" id="menu-speed">
+              <div class="mlabel">Speed</div>
+              <div class="mnote" id="behind" hidden></div>
+              <button class="mi chk" role="menuitemradio" aria-checked="true" data-speed="1" data-short="1×">
+                <span class="ic sm" data-ic="check"></span>Real time<kbd>1×</kbd>
+              </button>
+              <button class="mi chk" role="menuitemradio" aria-checked="false" data-speed="0.25" data-short="¼×">
+                <span class="ic sm" data-ic="check"></span>Quarter speed<kbd>¼×</kbd>
+              </button>
+              <button class="mi chk" role="menuitemradio" aria-checked="false" data-speed="0.1" data-short="⅒×">
+                <span class="ic sm" data-ic="check"></span>Tenth speed<kbd>⅒×</kbd>
+              </button>
+              <button class="mi chk" role="menuitemradio" aria-checked="false" data-speed="0.01" data-short="1/100×">
+                <span class="ic sm" data-ic="check"></span>Hundredth speed<kbd>1/100×</kbd>
+              </button>
+              <button class="mi chk" role="menuitemradio" aria-checked="false" data-speed="0.001" data-short="1/1000×">
+                <span class="ic sm" data-ic="check"></span>Thousandth speed<kbd>1/1000×</kbd>
+              </button>
+            </div>
+          </div>
+          <button class="w" id="pause" data-tip="Pause" data-key="K" disabled>
+            <span class="ic" data-ic="pause"></span>Pause
+          </button>
+          <button class="w" id="step" data-tip="Step forward while paused" data-key="." disabled>
+            <span class="ic" data-ic="step"></span>Step
+          </button>
+        </div>
+        <button class="power" id="power" data-tip="Turn the circuit on" data-key="P">
+          <span class="ic" data-ic="power"></span><span id="power-l">Power on</span>
+        </button>
+        <span class="vsep no-phone"></span>
+        <div class="grp no-phone">
+          <button class="w" data-do="code" data-tip="The program, and what it prints" aria-pressed="false" hidden>
+            <span class="ic" data-ic="code"></span>Code
+          </button>
+          <button class="w" data-do="notes" data-tip="Hide notes" data-key="Shift N" aria-pressed="true" hidden>
+            <span class="ic" data-ic="note"></span>Notes
+          </button>
+        </div>
+        <button class="ib no-phone" data-do="full" data-tip="Full screen" aria-label="Full screen" hidden>
+          <span class="ic" data-ic="expand"></span>
+        </button>
+        <div class="mw no-phone">
+          <button
+            class="ib"
+            data-menu="keys"
+            data-tip="Shortcuts"
+            data-key="?"
+            aria-label="Shortcuts"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+          >
+            <span class="ic" data-ic="help"></span>
+          </button>
+          <div class="menu right pop help" id="menu-keys" role="dialog" aria-label="Shortcuts">
+            <h4>Shortcuts</h4>
+            <div class="cols">
+              <div>
+                <h5>Moving around</h5>
+                <dl class="keys">
+                  <dt><span class="keycap">T</span></dt>
+                  <dd>2D or 3D</dd>
+                  <dt>Drag the desk</dt>
+                  <dd>Pan</dd>
+                  <dt>Scroll</dt>
+                  <dd>Zoom</dd>
+                  <dt>Right-drag</dt>
+                  <dd>Orbit in 3D</dd>
+                  <dt>Arrow keys</dt>
+                  <dd>Pan</dd>
+                  <dt><span class="keycap">+</span> <span class="keycap">−</span></dt>
+                  <dd>Zoom</dd>
+                  <dt>Number pad <span class="keycap">1</span> <span class="keycap">3</span></dt>
+                  <dd>From the front, from the right</dd>
+                  <dt>Number pad <span class="keycap">7</span> <span class="keycap">9</span></dt>
+                  <dd>From above, from behind</dd>
+                  <dt><span class="keycap">F</span></dt>
+                  <dd>Zoom to what’s picked</dd>
+                  <dt><span class="keycap">Home</span></dt>
+                  <dd>Fit</dd>
+                  <dt><span class="keycap">S</span></dt>
+                  <dd>Schematic</dd>
+                </dl>
+              </div>
+              <div>
+                <h5>Playing</h5>
+                <dl class="keys">
+                  <dt><span class="keycap">P</span></dt>
+                  <dd>Power on or off</dd>
+                  <dt><span class="keycap">K</span></dt>
+                  <dd>Pause</dd>
+                  <dt><span class="keycap">.</span></dt>
+                  <dd>Step while paused</dd>
+                  <dt>Shift-click a button</dt>
+                  <dd>Hold it down</dd>
+                  <dt>Drag a knob</dt>
+                  <dd>Turn it</dd>
+                  <dt>Click a part</dt>
+                  <dd>What it is and how it’s doing</dd>
+                  <dt><span class="keycap">C</span></dt>
+                  <dd>Fold its card, or open it</dd>
+                  <dt><span class="keycap">Esc</span></dt>
+                  <dd>Put its card away</dd>
+                  <dt>Hold <span class="keycap">H</span></dt>
+                  <dd>Hide the wires</dd>
+                  <dt><span class="keycap">Shift</span> <span class="keycap">N</span></dt>
+                  <dd>Hide or show notes</dd>
+                  <dt><span class="keycap">O</span></dt>
+                  <dd>Lights off, to see what glows</dd>
+                  <dt><span class="keycap">M</span></dt>
+                  <dd>Mute, or let it be heard</dd>
+                </dl>
+              </div>
+            </div>
+          </div>
+        </div>
+        <a class="primary no-phone" data-change target="_top" hidden></a>
+      </header>
+
+      <nav class="bar2 phone-only" aria-label="Circuit">
+        <div class="grp">
+          <button class="w" data-do="about" aria-pressed="false"><span class="ic" data-ic="list"></span>About</button>
+          <button class="w" data-do="code" aria-pressed="false" hidden>
+            <span class="ic" data-ic="code"></span>Code
+          </button>
+          <button class="w" data-do="notes" aria-pressed="false" hidden>
+            <span class="ic" data-ic="note"></span>Notes
+          </button>
+          <button class="w" data-do="full" hidden><span class="ic" data-ic="expand"></span>Full screen</button>
+          <a class="w" data-change target="_top" hidden></a>
+        </div>
+      </nav>
+
+      <main class="work" id="work">
+        <script>
+          if (document.documentElement.matches('.phone, .panel-closed'))
+            document.getElementById('work').classList.add('collapsed');
+        </script>
+        <div class="deskcol">
+          <section class="desk" id="desk" aria-label="Desk">
+            <canvas id="viewport" tabindex="-1"></canvas>
+            <div class="camera">
+              <div class="grp zoom" role="group" aria-label="View">
+                <button data-view="2d" data-tip="Flat, from above" data-key="T" aria-pressed="false">2D</button>
+                <button class="on" data-view="3d" data-tip="To turn and look round" data-key="T" aria-pressed="true">
+                  3D
+                </button>
+                <button id="schematic" data-tip="Schematic" data-key="S" aria-label="Schematic" aria-pressed="false">
+                  <span class="ic" data-ic="schematic"></span>
+                </button>
+              </div>
+              <div class="grp zoom">
+                <button id="fit" data-tip="Fit" data-key="Home" aria-label="Fit">
+                  <span class="ic" data-ic="fit"></span>
+                </button>
+                <button id="zoom-in" data-tip="Zoom in" data-key="+" aria-label="Zoom in">
+                  <span class="ic" data-ic="plus"></span>
+                </button>
+                <button id="zoom-out" data-tip="Zoom out" data-key="−" aria-label="Zoom out">
+                  <span class="ic" data-ic="minus"></span>
+                </button>
+              </div>
+              <div class="grp zoom">
+                <button id="lamp" data-tip="Lights off" data-key="O" aria-label="Lights off" aria-pressed="false">
+                  <span class="ic" data-ic="lamp"></span>
+                </button>
+                <button id="mute" data-tip="Mute" data-key="M" aria-label="Mute" aria-pressed="false">
+                  <span class="ic" data-ic="mute"></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="overlay" id="tags" aria-hidden="true"></div>
+            <div class="hold-layer" id="hold-layer"></div>
+            <div class="card" id="card" role="dialog" aria-label="Picked part"></div>
+            <div class="toast" id="toast" role="status" aria-live="polite"></div>
+            <div class="hcard" id="hcard" role="tooltip"></div>
+            <div class="probs mw" id="probs" hidden>
+              <button data-menu="probs" aria-expanded="false">
+                <span class="ic" data-ic="warn"></span><span id="probs-n"></span>
+              </button>
+              <div class="menu up" id="menu-probs" role="menu"></div>
+            </div>
+          </section>
+          <section class="dock" id="dock" aria-label="Probes and bus trace" hidden></section>
+        </div>
+
+        <aside class="parts" id="parts" aria-label="About this circuit">
+          <button class="fold" id="fold"><span class="ic sm" data-ic="chevr"></span></button>
+          <div class="about-c">
+            <h1 id="about-t"></h1>
+            <p class="by" id="about-by"></p>
+            <p class="says" id="about-says" hidden></p>
+            <section id="about-try" hidden>
+              <h2>What to try</h2>
+              <ul class="tries" id="tries"></ul>
+              <p id="about-click"></p>
+            </section>
+            <section id="about-notes" hidden>
+              <h2>Notes on the board</h2>
+              <ul class="tries" id="notes-list"></ul>
+            </section>
+            <p class="keeps" id="about-keeps"></p>
+          </div>
+        </aside>
+
+        <aside class="codep" id="codep" aria-label="Code"></aside>
+      </main>
+    </div>
+    <div class="tip" id="tip"></div>
+    <!-- The cards ask for these, though nothing here opens them. -->
+    <input type="file" id="sound-file" hidden />
+    <input type="file" id="rom-file" hidden />
+
+    <div class="boot" id="boot" aria-live="polite">
+      <svg id="boot-sparks" shape-rendering="crispEdges" aria-label="Loading"></svg>
+      <span class="words" id="boot-words">Getting the circuit</span>
+    </div>
+    <script type="module" src="/src/play/play.ts"></script>
+  </body>
+</html>

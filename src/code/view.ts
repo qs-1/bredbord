@@ -41,6 +41,10 @@ export class CodeView {
   private readonly tools = el('div', 'code-tools');
   private readonly language = el('div', 'code-lang');
   private readonly editing = el('div', 'code-icons');
+  private readonly undoing = [
+    this.tool('undo', 'Undo', () => this.editor.undo()),
+    this.tool('redo', 'Redo', () => this.editor.redo()),
+  ];
   private readonly examples = el('div', 'code-examples');
   private readonly act = el('button', 'code-act');
   private readonly full = this.tool('expand', 'Full screen', () => this.setFull(!this.isFull));
@@ -94,8 +98,7 @@ export class CodeView {
     const more = this.tool('more', 'More', () => this.toggleMenu(this.editing, () => this.moreItems()));
     more.setAttribute('aria-haspopup', 'menu');
     this.editing.append(
-      this.tool('undo', 'Undo', () => this.editor.undo()),
-      this.tool('redo', 'Redo', () => this.editor.redo()),
+      ...this.undoing,
       this.tool('search', 'Find', () => this.editor.find()),
       more,
     );
@@ -198,7 +201,15 @@ export class CodeView {
   show(state: CodeState): void {
     this.state = state;
     const { editor, choices, file, facts, parts, part } = state;
-    const shape = JSON.stringify([parts, part, editor && [editor.language, editor.action], choices, file, facts]);
+    const shape = JSON.stringify([
+      parts,
+      part,
+      editor && [editor.language, editor.action],
+      choices,
+      file,
+      facts,
+      state.missing,
+    ]);
     if (shape !== this.shape) {
       this.shape = shape;
       this.build(state);
@@ -246,7 +257,9 @@ export class CodeView {
     );
     this.tools.hidden = !editor && !file;
     this.editing.hidden = !editor;
-    this.examples.hidden = !this.lang?.examples;
+    this.examples.hidden = !this.lang?.examples || !!state.readOnly;
+    this.act.hidden = !!state.readOnly;
+    for (const b of this.undoing) b.hidden = !!state.readOnly;
     // A part that can run something else than the code has it to choose from where the language is named.
     if (editor && choices) {
       const b = el('button', 'code-examples-b', this.lang!.name);
@@ -263,9 +276,10 @@ export class CodeView {
     this.code.hidden = !editor;
     this.menu.hidden = true;
 
-    this.program.hidden = !!editor || !!state.terminal;
+    this.program.hidden = !!editor || (!!state.terminal && !state.missing);
     this.program.replaceChildren();
     if (!part) this.program.append(el('p', '', 'Nothing on the desk runs a program yet.'));
+    if (state.missing) this.program.append(el('p', '', state.missing));
     for (const c of choices?.list ?? []) this.program.append(this.choice(c));
     for (const f of facts) {
       const list = el('dl');
@@ -331,7 +345,7 @@ export class CodeView {
   }
 
   private moreItems(): HTMLElement[] {
-    const { format, examples } = this.lang ?? {};
+    const { format, examples } = this.state?.readOnly ? {} : (this.lang ?? {});
     const file = this.state?.file;
     const touch = this.root.classList.contains('touch');
     const choices = this.state?.choices;
@@ -374,7 +388,7 @@ export class CodeView {
       b.addEventListener('click', run);
       return b;
     };
-    const rows = (this.lang?.symbols ?? []).map((row) => {
+    const rows = (this.state?.readOnly ? [] : (this.lang?.symbols ?? [])).map((row) => {
       const r = el('div');
       r.append(...row.map((s) => key(s, s, () => this.editor.type(s))));
       return r;
@@ -398,7 +412,7 @@ export class CodeView {
       this.seq = e.seq;
       this.source = e.source;
       this.writing = false;
-      this.editor.load(e.source, this.lang!);
+      this.editor.load(e.source, this.lang!, state.readOnly);
     }
     if (e.checked !== this.seq) return;
     this.editor.problems(e.stopped ? [...e.problems, e.stopped] : e.problems);
@@ -415,6 +429,7 @@ export class CodeView {
   }
 
   private write(): void {
+    if (this.state?.readOnly) return;
     this.writing = true;
     const first = this.state?.editor?.checked === this.seq ? this.state.editor.problems[0] : undefined;
     if (first?.line) this.editor.goTo(first.line);
@@ -443,7 +458,8 @@ export class CodeView {
       if (p.line) row.addEventListener('click', () => this.editor.goTo(p.line));
       rows.push(row);
     }
-    if (e && !rows.length) rows.push(this.line(e.written ? 'check' : 'edit', e.status));
+    if (this.state?.readOnly && !rows.length) this.status.hidden = true;
+    else if (e && !rows.length) rows.push(this.line(e.written ? 'check' : 'edit', e.status));
     const now = rows.map((r) => r.textContent).join('\n');
     if (now === this.status.dataset.now) return;
     this.status.dataset.now = now;

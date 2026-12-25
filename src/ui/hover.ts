@@ -1,6 +1,7 @@
 // Pointing at a hole for a moment shows a small card by the pointer: the hole's name, every leg and
 // wire end in its strip (the holes joined inside the board), any probe on it, and while the power is
-// on, its voltage and logic level.
+// on, its voltage and logic level. Where a circuit is looked at by somebody who didn't build it (Play), pointing at
+// a part says what it is too.
 
 import { logicLevel } from '../engine/sim/chips';
 import type { HoleHit, SceneSync } from '../app/scene-sync';
@@ -9,11 +10,11 @@ import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import { describePin, describeSwitching } from '../app/tools/describe';
 import { boardSpec } from '../engine/breadboard';
-import { holeKey, sameHole } from '../engine/circuit';
+import { holeKey, sameHole, type Id } from '../engine/circuit';
 import { scopeName } from '../engine/scope';
 import { READING_MS } from './card';
 import { $, barred, el } from './dom';
-import { partRef, probeRef, wireRef } from './refs';
+import { allRefs, partRef, probeRef, wireRef } from './refs';
 
 const DELAY_MS = 300;
 
@@ -60,17 +61,18 @@ export class HoverCard {
 
   refresh(): void {
     const h = this.tools.pointedHole;
-    const key = h ? `${h.ref.board}|${h.ref.hole}` : '';
+    const thing = h || !this.tools.isVisiting ? null : this.tools.pointedThing;
+    const key = h ? `${h.ref.board}|${h.ref.hole}` : (thing?.id ?? '');
     if (key !== this.hole) {
       this.hide();
       this.hole = key;
-      if (h) this.timer = window.setTimeout(() => this.show(), DELAY_MS);
+      if (key) this.timer = window.setTimeout(() => this.show(), DELAY_MS);
       return;
     }
     // The voltage in it changes no faster than it can be read.
     const now = performance.now();
-    if (!this.shown || !h || (this.sim.isOn && !this.sim.isPaused && now - this.filled < READING_MS)) return;
-    if (!this.fill(h)) this.hide();
+    if (!this.shown || !key || (this.sim.isOn && !this.sim.isPaused && now - this.filled < READING_MS)) return;
+    if (!(h ? this.fill(h) : this.name(thing!))) this.hide();
   }
 
   private hide(): void {
@@ -82,7 +84,8 @@ export class HoverCard {
 
   private show(): void {
     const h = this.tools.pointedHole;
-    if (!h || !this.fill(h)) return;
+    const thing = this.tools.pointedThing;
+    if (!(h ? this.fill(h) : thing && this.name(thing))) return;
     this.shown = true;
     this.card.classList.add('show');
     this.place();
@@ -97,6 +100,18 @@ export class HoverCard {
     if (y + c.offsetHeight > d.height - 8) y = this.y - d.top - c.offsetHeight - 12;
     c.style.left = `${x}px`;
     c.style.top = `${y}px`;
+  }
+
+  /** What a part or an instrument is, by the name its card has; false when there's nothing to say. */
+  private name(thing: { id: Id }): boolean {
+    this.filled = performance.now();
+    const [what, ...more] = this.tools.hoverFields;
+    if (!what) return false;
+    const ref = allRefs(this.store.doc).get(thing.id);
+    const card = el('div');
+    card.append(barred('div', 'hn', ref ? `${ref}, ${what}` : what));
+    if (more.length) card.append(barred('div', 'hl', more.join(', ')));
+    return this.put(card);
   }
 
   /** Fills in the card for a hole; false when there's nothing to say about it (an empty hole, power off). */
@@ -130,10 +145,12 @@ export class HoverCard {
       }
       card.append(row);
     }
+    return this.put(card);
+  }
+
+  private put(card: HTMLElement): true {
     const html = card.innerHTML;
-    if (html === this.html) return true;
-    this.html = html;
-    this.card.innerHTML = html;
+    if (html !== this.html) this.card.innerHTML = this.html = html;
     return true;
   }
 

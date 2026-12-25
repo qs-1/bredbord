@@ -8,11 +8,14 @@ import { SOURCE_MAX, type Id, type PartDoc } from '../engine/circuit';
 import { PARTS, speedOf, type ModuleDef } from '../engine/parts';
 import type { Terminal } from '../engine/terminal';
 import { partRef } from '../ui/refs';
-import { programmable, type Bench, type Build } from './programs';
+import { programmable, sourceOf, type Bench, type Build, type Programmable } from './programs';
 import type { CodeRequest, CodeState } from './protocol';
 
 /** How long after the last key the code is checked and kept in the circuit. */
 const SETTLE_MS = 500;
+
+/** What can be asked for where the code is only read. */
+const READING: ReadonlySet<CodeRequest['do']> = new Set(['open', 'serial', 'keys', 'clear']);
 
 /** The bytes in base64 text. */
 export const fromBase64 = (data: string): Uint8Array => Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
@@ -46,6 +49,8 @@ export class CodeSession {
     private readonly store: Store,
     private readonly sim: Simulation,
     private readonly send: (state: CodeState) => void,
+    /** Shows what runs and takes what's typed to it, and never writes, builds or loads anything (src/play). */
+    private readonly readOnly = false,
   ) {
     // Leaving the page mustn't lose the last word: kept now, before anything saves the circuit.
     window.addEventListener('pagehide', () => this.keep(), true);
@@ -106,6 +111,7 @@ export class CodeSession {
   }
 
   handle(m: CodeRequest): void {
+    if (this.readOnly && !READING.has(m.do)) return;
     if (m.do === 'source') return this.typed(m);
     if (m.do === 'open') return this.open(m.part);
     // Letters come one at a time, and have nothing to do with the code.
@@ -240,7 +246,8 @@ export class CodeSession {
     const program = bench && programmable(bench.part);
     if (!bench || !program) return state;
     const { code, choices, file, facts, serial } = program;
-    if (code && (code.runsCode?.(bench.part) ?? true)) {
+    if (this.readOnly) this.reads(state, bench, program);
+    else if (code && (code.runsCode?.(bench.part) ?? true)) {
       const kept = bench.part.source ?? code.starter(bench.part);
       const build = this.build(bench.part, kept);
       const { problems, image, about } = build ?? { problems: [], image: null, about: '' };
@@ -263,9 +270,9 @@ export class CodeSession {
         stopped: written ? (code.stopped?.(bench) ?? null) : null,
       };
     }
-    if (choices) state.choices = { label: choices.label, list: choices.list(bench) };
-    if (file) state.file = { label: file.label, accept: file.accept };
-    if (facts) state.facts = facts(bench).filter((f) => f.rows.length);
+    if (choices && !this.readOnly) state.choices = { label: choices.label, list: choices.list(bench) };
+    if (file && !this.readOnly) state.file = { label: file.label, accept: file.accept };
+    if (facts) state.facts.push(...facts(bench).filter((f) => f.rows.length));
     if (serial) state.serial = serial(bench);
     const terminal = this.terminalPart(bench);
     const adapter = terminal && this.sim.isOn ? this.sim.serialAdapter(terminal.id) : null;
@@ -273,10 +280,31 @@ export class CodeSession {
     if (terminal)
       state.terminal = {
         baud: speedOf(terminal),
-        bauds: (PARTS[terminal.def] as ModuleDef).speed?.choices ?? [],
+        bauds: this.readOnly ? [] : ((PARTS[terminal.def] as ModuleDef).speed?.choices ?? []),
         screen: adapter && adapter.terminal.screen,
         trouble: adapter?.trouble()?.message ?? '',
       };
     return state;
+  }
+
+  /** The code a part runs, as it's read: nothing is built for that, so no compiler is fetched. */
+  private reads(state: CodeState, bench: Bench, { code, choices }: Programmable): void {
+    state.readOnly = true;
+    const runs = sourceOf(bench.part);
+    if (runs && 'missing' in runs) state.missing = runs.missing;
+    else if (runs && code)
+      state.editor = {
+        language: code.language.id,
+        source: runs.source,
+        action: '',
+        seq: 0,
+        checked: 0,
+        problems: [],
+        status: '',
+        written: true,
+        stopped: code.stopped?.(bench) ?? null,
+      };
+    const on = runs ? null : choices?.list(bench).find((c) => c.on);
+    if (on) state.facts.push({ title: 'Runs', rows: [[on.title, on.note]] });
   }
 }

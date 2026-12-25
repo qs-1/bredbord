@@ -17,8 +17,8 @@ simulator runs in Node. Most of the tests in `tests/` use it that way.
 
 The landing page (`index.html`, `src/landing/`) is a separate entry with its own small Three.js
 scene; the simulator itself is `app/index.html`, which `src/main.ts` boots. A third entry,
-`embed/index.html` (`src/embed.ts`), is the desk alone: the phone app shows it, and a circuit's
-page plays circuits in it (below).
+`embed/index.html` (`src/embed.ts`), is the desk alone, which the phone app shows. A circuit somebody
+shared is played in `play/index.html` (`src/play/`), in a frame over its page (see Play below).
 
 ## The document
 
@@ -136,7 +136,8 @@ The parts panel can also list what's on the desk (`src/ui/desk-list.ts`). What's
 it's searched is in `src/shared/on-desk.ts`, which the app's list is made from too.
 
 `Tools.playOnly` makes the desk run only: power, buttons, switches, knobs and the view work, and
-nothing can be picked, moved, wired or deleted. A circuit's page uses it (see Play below).
+nothing can be picked, moved, wired or deleted. The phone's Look uses it, and so does the schematic. A
+circuit that's played uses `Tools.visit`: the same, but a click picks a thing for its card.
 
 ## The simulator
 
@@ -381,9 +382,6 @@ for the bars, the selected part's settings and pins, the document after each cha
 problems). So the simulator, the tools and the 3D view are the same code on the site and on the
 phone.
 
-The same page, as `/embed/?play` in a frame, is the player on a circuit's page: it runs only
-(`Tools.playOnly`), and talks to the page around it in `postMessage` with the same messages.
-
 The parts list is shared too: `src/ui/catalogue.ts` is the one list of parts and their sections. The
 site's Library builds from it, and `build:desk` writes it into the app as
 `mobile/src/generated/catalogue.ts`. It also draws every part picture to a PNG in
@@ -477,9 +475,20 @@ the phone's `mobile/src/community.ts`.
   a circuit's page; their ⋯ has Open (the simulator), Edit details, Share and Delete.
 - **Play, Edit and Remix** follow one model, as Tinkercad's do: the simulator only ever shows your own
   circuits.
-  - **Play** (over the picture) runs the circuit right on its page, in the desk on its own
-    (`/embed/?play`) in a frame: Power, and full window (Esc puts it back). Nothing can be changed.
-    Old `/app/?play=<code>` links go to the circuit's page.
+  - **Play** (over the picture, or `/c/<code>?play` straight away) opens `/play/` in a frame over the
+    whole page, so none of the desk is fetched until it's asked for, and Back comes back to the page.
+    `src/play/play.ts` is small and shows at once: the bar, what the circuit is, and what it's waiting
+    for. The page sends it the circuit in `postMessage` (`messages.ts`), and then `player.ts` builds the
+    desk from the workbench's own pieces: the tools, the cards, the dock, the notes, the running and the
+    view buttons (`run-bar.ts`, `view-buttons.ts` and `sheets.ts` in `src/ui/` are both's).
+    What a hand does at a bench works, a button, a knob, what a sensor feels, an instrument. What the
+    circuit is built of is there to read: the cards say it instead of asking (`Card.setting`), Code
+    shows the program a part really runs, never the editor's example (`sourceOf`), and takes what's
+    typed into its serial monitor. Under all of it the store takes no edits (`Store.playedOnly`), so
+    nothing that's missed can change it either, and the player has no way to save anything: it
+    never loads My circuits or the account. The code editor and the schematic are fetched when
+    they're first opened. `playables.ts` says what there is to press in a circuit.
+    Windows under 900 px have the phone layout. Old `/app/?play=<code>` links go to the circuit's page.
   - **Edit** goes to `/app/?edit=<code>`: your own circuit opens as itself, the one in My circuits
     (brought into this browser first if it isn't here yet), and its changes update the shared one.
   - **Remix** goes to `/app/?remix=<code>`: a copy in My circuits, credited to the original

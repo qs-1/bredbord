@@ -7,6 +7,7 @@
 const KEYS = {
   snapping: 'breadboard-sim/snapping',
   panel: 'breadboard-sim/panel',
+  aboutPanel: 'bredbord/about-panel',
   wireQuality: 'breadboard-sim/wire-quality',
   wireStyle: 'bredbord/wire-style',
   pinNames: 'breadboard-sim/pin-names',

@@ -1,0 +1,170 @@
+/* What a played circuit has besides the workbench's own pieces (styles.css): one bar instead of two, and a panel on
+   the right that says what the circuit is. */
+
+html:not(.phone) .play {
+  grid-template-rows: 48px minmax(0, 1fr);
+}
+.play {
+  min-width: 0;
+}
+.play .bar1 {
+  padding-left: 8px;
+}
+.play #back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 6px;
+}
+/* The title gives way before any button does. */
+.who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.who b {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 500;
+}
+.who span {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+}
+/* A group with nothing in it, and a button with nothing before it, have no line of their own. */
+.play .grp:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.play .grp > [hidden]:first-child + * {
+  border-left: 0;
+}
+@media (max-width: 1180px) {
+  html:not(.phone) .play .bar1 .grp > .w {
+    gap: 0;
+    padding: 0 6px;
+    font-size: 0;
+  }
+}
+
+/* ---------- what the circuit is ---------- */
+.about-c {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.about-c h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 22px;
+}
+.about-c h2 {
+  margin: 20px 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+.about-c p {
+  margin: 0;
+}
+.about-c .by {
+  margin-top: 2px;
+  color: var(--ink-3);
+}
+.about-c .by a {
+  color: var(--ink-2);
+}
+.about-c .says {
+  margin-top: 12px;
+  color: var(--ink-2);
+  white-space: pre-line;
+}
+.about-c .keeps {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+}
+.tries {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.tries button {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--r);
+  text-align: left;
+}
+.tries button:hover {
+  background: var(--raised);
+}
+.tries small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+#about-click {
+  margin-top: 6px;
+  color: var(--ink-3);
+}
+
+/* ---------- narrow windows: the phone layout ---------- */
+.phone .play .bar1 {
+  gap: 4px;
+}
+.phone .play #back {
+  padding: 0;
+  justify-content: center;
+}
+.phone .who span {
+  display: none;
+}
+.phone .about-c {
+  padding: 8px 16px 20px;
+}
+/* A link among the buttons of the bottom bar, laid out as they are. */
+.phone .play .bar2 a.w {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 48px;
+  margin: 0 2px;
+  padding: 0 4px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: var(--r);
+  font-size: 11px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.phone .play .bar2 .w.on {
+  background: var(--press);
+  color: var(--ink);
+}
+@media (orientation: landscape) {
+  .phone .play .bar2 a.w {
+    height: 40px;
+    font-size: 0;
+    gap: 0;
+  }
+}

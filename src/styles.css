@@ -2951,6 +2951,10 @@ a.primary {
   font-size: 17px;
   font-weight: 500;
 }
+.boot .acts {
+  display: flex;
+  gap: 8px;
+}
 .boot p {
   margin: 0 0 16px;
   color: var(--ink-2);

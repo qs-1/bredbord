@@ -3,7 +3,6 @@
 // Code panel, the problems button, hover info and the Hold buttons have modules of their own; this
 // wires them up and refreshes them all when anything changes.
 
-import { formatClock } from '../app/clock-text';
 import { EXAMPLES } from '../app/example';
 import {
   currentOwner,
@@ -47,7 +46,7 @@ import { CircuitsUI } from './circuits-ui';
 import type { SceneSync } from '../app/scene-sync';
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
-import { ZOOM_STEP, type Tools } from '../app/tools/tools';
+import type { Tools } from '../app/tools/tools';
 import type { WheelSetting } from '../app/tools/wheel';
 import { emptyDoc, WIRE_COLORS, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
@@ -75,15 +74,18 @@ import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
 import { whileBusy } from '../loading';
 import { $, capitalise, download, el, safeFileName, setText } from './dom';
-import { Gizmo } from './gizmo';
 import { HoldChips } from './hold-chips';
 import { HoverCard } from './hover';
 import { Inspector, WIRE_CSS } from './inspector';
 import { Issues } from './issues';
 import type { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
-import { icon, logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
+import { logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
+import { RunBar } from './run-bar';
 import { SelectionBar } from './selection-bar';
+import { cardSheet, panelSheet } from './sheets';
+import { toast } from './toast';
+import { ViewButtons } from './view-buttons';
 import { readFlag, readSetting, writeFlag, writeSetting } from '../app/settings';
 import { TagLayer } from './tags';
 import { NoteLayer } from './notes';
@@ -95,9 +97,6 @@ const PHONE = document.documentElement.classList.contains('phone');
 const MAX_FILE_BYTES = 20e6;
 const PANEL_WIDTH = 296;
 const CODE_WIDTH = 480;
-
-/** A speed the circuit really runs at, in two figures: 0.42, 0.081, 0.0035. */
-const formatSpeed = (x: number): string => (x >= 0.1 ? x.toFixed(2) : String(Number(x.toPrecision(2))));
 
 export class UI {
   private readonly library: Library;
@@ -112,7 +111,8 @@ export class UI {
   private readonly code: CodePanel;
   private readonly page: PageWindow;
   private readonly schematic: SchematicView;
-  private toastTimer = 0;
+  private readonly views: ViewButtons;
+  private readonly run: RunBar;
   private wiresHidden = false;
   /** What to do once the "save first?" popup is answered. */
   private asked: (() => void) | null = null;
@@ -161,9 +161,11 @@ export class UI {
           wasPlayOnly = this.tools.playOnly;
           this.tools.playOnly = true;
         } else this.tools.playOnly = wasPlayOnly;
-        this.syncViewButtons();
+        this.views?.refresh();
       },
     );
+    this.views = new ViewButtons(view, sync, this.schematic);
+    this.run = new RunBar(tools, sim);
     this.inspector = new Inspector(
       {
         store,
@@ -232,10 +234,9 @@ export class UI {
     store.subscribe(() => this.refresh());
     sim.onChange(() => this.refresh());
     sim.live?.onChange(() => this.inspector.refresh());
-    sim.onFrame(() => this.refreshClock());
-    view.onCameraChange(() => this.syncViewButtons());
+    sim.onFrame(() => this.run.refreshClock());
     this.refresh();
-    this.syncViewButtons();
+    this.views.refresh();
 
     // Autosave problems are worth reading, so these stay up longer than the usual note.
     store.onSaveFailed = () => this.sayNotSaved();
@@ -667,16 +668,6 @@ export class UI {
       name.value = this.store.doc.name ?? 'Untitled circuit';
       fit();
     });
-
-    $('#power').addEventListener('click', () => this.tools.toggleRunning());
-    $('#pause').addEventListener('click', () => this.tools.togglePause());
-    $('#step').addEventListener('click', () => this.tools.step());
-    document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) =>
-      b.addEventListener('click', () => {
-        this.sim.timeScale = Number(b.dataset.speed);
-        this.refresh();
-      }),
-    );
   }
 
   private bindMenu(): void {
@@ -808,20 +799,6 @@ export class UI {
   // ---- the desk ----
 
   private bindDesk(): void {
-    // Fit and zoom act on the schematic while it's open.
-    const sch = this.schematic;
-    $('#fit').addEventListener('click', () => (sch.isOpen ? sch.fit() : this.view.fit(this.sync.boardsBox())));
-    $('#desk').append(new Gizmo(this.view).root);
-    this.view.onMode((is2D) => writeSetting('view', is2D ? '2d' : '3d'));
-    $('#zoom-in').addEventListener('click', () => (sch.isOpen ? sch.zoom(0.7) : this.view.zoom(ZOOM_STEP)));
-    $('#zoom-out').addEventListener('click', () => (sch.isOpen ? sch.zoom(1 / 0.7) : this.view.zoom(1 / ZOOM_STEP)));
-    document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) =>
-      b.addEventListener('click', () => {
-        sch.close();
-        this.view.set2D(b.dataset.view === '2d');
-      }),
-    );
-    $('#schematic').addEventListener('click', () => sch.toggle());
     $('#hint-x').addEventListener('click', (e) => {
       e.stopPropagation();
       this.tools.cancel();
@@ -864,7 +841,6 @@ export class UI {
     // As in the phone app: while the circuit runs, Pause, Step, the time and the speed in a strip over
     // the foot of the desk, just above the card.
     $('#desk').append($('.bar1 .grp.run'));
-    const parts = $('#parts');
     const setOpen = (open: boolean): void => {
       work.classList.toggle('collapsed', !open);
       $('#t-parts').classList.toggle('on', open);
@@ -875,70 +851,8 @@ export class UI {
       setOpen(work.classList.contains('collapsed'));
     });
     this.library.onPick = () => setOpen(false);
-    // The handle: dragged, it sets the sheet's height; tapped, it closes the sheet.
-    const fold = $('#fold');
-    fold.addEventListener('pointerdown', (e) => {
-      const top = work.getBoundingClientRect();
-      let moved = false;
-      fold.setPointerCapture(e.pointerId);
-      const move = (ev: PointerEvent): void => {
-        if (!moved && Math.abs(ev.clientY - e.clientY) < 6) return;
-        moved = true;
-        const share = (top.bottom - ev.clientY) / top.height;
-        parts.style.setProperty('--sheet', `${Math.round(Math.min(0.95, Math.max(0.25, share)) * 100)}%`);
-      };
-      const up = (): void => {
-        fold.removeEventListener('pointermove', move);
-        fold.removeEventListener('pointerup', up);
-        fold.removeEventListener('pointercancel', up);
-        if (!moved) setOpen(false);
-      };
-      fold.addEventListener('pointermove', move);
-      fold.addEventListener('pointerup', up);
-      fold.addEventListener('pointercancel', up);
-    });
-    // The card starts open, showing what can be set, as in the phone app. Its header is the handle:
-    // dragged up it shows as much as it's pulled to, dragged down it shuts to its header, and from shut
-    // a drag down puts the selection away. A tap opens or shuts it. The state stays as parts are picked
-    // one after another.
-    const card = $('#card');
-    work.dataset.card = 'open';
-    card.addEventListener('pointerdown', (e) => {
-      const hd = (e.target as Element).closest<HTMLElement>('.hd');
-      if (!hd || (e.target as Element).closest('button, input, select, a')) return;
-      const area = work.getBoundingClientRect();
-      const peek = hd.offsetHeight;
-      const from = card.offsetHeight;
-      let moved = false;
-      card.setPointerCapture(e.pointerId);
-      const move = (ev: PointerEvent): void => {
-        if (!moved && Math.abs(ev.clientY - e.clientY) < 6) return;
-        moved = true;
-        const h = Math.min(area.height * 0.85, Math.max(peek, from + e.clientY - ev.clientY));
-        work.dataset.card = 'open';
-        work.style.setProperty('--card-max', `${Math.round(h)}px`);
-      };
-      const up = (ev: PointerEvent): void => {
-        card.removeEventListener('pointermove', move);
-        card.removeEventListener('pointerup', up);
-        card.removeEventListener('pointercancel', up);
-        if (!moved) {
-          work.style.removeProperty('--card-max');
-          work.dataset.card = work.dataset.card === 'peek' ? 'open' : 'peek';
-        } else if (from <= peek + 2 && ev.clientY - e.clientY > 24) {
-          work.dataset.card = 'peek';
-          this.tools.deselect();
-        } else if (card.offsetHeight < peek + 32) work.dataset.card = 'peek';
-      };
-      card.addEventListener('pointermove', move);
-      card.addEventListener('pointerup', up);
-      card.addEventListener('pointercancel', up);
-    });
-    // How much of the desk's foot the card covers, so the hint and the problems button sit above it.
-    const cover = (): void =>
-      work.style.setProperty('--ch', `${card.classList.contains('open') ? card.offsetHeight : 0}px`);
-    new ResizeObserver(cover).observe(card);
-    new MutationObserver(cover).observe(card, { attributes: true, attributeFilter: ['class'] });
+    panelSheet(work, () => setOpen(false));
+    cardSheet(work, () => this.tools.deselect());
 
     // Back (the phone's button or swipe) shuts what's open, one thing at a time, before it leaves.
     // One extra step is kept in the history only while something is open, for Back to use up.
@@ -1384,7 +1298,11 @@ export class UI {
     const doc = { ...read.doc, name: `Copy of ${title}` };
     const go = (): Promise<void> =>
       this.placeNew(doc, { remixOf: c.id }).then((there) => {
-        if (there) this.toast(`Remixed “${title}”${by ? ` by ${by}` : ''}. It’s in My circuits`);
+        if (there)
+          this.toast(
+            `Your copy of “${title}” is in My circuits. ${by ? `${by}’s` : 'The original'} stays as it is`,
+            7000,
+          );
       });
     if (read.notes.length) this.confirmPartial(title, read.notes, () => void go());
     else await go();
@@ -1470,7 +1388,7 @@ export class UI {
     this.tagLayer.update(this.tools.tags);
     this.library.refresh();
     this.refreshTools();
-    this.refreshRun();
+    this.run.refresh();
     this.issues.refresh();
     this.hover.refresh();
     this.code.refresh();
@@ -1538,50 +1456,6 @@ export class UI {
     document.querySelectorAll<HTMLElement>('.swb').forEach((b) => b.classList.toggle('on', b.dataset.color === color));
   }
 
-  /** Power, Pause, Step, and the clock with its speed. */
-  private refreshRun(): void {
-    const sim = this.sim;
-    const on = sim.isOn;
-    $('#app').classList.toggle('running', on);
-    const power = $('#power');
-    setText($('#power-l'), on ? 'Power off' : 'Power on');
-    power.dataset.tip = on ? 'Turn the circuit off' : 'Turn the circuit on';
-    const paused = on && sim.isPaused;
-    const pause = $<HTMLButtonElement>('#pause');
-    pause.disabled = !on;
-    pause.classList.toggle('on', paused && !PHONE);
-    pause.dataset.tip = paused ? 'Carry on' : 'Pause';
-    // On a phone the strip says what a tap does, as the app's does.
-    if (PHONE && pause.dataset.paused !== String(paused)) {
-      pause.dataset.paused = String(paused);
-      pause.replaceChildren(icon(paused ? 'play' : 'pause'), paused ? 'Carry on' : 'Pause');
-    }
-    $<HTMLButtonElement>('#step').disabled = !paused;
-    const scale = sim.timeScale;
-    const clock = $('#clock');
-    const slow = sim.behind;
-    clock.classList.toggle('slow', scale !== 1 && !slow);
-    clock.classList.toggle('behind', slow);
-    let short = '';
-    document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => {
-      const cur = Number(b.dataset.speed) === scale;
-      b.setAttribute('aria-checked', String(cur));
-      if (cur) short = b.dataset.short ?? '';
-    });
-    const real = scale * sim.speed;
-    setText($('#speed-l'), slow ? `${formatSpeed(real)}×` : short);
-    const behind = $('#behind');
-    behind.hidden = !slow;
-    if (slow)
-      setText(behind, `The circuit is too busy to keep up. It runs at about ${Math.round(sim.speed * 100)} % of this.`);
-    clock.dataset.tip = slow ? 'Running slower than asked' : 'Circuit time and speed';
-    this.refreshClock();
-  }
-
-  private refreshClock(): void {
-    setText($('#time'), formatClock(this.sim.isOn ? this.sim.sincePowerOn : 0));
-  }
-
   /** The hint bar while something is under way, with Cancel; why a spot won't do takes its place. */
   private refreshHint(): void {
     const t = this.tools;
@@ -1597,25 +1471,8 @@ export class UI {
     if (text) setText($('#hint-t'), text);
   }
 
-  private syncViewButtons(): void {
-    const sch = this.schematic?.isOpen ?? false;
-    const s = $('#schematic');
-    s.classList.toggle('on', sch);
-    s.setAttribute('aria-pressed', String(sch));
-    document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => {
-      const on = !sch && (b.dataset.view === '2d') === this.view.is2D;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
-  }
-
-  /** Says something for a moment, a longer one for as long as it takes to read. */
-  toast(message: string, ms = Math.max(2400, 50 * message.length)): void {
-    const node = $('#toast');
-    node.textContent = message;
-    node.classList.add('show');
-    window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => node.classList.remove('show'), ms);
+  toast(message: string, ms?: number): void {
+    toast(message, ms);
   }
 
   /** Frame rate, draw calls and triangles in a corner, with #debug on the address. */
