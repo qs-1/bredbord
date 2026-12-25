@@ -9,7 +9,7 @@ export default {
       say: 'Put in a potentiometer, a resistor with a knob. Then click it and set it to 10 kΩ on its card.',
       why: 'There’s a strip of 10 kΩ inside it, from one outer leg to the other. The middle leg touches the strip somewhere along it, and the knob moves where.',
       need: [{ is: 'put', part: 'pot', value: [1000, 10000] }],
-      hint: 'Its three legs go in the lit holes, side by side.',
+      hint: 'Click the middle one of the lit holes. Its legs go in all three.',
       at: ['d14', 'd15', 'd16'],
     },
     {
@@ -33,7 +33,7 @@ export default {
           ohms: [220, 1000],
         },
       ],
-      hint: 'The LED goes in the two lit holes side by side, its + leg on the left. The resistor goes from the middle leg’s column to the LED’s + leg.',
+      hint: 'The LED goes in the two lit holes side by side, its + leg on the left. The resistor goes from the middle leg’s column to the LED’s + leg: put it down and drag its legs there.',
       at: ['pot.2', 'a21', 'c21', 'c22', '-'],
       onTheWay: true,
     },

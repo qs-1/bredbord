@@ -41,7 +41,7 @@ export default {
       at: ['nano.D2', 'nano.GND', 'g4', 'g5', 'j4', 'j5'],
     },
     {
-      say: 'Click the Nano, then open its code. It has a program for you. Press Write to Nano, and look at the LED.',
+      say: 'Click the Nano, then Code on its card. There’s a program in it for you. Press Write to Nano, and look at the LED.',
       why: 'setup runs once, and says D2 is for giving out. Then loop runs over and over. digitalWrite(2, HIGH) turns the pin on.',
       need: [{ is: 'lit', count: 1 }],
       hint: 'The first write takes a little longer: it has to fetch the compiler, which turns your words into the chip’s.',

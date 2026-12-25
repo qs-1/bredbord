@@ -9,7 +9,7 @@ export default {
       say: 'Put a 555 timer on the board. Chips go over the gap in the middle, so that no two pins are joined.',
       why: 'The notch marks the end with pin 1, at the bottom left. The pins are counted from there along the bottom, and back along the top: 8 is right above 1.',
       need: [{ is: 'put', part: 'NE555' }],
-      hint: 'Its pins go in the lit holes. It’s called NE555 in the list.',
+      hint: 'It’s called NE555 in the list. Move it over the board till its pins are on the lit holes, and click.',
       at: ['f12', 'f13', 'f14', 'f15', 'e12', 'e13', 'e14', 'e15'],
     },
     {

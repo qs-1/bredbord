@@ -35,7 +35,7 @@ export function readProgress(): Record<string, Progress> {
 /** Changes what's kept of one lesson. Read again first: another tab may have done another one. */
 export function keepProgress(id: string, change: Partial<Progress>): Progress {
   const all = readProgress();
-  const next: Progress = { done: 0, ...all[id], ...change };
+  const next: Progress = { ...(all[id] ?? { done: 0 }), ...change };
   // A circuit is for one lesson at a time.
   if (change.circuit)
     for (const other of Object.values(all)) if (other.circuit === change.circuit) delete other.circuit;

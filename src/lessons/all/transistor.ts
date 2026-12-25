@@ -9,7 +9,7 @@ export default {
       say: 'Put in an NPN transistor, with its three legs in three columns.',
       why: 'With its flat side towards you its legs are E, B and C from left to right: emitter, base and collector. A small current into B opens the way from C to E for a much bigger one.',
       need: [{ is: 'put', part: 'transistor' }],
-      hint: 'Its legs go in the lit holes. Point at a leg to see which it is.',
+      hint: 'Click the middle one of the lit holes. Point at a leg to see which it is.',
       at: ['d14', 'd15', 'd16'],
     },
     {

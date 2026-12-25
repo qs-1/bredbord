@@ -18,7 +18,7 @@ export default {
         { is: 'put', part: 'led', count: 2 },
         { is: 'joined', a: 'led.-', b: 'led.+' },
       ],
-      hint: 'The + leg, the long one, goes in the lit hole on the left. Rotate turns the LED round.',
+      hint: 'The + leg goes where you click: the lit hole on the left. Rotate turns the LED round.',
       at: ['e12', 'e13'],
     },
     {

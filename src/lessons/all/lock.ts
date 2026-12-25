@@ -24,7 +24,7 @@ export default {
       say: 'This chip has power already. Put in two slide switches, each with its three legs in three columns.',
       why: 'A slide switch joins its middle leg to one of the outer legs, whichever side its slider is on.',
       need: [{ is: 'put', part: 'slide', count: 2 }],
-      hint: 'One in the lit holes on the left, and one in those on the right.',
+      hint: 'Click the middle one of the three lit holes on the left for one, and of those on the right for the other.',
       at: ['h3', 'h4', 'h5', 'h21', 'h22', 'h23'],
     },
     {

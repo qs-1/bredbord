@@ -28,7 +28,7 @@ export default {
       say: 'Put in an electrolytic capacitor with its + leg in the column the lower yellow wire goes to, and its − leg joined to a − row. Click it and set it to 1000 µF.',
       why: 'A capacitor is like a tiny battery that fills in no time. The µF, the microfarad, says how much it holds. This kind has a + and a −, and the stripe on its side marks the −.',
       need: [{ is: 'between', part: 'capacitor', ways: [['j20', '-']], value: [470e-6, 1000e-6] }],
-      hint: 'Its legs go in the two lit holes side by side, + on the left. Then a wire goes from the − leg’s column to the − row at the bottom.',
+      hint: 'Click the lit hole on the left for its + leg, and its − leg goes beside it. Then a wire goes from the − leg’s column to the − row at the bottom.',
       at: ['g20', 'g21', 'j21', '-'],
       onTheWay: true,
     },

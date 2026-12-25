@@ -17,7 +17,7 @@ export default {
       say: 'Take an LED from the parts list and put it in the middle of the board, with its two legs in different columns.',
       why: 'An LED is a light that lets current through one way only: in at its long leg, the +, and out at the short one, the −.',
       need: [{ is: 'put', part: 'led' }],
-      hint: 'Click LED in the list, then the lit holes.',
+      hint: 'Click LED in the list, then the lit hole on the left. Its + leg goes where you click, and the − leg beside it.',
       at: ['c11', 'c12'],
     },
     {
@@ -34,7 +34,7 @@ export default {
           value: [220, 1000],
         },
       ],
-      hint: 'Click Resistor in the list, then one lit hole and then the other.',
+      hint: 'Click Resistor in the list and put it down close by. Then drag the end of each of its legs to a lit hole.',
       at: ['led.+', '+'],
       onTheWay: true,
     },

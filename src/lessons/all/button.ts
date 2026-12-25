@@ -15,7 +15,7 @@ export default {
       say: 'This LED has its resistor, but its − leg goes nowhere, so it’s dark. Put a push button over the gap in the middle of the board.',
       why: 'The button has four legs. The two facing each other over the gap are always joined, so it has two sides, left and right. Pressing it joins them.',
       need: [{ is: 'put', part: 'button' }],
-      hint: 'Click Push button in the list, then the lit hole on the left at the top.',
+      hint: 'Click Push button in the list, then one of the lit holes on the left.',
       at: ['e16', 'f16', 'e18', 'f18'],
     },
     {
