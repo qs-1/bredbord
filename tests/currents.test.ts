@@ -1,11 +1,17 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { BOARDS, isBoard } from '../src/engine/boards';
 import type { CircuitDoc } from '../src/engine/circuit';
 import { readDoc } from '../src/engine/document';
 import { Connectivity } from '../src/engine/netlist';
 import { PARTS, pinCount, windingOhms } from '../src/engine/parts';
+import { AMP_MODEL } from '../src/engine/sim/amp';
+import { CHIP_MODELS } from '../src/engine/sim/chips';
 import { Currents } from '../src/engine/sim/currents';
+import { LCD_MODEL } from '../src/engine/sim/lcd';
+import { MODULE_MODELS } from '../src/engine/sim/modules';
 import { Simulator } from '../src/engine/sim/simulator';
+import { TFT_MODEL } from '../src/engine/sim/tft';
 import { Bench, h, pinHole, sameStrip } from './helpers/bench';
 
 /** Follows the current in every wire of a running circuit. */
@@ -184,6 +190,16 @@ describe('the current in the wires', () => {
   });
 });
 
+/** The pins a kind of part takes its power by, if it does; a board has it from its USB. */
+function supplyOf(id: string): { vcc: number; gnd: readonly number[] } {
+  const { kind } = PARTS[id];
+  if (isBoard(kind)) return { vcc: 0, gnd: BOARDS[kind].gnd };
+  const model = kind === 'lcd' ? LCD_MODEL : kind === 'tft' ? TFT_MODEL : kind === 'amp' ? AMP_MODEL : undefined;
+  const chip = model ?? CHIP_MODELS[id] ?? MODULE_MODELS[id];
+  if (!chip || chip.passive) return { vcc: 0, gnd: [] };
+  return { vcc: id === 'usb-serial' ? 0 : chip.vcc, gnd: [chip.gnd] };
+}
+
 describe('the current through every kind of part', () => {
   it.each(Object.keys(PARTS))('goes out of it as much as in: %s', (id) => {
     for (const odd of [0, 1]) {
@@ -196,9 +212,14 @@ describe('the current through every kind of part', () => {
         pins.map((k) => `a${k}`),
         { state: 1 },
       );
-      // Each pin to + or −, turn about, through a resistor of its own: more than most are made for, but it adds up.
+      // Its supply straight from the rails, and each other pin to + or −, turn about, through a resistor of its own.
+      const { vcc, gnd } = supplyOf(id);
       for (const k of pins) {
-        b.part(`r${k}`, 'resistor', [`b${k}`, `g${k}`], { value: 47 });
+        if (k === vcc || gnd.includes(k)) {
+          b.toRail(`b${k}`, k === vcc ? 'T+' : 'T-', 1);
+          continue;
+        }
+        b.part(`r${k}`, 'resistor', [`b${k}`, `g${k}`], { value: 1000 });
         b.toRail(`j${k}`, (k + odd) % 2 ? 'B+' : 'B-', 1);
       }
       b.run();
