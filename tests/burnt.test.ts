@@ -143,10 +143,13 @@ describe('what goes, and what’s left of it', () => {
       .wire(rail('T+', 9), 'a10')
       .part('rc', 'resistor', ['b10', 'b14'], { value: 1000 })
       .part('q', '2N3904', ['c16', 'c15', 'c14'])
-      .toRail('a15', 'T+')
+      // What's left in line keeps the power module from cutting out first.
+      .part('rb', 'resistor-5w', ['b15', 'b25'], { value: 10 })
+      .toRail('a25', 'T+')
       .toRail('a16', 'T-') as Burner;
     b.run();
-    const { dead } = b.down(10);
+    const { dead, cut } = b.down(10);
+    expect(cut).toBe(false);
     expect(dead[0].burnt.pin).toBe(2);
     expect(b.burnt('q')[0]).toMatch(/^Its base is burnt out: .+ made for 200 mA\. Put a resistor in line with it/);
     expect(b.v('b14')).toBeCloseTo(5, 1);
