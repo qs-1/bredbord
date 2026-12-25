@@ -30,7 +30,11 @@ function start(): void {
   const loading = startLoading();
   const back = (): void => post({ type: 'back' });
   document.getElementById('back')!.addEventListener('click', back);
-  if (!webglAvailable()) return loading.fail('3d', back);
+  if (!webglAvailable()) {
+    loading.fail('3d', back);
+    // The page holds a wait over this until it hears from it.
+    return post({ type: 'ready' });
+  }
 
   // Asked for now, so it's on its way while the circuit is.
   const player = import('./player');
