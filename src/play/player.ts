@@ -4,7 +4,7 @@
 // this never loads My circuits or the account (tests/play.test.ts sees to that).
 
 import { SceneSync, type ItemRef } from '../app/scene-sync';
-import { readFlag, readSetting, writeSetting } from '../app/settings';
+import { readFlag, readSetting, startsIn2D, writeSetting } from '../app/settings';
 import { Simulation } from '../app/simulation';
 import { Store } from '../app/store';
 import { Tools } from '../app/tools/tools';
@@ -129,6 +129,7 @@ class Player {
   private readonly hover: HoverCard;
   private readonly work = $('#work');
   private readonly tries: readonly ToTry[];
+  private readonly sim: Simulation;
 
   constructor(doc: CircuitDoc, about: () => PlayedCircuit | null) {
     startWireStyle(readSetting('wireStyle') === 'classic' ? 'classic' : 'tidy');
@@ -137,7 +138,7 @@ class Player {
     const view = (this.view = new View(canvas, { low, held: true }));
     const store = (this.store = new Store(doc));
     const sync = (this.sync = new SceneSync(view, store));
-    const sim = new Simulation(store, sync, view);
+    const sim = (this.sim = new Simulation(store, sync, view));
     const tools = (this.tools = new Tools(view, store, sync, sim, canvas));
     tools.visit();
     tools.toast = toast;
@@ -197,6 +198,7 @@ class Player {
       sync.wires.setQuality('fast');
       view.setLow(true);
       view.invalidateShadows();
+      toast('Graphics are on Low now, to keep up', 6000);
     };
 
     this.tries = toTry(store.doc);
@@ -231,14 +233,14 @@ class Player {
     sim.onFrame(() => this.run.refreshClock());
     refresh();
     this.views.refresh();
-    view.set2D(readSetting('view') === '2d', false);
+    view.set2D(startsIn2D(), false);
     view.fit(sync.boardsBox(), false);
     this.ready = view.warmUp();
   }
 
   begin(): void {
-    // One with nothing to power it is there to be looked at.
-    if (canPower(this.store.doc)) this.tools.toggleRunning();
+    // One with nothing to power it is there to be looked at. Power works while the desk gets ready: it may be on.
+    if (canPower(this.store.doc) && !this.sim.isOn) this.tools.toggleRunning();
     const { tools } = this;
     const first = invitation(this.tries);
     if (!first) return;
@@ -247,7 +249,7 @@ class Player {
     window.setTimeout(() => tools.point([]), LIT_MS);
   }
 
-  /** To something in the list of what to try: one of a kind has its card up, several are shown together. */
+  /** To something in the list of what to try, with its card up. */
   private goTo(things: readonly Playable[]): void {
     const { tools } = this;
     tools.point([]);
@@ -305,7 +307,13 @@ class Player {
         this.schematic.close();
         this.code.toggle();
       },
-      notes: () => this.notes.toggle(),
+      notes: () => {
+        // Under a sheet or the code nobody would see them come or go: that makes way, and they show.
+        if (!PHONE || (this.folded && !this.code.isOpen)) return this.notes.toggle();
+        if (this.code.isOpen) this.code.close();
+        this.showAbout(false);
+        this.notes.setHidden(false, false);
+      },
       full: () => {
         if (document.fullscreenElement) void document.exitFullscreen();
         else document.documentElement.requestFullscreen().catch(() => toast('This browser won’t fill the screen'));

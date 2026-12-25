@@ -557,6 +557,9 @@ export class Inspector {
       if (piece?.piece === 'core' && off < 2)
         card.note(off === 1 ? 'One power rail is off' : 'Its power rails are off');
     }
+    // Somebody who has never used one gets a card for it too, and what it does.
+    if (card.readOnly && !card.body.childElementCount)
+      card.note('The five holes in each short row are joined inside it, so what’s in them is connected');
   }
 
   private supplyCard(id: Id, card: Card): void {

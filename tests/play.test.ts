@@ -2,10 +2,11 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Simulation } from '../src/app/simulation';
 import { Store } from '../src/app/store';
-import { sourceOf } from '../src/code/programs';
+import { programmable, sourceOf, type Build } from '../src/code/programs';
 import type { CodeState } from '../src/code/protocol';
 import { CodeSession } from '../src/code/session';
 import { createDoc, type CircuitDoc, type HoleRef, type PartDoc } from '../src/engine/circuit';
@@ -162,6 +163,43 @@ describe('the desk of a played circuit', () => {
     expect(d.now()).toBe(d.before);
   });
 
+  it('stays put however it’s dragged', () => {
+    const d = visited();
+    const to = d.sync.holeWorld(h('a30'))!;
+    const supply = new THREE.Vector3(0, 10, 120);
+    for (const from of ['a12', 'b10', 'j55', supply])
+      for (const more of [{}, { shiftKey: true }, { altKey: true }, { pointerType: 'touch' }]) {
+        d.point(from);
+        d.click();
+        d.drag(from, to, more);
+        d.drag(from, to, more);
+      }
+    expect(d.now()).toBe(d.before);
+  });
+
+  it('leaves the keys to code that’s being read', () => {
+    const d = visited();
+    d.tools.select({ kind: 'part', id: 'r1' });
+    const inCode = { closest: (what: string) => (what === '.cm-editor' ? {} : null) };
+    d.key('Escape', false, inCode);
+    expect(d.tools.hasSelection).toBe(true);
+    d.key('Escape');
+    expect(d.tools.hasSelection).toBe(false);
+  });
+
+  it('lights several instruments as it does several parts', () => {
+    const d = visited();
+    d.store.update((doc) => void doc.supplies!.push({ id: 'v2', x: 200, z: 120, volts: 5, limit: 1 }), {
+      history: false,
+    });
+    const lit = (): number => (d.view.overlay as THREE.Group).children.length;
+    const before = lit();
+    d.tools.point(['v1', 'v2'].map((id) => ({ kind: 'supply', id })));
+    expect(lit()).toBe(before + 1);
+    d.tools.point([]);
+    expect(lit()).toBe(before);
+  });
+
   it('turns the knobs of an instrument, which is no edit', () => {
     const d = visited();
     d.tools.setSupply('v1', { volts: 9 }, true);
@@ -228,15 +266,29 @@ describe('the code of a played circuit', () => {
   }
 
   it('is what the part runs, never the editor’s example', () => {
-    expect(sourceOf(rom({ source: 'NOP', data: 'AA==' }))).toEqual({ source: 'NOP' });
     expect(sourceOf(rom({ data: 'AA==' }))).toEqual({ missing: expect.stringContaining('didn’t come') });
     expect(sourceOf(rom())).toEqual({ missing: expect.stringContaining('no program') });
     expect(sourceOf(nano({ firmware: 'AA==' }))).toHaveProperty('missing');
     expect(sourceOf(nano())).toHaveProperty('source');
   });
 
+  it('is what’s on the part, whatever was typed after it', () => {
+    const typed = 'print("not saved to it")';
+    const runs = 'print("runs")';
+    const pico = (more: Partial<PartDoc>): PartDoc => ({ id: 'u', def: 'pico', pins: pins(40), ...more });
+    expect(sourceOf(pico({ source: typed, data: btoa(runs) }))).toEqual({ source: runs });
+    // Never written, a Nano still runs the sketch it comes with.
+    expect(sourceOf(nano({ source: 'void loop() {}' }))).toEqual(sourceOf(nano()));
+    // With only the typed code to show, it says it isn't what's there.
+    expect(sourceOf(pico({ source: typed }))).toEqual({ source: typed, unlike: expect.any(String) });
+    expect(sourceOf(rom({ source: 'NOP', data: 'AA==' }))).toEqual({ source: 'NOP', unlike: expect.any(String) });
+    const { image } = programmable(rom())!.code!.build('NOP', rom(), () => {}) as Build;
+    expect(image).toBeTruthy();
+    expect(sourceOf(rom({ source: 'NOP', data: image! }))).toEqual({ source: 'NOP' });
+  });
+
   it('is read without fetching the compiler, and says why when it isn’t there', () => {
-    const d = open(nano({ source: 'void setup() {}' }));
+    const d = open(nano({ source: 'void setup() {}', firmware: 'AA==' }));
     expect(d.state()).toMatchObject({ readOnly: true, choices: null, file: null, serial: 'hello' });
     expect(d.state().editor?.source).toBe('void setup() {}');
     expect(open(nano({ firmware: 'AA==' })).state()).toMatchObject({ editor: null, missing: expect.any(String) });

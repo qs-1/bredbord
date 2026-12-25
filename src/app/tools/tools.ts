@@ -2914,7 +2914,9 @@ export class Tools {
       (target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT' ||
-        target.isContentEditable);
+        target.isContentEditable ||
+        // Code that's only read isn't editable, but its keys are its own all the same.
+        !!target.closest?.('.cm-editor'));
     if (typing) return;
     // A selected Pico, or the screen it drives, takes the keyboard while it runs.
     if (this.selection?.kind === 'part' && this.sim.picoKey(this.selection.id, e.code, true)) {
@@ -4316,9 +4318,10 @@ export class Tools {
       sel && sel.kind !== 'wire' ? sel.id : '',
       hov && hov.kind !== 'wire' ? hov.id : '',
       // Or everything pointed at together, for a moment, to show what there is to press.
-      [...group, ...(several ? this.pointed : [])]
-        .filter((g) => g.kind === 'part' || g.kind === 'board')
-        .map((g) => g.id),
+      [
+        ...group.filter((g) => g.kind === 'part' || g.kind === 'board'),
+        ...(several ? this.pointed.filter((g) => g.kind !== 'wire') : []),
+      ].map((g) => g.id),
     );
   }
 

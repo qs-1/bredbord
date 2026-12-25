@@ -88,6 +88,7 @@ export function desk(doc?: CircuitDoc) {
   const at = (hole: string, board = store.doc.boards[0].id): THREE.Vector3 => sync.holeWorld({ board, hole })!;
   return {
     store,
+    view,
     sync,
     tools,
     said,
@@ -101,6 +102,15 @@ export function desk(doc?: CircuitDoc) {
       send('pointerdown', { buttons: 1, ...e });
       send('pointerup', e);
     },
+    /** From one place to another with the button, or a finger, down. */
+    drag(from: string | THREE.Vector3, to: THREE.Vector3, e: object = {}): void {
+      pointer.copy(typeof from === 'string' ? at(from) : from);
+      send('pointermove', e);
+      send('pointerdown', { buttons: 1, ...e });
+      pointer.copy(to);
+      for (const clientX of [430, 460]) send('pointermove', { buttons: 1, clientX, ...e });
+      send('pointerup', { clientX: 460, ...e });
+    },
     /** A finger taps where the pointer was put. */
     tap(): void {
       const finger = { pointerType: 'touch', pointerId: 7 };
@@ -110,12 +120,12 @@ export function desk(doc?: CircuitDoc) {
     },
     /** The pointer goes off the desk, onto a card. */
     leave: () => send('pointerleave'),
-    key(key: string, ctrlKey = false): void {
+    key(key: string, ctrlKey = false, target: object | null = null): void {
       (tools as unknown as { onKeyDown(e: object): void }).onKeyDown({
         key,
         code: '',
         ctrlKey,
-        target: null,
+        target,
         preventDefault: nothing,
       });
     },

@@ -52,6 +52,12 @@ export function readFlag(name: Setting, fallback: boolean): boolean {
   return v === null ? fallback : v === '1';
 }
 
+/** 2D or 3D as it was last left. Before it has been switched, 2D where fingers do the work: one can't turn the desk. */
+export function startsIn2D(): boolean {
+  const was = readSetting('view');
+  return was ? was === '2d' : matchMedia('(pointer: coarse)').matches;
+}
+
 export function writeFlag(name: Setting, on: boolean): void {
   writeSetting(name, on ? '1' : '0');
 }

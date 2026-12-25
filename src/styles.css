@@ -3180,7 +3180,7 @@ a.primary {
 }
 .phone .hint,
 .phone .probs {
-  bottom: calc(var(--ch, 0px) + 12px);
+  bottom: calc(var(--dh) + var(--ch, 0px) + 12px);
 }
 .phone .hint kbd {
   display: none;
@@ -3191,7 +3191,7 @@ a.primary {
   left: auto;
   top: auto;
   right: 10px;
-  bottom: calc(var(--ch, 0px) + 12px);
+  bottom: calc(var(--dh) + var(--ch, 0px) + 12px);
   flex-direction: column;
   border-radius: var(--r-card);
 }
@@ -3262,7 +3262,7 @@ a.primary {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: calc(var(--ch, 0px) + 12px);
+  bottom: calc(var(--dh) + var(--ch, 0px) + 12px);
   height: 46px;
   z-index: 24;
   border-radius: var(--r-card);
@@ -3273,7 +3273,7 @@ a.primary {
 }
 .phone .running .work:not(.tasking) .selbar,
 .phone .running .work:not(.tasking) .probs {
-  bottom: calc(var(--ch, 0px) + 66px);
+  bottom: calc(var(--dh) + var(--ch, 0px) + 66px);
 }
 .phone .desk > .grp.run > * {
   height: 100%;
