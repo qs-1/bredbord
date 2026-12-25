@@ -72,7 +72,7 @@ import { BLOCK_LAYOUTS, boardLayout, NETWORK_LAYOUT, NPN_LAYOUT, PNP_LAYOUT, row
 import { wifiSays } from './page-window';
 import { openPicoScreen } from './pico-screen';
 import { $, barred, capitalise, download, el, hexDigits, safeFileName, setText } from './dom';
-import { syncSelect } from './menus';
+import { syncSelect } from './dropdowns';
 import { still } from './motion';
 import { icon, paintIcons, WIRE_CSS } from './px';
 import { levelOf } from './hover';

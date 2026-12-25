@@ -8,7 +8,7 @@ import type { Tools } from '../app/tools/tools';
 import type { Id } from '../engine/circuit';
 import { nextValue, readValue, splitValue, UNITS, VALUE_EXAMPLE, type Unit } from '../engine/values';
 import { el, setText } from './dom';
-import { syncSelect } from './menus';
+import { syncSelect } from './dropdowns';
 import { icon, pxSVG } from './px';
 import { readJson, writeJson } from '../app/settings';
 

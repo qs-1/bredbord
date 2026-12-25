@@ -31,7 +31,7 @@ import type { AccountUI } from '../ui/account-ui';
 import { partPictureBody, partsInOrder } from '../ui/part-picture';
 import { readPicture } from '../app/pictures';
 import { pxSVG, type PixelIcon } from '../ui/px';
-import { syncSelect } from '../ui/menus';
+import { syncSelect } from '../ui/dropdowns';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 const at = (id: string, more = ''): string => `/app/?open=${encodeURIComponent(id)}${more}`;

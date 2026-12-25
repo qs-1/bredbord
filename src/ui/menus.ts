@@ -7,6 +7,7 @@
 //   in the page, hidden, and still fires `change`.
 // - Anything with `data-tip` gets a tooltip after half a second, with `data-key` as a muted key.
 
+import { ddText, dropdowns, syncSelect } from './dropdowns';
 import { pxSVG } from './px';
 
 const esc = (s: string): string =>
@@ -62,8 +63,6 @@ const ddm = document.createElement('div');
 ddm.className = 'menu ddm';
 ddm.setAttribute('role', 'listbox');
 let ddSel: HTMLSelectElement | null = null;
-const ddText = (s: HTMLSelectElement): string => s.options[s.selectedIndex]?.text ?? '';
-const dropdowns = new WeakMap<HTMLSelectElement, HTMLButtonElement>();
 
 /** Puts the page's own button next to every `select.sel` under `scope` that doesn't have one yet. */
 export function enhanceSelects(scope: ParentNode = document): void {
@@ -82,13 +81,6 @@ export function enhanceSelects(scope: ParentNode = document): void {
     dropdowns.set(s, b);
     s.addEventListener('change', () => syncSelect(s));
   });
-}
-
-/** Shows a select's current choice on its button (after it was set by script). */
-export function syncSelect(s: HTMLSelectElement): void {
-  const b = dropdowns.get(s);
-  const v = b?.querySelector('.v');
-  if (v) v.textContent = ddText(s);
 }
 
 function openDD(b: HTMLButtonElement): void {
