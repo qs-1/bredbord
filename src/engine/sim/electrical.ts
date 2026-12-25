@@ -1116,6 +1116,16 @@ export class Network {
     return i;
   }
 
+  /** What everything wired to net `n` would push into something that held it at `volts`, amps. */
+  pushes(n: number, volts: number): number {
+    if (!Number.isNaN(this.fixed[n])) return this.fixed[n] > volts ? Infinity : 0;
+    const was = this.volts[n];
+    this.volts[n] = volts;
+    const amps = -this.outflow(n);
+    this.volts[n] = was;
+    return amps;
+  }
+
   /** What amplifier `k`'s output gives, amps: right now, or at the voltages `v` given. Negative when it sinks. */
   ampCurrent(k: number, v = this.volts): number {
     const lim = this.aLim[k];

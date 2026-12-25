@@ -142,13 +142,17 @@ function hush(): void {
   speakers = null;
 }
 
+/** How long after what it's for a short sound may still come, ms. */
+const TOO_LATE = 300;
+
 /** Plays one short sound, now, whatever else is playing. Not while it's muted, or before a browser lets the page play. */
 export function playOnce(samples: Float32Array<ArrayBuffer>, hz: number): void {
   if (muted) return;
   const ctx = (speakers ??= new AudioContext());
+  const asked = performance.now();
   const play = (): void => {
-    // Muted meanwhile, or let go of: too late for it.
-    if (ctx !== speakers || ctx.state !== 'running') return;
+    // Muted meanwhile, or let go of, or only let play now: too late for it.
+    if (ctx !== speakers || ctx.state !== 'running' || performance.now() - asked > TOO_LATE) return;
     const buffer = ctx.createBuffer(1, samples.length, hz);
     buffer.copyToChannel(samples, 0);
     const source = ctx.createBufferSource();

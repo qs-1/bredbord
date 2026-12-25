@@ -77,3 +77,18 @@ it('pops once as something burns out, lets go of the speakers after, and never a
   ended!();
   expect(made[0].state).toBe('closed');
 });
+
+it('doesn’t pop long after, once a browser lets the page play', async () => {
+  let allow: () => void = () => {};
+  class Waiting extends FakeContext {
+    override resume = (): Promise<void> => new Promise((done) => (allow = done));
+  }
+  vi.stubGlobal('AudioContext', Waiting);
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+  playPop();
+  now.mockReturnValue(9000);
+  allow();
+  await Promise.resolve();
+  expect(made.map((c) => c.started)).toEqual([0]);
+  now.mockRestore();
+});

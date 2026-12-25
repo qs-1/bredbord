@@ -6,6 +6,7 @@ import { BOARD_HEIGHT as H } from '../engine/breadboard';
 import { pinCount, PARTS } from '../engine/parts';
 import { InstanceBatcher } from './batcher';
 import { boardPiece } from './board';
+import { burntPieces } from './burnt';
 import { partPieces } from './components';
 import { Glow } from './glow';
 import { LED_HEX } from './materials';
@@ -29,7 +30,10 @@ export function sample(): THREE.Group {
       const pins = Array.from({ length: pinCount(def) }, (_, i) =>
         half === 1 ? at(i, 0) : i < half ? at(i, 0) : at(2 * half - 1 - i, -3),
       );
-      return partPieces(def, pins);
+      const pieces = partPieces(def, pins);
+      // A chip with a hole burnt in it: the soot round that is drawn in a way of its own.
+      const burnt = def.kind === 'dip' ? [{ by: 'amps', at: 1, made: 1 } as const] : undefined;
+      return burntPieces(def, burnt, pieces, pieces, pins);
     }),
   ]);
   const wires = new WireLayer();

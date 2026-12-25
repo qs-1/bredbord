@@ -6,6 +6,7 @@ import { createDoc, type CircuitDoc, type HoleRef, type PartDoc } from '../src/e
 import { BOARDS } from '../src/engine/boards';
 import { dipFootprint, dipPinHoles, PARTS } from '../src/engine/parts';
 import { hasReset, resetButtonAt } from '../src/view/components';
+import { sample } from '../src/view/sample';
 import { Smoke } from '../src/view/smoke';
 import { desk, useDesk } from './helpers/desk';
 
@@ -93,6 +94,13 @@ describe('how a burnt-out part looks', () => {
     }
     expect(sync.burntAt('u', 3)!.distanceTo(sync.burntAt('u')!)).toBeGreaterThan(2);
   });
+});
+
+it('has its shaders ready before anything burns: the crater’s and the smoke’s are asked for with the rest', () => {
+  const all: THREE.Material[] = [];
+  sample().traverse((o) => o instanceof THREE.Mesh && all.push(...([o.material].flat() as THREE.Material[])));
+  expect(all.some((m) => m instanceof THREE.MeshStandardMaterial && !!m.map && m.transparent)).toBe(true);
+  expect(all).toContainEqual(expect.objectContaining({ vertexShader: new Smoke().mesh.material.vertexShader }));
 });
 
 describe('smoke', () => {

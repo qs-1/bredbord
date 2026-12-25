@@ -363,7 +363,7 @@ async function start(): Promise<void> {
     [
       ...(part?.burnt?.map((b) => burntText(part, b)) ?? []),
       ...problems.filter((p) => p.partId === id && p.gone !== 'burnt').map((p) => p.message),
-    ].join('. ');
+    ].join(' ');
 
   let last = '';
   /** A card is moving over the desk in the app (its message hush): nothing is sent till it rests. */

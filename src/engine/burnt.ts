@@ -2,7 +2,7 @@
 // finds out that something has gone (`limits.ts` says when); from then on it's in the circuit's document, so it stays so
 // with the power off, saved and opened again, till it's replaced.
 
-import { boardOf, pinOf } from './boards';
+import { boardOf, isBoard, pinOf } from './boards';
 import { BATTERIES } from './batteries';
 import type { Burnt, CircuitDoc, Id, PartDoc } from './circuit';
 import { formatWatts, PARTS, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from './parts';
@@ -46,6 +46,13 @@ export function renew(part: PartDoc): void {
   delete part.burnt;
   part.renewed = (part.renewed ?? 0) + 1;
 }
+
+/**
+ * Whether what's in one place at two moments is one and the same part: not another put in for it since, nor one of
+ * another kind or value. A board is the same one whatever it's set to.
+ */
+export const isSame = (a: PartDoc, b: PartDoc): boolean =>
+  a.renewed === b.renewed && a.def === b.def && (a.value === b.value || isBoard(PARTS[a.def]?.kind));
 
 /** A copy of a part is a new one, whatever has happened to the one it was copied from. */
 export function asNew(part: PartDoc): PartDoc {

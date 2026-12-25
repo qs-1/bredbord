@@ -1175,13 +1175,19 @@ export class UI {
     return this.sim.canBurn && (this.sim.burning || !this.store.doc.parts.length);
   }
 
-  /** It goes by the circuit too, so another one can have it the other way. */
+  /** It goes by the circuit too, so another one can have it the other way, and then this says so. */
   private syncBurning(): void {
-    if (this.shownBurning === this.burnsHere) return;
-    this.shownBurning = this.burnsHere;
-    $('#set-burn').setAttribute('aria-checked', String(this.shownBurning));
+    const here = this.burnsHere;
+    const shown = `${here}|${this.sim.canBurn}`;
+    if (this.shownBurning === shown) return;
+    this.shownBurning = shown;
+    const box = $('#set-burn');
+    box.setAttribute('aria-checked', String(here));
+    if (!here && this.sim.canBurn)
+      box.dataset.tip = 'Off in this circuit, which was made without it. Tick it to turn it on here';
+    else delete box.dataset.tip;
   }
-  private shownBurning: boolean | null = null;
+  private shownBurning = '';
 
   private syncChecks(): void {
     $('[data-check="hide-wires"]').setAttribute('aria-checked', String(this.wiresHidden));

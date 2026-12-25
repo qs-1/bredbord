@@ -43,6 +43,11 @@ export const MAX_VCC: Readonly<Record<Family, number>> = {
 };
 export const BACKWARDS_LIMIT = 0.5;
 /**
+ * What the protection inside a microcontroller's pin carries away for good, amps. Too many volts through a few kΩ, as
+ * from a module that pulls its wires up to 5 V, are no good for reading but don't kill it.
+ */
+export const PIN_BEARS = 0.002;
+/**
  * Current one output pin can take before it's damaged (absolute maximum ratings). 74LS, the memories and
  * the 65C02 give no figure, so they get 100 mA, the top of a 74LS's short-circuit current: an LED straight
  * on one of their outputs is fine, as people often wire them.

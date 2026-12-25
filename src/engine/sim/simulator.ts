@@ -31,6 +31,7 @@ import {
   LED_MADE,
   MAX_OUT_AMPS,
   MAX_VCC,
+  PIN_BEARS,
   RAIL_AMPS,
   RESISTOR_STANDS,
   REVERSE_LIMIT,
@@ -430,6 +431,8 @@ interface Harm extends Strain {
   message: string;
   /** It only counts once it has lasted. */
   lasts?: true;
+  /** It's worth saying, but the part bears it. */
+  bears?: boolean;
 }
 const keyOf = ({ id, by, pin }: { id: Id; by: string; pin?: number }): string => `${id}|${by}|${pin ?? ''}`;
 
@@ -846,6 +849,8 @@ export class Simulator {
 
   /** How much of its life each thing that's getting too much has used up, 0 to 1. */
   private readonly worn = new Map<string, number>();
+  /** What each of those got when it was last looked at. */
+  private strained = new Map<string, number>();
   /** What has cut out, by part and pin, and what's said of it, till the power has been off. */
   private readonly trips = new Map<string, { id: Id; message: string; at: number }>();
   /** What has gone since somebody last asked. */
@@ -905,6 +910,7 @@ export class Simulator {
     this.memory.clear();
     this.capVolts.clear();
     this.worn.clear();
+    this.strained.clear();
     this.trips.clear();
     this.net = null;
   }
@@ -945,8 +951,9 @@ export class Simulator {
     if (on === false) this.trips.clear();
     for (const [key, { id }] of this.trips) {
       const part = doc.parts.find((p) => p.id === id);
-      // Plugged in again, its USB is good again.
-      if (!part || (part.unplugged && !key.includes('/'))) this.trips.delete(key);
+      // Its USB is good again once it has been unplugged, and its regulator once the board is back on its USB.
+      const ofBoard = isBoard(PARTS[part?.def ?? '']?.kind);
+      if (!part || (ofBoard && !!part.unplugged !== key.includes('/'))) this.trips.delete(key);
     }
     const problems: Problem[] = doc.parts.flatMap((part) =>
       (part.burnt ?? []).map((b) => ({
@@ -1026,6 +1033,7 @@ export class Simulator {
       this.capVolts.clear();
       this.coilAmps.clear();
       this.worn.clear();
+      this.strained.clear();
       this.resetWindow();
       this.resetEdges(0);
       return;
@@ -1226,6 +1234,7 @@ export class Simulator {
     if (on === this.burns) return;
     this.burns = on;
     this.worn.clear();
+    this.strained.clear();
     if (!on) this.trips.clear();
     this.startWear();
   }
@@ -1255,19 +1264,24 @@ export class Simulator {
     net.advanceTo(this.time);
     const lasted = this.time - this.wornAt;
     const amps = (i: number): number => (net.dQ[this.measured[i]] - this.wornCharge[i]) / lasted;
-    const worse = new Set<string>();
+    const before = this.strained;
+    const worse = (this.strained = new Map<string, number>());
     let gone = false;
     if (lasted > 0)
       for (const strain of this.wearing(amps)) {
         const key = keyOf(strain);
-        worse.add(key);
-        const worn = (this.worn.get(key) ?? 0) + wear(strain) * lasted;
+        worse.set(key, strain.at);
+        // Most of it is only looked at for a moment. What was less the last time may be a spike that's over at once, as
+        // from a capacitor let go through a transistor, so it counts for no more than it was then.
+        const at = Math.min(strain.at, before.get(key) ?? 0);
+        if (!(at > strain.most)) continue;
+        const worn = (this.worn.get(key) ?? 0) + wear({ ...strain, at }) * lasted;
         this.worn.set(key, worn);
         if (worn < 1) continue;
         this.worn.delete(key);
         gone = true;
         const { id, by, pin, cuts } = strain;
-        const burnt = { by, at: Number(strain.at.toPrecision(3)), made: strain.made ?? strain.most };
+        const burnt = { by, at: Number(at.toPrecision(3)), made: strain.made ?? strain.most };
         if (cuts) {
           this.trips.set(`${id}|${pin ?? ''}`, {
             id: this.boardOf.get(id) ?? id,
@@ -1933,7 +1947,8 @@ export class Simulator {
         const at = net.volts[chip.nets[i + 1]] - chip.gnd;
         if (!(at > board.most)) continue;
         const message = `Too much voltage: ${at.toFixed(1)} V on ${pinOf(board, i + 1)}, limit 3.3 V.`;
-        yield { id, by: 'volts', at, most: board.most, made: 3.3, pin: i + 1, message };
+        const bears = net.pushes(chip.nets[i + 1], chip.gnd + board.most) < PIN_BEARS;
+        yield { id, by: 'volts', at, most: board.most, made: 3.3, pin: i + 1, bears, message };
       }
     }
   }
@@ -1962,7 +1977,7 @@ export class Simulator {
 
   /** Everything that's being worn out just now. */
   private *wearing(through: (i: number) => number): Generator<Strain & { id: Id }> {
-    yield* this.harms(through);
+    for (const harm of this.harms(through)) if (!harm.bears) yield harm;
     yield* this.outputs();
     for (const chip of this.chips) {
       const { id } = chip.part;

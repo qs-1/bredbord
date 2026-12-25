@@ -1,6 +1,6 @@
 // Parts that get more than they stand: how long they last, what's left of them, and that they stay dead.
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Store } from '../src/app/store';
 import { addParts } from '../src/app/tools/edits';
 import { burn, burntText, isDead, renew } from '../src/engine/burnt';
@@ -13,7 +13,9 @@ import { ohmmeterVolts, Simulator } from '../src/engine/sim/simulator';
 import { BOARDS } from '../src/engine/boards';
 import { h, pinHole, rail, sameStrip } from './helpers/bench';
 import { Burner, runDown } from './helpers/burner';
-import { onNano } from './helpers/rig';
+import { onNano, Rig, useEsp32 } from './helpers/rig';
+
+beforeAll(useEsp32);
 
 /** An LED from + to −, with a resistor in line or without. */
 const lamp = (ohms?: number): Burner => {
@@ -77,6 +79,29 @@ describe('how long a part lasts', () => {
     }
     expect(dead).toBe(0);
   });
+
+  it('stands a spike that’s over at once, however often one comes, and not the same for good', async () => {
+    // Over an amp through a transistor made for 200 mA: 20 ms of it five times a second, or all the time.
+    const dies = async (low: string): Promise<string[]> => {
+      const rig = await onNano(
+        `void setup() { pinMode(2, OUTPUT); } void loop() { digitalWrite(2, HIGH); delay(20); ${low} delay(180); }`,
+        [
+          { def: 'resistor', id: 'rb', holes: ['a34', 'a38'], value: 330, to: { a: 'D2' } },
+          { def: '2N3904', id: 'q', holes: ['b40', 'b38', 'b39'], to: { e: 'GND' } },
+        ],
+      );
+      rig.doc.supplies = [{ id: 's', x: 0, z: 90, volts: 5, limit: 5 }];
+      rig.doc.wires.push(
+        { id: 's1', a: { board: 's', hole: '+' }, b: h('c39'), color: 'red' },
+        { id: 's2', a: { board: 's', hole: '-' }, b: h('e40'), color: 'black' },
+      );
+      rig.sim.burning = true;
+      rig.changed();
+      return runDown(rig.doc, rig.sim, 8, true).dead.map((d) => d.id);
+    };
+    expect(await dies('digitalWrite(2, LOW);')).toEqual([]);
+    expect(await dies('')).toEqual(['q']);
+  }, 60_000);
 
   it('gets to the moment it’s asked for, to the last bit', () => {
     const b = lamp(220);
@@ -204,6 +229,25 @@ describe('what goes, and what’s left of it', () => {
     expect(runDown(rig.doc, rig.sim, 5, true).dead).toEqual([]);
   }, 60_000);
 
+  it('a 3.3 V pin with 5 V on it, but not with a module’s pull-up to 5 V, which is only said', () => {
+    const at5V = (ohms?: number): { rig: Rig; dead: string[] } => {
+      const rig = new Rig('esp32', '', []);
+      const [from, to] = ['5V', 'P27'].map((pin) => `j${rig.column(pin)}`);
+      if (ohms) rig.doc.parts.push({ id: 'r', def: 'resistor', pins: [h(from), h(to)], value: ohms });
+      else rig.wire(from, to);
+      rig.sim.burning = true;
+      rig.start();
+      const { dead } = runDown(rig.doc, rig.sim, 8, true);
+      return { rig, dead: dead.map((d) => burntText(rig.doc.parts[0], d.burnt)) };
+    };
+    expect(at5V().dead).toEqual(['P27 is burnt out: 5.0 V, made for 3.3 V. Put a divider or a level shifter in line.']);
+    const pulled = at5V(4700);
+    expect(pulled.dead).toEqual([]);
+    expect(pulled.rig.now.problems.map((p) => p.message)).toEqual([
+      expect.stringMatching(/^Too much voltage: \d\.\d V on P27, limit 3\.3 V\.$/),
+    ]);
+  });
+
   it('a battery whose leads are joined, but not in a moment', () => {
     const b = new Burner();
     b.doc.parts = [];
@@ -258,6 +302,34 @@ describe('what cuts out rather than dying', () => {
   });
 });
 
+describe('a board’s own regulator', () => {
+  it('cuts out from the heat, which is nothing to it once it’s back on its USB', () => {
+    const b = new Burner();
+    b.doc.parts = [];
+    b.part(
+      'n',
+      'nano',
+      BOARDS.nano.pins.map((_, i) => `a${i + 1}`),
+    )
+      .part('r', 'resistor-5w', ['b40', 'b50'], { value: 20 })
+      .wire(`b${BOARDS.nano.v5}`, 'a40')
+      .wire(`b${BOARDS.nano.gnd[0]}`, 'a50');
+    b.doc.parts[0].unplugged = true;
+    b.doc.supplies = [{ id: 's', x: 0, z: 90, volts: 12, limit: 2 }];
+    b.doc.wires.push(
+      { id: 's1', a: { board: 's', hole: '+' }, b: h(`c${BOARDS.nano.feed.pin}`), color: 'red' },
+      { id: 's2', a: { board: 's', hole: '-' }, b: h('c50'), color: 'black' },
+    );
+    const { dead, cut } = b.down(30);
+    expect([dead, cut]).toEqual([[], true]);
+    expect(b.says()[0]).toMatch(/^Its regulator has cut out: /);
+    delete b.doc.parts[0].unplugged;
+    b.run();
+    expect(b.v('a40')).toBeCloseTo(5);
+    expect(b.says()).toEqual([]);
+  });
+});
+
 describe('a dead part stays dead', () => {
   const gone = (): Burner => {
     const b = lamp();
@@ -301,6 +373,26 @@ describe('a dead part stays dead', () => {
     store.undo();
     expect(led().burnt![0].at).not.toBe(1);
     expect(led().renewed).toBeUndefined();
+  });
+
+  it('but not one of another value that was there before it, which undoing puts back', () => {
+    const store = new Store(lamp(330).doc);
+    const r = (): PartDoc => store.doc.parts.find((p) => p.id === 'r')!;
+    store.update(() => (r().value = 10));
+    store.update((doc) => burn(doc, [{ id: 'r', burnt: { by: 'watts', at: 1, made: 0.25 } }]), { history: false });
+    store.undo();
+    expect(r()).toMatchObject({ value: 330 });
+    expect(r().burnt).toBeUndefined();
+    store.redo();
+    expect(isDead(r())).toBe(true);
+    // A Nano is the same one whatever its programmer is set to write.
+    const board = createDoc();
+    board.parts.push({ id: 'n', def: 'nano', pins: BOARDS.nano.pins.map((_, i) => h(`a${i + 1}`)) });
+    const other = new Store(board);
+    other.update((doc) => (doc.parts[0].value = 1));
+    other.update((doc) => burn(doc, [{ id: 'n', burnt: { by: 'volts', at: 30, made: 20 } }]), { history: false });
+    other.undo();
+    expect(isDead(other.doc.parts[0])).toBe(true);
   });
 
   it('but a copy of it is a new part', () => {

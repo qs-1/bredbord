@@ -1,5 +1,6 @@
 // Holds the document, keeps undo/redo history, and autosaves to this browser.
 
+import { isSame } from '../engine/burnt';
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
 import { dropCopied } from './copied';
@@ -191,8 +192,8 @@ function keepSwitches(current: CircuitDoc, target: CircuitDoc): CircuitDoc {
     for (const field of ['data', 'eeprom', 'source', 'firmware', 'firmwareName'] as const)
       if (now[field] === undefined) delete p[field];
       else p[field] = now[field];
-    // Another one put in for it since, or not yet: this is that one, as it was.
-    if (now.renewed !== p.renewed) continue;
+    // Another part than the one that's there now: this is that one, as it was.
+    if (!isSame(now, p)) continue;
     if (now.burnt) p.burnt = now.burnt;
     else delete p.burnt;
   }

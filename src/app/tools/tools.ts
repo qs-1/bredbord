@@ -87,7 +87,6 @@ import {
 } from '../../view/components';
 import { facingOf } from '../../view/facing';
 import { STICK } from '../../engine/sim/modules/joystick';
-
 import { moduleControlAt } from '../../view/modules';
 import { burntParts, renew } from '../../engine/burnt';
 import { owned } from '../../view/geometry';

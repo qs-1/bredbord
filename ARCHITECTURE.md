@@ -309,14 +309,17 @@ one charges doesn't count.
 
 **Burning out.** What each part stands is in `src/engine/limits.ts`, but for what's sold by it, which has it with the
 part. A part's `overloads`, or its model's `trouble`, says how much it gets against that, as a `Strain`, and the warnings
-are written from the same figures. With burning out on, the simulator looks every 50 ms or so of circuit time, and at each
-change, and adds up what that costs each part of its life (`wear`): a fifth over is several seconds, ten times over is at
-once, and it recovers when it gets less.
+are written from the same figures. With burning out on, the simulator looks every 50 ms or so of circuit time, and adds up
+what that costs each part of its life (`wear`): a fifth over is several seconds, ten times over is at once, and it
+recovers when it gets less. It counts for no more than it was at the look before, so a spike that's over at once does no
+harm. Too many volts on a microcontroller's pin only kill it if there's something behind them (`PIN_BEARS`): a module's
+pull-ups to 5 V are warned about and no more.
 
 - What goes is noted in the document (`burnt` on the part: the whole of it, or one pin), outside of undo, and the circuit
   is put together again without it: open, or a short circuit for a diode, a transistor or a MOSFET (`shortedLegs`). It
   stays so through power, saving and undo (`keepSwitches` in `store.ts`), till `renew` puts a new one in, which counts up
-  `renewed`: that's how undoing that brings the dead one back, and undoing something else doesn't. Copies are new parts.
+  `renewed`: that's how undoing that brings the dead one back, and undoing something else doesn't. Another kind or value is another
+  part too (`isSame`). Copies are new parts.
 - What looks after itself cuts out instead, till the power has been off (`cuts` on a `Strain`): USB ports, the power
   module's two sides and the regulators. That isn't in the document.
 - `burns` on the circuit says whether its parts can. It's set as the first part goes on an empty desk, and the examples

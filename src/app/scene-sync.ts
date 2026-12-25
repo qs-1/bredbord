@@ -265,7 +265,7 @@ export class SceneSync {
                     .expandByPoint(new THREE.Vector3(o.maxX, o.top, o.maxZ));
               return {
                 signature,
-                pieces: burntPieces(def, p, pieces, body, world),
+                pieces: burntPieces(def, p.burnt, pieces, body, world),
                 bounds,
                 outline: outlineBounds(pieces),
                 legs: pieces.filter((p) => !body.includes(p)),

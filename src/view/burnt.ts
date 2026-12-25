@@ -1,8 +1,8 @@
 // How a burnt-out part looks: charred all over, or, on a chip or a board with room for it, a scorched crater where it
-// went. Nothing here is a kind of material the desk doesn't have already, so nothing is compiled as a part dies.
+// went. What's charred is drawn as it was before and the crater is in sample.ts, so nothing is compiled as a part dies.
 
 import * as THREE from 'three';
-import type { PartDoc } from '../engine/circuit';
+import type { Burnt } from '../engine/circuit';
 import type { PartDef } from '../engine/parts';
 import { piecesBounds, type Piece } from './batcher';
 import { cached } from './solids';
@@ -100,7 +100,7 @@ export function burntSpot(pieces: readonly Piece[], pins: readonly THREE.Vector3
 /** A part's pieces as they are once something in it has burnt out. `body` are those that aren't its legs. */
 export function burntPieces(
   def: PartDef,
-  { burnt }: PartDoc,
+  burnt: readonly Burnt[] | undefined,
   pieces: readonly Piece[],
   body: readonly Piece[],
   pins: readonly THREE.Vector3[],
