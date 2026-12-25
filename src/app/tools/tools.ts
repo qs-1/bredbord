@@ -142,7 +142,8 @@ import {
 } from './group';
 import { Highlights } from './highlights';
 import { hasCopied, keepCopied, readCopied, type Copied } from '../copied';
-import { boardWithParts, mergeInto, partsAlone, withoutLostLeads, type Merged } from '../../engine/merge';
+import { tooMany } from '../../engine/document';
+import { boardWithParts, mergeInto, partsAlone, whyNotMerge, withoutLostLeads, type Merged } from '../../engine/merge';
 import { bendable, flips, placementFor, straddles, twoLegged, type Placement } from './placement';
 import { wheelPixels, WheelReader } from './wheel';
 
@@ -1437,11 +1438,15 @@ export class Tools {
       this.toast('Nothing copied');
       return;
     }
+    this.takeUp(copied);
+  }
+
+  /** Puts a copy on the pointer to put down; one of whole boards goes straight on the desk. */
+  private takeUp(copied: Copied): void {
     // Copied by a newer version, say: what this one doesn't know is left out.
     const leftOut = [...copied.notes];
     if (copied.what === 'boards' && copied.doc.boards.length) {
-      this.addCircuit(copied.doc, 'below');
-      if (leftOut.length) this.toast(leftOut.join('. '));
+      if (this.addCircuit(copied.doc, 'below') && leftOut.length) this.toast(leftOut.join('. '));
       return;
     }
     if (!this.store.doc.boards.length) {
@@ -1535,6 +1540,7 @@ export class Tools {
       this.toast(`Nothing put down. ${copies.says}`);
       return;
     }
+    if (this.overfull(clip, copies.targets.length)) return;
     let items: ItemRef[] = [];
     this.store.update((doc) => {
       items = copies.targets.flatMap((t) => pasteInto(doc, clip, t));
@@ -1544,23 +1550,36 @@ export class Tools {
     this.refresh();
   }
 
+  /** Whether so many copies of these would be more than a circuit can hold, which is then said. */
+  private overfull(what: { parts: readonly unknown[]; wires: readonly unknown[] }, copies = 1): boolean {
+    const more = { parts: { length: what.parts.length * copies }, wires: { length: what.wires.length * copies } };
+    const why = tooMany(this.store.doc, more);
+    if (why) this.toast(why);
+    return !!why;
+  }
+
   /**
    * Puts a copy of another circuit on the desk, clear of everything already there: to the right of
    * it (a file added in), or below it (a copied board). Selects the first board it brought, to drag
-   * where it's wanted. One undo step.
+   * where it's wanted. One undo step. False if it can't go there, and why has been said.
    */
-  addCircuit(from: CircuitDoc, where: 'right' | 'below'): void {
+  addCircuit(from: CircuitDoc, where: 'right' | 'below'): boolean {
     const here = deskBounds(this.store.doc);
     const there = deskBounds(from);
     if (!there) {
       this.toast('There’s nothing on the desk in that file');
-      return;
+      return false;
     }
     let dx = 0;
     let dz = 0;
     if (here) {
       dx = where === 'right' ? here.maxX + 3 * DESK_GAP - there.minX : 0;
       dz = where === 'right' ? here.minZ - there.minZ : here.maxZ + 3 * DESK_GAP - there.minZ;
+    }
+    const why = whyNotMerge(this.store.doc, from, dx, dz);
+    if (why) {
+      this.toast(why);
+      return false;
     }
     let merged: Merged | null = null;
     this.store.update((doc) => {
@@ -1573,6 +1592,7 @@ export class Tools {
     this.setGroup(units.map((id) => ({ kind: 'board', id })));
     this.view.fit(this.sync.boardsBox());
     this.refresh();
+    return true;
   }
 
   /**
@@ -2634,9 +2654,10 @@ export class Tools {
     return out;
   }
 
-  /** Ctrl+D: a copy of what's selected, to put down somewhere. */
+  /** Ctrl+D: a copy of what's selected, to put down somewhere. What was copied or cut before is still there to paste. */
   duplicate(): void {
-    if (this.copy()) this.paste();
+    const copy = this.playOnly ? null : this.toCopy();
+    if (copy) this.takeUp({ ...copy, notes: [] });
   }
 
   /** Shows what's named in the list of what's on the desk: lit, as with the pointer on them. None turns it off. */
@@ -3305,6 +3326,7 @@ export class Tools {
       this.toast(placement.reason ?? "That doesn't fit there");
       return;
     }
+    if (this.overfull({ parts: [def], wires: [] })) return;
     const value = this.valueFor(def);
     this.pending = null;
     let id = '';
@@ -3786,6 +3808,7 @@ export class Tools {
       this.toast(t.reason);
       return;
     }
+    if (this.overfull(clip)) return;
     let items: ItemRef[] = [];
     this.store.update((doc) => {
       items = pasteInto(doc, clip, t);

@@ -78,9 +78,34 @@ const SOUND_MAX = 4 * Math.ceil(OWN_LENGTH / 3);
  * The most of each thing a circuit can hold, far past anything built by hand (Ben's whole 8-bit
  * computer is 14 boards, ~300 parts and ~730 wires), so a broken or hostile file can't swamp the app.
  */
-const MAX = { boards: 1000, parts: 10000, wires: 20000, probes: 100, instruments: 100, bends: 200 } as const;
+const MAX = {
+  boards: 1000,
+  parts: 10000,
+  wires: 20000,
+  probes: 100,
+  notes: NOTES_MAX,
+  supplies: 100,
+  meters: 100,
+  scopes: 100,
+  generators: 100,
+} as const;
+type Counted = keyof typeof MAX;
+/** What those are called, where that's not the word they go by here. */
+const CALLED: Partial<Record<Counted, string>> = {
+  supplies: 'bench supplies',
+  meters: 'multimeters',
+  scopes: 'oscilloscopes',
+  generators: 'signal generators',
+};
+/** The most bends in a wire. */
+const BENDS = 200;
+/**
+ * How deep things can lie in one another: ours go five or six deep, and a newer version's not many more. Thousands deep,
+ * it can't be copied or saved.
+ */
+const DEEPEST = 100;
 /** A desk position, in mm from the middle: anything beyond 100 m is nonsense. */
-const isPlace = (x: unknown): x is number => isNumber(x) && Math.abs(x) <= 100_000;
+export const isPlace = (x: unknown): x is number => isNumber(x) && Math.abs(x) <= 100_000;
 /** Base64 for at most 64 KB (the biggest EEPROM and the Nano's flash are 32 KB). */
 const isImage = (x: unknown): x is string => typeof x === 'string' && x.length <= 90_000;
 /** Ohms, farads and henries a part can have; outside these the solver would divide by nothing or overflow. */
@@ -258,9 +283,26 @@ function readScope(
   return out;
 }
 
+/**
+ * Why `more` can't go in `doc` as well, to tell the user, or null. With more of something than a circuit can hold, it
+ * would be saved, and the rest left out when it's next opened.
+ */
+export function tooMany(doc: CircuitDoc, more: { readonly [what in Counted]?: { length: number } }): string | null {
+  for (const what of Object.keys(MAX) as Counted[]) {
+    const adds = more[what]?.length ?? 0;
+    const all = (doc[what]?.length ?? 0) + adds;
+    if (adds && all > MAX[what])
+      return `That would make ${all.toLocaleString('en')} ${CALLED[what] ?? what}, and a circuit can have ${MAX[what].toLocaleString('en')} at most`;
+  }
+  return null;
+}
+
+const tooDeep = (x: unknown, left = DEEPEST): boolean =>
+  typeof x === 'object' && x !== null && (!left || Object.values(x).some((v) => tooDeep(v, left - 1)));
+
 /** Reads a document from parsed JSON: upgraded, checked and tidied, or why it can't be used. */
 export function readDoc(raw: unknown): ReadResult {
-  if (!isObject(raw) || !isNumber(raw.version) || !Array.isArray(raw.boards))
+  if (!isObject(raw) || !isNumber(raw.version) || !Array.isArray(raw.boards) || tooDeep(raw))
     return { error: 'That isn’t a saved circuit' };
   if (raw.version > DOC_VERSION) return { error: 'Saved by a newer version. Reload the page to update' };
   const doc = structuredClone(raw);
@@ -323,7 +365,7 @@ export function readDoc(raw: unknown): ReadResult {
   // A rail clipped to a board that isn't there is just a rail.
   for (const b of boards) if (b.on && !boards.some((o) => o.id === b.on && o.id !== b.id)) delete b.on;
   const supplies: SupplyDoc[] = [];
-  for (const s of upTo(doc.supplies, MAX.instruments, 'other')) {
+  for (const s of upTo(doc.supplies, MAX.supplies, 'other')) {
     if (isObject(s) && fresh(s.id) && isPlace(s.x) && isPlace(s.z)) {
       supplies.push(
         carryOver<SupplyDoc>(
@@ -342,7 +384,7 @@ export function readDoc(raw: unknown): ReadResult {
     } else dropped.other++;
   }
   const meters: MeterDoc[] = [];
-  for (const m of upTo(doc.meters, MAX.instruments, 'other')) {
+  for (const m of upTo(doc.meters, MAX.meters, 'other')) {
     if (isObject(m) && fresh(m.id) && isPlace(m.x) && isPlace(m.z)) {
       const mode = isMeterMode(m.mode) ? m.mode : 'dcv';
       if (typeof m.mode === 'string' && m.mode !== mode) misread = true;
@@ -350,14 +392,14 @@ export function readDoc(raw: unknown): ReadResult {
     } else dropped.other++;
   }
   const scopes: ScopeDoc[] = [];
-  for (const s of upTo(doc.scopes, MAX.instruments, 'other')) {
+  for (const s of upTo(doc.scopes, MAX.scopes, 'other')) {
     if (isObject(s) && fresh(s.id) && isPlace(s.x) && isPlace(s.z)) {
       const read = readScope(s, { id: s.id, x: s.x, z: s.z }, knows, () => (misread = true));
       scopes.push(carryOver(read, s, KNOWN.scope));
     } else dropped.other++;
   }
   const generators: GeneratorDoc[] = [];
-  for (const g of upTo(doc.generators, MAX.instruments, 'other')) {
+  for (const g of upTo(doc.generators, MAX.generators, 'other')) {
     if (isObject(g) && fresh(g.id) && isPlace(g.x) && isPlace(g.z)) {
       const { wave: usual, ...set } = GENERATOR_USUAL;
       const wave = WAVES.find((w) => w === g.wave) ?? usual;
@@ -472,7 +514,7 @@ export function readDoc(raw: unknown): ReadResult {
       color: knows(w.color, WIRE_COLORS) ? (w.color as WireDoc['color']) : 'red',
     };
     const points = list(w.points)
-      .slice(0, MAX.bends)
+      .slice(0, BENDS)
       .filter((p): p is DeskPoint => isObject(p) && isPlace(p.x) && isPlace(p.z));
     if (points.length) wire.points = points.map((p) => ({ x: p.x, z: p.z }));
     wires.push(carryOver(wire, w, KNOWN.wire));
@@ -491,7 +533,7 @@ export function readDoc(raw: unknown): ReadResult {
   }
 
   const labels: NoteDoc[] = [];
-  for (const n of upTo(doc.notes, NOTES_MAX, 'other')) {
+  for (const n of upTo(doc.notes, MAX.notes, 'other')) {
     const at = isObject(n) ? hole(n.at) : null;
     if (!isObject(n) || !at || typeof n.text !== 'string' || !fresh(n.id)) {
       dropped.other++;

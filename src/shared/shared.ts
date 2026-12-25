@@ -32,6 +32,7 @@ import {
   readCircuit,
   renameCircuit,
 } from '../app/circuits';
+import { tellOfCopied } from '../app/copied-gone';
 import { deleteNote } from '../site/my-circuits';
 import { startSync, syncNow } from '../community/sync';
 import { CircuitsUI } from '../ui/circuits-ui';
@@ -42,6 +43,7 @@ import { SchematicView } from '../ui/schematic-view';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const account = startSite();
+tellOfCopied(toast);
 
 /** The circuit on the page, and a count that goes up each time another one takes its place. */
 let current: RemoteCircuit;

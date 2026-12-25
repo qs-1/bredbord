@@ -2,6 +2,10 @@
 // on it. Everything gets a fresh id, so nothing clashes with what's already there.
 
 import { allocId, type CircuitDoc, type HoleRef, type Id } from './circuit';
+import { isPlace, tooMany } from './document';
+
+/** The instruments in a circuit, by kind. */
+export const INSTRUMENTS = ['supplies', 'meters', 'scopes', 'generators'] as const;
 
 /** What a merge put on the desk, by kind, with their new ids. */
 export interface Merged {
@@ -16,9 +20,24 @@ export interface Merged {
 const prefixOf = (id: Id): string => /^[a-z]+/i.exec(id)?.[0] ?? 'x';
 
 /**
+ * Why `from` can't go in `doc`, moved `dx`, `dz` mm (mergeInto), to tell the user, or null: some of it would be left out
+ * when the circuit is next opened.
+ */
+export function whyNotMerge(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: number): string | null {
+  const stand = [
+    ...from.boards,
+    ...INSTRUMENTS.flatMap((kind): { x: number; z: number }[] => from[kind] ?? []),
+    ...from.wires.flatMap((w) => w.points ?? []),
+  ];
+  if (!stand.every((o) => isPlace(o.x + dx) && isPlace(o.z + dz)))
+    return 'There’s no room for it beside what’s on the desk';
+  return tooMany(doc, from);
+}
+
+/**
  * Adds a copy of everything in `from` to `doc`, moved `dx`, `dz` mm on the desk. Ids are new, and
  * every reference (a pin's board, a rail clipped to its board, a wire's ends) follows its renamed
- * object. The name and memory of `doc` stay as they are.
+ * object. The name and memory of `doc` stay as they are. Ask whyNotMerge first.
  */
 export function mergeInto(doc: CircuitDoc, from: CircuitDoc, dx: number, dz: number): Merged {
   const src = structuredClone(from);
@@ -102,9 +121,6 @@ export function boardWithParts(doc: CircuitDoc, ...which: Id[]): CircuitDoc | nu
     nextId: 1,
   });
 }
-
-/** The instruments in a circuit, by kind. */
-const INSTRUMENTS = ['supplies', 'meters', 'scopes', 'generators'] as const;
 
 /**
  * Some parts and wires as a circuit of their own. The boards and instruments they're plugged into come with them, only

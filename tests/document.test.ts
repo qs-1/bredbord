@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { benchDoc } from '../src/app/bench';
 import { EXAMPLES } from '../src/app/example';
 import { createDoc, type CircuitDoc } from '../src/engine/circuit';
-import { DOC_VERSION, readDoc } from '../src/engine/document';
+import { DOC_VERSION, readDoc, tooMany } from '../src/engine/document';
 
 const read = (raw: unknown): { doc: CircuitDoc; notes: string[] } => {
   const r = readDoc(raw);
@@ -126,6 +126,18 @@ describe('reading saved circuits', () => {
       expect('error' in readDoc(junk)).toBe(true);
     const newer = readDoc({ ...createDoc(), version: DOC_VERSION + 1 });
     expect('error' in newer && newer.error).toMatch(/newer/);
+  });
+
+  it('turns away things nested thousands deep, and keeps what’s a little deep', () => {
+    const nested = (deep: number): unknown => JSON.parse('['.repeat(deep) + ']'.repeat(deep));
+    const saved = JSON.parse(JSON.stringify(createDoc()));
+    for (const junk of [
+      { ...saved, more: nested(50_000) },
+      { ...saved, boards: [{ ...saved.boards[0], more: nested(50_000) }] },
+    ])
+      expect(readDoc(junk)).toEqual({ error: 'That isn’t a saved circuit' });
+    // What a newer version might add.
+    expect(read({ ...saved, more: nested(20) }).doc).toEqual({ ...saved, more: nested(20) });
   });
 
   it('leaves out what doesn’t make sense, and says so', () => {
@@ -283,6 +295,23 @@ describe('reading saved circuits', () => {
     expect(back.wires[0].points).toHaveLength(200);
     expect(back.boards.map((b) => b.id)).toEqual(['b1']);
     expect(notes).toEqual(['Skipped 5 wires to missing holes', 'Skipped 1 invalid item']);
+  });
+
+  it('knows when more would be left out', () => {
+    const doc = createDoc();
+    const n = (length: number) => ({ length });
+    expect(
+      tooMany(doc, { boards: n(999), parts: n(10_000), wires: n(20_000), notes: n(100), scopes: n(100) }),
+    ).toBeNull();
+    expect(tooMany(doc, { boards: n(1000) })).toBe(
+      'That would make 1,001 boards, and a circuit can have 1,000 at most',
+    );
+    expect(tooMany(doc, { scopes: n(101) })).toBe(
+      'That would make 101 oscilloscopes, and a circuit can have 100 at most',
+    );
+    // Too many already is no reason to turn away something else.
+    doc.notes = Array.from({ length: 101 }, (_, i) => ({ id: `n${i}`, at: { board: 'b1', hole: 'a1' }, text: 'x' }));
+    expect(tooMany(doc, { parts: n(1), notes: n(0) })).toBeNull();
   });
 
   it('gives new pieces ids of their own, however big the numbers in the file', () => {

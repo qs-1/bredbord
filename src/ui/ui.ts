@@ -1450,8 +1450,7 @@ export class UI {
         }
         const go = (): void => {
           if (add) {
-            this.tools.addCircuit(read.doc, 'right');
-            this.toast(`Added ${file.name}. Drag it into place`);
+            if (this.tools.addCircuit(read.doc, 'right')) this.toast(`Added ${file.name}. Drag it into place`);
           } else
             void this.placeNew(read.doc).then((there) => {
               if (there) this.toast(`Opened ${file.name}`);

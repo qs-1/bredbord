@@ -232,6 +232,29 @@ describe('the numbers', () => {
     expect(d.tools.copying.grid.apart).toBeGreaterThanOrEqual(7);
   });
 
+  it('stop at the most wires a circuit can hold', () => {
+    const doc = createDoc();
+    doc.wires.push({ id: 'w1', a: h('a3'), b: h('e3'), color: 'red' });
+    const d = desk(doc);
+    d.tools.select({ kind: 'wire', id: 'w1' });
+    d.key('c', true);
+    d.tools.setCopies('along', 2);
+    d.point('a10');
+    expect(d.tools.notice).toBe('');
+    // As if they were there: drawing so many would take a while.
+    const full = (n: number): void => void (d.store.doc.wires = Array.from({ length: n }, () => doc.wires[0]));
+    full(19_999);
+    d.click();
+    expect(d.said.at(-1)).toBe('That would make 20,001 wires, and a circuit can have 20,000 at most');
+    expect(d.store.doc.wires).toHaveLength(19_999);
+    d.tools.setCopies('along', 1);
+    full(20_000);
+    d.said.length = 0;
+    d.click();
+    expect(d.said).toEqual(['That would make 20,001 wires, and a circuit can have 20,000 at most']);
+    expect(d.store.doc.wires).toHaveLength(20_000);
+  });
+
   it('go up and down with ] and [', () => {
     const d = desk(light());
     d.key(']');

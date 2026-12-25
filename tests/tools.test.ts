@@ -1014,3 +1014,27 @@ describe('instruments kept out of each other', () => {
     expect(shown()).toHaveLength(2);
   });
 });
+
+describe('undo and the bench instruments', () => {
+  it('leaves their knobs, dials and keys where they were turned, and takes back what was set on their cards', () => {
+    const doc = createDoc();
+    doc.supplies = [{ id: 's1', x: 0, z: 120, volts: 5, limit: 1 }];
+    doc.meters = [{ id: 'm1', x: 150, z: 120, mode: 'dcv' }];
+    doc.scopes = [{ id: 'o1', x: 300, z: 120, timebase: 0.1, voltsPerDiv: 2 }];
+    doc.generators = [{ id: 'g1', x: 450, z: 120, wave: 'square', hz: 1000, volts: 5, offset: 2.5 }];
+    const { tools, store } = createToolsFixture(doc);
+    store.update((d) => void d.wires.push({ id: 'w1', a: h('a1'), b: h('a5'), color: 'red' }));
+    tools.setSupply('s1', { limit: 2 });
+    tools.setMeter('m1', 'ohm');
+    tools.setScope('o1', { timebase: 1, trigger: { edge: 'fall' } });
+    tools.setGenerator('g1', { hz: 50 });
+    tools.setSupply('s1', { volts: 9 }, true);
+    tools.setGenerator('g1', { volts: 2 }, true);
+    for (let i = 0; i < 3; i++) store.undo();
+    expect(store.doc.wires).toEqual([]);
+    expect(store.doc.supplies![0]).toMatchObject({ volts: 5, limit: 2 });
+    expect(store.doc.meters![0].mode).toBe('ohm');
+    expect(store.doc.scopes![0]).toMatchObject({ timebase: 1, trigger: { edge: 'fall' } });
+    expect(store.doc.generators![0]).toMatchObject({ hz: 50, volts: 5 });
+  });
+});

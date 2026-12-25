@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type CircuitDoc } from '../src/engine/circuit';
 import { readDoc } from '../src/engine/document';
-import { boardWithParts, mergeInto } from '../src/engine/merge';
+import { boardWithParts, mergeInto, whyNotMerge } from '../src/engine/merge';
 
 function sample(): CircuitDoc {
   return {
@@ -76,5 +76,19 @@ describe('putting one circuit into another', () => {
     // And it reads back as a valid circuit with nothing dropped.
     const read = readDoc(JSON.parse(JSON.stringify(doc)));
     expect('doc' in read && read.notes).toEqual([]);
+  });
+
+  it('says why it can’t be, when some of it wouldn’t be there the next time', () => {
+    expect(whyNotMerge(sample(), sample(), 200, 10)).toBeNull();
+    const lots = sample();
+    lots.probes = Array.from({ length: 100 }, (_, i) => ({ id: `q${i}`, at: { board: 'b1', hole: 'e5' } }));
+    expect(whyNotMerge(sample(), lots, 200, 10)).toBe('That would make 101 probes, and a circuit can have 100 at most');
+    expect(whyNotMerge({ ...sample(), probes: undefined }, lots, 200, 10)).toBeNull();
+    // Off the end of the desk: a board, a bend in a wire.
+    const far = 'There’s no room for it beside what’s on the desk';
+    expect(whyNotMerge(sample(), sample(), 0, 99_950)).toBe(far);
+    const bent = sample();
+    bent.wires[0].points = [{ x: 99_900, z: 0 }];
+    expect(whyNotMerge(sample(), bent, 200, 0)).toBe(far);
   });
 });

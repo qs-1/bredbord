@@ -25,6 +25,7 @@ import {
   renameCircuit,
   type CircuitInfo,
 } from '../app/circuits';
+import { tellOfCopied } from '../app/copied-gone';
 import { startSync, syncNow } from '../community/sync';
 import { CircuitsUI } from '../ui/circuits-ui';
 import type { AccountUI } from '../ui/account-ui';
@@ -489,6 +490,7 @@ export function showMyCircuits(account: AccountUI): void {
   window.addEventListener('pageshow', (e) => e.persisted && show === 'liked' && loadLikes());
 
   onCircuitsChange(render);
+  tellOfCopied(toast);
   startSync();
   render();
 

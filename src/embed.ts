@@ -13,6 +13,7 @@
 import { logicLevel } from './engine/sim/chips';
 import './embed.css';
 import { EXAMPLES } from './app/example';
+import { copiedOutside } from './app/copied';
 import { SceneSync } from './app/scene-sync';
 import { isMuted, setMuted } from './app/pico/host';
 import { Simulation } from './app/simulation';
@@ -56,6 +57,11 @@ export type ToDesk =
   | { type: 'load'; doc: unknown; key?: number; after?: number }
   /** The app is about to leave the desk: anything not sent yet comes now, and then 'finished'. */
   | { type: 'finish' }
+  /**
+   * What was copied last on any desk, as it came in the last 'copied', or null: this page has no storage to keep it in.
+   * Said once, before there's a circuit. A desk that isn't told keeps what's copied to itself.
+   */
+  | { type: 'copied'; text: string | null }
   /** A circuit from a file, put on the desk beside this one (the website's Add from file). */
   | { type: 'add'; doc: unknown; name: string }
   /** One of the built-in examples, by its place in the list; the desk answers with its 'doc'. */
@@ -211,6 +217,8 @@ export type FromDesk =
   | { type: 'loaded'; doc: CircuitDoc; key?: number; whole: boolean }
   /** The circuit with this key couldn't be opened at all, and why. The desk still has what it had. */
   | { type: 'unopened'; key: number; error: string }
+  /** Something was copied or cut: for the app to keep as it is, and hand to the next desk. */
+  | { type: 'copied'; text: string }
   /** The answer to 'finish'. */
   | { type: 'finished' }
   /** Circuit time since the power went on, as the website's clock shows it, a few times a second while it's on. */
@@ -356,7 +364,10 @@ async function start(): Promise<void> {
     hushed = on;
     view.hush(on || game.open);
     sim.setHeld(on);
-    if (!on) state();
+    if (on) return;
+    state();
+    // Asked for while the card moved, it hasn't been sent.
+    list();
   };
   // Numbers that change all the time (a reading, a chip's bytes, a CPU's registers) change a few times a
   // second while it runs, as on the site's card: sent with every state, they flicker too fast to read.
@@ -630,15 +641,16 @@ async function start(): Promise<void> {
         if (code.isOpen) code.open();
         docs.sendNow();
         return post({ type: 'finished' });
+      case 'copied':
+        copiedOutside(typeof m.text === 'string' ? m.text : null, (text) => post({ type: 'copied', text }));
+        return state();
       case 'add': {
         const read = readDoc(m.doc);
         if ('error' in read) return post({ type: 'toast', text: read.error });
         tools.powerOff();
         tools.dropUnfinished();
-        const before = store.doc;
-        tools.addCircuit(read.doc, 'right');
-        // An empty file says so itself.
-        if (store.doc !== before) post({ type: 'toast', text: `Added ${m.name}. Drag it into place` });
+        // Where it can't be, that has been said.
+        if (tools.addCircuit(read.doc, 'right')) post({ type: 'toast', text: `Added ${m.name}. Drag it into place` });
         return;
       }
       case 'example': {

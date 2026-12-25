@@ -130,7 +130,9 @@ that lands off the holes moves the view. On Android, the first visit offers the 
 
 What's copied (`src/app/copied.ts`) is kept in the browser as a small circuit of its own and read back
 through `readDoc`, so it's there after a reload, on another circuit and in another tab. It makes way
-when the browser has no room for a circuit.
+when the browser has no room for a circuit, and leaves a short mark, so another tab doesn't paste what it
+had from before. In the phone app a circuit's page has no storage, so the app keeps it and hands it to the
+next one (`mobile/src/copied.ts`).
 
 The parts panel can also list what's on the desk (`src/ui/desk-list.ts`). What's in the list and how
 it's searched is in `src/shared/on-desk.ts`, which the app's list is made from too.
@@ -146,7 +148,9 @@ nothing can be picked, moved, wired or deleted. A circuit's page uses it (see Pl
 switches, diodes and capacitors form _clusters_. Supply rails have a fixed voltage, so they split
 clusters apart instead of joining them. A bench supply's voltage moves only when it reaches its current
 limit: it then runs in constant current, and `regulate()` in `simulator.ts` finds the voltage at
-which the circuit draws exactly the limit. Chip outputs and TTL inputs feed into a cluster as Thevenin
+which the circuit draws exactly the limit. A coil's current can't be told that way, as it's the same at any
+voltage for the moment. So a supply with a coil on it isn't a rail: it's an amplifier in the coil's cluster that
+gives its voltage and no more than its limit (`giveFreely()`). Chip outputs and TTL inputs feed into a cluster as Thevenin
 sources (a voltage behind a resistance). A cluster is solved again by nodal analysis only when
 something feeding it changes.
 
@@ -191,7 +195,9 @@ past a voltage, which the chip changes as it goes. It's no reason by itself to g
 - `kernel.ts` writes all of a solve as WebAssembly for that one circuit (`wasm.ts` is the assembler), once there's been
   enough to solve for that to pay. The same thing in plain TypeScript, in `stepped.ts`, does it till then, and where a
   browser won't make code, and the tests hold one to the other.
-- It has coils and transformers too, which no part uses yet.
+- A cluster with a coil in it is always gone through this way. There are transformers in it too, which no part uses yet.
+- What a battery gives is added up over the steps (`tally` in `electrical.ts`), and exactly in clusters that aren't
+  stepped. Its card goes by the average of the last second while that goes up and down (`modules/battery.ts`).
 
 **Sound.** The speaker, and a probe with headphones on (the button on its lane), each have an `Ear` (`ear.ts`). As the
 simulator goes from one event to the next, `Network.sum` gives it the area under a net's voltage for every 192,000th
