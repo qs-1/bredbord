@@ -3,16 +3,18 @@
 
 import type { CircuitDoc, Id, PartDoc } from '../engine/circuit';
 import type { Connectivity } from '../engine/netlist';
-import { formatOhms, PARTS } from '../engine/parts';
+import { buttonPairs, formatOhms, PARTS } from '../engine/parts';
 import type { SimResult } from '../engine/sim/simulator';
 import { capitalise, endName, Facts, formatValue, partName, valueOf } from './facts';
 import type { Need, Range, Step, Ways } from './lesson';
 
 /** An LED any dimmer than this looks dark. */
 const LIT = 0.1;
-/** One turned down this far is dim, and one this bright is properly on. */
+/** One turned down this far is dim, and one this bright is properly on: a blue one gets to 0.38 through 1 kΩ. */
 const DIM = 0.2;
-const BRIGHT = 0.5;
+const BRIGHT = 0.3;
+/** One that hasn't changed for this long isn't blinking, seconds. */
+const STUCK = 5;
 /** How long two switches have to stay put before the light counts, seconds: the circuit answers a moment later. */
 const SETTLED = 0.05;
 
@@ -54,7 +56,7 @@ const STILL = new Set<Kind>(['power', 'put', 'joined', 'light', 'between']);
 interface Seen {
   /** By LED: how dark and how bright it's been, and when it last came on or went off. */
   leds: Map<Id, { low: number; high: number; lit: boolean; since: number; rises: number[] }>;
-  knob?: number;
+  knob?: string;
   turned?: boolean;
   /** Lit while no button was down, and while one was. */
   up?: boolean;
@@ -231,9 +233,11 @@ export class Watcher {
     let right = 0;
     for (const p of facts.parts(part)) {
       const nets = facts.nets(p);
-      const [one, two] = legs.map((leg) => nets[leg]);
-      if (one === two) continue;
       const def = PARTS[p.def];
+      // A button has two sides, whichever of its legs are used.
+      const ends = def?.kind === 'button' ? buttonPairs(p.pins).map(([leg]) => leg) : legs;
+      const [one, two] = ends.map((leg) => nets[leg]);
+      if (one === two) continue;
       const turned = [
         [one, two],
         [two, one],
@@ -341,9 +345,9 @@ export class Watcher {
   }
 
   private dims(world: World, seen: Seen): Found {
-    const [knob] = this.facts!.parts('pot');
-    if (!knob) return NO;
-    const at = knob.state ?? 500;
+    const knobs = this.facts!.parts('pot');
+    if (!knobs.length) return NO;
+    const at = knobs.map((k) => k.state ?? 500).join();
     seen.turned ||= seen.knob !== undefined && seen.knob !== at;
     seen.knob = at;
     let best = 0;
@@ -396,8 +400,10 @@ export class Watcher {
         led.since = time;
         if (lit) led.rises = [...led.rises.slice(-2), time];
       }
-      if (time - led.since > every[1]) steady = lit;
       const [a, b, c] = led.rises;
+      // One that blinks more slowly than it should isn't stuck.
+      const last = led.rises.length > 1 ? led.rises.at(-1)! - led.rises.at(-2)! : 0;
+      if (time - led.since > Math.max(every[1], STUCK, last * 1.5)) steady = lit;
       if (c === undefined) continue;
       if (within(b - a, every) && within(c - b, every)) return YES;
       slow = c - b;

@@ -34,7 +34,7 @@ export default {
         },
       ],
       hint: 'The LED goes in the two lit holes side by side, its + leg on the left. The resistor goes from the middle leg’s column to the LED’s + leg: put it down and drag its legs there.',
-      at: ['pot.2', 'a21', 'c21', 'c22', '-'],
+      at: ['pot.2', 'led.+|c21', 'led.-|c22', '-'],
       onTheWay: true,
     },
     {

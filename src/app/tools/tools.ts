@@ -516,8 +516,9 @@ export class Tools {
   polarityOnHover = true;
   /** Pins pointed at on the card's pin list, whose legs glow on the desk. */
   private cardPins: { id: Id; pins: readonly number[] } | null = null;
-  /** Holes a lesson's hint is about. */
+  /** Holes and parts a lesson's hint is about. */
   private shown: readonly HoleRef[] = [];
+  private shownParts: readonly Id[] = [];
   /** The pin of a chip the pointer is on, on the desk: lit the same way, with the hole's card and its row on the chip's card. */
   private deskPin: { id: Id; pin: number } | null = null;
   /** What's under way that a click finishes or Esc cancels, in a few words for the hint bar; '' when nothing is. */
@@ -2691,15 +2692,15 @@ export class Tools {
    * Lights up the holes and the parts a lesson's hint is about, and with `go`, moves the view to them if any is out
    * of sight. None turns it off.
    */
-  showWhere(holes: readonly HoleRef[], parts: readonly ItemRef[], go = false): void {
+  showWhere(holes: readonly HoleRef[], parts: readonly Id[], go = false): void {
     this.shown = holes;
-    this.point(parts);
+    this.shownParts = parts;
     this.updateHighlights();
     this.view.invalidate();
     if (!go) return;
     const box = new THREE.Box3();
     for (const p of this.shownPoints()) box.expandByPoint(p);
-    for (const { id } of parts) {
+    for (const id of parts) {
       const bounds = this.sync.partBounds(id);
       if (bounds) box.union(bounds);
     }
@@ -4292,6 +4293,7 @@ export class Tools {
     const mid = sel ? this.runUnderPointer() : null;
     this.highlights.setHandles(handles, sel?.kind === 'part', mid ? [mid] : []);
     this.highlights.setPins([...this.cardPinPoints(), ...this.shownPoints()]);
+    this.highlights.setShown(this.shownParts);
     this.highlights.setTaken(this.deskTaken());
     // A board isn't boxed just for being under the pointer: it nearly always is.
     const [listed] = this.pointed;

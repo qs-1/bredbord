@@ -39,7 +39,7 @@ export default {
       onTheWay: true,
     },
     {
-      say: 'Join the LED’s − leg to a − row with a wire. Pick Wire at the top, click a hole in the leg’s column, then one in the − row.',
+      say: 'Join the LED’s − leg to a − row with a wire. Pick the Wire tool, click a hole in the leg’s column, then one in the − row.',
       why: 'It’s lit. The current goes from + through the resistor and the LED to −, all the way round, and that’s a circuit. Break it anywhere and the light goes out.',
       need: [
         { is: 'light', ways: [['+', '-']], ohms: [220, 1000] },

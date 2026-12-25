@@ -36,7 +36,8 @@ export class Lessons {
 
   /** Puts a lesson's panel up, at the step it's at; null takes it away. */
   async show(id: string | null): Promise<void> {
-    putInAddress(id);
+    // One that's done isn't in the address: loading the page again would begin it anew.
+    putInAddress(id && (readProgress()[id]?.done ?? 0) < (lessonInfo(id)?.steps ?? 0) ? id : null);
     if (id === this.up) {
       this.wait(false);
       return;
@@ -60,7 +61,10 @@ export class Lessons {
     this.panel = new got[0].LessonPanel(
       {
         ...{ store, tools, sync, sim, toast, open },
-        did: (done, finished) => keepProgress(info.id, { done, ...(finished ? { finished } : {}) }),
+        did: (done, finished) => {
+          keepProgress(info.id, { done, ...(finished ? { finished } : {}) });
+          putInAddress(finished ? null : info.id);
+        },
         close: () => {
           keepProgress(info.id, { shut: true });
           void this.show(null);

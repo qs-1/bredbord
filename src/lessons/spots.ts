@@ -16,11 +16,20 @@ interface Place {
   hole: Hole;
 }
 
+/** What an end with something to stand in for it ('led.+|c20') is as the circuit is now. */
+export function endNow(end: End, facts: Facts): End {
+  const ways = end.split('|');
+  return ways.find((e) => facts.at(e).size) ?? ways[ways.length - 1];
+}
+
 /** A free hole for each end, and the parts named by themselves. `free` says whether something can go in a hole. */
-export function spotsOf(at: readonly End[], facts: Facts, free: (ref: HoleRef) => boolean): Spots {
+export function spotsOf(named: readonly End[], facts: Facts, free: (ref: HoleRef) => boolean): Spots {
+  const at = named.map((end) => endNow(end, facts));
   const boards = facts.doc.boards.map((board) => ({ board, spec: specOf(board) }));
   const holes: HoleRef[] = [];
   const parts: Id[] = [];
+  /** Nets with a leg that's lit already. */
+  const lit = new Set<number>();
   const usable = (p: Place): boolean => {
     const ref = { board: p.board.id, hole: p.hole.name };
     return free(ref) && !holes.some((h) => h.board === ref.board && h.hole === ref.hole);
@@ -45,17 +54,23 @@ export function spotsOf(at: readonly End[], facts: Facts, free: (ref: HoleRef) =
   // The rails last: they're long, and what matters is the hole nearest to the other ends.
   let near: Place | null = null;
   const isRail = (end: End): boolean => end === '+' || end === '-';
-  for (const end of at.filter((e) => !isRail(e))) {
+  for (const [i, end] of at.entries()) {
+    if (isRail(end)) continue;
     if (isHoleName(end)) {
       const first = facts.doc.boards[0];
       const p = first && placeOf({ board: first.id, hole: end });
       if (p) near = take(usable(p) ? [p] : strip(p), p) ?? near;
     } else if (!end.includes('.')) parts.push(...facts.parts(end).map((p) => p.id));
     else {
-      // Of several, the first leg that nothing has been wired to yet.
-      const legs = facts.legs(end);
-      const leg = legs.find((l) => !facts.isWired(facts.conn.netOf(l.part.pins[l.leg]))) ?? legs[0];
-      const p = leg && placeOf(leg.part.pins[leg.leg]);
+      // Of several, the first leg that nothing has been wired to yet. Named again, it's another one or none.
+      const legs = facts.legs(end).flatMap(({ part, leg }) => {
+        const net = facts.netOf(part.pins[leg]);
+        return lit.has(net) ? [] : [{ ref: part.pins[leg], net }];
+      });
+      const leg = legs.find((l) => !facts.isWired(l.net)) ?? (at.indexOf(end) < i ? undefined : legs[0]);
+      if (!leg) continue;
+      lit.add(leg.net);
+      const p = placeOf(leg.ref);
       if (p) near = take(strip(p), p) ?? near;
     }
   }
@@ -63,7 +78,7 @@ export function spotsOf(at: readonly End[], facts: Facts, free: (ref: HoleRef) =
     const nets = facts.at(end);
     const rails = boards.flatMap(({ board, spec }) =>
       spec.holes.flatMap((hole) =>
-        hole.kind === 'rail' && nets.has(facts.conn.netOf({ board: board.id, hole: hole.name }))
+        hole.kind === 'rail' && nets.has(facts.netOf({ board: board.id, hole: hole.name }))
           ? [{ board, spec, hole }]
           : [],
       ),

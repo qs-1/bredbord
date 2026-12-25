@@ -32,7 +32,7 @@ export default {
       why: 'The middle leg is now at 5 V or 0 V. Logic calls that 1 and 0, or high and low.',
       need: [{ is: 'between', part: 'slide', ways: [['+', '-']], legs: [0, 2], count: 2 }],
       hint: 'Four short wires to the rows at the bottom.',
-      at: ['j3', 'j5', 'j21', 'j23', '+', '-'],
+      at: ['slide.1', 'slide.3', 'slide.1', 'slide.3', '+', '-'],
       onTheWay: true,
     },
     {
@@ -43,7 +43,7 @@ export default {
         { is: 'joined', a: '74LS00.1B', b: 'slide.2' },
       ],
       hint: 'Pin 1 is at the bottom left of the chip, by the notch, and pin 2 is next to it.',
-      at: ['j4', 'j22', '74LS00.1A', '74LS00.1B'],
+      at: ['slide.2', 'slide.2', '74LS00.1A', '74LS00.1B'],
       onTheWay: true,
     },
     {
@@ -54,7 +54,7 @@ export default {
         { is: 'settings', lit: 3 },
       ],
       hint: 'The LED goes in the two lit holes side by side, + on the left. The resistor goes from pin 3 to its + leg’s column, and a wire from its − leg’s column to −.',
-      at: ['74LS00.1Y', 'g8', 'g9', 'j8', '-'],
+      at: ['74LS00.1Y', 'led.+|g8', 'led.-|g9', '-'],
     },
     {
       say: 'Now a green light for open. Join pin 3 to both pin 4 (2A) and pin 5 (2B), and put a resistor and a green LED from pin 6 (2Y) to a − row. Try the switches again.',

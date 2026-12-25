@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import middleware, { isLesson } from '../middleware';
 import { LESSONS } from '../src/lessons/list';
 import { loadLesson } from '../src/lessons/load';
-import { keepProgress, lessonIn, readProgress } from '../src/lessons/progress';
+import { keepProgress, leaveCircuit, lessonIn, readProgress } from '../src/lessons/progress';
 import { lessonPage, lessonsPage } from '../src/site/lessons-html';
 import { FakeStorage } from './helpers/account';
 
@@ -92,6 +92,14 @@ describe('What’s been done of the lessons', () => {
     keepProgress('button', { done: 0, circuit: 'a' });
     expect(lessonIn('a')).toBe('button');
     expect(readProgress().light).toEqual({ done: 2 });
+  });
+
+  it('lets go of a circuit that was emptied and is used for something else', () => {
+    keepProgress('light', { done: 2, circuit: 'a' });
+    keepProgress('fade', { done: 1, circuit: 'b' });
+    leaveCircuit('a');
+    expect(lessonIn('a')).toBeNull();
+    expect(readProgress()).toEqual({ light: { done: 2 }, fade: { done: 1, circuit: 'b' } });
   });
 
   it('is read whatever has got into it', () => {

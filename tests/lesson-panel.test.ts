@@ -9,7 +9,9 @@ import { Connectivity } from '../src/engine/netlist';
 import { Simulator } from '../src/engine/sim/simulator';
 import { lessonInfo } from '../src/lessons/list';
 import { loadLesson } from '../src/lessons/load';
+import { keepProgress, readProgress } from '../src/lessons/progress';
 import { LessonPanel } from '../src/ui/lesson-panel';
+import { Lessons } from '../src/ui/lessons';
 import { FakeStorage } from './helpers/account';
 import { desk, useDesk } from './helpers/desk';
 
@@ -21,12 +23,16 @@ class Node {
   href = '';
   innerHTML = '';
   scrollTop = 0;
+  offsetLeft = 56;
+  offsetWidth = 280;
+  style = { setProperty: () => {} };
   dataset: Record<string, string> = {};
   children: Node[] = [];
   private own = '';
   private click: ((e: object) => void) | null = null;
   readonly classList = {
     contains: (c: string) => this.className.split(' ').includes(c),
+    remove: (c: string) => void this.classList.toggle(c, false),
     toggle: (c: string, on = !this.classList.contains(c)) => {
       const rest = this.className.split(' ').filter((x) => x && x !== c);
       this.className = [...rest, ...(on ? [c] : [])].join(' ');
@@ -88,8 +94,7 @@ async function open(id: string, done = 0) {
           at.on = !at.on;
           settle();
         },
-        showWhere: (holes: HoleRef[], parts: { id: string }[]) =>
-          void (lit = [...holes.map((x) => x.hole), ...parts.map((p) => p.id)]),
+        showWhere: (holes: HoleRef[], parts: string[]) => void (lit = [...holes.map((x) => x.hole), ...parts]),
       } as unknown as Tools,
       sync: {
         get connectivity() {
@@ -254,13 +259,39 @@ describe('The panel of a lesson', () => {
     l.change((doc) => void (doc.name = 'Mine'));
     const had = structuredClone(l.store.doc);
     l.button('Start again').press();
-    expect(l.store.doc).toEqual({ ...l.lesson.start, name: 'Mine' });
+    const plain = ({ boards, parts, wires, name }: CircuitDoc): object => ({
+      ...{ boards, name, parts: parts.map(({ def, pins }) => [def, pins]), wires },
+    });
+    expect(plain(l.store.doc)).toEqual(plain({ ...l.lesson.start, name: 'Mine' }));
     expect(l.text).toContain('1 of 4');
     // The first step is to turn the power on, so it's off, and not done already.
     expect(l.did.at(-1)).toEqual([0, false]);
     expect(l.said).toHaveLength(1);
     l.store.undo();
     expect(l.store.doc).toEqual(had);
+  });
+
+  it('gives a program back with Undo after starting again', async () => {
+    const l = await open('nano', 2);
+    l.store.update((doc) => void (doc.parts[0].source = 'all my own work'), { history: false, work: true });
+    const had = structuredClone(l.store.doc);
+    l.button('Start again').press();
+    expect(l.store.doc.parts[0].source).toBe(l.lesson.start.parts[0].source);
+    l.store.undo();
+    expect(l.store.doc).toEqual(had);
+  });
+
+  it('counts no step as done on the way back to the start', async () => {
+    // The circuit it starts from is bright enough for the second step.
+    const l = await open('brightness');
+    l.change((doc) => void (doc.parts.find((p) => p.def === 'resistor')!.value = 10_000));
+    l.button('Next').press();
+    expect(l.did).toEqual([[1, false]]);
+    l.button('Start again').press();
+    expect(l.did).toEqual([
+      [1, false],
+      [0, false],
+    ]);
   });
 
   it('folds to its name, and opens again for a hint', async () => {
@@ -275,7 +306,62 @@ describe('The panel of a lesson', () => {
   });
 });
 
+describe('The address', () => {
+  it('has the lesson in it while there’s something to do in it, and not once it’s done', async () => {
+    const l = await open('light');
+    const page = { href: 'https://bredbord.test/app/' };
+    const parts = { '#work': new Node(), '#desk': new Node() };
+    Object.assign(document, { querySelector: (s: keyof typeof parts) => parts[s] });
+    vi.stubGlobal('location', page);
+    vi.stubGlobal('history', { state: null, replaceState: (_: unknown, __: string, to: URL) => (page.href = `${to}`) });
+    const { doc } = l.store;
+    doc.parts.push(
+      { id: 'r', def: 'resistor', pins: [h('T+10'), h('a11')], value: 470 },
+      { id: 'l', def: 'led-red', pins: [h('c11'), h('c12')] },
+    );
+    doc.wires.push({ id: 'w', a: h('a12'), b: h('T-11'), color: 'black' });
+    const sim = { isOn: true, time: 0, result: { live: true, problems: [], leds: new Map() } };
+    const lessons = new Lessons({
+      ...{ store: l.store, sync: { connectivity: new Connectivity(doc) }, sim, library: {}, phone: false },
+      ...{ tools: { showWhere: () => {} }, toast: () => {}, open: () => {}, fit: () => {} },
+    } as unknown as ConstructorParameters<typeof Lessons>[0]);
+    keepProgress('light', { done: 3, circuit: 'mine' });
+    await lessons.show('light');
+    expect(page.href).toBe('https://bredbord.test/app/?lesson=light');
+    expect(lessons.left).toBeGreaterThan(300);
+    sim.result.leds.set('l', { brightness: 1, current: 0.007 });
+    lessons.look();
+    expect(readProgress().light).toEqual({ done: 4, finished: true, circuit: 'mine' });
+    // Loading the page again would begin a lesson that's in the address and done.
+    expect(page.href).toBe('https://bredbord.test/app/');
+    await lessons.show(null);
+    await lessons.show('light');
+    expect(page.href).toBe('https://bredbord.test/app/');
+  });
+});
+
 describe('The light on what a hint is about', () => {
+  it('is round every part it names, and leaves the one under the pointer its own', async () => {
+    vi.unstubAllGlobals();
+    vi.stubGlobal('localStorage', new FakeStorage());
+    useDesk();
+    const d = desk(structuredClone((await loadLesson('button'))!.start));
+    const { highlights } = d.tools as unknown as {
+      highlights: Record<'setShown' | 'setBoxes', (...a: unknown[]) => void>;
+    };
+    const [shown, boxes] = [vi.spyOn(highlights, 'setShown'), vi.spyOn(highlights, 'setBoxes')];
+    const ids = d.store.doc.parts.slice(1).map((p) => p.id);
+    d.tools.showWhere([], ids);
+    expect(shown.mock.lastCall![0]).toEqual(ids);
+    expect(boxes.mock.lastCall![1]).toBe('');
+    // Going over the list of what's on the desk doesn't put it out.
+    d.tools.point([{ kind: 'part', id: ids[0] }]);
+    d.tools.point([]);
+    expect(shown.mock.lastCall![0]).toEqual(ids);
+    d.tools.showWhere([], []);
+    expect(shown.mock.lastCall![0]).toEqual([]);
+  });
+
   it('takes the view to it only when it’s out of sight', async () => {
     vi.unstubAllGlobals();
     vi.stubGlobal('localStorage', new FakeStorage());

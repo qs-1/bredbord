@@ -83,7 +83,7 @@ import { Issues } from './issues';
 import { Lessons } from './lessons';
 import { lessonInfo, LESSONS } from '../lessons/list';
 import { loadLesson } from '../lessons/load';
-import { keepProgress, lessonIn, readProgress } from '../lessons/progress';
+import { keepProgress, leaveCircuit, lessonIn, readProgress } from '../lessons/progress';
 import type { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
 import { icon, logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
@@ -569,6 +569,7 @@ export class UI {
     }
     this.example = false;
     this.exampleUnkept = false;
+    leaveCircuit(id);
     if (this.exampleLesson) keepProgress(this.exampleLesson, { circuit: id });
     this.exampleLesson = null;
     setCurrent(id);
@@ -655,6 +656,7 @@ export class UI {
           this.toast('Couldn’t keep it in this browser: its storage is full or blocked');
           return false;
         }
+        leaveCircuit(cur);
         if (Object.keys(extra).length) changeCircuit(cur, extra);
       } else {
         const info = addCircuit(doc, extra);

@@ -43,6 +43,15 @@ export function keepProgress(id: string, change: Partial<Progress>): Progress {
   return next;
 }
 
+/** A circuit that was emptied is used for something else: no lesson is being built in it any more. */
+export function leaveCircuit(circuit: string): void {
+  const all = readProgress();
+  const there = Object.values(all).filter((p) => p.circuit === circuit);
+  if (!there.length) return;
+  for (const p of there) delete p.circuit;
+  writeJson('lessons', all);
+}
+
 /** The lesson that's being built in a circuit, unless its panel was closed there. */
 export function lessonIn(circuit: string): string | null {
   const [id] = Object.entries(readProgress()).find(([, p]) => p.circuit === circuit && !p.shut) ?? [];

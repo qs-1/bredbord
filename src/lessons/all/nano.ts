@@ -1,3 +1,4 @@
+import { BLINK } from '../../engine/sim/nano';
 import type { Lesson } from '../lesson';
 import { start } from '../start';
 
@@ -17,10 +18,8 @@ const PINS = [
   ...Array.from({ length: 15 }, (_, i) => `d${22 - i}`),
 ].join(' ');
 
-/** What a Nano is sold with on it: a blink of its own little light, by the number of its built-in program. */
-const BLINK = 2;
-
 export default {
+  // A Nano is sold with a blink of its own little light on it.
   start: start([['nano', PINS, { state: BLINK, source: SKETCH }]], [], false),
   parts: ['led', 'resistor'],
   steps: [
@@ -38,7 +37,7 @@ export default {
         },
       ],
       hint: 'The LED goes in the lit holes on the left, its + leg first. The resistor goes from D2 to the + leg, and a wire from the − leg to GND.',
-      at: ['nano.D2', 'nano.GND', 'g4', 'g5', 'j4', 'j5'],
+      at: ['nano.D2', 'nano.GND', 'led.+|g4', 'led.-|g5'],
     },
     {
       say: 'Click the Nano, then Code on its card. There’s a program in it for you. Press Write to Nano, and look at the LED.',

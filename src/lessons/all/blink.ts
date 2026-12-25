@@ -86,7 +86,7 @@ export default {
         { is: 'blinks', every: [0.2, 4] },
       ],
       hint: 'The LED goes in the two lit holes side by side, + on the left. The resistor goes from pin 3 to its + leg’s column, and a wire from its − leg’s column to −.',
-      at: ['NE555.OUT', 'h20', 'h21', 'j20', '-'],
+      at: ['NE555.OUT', 'led.+|h20', 'led.-|h21', '-'],
     },
   ],
 } satisfies Lesson;

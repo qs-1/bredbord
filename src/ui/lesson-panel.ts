@@ -6,7 +6,7 @@ import type { SceneSync } from '../app/scene-sync';
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
-import { holeKey } from '../engine/circuit';
+import { holeKey, type CircuitDoc } from '../engine/circuit';
 import type { Connectivity } from '../engine/netlist';
 import { Watcher, type Verdict } from '../lessons/check';
 import { Facts } from '../lessons/facts';
@@ -19,6 +19,17 @@ import './lesson-panel.css';
 
 /** Something wrong has to stay wrong this long before it's said, ms: with one leg in, a part is always a bit wrong. */
 const SAY_AFTER = 700;
+
+/**
+ * The circuit a lesson starts from, its parts named as none on the desk has been. Undo leaves the code in a part it
+ * finds again as it is now (Store), so under the same name a Nano's program would be lost to the one it began with.
+ */
+function afresh(start: CircuitDoc, nextId: number): CircuitDoc {
+  const doc = structuredClone(start);
+  let next = Math.max(nextId, doc.nextId);
+  for (const x of [...doc.parts, ...doc.wires]) x.id = `${x.id[0]}${next++}`;
+  return { ...doc, nextId: next };
+}
 
 export interface LessonHost {
   store: Store;
@@ -38,7 +49,7 @@ export class LessonPanel {
   readonly root = el('section', 'lesson');
   /** Another circuit is on its way onto the desk, so what's there isn't to be looked at. */
   still = false;
-  private readonly watcher: Watcher;
+  private watcher: Watcher;
   private readonly count = el('span');
   private readonly tick = icon('check', true);
   private readonly fold = this.button('ib lfold', 'chev', 'Fold', 'U', () => this.toggleFold());
@@ -179,11 +190,7 @@ export class LessonPanel {
     const free = (key: string): boolean => !sync.occupancy.has(key) && !sync.covered.has(key);
     const facts = new Facts(store.doc, sync.connectivity);
     const { holes, parts } = spotsOf(this.step.at, facts, (ref) => free(holeKey(ref)));
-    tools.showWhere(
-      holes,
-      parts.map((id) => ({ kind: 'part', id })),
-      go,
-    );
+    tools.showWhere(holes, parts, go);
   }
 
   /** What's wrong is said once it has stayed so for a moment, and what there is to know straight away. */
@@ -279,12 +286,16 @@ export class LessonPanel {
     const { store, tools, sim, toast } = this.host;
     tools.cancel();
     tools.deselect();
+    // What's there on the way isn't a step done, and what was seen before doesn't count.
+    this.still = true;
     store.update((doc) => {
-      const { name } = doc;
+      const { name, nextId } = doc;
       for (const key of Object.keys(doc)) delete (doc as unknown as Record<string, unknown>)[key];
-      Object.assign(doc, structuredClone(this.lesson.start), name ? { name } : {});
+      Object.assign(doc, afresh(this.lesson.start, nextId), name ? { name } : {});
     });
     if (sim.isOn === !!this.lesson.off) tools.toggleRunning();
+    this.still = false;
+    this.watcher = new Watcher(this.lesson.steps);
     this.done = 0;
     this.at = 0;
     this.host.did(0, false);

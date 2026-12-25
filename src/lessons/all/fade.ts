@@ -21,7 +21,7 @@ export default {
       say: 'Press the button and let it go. The light comes on, and goes out at once.',
       why: 'With the button up, nothing is left to push current through the LED.',
       need: [{ is: 'pressed' }],
-      hint: 'Hold the mouse button down on the push button’s cap, with the power on.',
+      hint: 'Press and hold the push button’s cap, with the power on.',
       at: ['button'],
     },
     {
@@ -29,7 +29,7 @@ export default {
       why: 'A capacitor is like a tiny battery that fills in no time. The µF, the microfarad, says how much it holds. This kind has a + and a −, and the stripe on its side marks the −.',
       need: [{ is: 'between', part: 'capacitor', ways: [['j20', '-']], value: [470e-6, 1000e-6] }],
       hint: 'Click the lit hole on the left for its + leg, and its − leg goes beside it. Then a wire goes from the − leg’s column to the − row at the bottom.',
-      at: ['g20', 'g21', 'j21', '-'],
+      at: ['capacitor.+|g20', 'capacitor.-|g21', '-'],
       onTheWay: true,
     },
     {

@@ -66,6 +66,7 @@ export class Highlights {
   private readonly preview: Slot = { key: '', obj: null };
   private readonly pins: Slot = { key: '', obj: null };
   private readonly taken: Slot = { key: '', obj: null };
+  private readonly shown: Slot = { key: '', obj: null };
 
   constructor(
     private readonly view: View,
@@ -98,6 +99,21 @@ export class Highlights {
       }
       if (boxes.length) container.add(boxShell(boxes, SELECTED));
       return container.children.length ? container : null;
+    });
+  }
+
+  /** The box there is round what's under the pointer, round several parts at once: what a lesson's hint is about. */
+  setShown(ids: readonly Id[]): void {
+    if (ids.length && !this.shown.obj) this.shown.key = '';
+    this.replace(this.shown, `${ids.join(',')}@${this.sync.layoutVersion}`, () => {
+      const boxes = ids.flatMap((id) => {
+        const box = this.sync.partOutline(id);
+        if (!box) return [];
+        box.expandByScalar(PART_PAD);
+        box.min.y = Math.max(box.min.y, this.sync.partFloor(id) + 0.05);
+        return [box];
+      });
+      return boxes.length ? boxShell(boxes, HOVERED) : null;
     });
   }
 

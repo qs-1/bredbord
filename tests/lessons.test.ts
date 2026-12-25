@@ -7,7 +7,7 @@ import { PARTS } from '../src/engine/parts';
 import { Facts, isHoleName, isKind } from '../src/lessons/facts';
 import { LESSONS } from '../src/lessons/list';
 import { loadLesson } from '../src/lessons/load';
-import { spotsOf } from '../src/lessons/spots';
+import { endNow, spotsOf } from '../src/lessons/spots';
 import { CATALOGUE } from '../src/ui/catalogue';
 import { coveredHoles } from '../src/view/covered';
 import { firmware } from './helpers/sketch';
@@ -320,8 +320,10 @@ describe('Lessons', () => {
       for (const [i, act] of RIGHT[id].entries()) {
         const facts = new Facts(l.doc, new Connectivity(l.doc));
         const [taken, covered] = [occupancy(l.doc), coveredHoles(l.doc)];
-        const { at } = l.lesson.steps[i];
-        for (const end of at.filter(isHoleName)) expect(boardSpec('bb400').hole(end), end).toBeTruthy();
+        const { at: named } = l.lesson.steps[i];
+        for (const end of named.flatMap((e) => e.split('|')).filter(isHoleName))
+          expect(boardSpec('bb400').hole(end), end).toBeTruthy();
+        const at = named.map((end) => endNow(end, facts));
         const spots = spotsOf(at, facts, (ref) => !taken.has(holeKey(ref)) && !covered.has(holeKey(ref)));
         // A leg named before its part is there has no hole yet.
         const here = at.filter((end) => isHoleName(end) || end === '+' || end === '-' || facts.at(end).size);
@@ -356,6 +358,56 @@ describe('Lessons', () => {
       timer.wait(4);
       expect(timer.next(), `step ${timer.at + 1}: ${timer.verdict.wrong}`).toBe(true);
     }
+  });
+
+  it('take a button wired on either side of the gap', async () => {
+    const l = await upTo('button', RIGHT.button.slice(0, 1));
+    expect(l.wire('a12 j16').next(), l.verdict.wrong).toBe(true);
+    expect(l.wire('j18 B-16').next(), l.verdict.wrong).toBe(true);
+    // Both wires on one of its sides go round it, not through it.
+    const round = await upTo('button', RIGHT.button.slice(0, 2));
+    expect(round.wire('j16 B-14').verdict.done).toBe(false);
+  });
+
+  it('take any colour of LED and any resistor they say will do', async () => {
+    const l = await upTo('dimmer', RIGHT.dimmer.slice(0, 2));
+    l.put('resistor', 'a15 a21', { value: 1000 }).put('led-blue', 'c21 c22').wire('a22 T-19');
+    expect(l.next(), l.verdict.wrong).toBe(true);
+    expect(l.turn().verdict).toEqual({ done: true });
+  });
+
+  it('don’t call a light stuck that only blinks slowly', async () => {
+    const l = await upTo('nano', RIGHT.nano.slice(0, 3));
+    l.set('nano', { firmware: await firmware(blinking(l, 1500)) });
+    const said = new Set<string | undefined>();
+    for (let t = 0; t < 14; t += 0.1) said.add(l.wait(0.1).verdict.wrong);
+    expect([...said].filter((text) => text && !/^It blinks once in/.test(text))).toEqual([]);
+    expect([...said].some((text) => text?.startsWith('It blinks once in 3 s.'))).toBe(true);
+  }, 120_000);
+
+  it('point at the parts where they were put, not where they might have been', async () => {
+    const strips = async (id: string, step: number, ...build: Doing[]): Promise<string[]> => {
+      const l = await Learner.of(id);
+      for (const act of build) await act(l);
+      const taken = occupancy(l.doc);
+      const facts = new Facts(l.doc, new Connectivity(l.doc));
+      const { holes } = spotsOf(l.lesson.steps[step].at, facts, (ref) => !taken.has(holeKey(ref)));
+      const spec = boardSpec('bb400');
+      return holes.map(({ hole }) => (spec.hole(hole)!.kind === 'rail' ? hole.slice(0, 2) : hole.replace(/^./, '')));
+    };
+    // The button a long way from where the lesson would have had it: one side of it, then the other.
+    expect((await strips('button', 1, (l) => l.put('button', 'e24 f24 e26 f26')))[1]).toBe('24');
+    const wired: Doing = (l) => l.put('button', 'e24 f24 e26 f26').wire('a12 j24');
+    expect((await strips('button', 2, wired))[0]).toBe('26');
+    // All four outer legs of two switches, and only those of the second once the first is wired.
+    const switches: Doing = (l) => l.put('slide-switch', 'h7 h8 h9').put('slide-switch', 'h25 h26 h27');
+    expect((await strips('lock', 1, switches)).slice(0, 4).sort()).toEqual(['25', '27', '7', '9']);
+    const first: Doing = (l) => switches(l) && l.wire('j7 B+5', 'j9 B-7');
+    expect((await strips('lock', 1, first)).slice(0, -2).sort()).toEqual(['25', '27']);
+    // An LED that's in already, and where one could go when there's none.
+    const led: Doing = (l) => l.put('led-red', 'c27 c28');
+    expect(await strips('transistor', 2, RIGHT.transistor[0])).toEqual(expect.arrayContaining(['20', '21']));
+    expect(await strips('transistor', 2, RIGHT.transistor[0], led)).toEqual(expect.arrayContaining(['27', '28']));
   });
 
   it('can ask for a voltage somewhere', async () => {

@@ -6,7 +6,7 @@ import type { CircuitDoc } from '../engine/circuit';
 /**
  * Somewhere in the circuit, by what's there: '+' and '-' (whatever's held at the supply's two ends), a leg of a
  * part ('led.-', 'NE555.OUT', any one of them if there are several), any leg of a part ('button'), or a hole
- * of the first breadboard ('c10', 'T-3').
+ * of the first breadboard ('c10', 'T-3'). A button's legs are all 'button.side'.
  */
 export type End = string;
 /** What's between two ends. Any of several pairs will do. */
@@ -22,7 +22,10 @@ export type Need =
   | { is: 'joined'; a: End; b: End }
   /** An LED the right way round with so much resistance in line, from the first end to the second. */
   | { is: 'light'; ways: Ways; ohms: Range; count?: number }
-  /** A part with one leg at each end, the + leg at the first if it has one. `legs` for a part with more than two. */
+  /**
+   * A part with one leg at each end, the + leg at the first if it has one. `legs` for a part with more than two,
+   * but a button, which has two sides.
+   */
   | { is: 'between'; part: string; ways: Ways; value?: Range; legs?: readonly [number, number]; count?: number }
   | { is: 'volts'; at: End; value: Range }
   /** So many LEDs are lit, and if `of` is given, there are that many on the board. */
@@ -49,7 +52,8 @@ export interface Step {
   hint: string;
   /**
    * What the hint points at: ends (a free hole there lights up), or a part by itself ('button'), which lights
-   * up whole.
+   * up whole. 'led.+|c20' is the leg once there's an LED, wherever it went, and the hole till then. The same leg twice
+   * is that leg of two parts.
    */
   at: readonly End[];
   /** Also done when the step it leads to is, the next one without this: there's more than one way there. */

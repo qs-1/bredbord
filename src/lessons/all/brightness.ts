@@ -24,7 +24,7 @@ export default {
     {
       say: 'Now make it bright again. Pick a value that lets at least 9 mA through.',
       why: 'Less resistance, more current, more light. An LED like this one is happy with up to about 20 mA, and burns out at much more.',
-      need: [{ is: 'amps', value: [0.009, 0.045] }],
+      need: [{ is: 'amps', value: [0.009, 0.03] }],
       hint: 'Try one of the smallest values in the list.',
       at: ['resistor'],
     },

@@ -1,9 +1,9 @@
 // What a circuit is, whether it's running or not, in the words lessons use: which parts are on the board, and
 // which nets a leg, a rail or a part's name stands for. Made afresh when the circuit changes.
 
-import type { CircuitDoc, PartDoc } from '../engine/circuit';
+import type { CircuitDoc, HoleRef, PartDoc } from '../engine/circuit';
 import type { Connectivity } from '../engine/netlist';
-import { defaultValue, formatFarads, formatOhms, PARTS } from '../engine/parts';
+import { buttonPairs, defaultValue, formatFarads, formatOhms, PARTS } from '../engine/parts';
 import { levelsOf, sourcesOf } from '../engine/sources';
 import type { End } from './lesson';
 
@@ -14,6 +14,8 @@ const LEGS: Readonly<Record<string, readonly string[]>> = {
   pot: ['1', '2', '3'],
   slide: ['1', '2', '3'],
   transistor: ['E', 'B', 'C'],
+  // All alike: what matters is which side of it one is on.
+  button: ['side', 'side', 'side', 'side'],
 };
 
 const NAMES: Readonly<Record<string, readonly [one: string, several: string]>> = {
@@ -88,13 +90,21 @@ export class Facts {
    */
   readonly wiring: string;
   private readonly ends = new Map<End, ReadonlySet<number>>();
+  /** Nets that a button joins whether it's pressed or not, each to the one that stands for both. */
+  private readonly inside = new Map<number, number>();
 
   constructor(
     readonly doc: CircuitDoc,
     readonly conn: Connectivity,
   ) {
+    for (const { pins } of this.parts('button'))
+      for (const [a, b] of buttonPairs(pins)) {
+        const [from, to] = [this.netOf(pins[a]), this.netOf(pins[b])];
+        if (from !== to) this.inside.set(from, to);
+      }
     const sources = sourcesOf(doc, conn, () => true);
-    for (const [net, volts] of levelsOf(sources, doc, conn).near) {
+    for (const [held, volts] of levelsOf(sources, doc, conn).near) {
+      const net = this.whole(held);
       if (volts >= 3) this.plus.add(net);
       else if (Math.abs(volts) < 0.1) this.minus.add(net);
     }
@@ -108,9 +118,19 @@ export class Facts {
     return this.doc.parts.filter((p) => isKind(p, name));
   }
 
+  /** The net a hole is in, with what a button on it always joins to it. */
+  netOf(ref: HoleRef): number {
+    return this.whole(this.conn.netOf(ref));
+  }
+
+  private whole(net: number): number {
+    for (let to = this.inside.get(net); to !== undefined; to = this.inside.get(net)) net = to;
+    return net;
+  }
+
   /** The nets a part's legs are in, leg by leg. */
   nets(p: PartDoc): number[] {
-    return p.pins.map((ref) => this.conn.netOf(ref));
+    return p.pins.map((ref) => this.netOf(ref));
   }
 
   /** The legs an end stands for, or every leg of the parts it names. */
@@ -129,17 +149,17 @@ export class Facts {
     let nets = this.ends.get(end);
     if (!nets) {
       nets = isHoleName(end)
-        ? new Set(this.doc.boards.slice(0, 1).map((b) => this.conn.netOf({ board: b.id, hole: end })))
-        : new Set(this.legs(end).map(({ part, leg }) => this.conn.netOf(part.pins[leg])));
+        ? new Set(this.doc.boards.slice(0, 1).map((b) => this.netOf({ board: b.id, hole: end })))
+        : new Set(this.legs(end).map(({ part, leg }) => this.netOf(part.pins[leg])));
       this.ends.set(end, nets);
     }
     return nets;
   }
 
-  /** Whether anything but the leg itself is on a net. */
+  /** Whether anything but the one part is on a net. */
   isWired(net: number): boolean {
-    const on = (ref: { board: string; hole: string }): boolean => this.conn.netOf(ref) === net;
-    return this.doc.wires.some((w) => on(w.a)) || this.doc.parts.reduce((n, p) => n + p.pins.filter(on).length, 0) > 1;
+    const on = (ref: HoleRef): boolean => this.netOf(ref) === net;
+    return this.doc.wires.some((w) => on(w.a)) || this.doc.parts.filter((p) => p.pins.some(on)).length > 1;
   }
 
   /** Everywhere that's only resistors away from a net, and how much resistance: 0 for the net itself. The supply is as far as it goes. */
