@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { CircuitDoc } from '../src/engine/circuit';
 import { readDoc } from '../src/engine/document';
 import { Connectivity } from '../src/engine/netlist';
-import { windingOhms } from '../src/engine/parts';
+import { PARTS, pinCount, windingOhms } from '../src/engine/parts';
 import { Currents } from '../src/engine/sim/currents';
 import { Simulator } from '../src/engine/sim/simulator';
 import { Bench, h, pinHole, sameStrip } from './helpers/bench';
@@ -181,6 +181,37 @@ describe('the current in the wires', () => {
     b.run();
     const c = watch(b.sim);
     expect(c.ampsOf('w0')).toBeNaN();
+  });
+});
+
+describe('the current through every kind of part', () => {
+  it.each(Object.keys(PARTS))('goes out of it as much as in: %s', (id) => {
+    for (const odd of [0, 1]) {
+      const b = new Bench();
+      const n = pinCount(PARTS[id]);
+      const pins = Array.from({ length: n }, (_, k) => k + 1);
+      b.part(
+        'it',
+        id,
+        pins.map((k) => `a${k}`),
+        { state: 1 },
+      );
+      // Each pin to + or −, turn about, through a resistor of its own: more than most are made for, but it adds up.
+      for (const k of pins) {
+        b.part(`r${k}`, 'resistor', [`b${k}`, `g${k}`], { value: 47 });
+        b.toRail(`j${k}`, (k + odd) % 2 ? 'B+' : 'B-', 1);
+      }
+      b.run();
+      const c = watch(b.sim);
+      if (!b.sim.wired) continue;
+      for (let k = 0; k < 4; k++) {
+        b.sim.advance(0.01);
+        c.read(true);
+        const amps = b.doc.wires.map((w) => c.ampsOf(w.id));
+        expect(amps.filter(Number.isNaN)).toEqual([]);
+        expect(c.gap).toBeLessThan(Math.max(1e-4, 0.02 * Math.max(...amps.map(Math.abs))));
+      }
+    }
   });
 });
 

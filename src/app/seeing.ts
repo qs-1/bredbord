@@ -163,7 +163,7 @@ export class Seeing {
       const now = this.sim.inWires();
       if (now) this.show(now);
     }
-    if (this.look.move(seconds * PACES[this.pace])) this.view.invalidate();
+    if (!this.sync.wires.hidden && this.look.move(seconds * PACES[this.pace])) this.view.invalidate();
   }
 
   private show(now: InWires): void {
