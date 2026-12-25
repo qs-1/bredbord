@@ -1,0 +1,43 @@
+import type { Lesson } from '../lesson';
+import { start } from '../start';
+
+export default {
+  start: start(
+    [
+      ['button', 'e14 f14 e16 f16'],
+      ['resistor', 'c20 c24', { value: 1000 }],
+      ['led-red', 'e24 e25'],
+    ],
+    [
+      ['a14', 'T+12', 'red'],
+      ['a16', 'a20', 'yellow'],
+      ['j16', 'j20', 'yellow'],
+      ['a25', 'T-21', 'black'],
+    ],
+  ),
+  parts: ['cap-electrolytic', 'resistor'],
+  steps: [
+    {
+      say: 'Press the button and let it go. The light comes on, and goes out at once.',
+      why: 'With the button up, nothing is left to push current through the LED.',
+      need: [{ is: 'pressed' }],
+      hint: 'Hold the mouse button down on the push button’s cap, with the power on.',
+      at: ['button'],
+    },
+    {
+      say: 'Put in an electrolytic capacitor with its + leg in the column the lower yellow wire goes to, and its − leg joined to a − row. Click it and set it to 1000 µF.',
+      why: 'A capacitor is like a tiny battery that fills in no time. The µF, the microfarad, says how much it holds. This kind has a + and a −, and the stripe on its side marks the −.',
+      need: [{ is: 'between', part: 'capacitor', ways: [['j20', '-']], value: [470e-6, 1000e-6] }],
+      hint: 'Its legs go in the two lit holes side by side, + on the left. Then a wire goes from the − leg’s column to the − row at the bottom.',
+      at: ['g20', 'g21', 'j21', '-'],
+      onTheWay: true,
+    },
+    {
+      say: 'Press the button again and let go.',
+      why: 'The button fills the capacitor. Let go, and it empties through the LED, slower and slower, so the light fades. Twice the capacitor or twice the resistor takes twice as long.',
+      need: [{ is: 'fades', seconds: 0.8 }],
+      hint: 'Hold the button for a moment, let go, and wait till it’s dark.',
+      at: ['button'],
+    },
+  ],
+} satisfies Lesson;

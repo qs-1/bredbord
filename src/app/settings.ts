@@ -25,6 +25,7 @@ const KEYS = {
   codeTheme: 'bredbord/code-theme',
   codeWidth: 'bredbord/code-width',
   pageWindow: 'bredbord/page-window',
+  lessons: 'bredbord/lessons',
 } as const;
 
 export type Setting = keyof typeof KEYS;
