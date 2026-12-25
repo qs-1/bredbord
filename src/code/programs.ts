@@ -54,8 +54,10 @@ export interface Programmable {
     language: Language;
     /** What the editor starts with before anything's been written. */
     starter(part: PartDoc): string;
-    /** The code it runs when none was typed here, or null if all there is of it is what was compiled. */
+    /** The code it really runs, whatever has been typed since, or null if all there is of it is what was compiled. */
     own(part: PartDoc): string | null;
+    /** Whether what's on it was made from this code, where that can be told without a compiler. */
+    madeFrom?(part: PartDoc, source: string): boolean;
     /** What the part is called when saying whether the code is on it: "chip". */
     on: string;
     /** The button that puts the code into the part. */
@@ -97,6 +99,12 @@ const change = ({ store, part }: Bench, edit: (p: PartDoc) => void, history = tr
     { history, work: true },
   );
 
+/** An EEPROM's bytes with this code in it, or null when there's none in it. Throws what's wrong with it. */
+function assembled(source: string, part: PartDoc): { image: string; start: number; end: number } | null {
+  const { rom, start, end } = buildRom(source.split(/\r?\n/), CHIP_MODELS[part.def]?.nonvolatile);
+  return end < start ? null : { image: encodeBytes(rom), start, end };
+}
+
 const hex4 = (n: number): string => `$${n.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /** An EEPROM with room for a 6502's program. */
@@ -106,16 +114,24 @@ const EEPROM: Programmable = {
     language: ASM6502,
     starter: () => COUNTER_SOURCE.join('\n'),
     own: () => null,
+    madeFrom(part, source) {
+      try {
+        return assembled(source, part)?.image === part.data;
+      } catch {
+        return false;
+      }
+    },
     on: 'chip',
     action: 'Write to chip',
     build(source, part) {
       try {
-        const { rom, start, end } = buildRom(source.split(/\r?\n/), CHIP_MODELS[part.def]?.nonvolatile);
-        if (end < start) return { problems: [], image: null, about: '' };
+        const made = assembled(source, part);
+        if (!made) return { problems: [], image: null, about: '' };
+        const { image, start, end } = made;
         const size = end - start + 1;
         return {
           problems: [],
-          image: encodeBytes(rom),
+          image,
           about: `${size} ${size === 1 ? 'byte' : 'bytes'} at ${hex4(start)}–${hex4(end)}`,
         };
       } catch (err) {
@@ -211,6 +227,8 @@ const micropython = (language: Language, name: string): NonNullable<Programmable
   language,
   starter: (part) => mainOf(part) ?? language.examples![0].source,
   own: mainOf,
+  // What's on it is shown instead, if there's anything.
+  madeFrom: (part) => mainOf(part) !== null,
   on: name,
   action: `Save to ${name}`,
   async build(source, _part, progress) {
@@ -306,14 +324,17 @@ const TERMINAL: Programmable = {
 };
 
 /**
- * The code a part really runs, for somebody who came to read it, or why there's none. The editor would open on an
- * example instead, which isn't what's running.
+ * The code a part really runs, for somebody who came to read it, or why there's none. The editor would open on what was
+ * typed last or on an example instead, which needn't be what's running. `unlike` says so where that can be told.
  */
-export function sourceOf(part: PartDoc): { source: string } | { missing: string } | null {
+export function sourceOf(part: PartDoc): { source: string; unlike?: string } | { missing: string } | null {
   const code = programmable(part)?.code;
   if (!code || !(code.runsCode?.(part) ?? true)) return null;
-  const source = part.source ?? code.own(part);
-  if (source !== null) return { source };
+  const source = code.own(part) ?? part.source ?? null;
+  if (source !== null)
+    return (code.madeFrom?.(part, source) ?? true)
+      ? { source }
+      : { source, unlike: `What’s on the ${code.on} isn’t made from this code` };
   return { missing: part.data || part.firmware ? 'Its code didn’t come with the circuit' : 'There’s no program on it' };
 }
 

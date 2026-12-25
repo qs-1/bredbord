@@ -287,10 +287,19 @@ export class CodeSession {
     return state;
   }
 
-  /** The code a part runs, as it's read: nothing is built for that, so no compiler is fetched. */
+  /** What `sourceOf` said of a part, and what of the part it went by: it's asked many times a second. */
+  private runs: { by: readonly unknown[]; is: ReturnType<typeof sourceOf> } | null = null;
+
+  private runsNow(part: PartDoc): ReturnType<typeof sourceOf> {
+    const by = [part.id, part.source, part.data, part.firmware, part.state, part.value];
+    if (!this.runs || by.some((v, i) => v !== this.runs!.by[i])) this.runs = { by, is: sourceOf(part) };
+    return this.runs.is;
+  }
+
+  /** The code a part runs, as it's read: no compiler is fetched for that. */
   private reads(state: CodeState, bench: Bench, { code, choices }: Programmable): void {
     state.readOnly = true;
-    const runs = sourceOf(bench.part);
+    const runs = this.runsNow(bench.part);
     if (runs && 'missing' in runs) state.missing = runs.missing;
     else if (runs && code)
       state.editor = {
@@ -300,8 +309,8 @@ export class CodeSession {
         seq: 0,
         checked: 0,
         problems: [],
-        status: '',
-        written: true,
+        status: runs.unlike ?? '',
+        written: !runs.unlike,
         stopped: code.stopped?.(bench) ?? null,
       };
     const on = runs ? null : choices?.list(bench).find((c) => c.on);

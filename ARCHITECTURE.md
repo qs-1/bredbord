@@ -483,8 +483,8 @@ the phone's `mobile/src/community.ts`.
     view buttons (`run-bar.ts`, `view-buttons.ts` and `sheets.ts` in `src/ui/` are both's).
     What a hand does at a bench works, a button, a knob, what a sensor feels, an instrument. What the
     circuit is built of is there to read: the cards say it instead of asking (`Card.setting`), Code
-    shows the program a part really runs, never the editor's example (`sourceOf`), and takes what's
-    typed into its serial monitor. Under all of it the store takes no edits (`Store.playedOnly`), so
+    shows the program a part really runs, never the editor's example or what was typed and not written to it
+    (`sourceOf`), and takes what's typed into its serial monitor. Under all of it the store takes no edits (`Store.playedOnly`), so
     nothing that's missed can change it either, and the player has no way to save anything: it
     never loads My circuits or the account. The code editor and the schematic are fetched when
     they're first opened. `playables.ts` says what there is to press in a circuit.

@@ -458,7 +458,7 @@ export class CodeView {
       if (p.line) row.addEventListener('click', () => this.editor.goTo(p.line));
       rows.push(row);
     }
-    if (this.state?.readOnly && !rows.length) this.status.hidden = true;
+    if (this.state?.readOnly && !rows.length && !e?.status) this.status.hidden = true;
     else if (e && !rows.length) rows.push(this.line(e.written ? 'check' : 'edit', e.status));
     const now = rows.map((r) => r.textContent).join('\n');
     if (now === this.status.dataset.now) return;
