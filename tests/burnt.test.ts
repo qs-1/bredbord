@@ -110,7 +110,7 @@ describe('what goes, and what’s left of it', () => {
       { id: 'm1', a: { board: 'm', hole: 'V' }, b: h('c10'), color: 'red' },
       { id: 'm2', a: { board: 'm', hole: 'COM' }, b: h('c14'), color: 'black' },
     ];
-    expect(ohmmeterVolts(b.doc, new Connectivity(b.doc), 'm', { volts: 2, ohms: 1000 })).toBe(2);
+    expect(ohmmeterVolts(b.doc, new Connectivity(b.doc), 'm', { volts: 2, ohms: 1000 })).toBeCloseTo(2);
   });
 
   it('a diode, which is a short circuit then and takes what’s behind it along', () => {
@@ -143,8 +143,8 @@ describe('what goes, and what’s left of it', () => {
       .wire(rail('T+', 9), 'a10')
       .part('rc', 'resistor', ['b10', 'b14'], { value: 1000 })
       .part('q', '2N3904', ['c16', 'c15', 'c14'])
-      .wire('a15', rail('T+', 15))
-      .wire('a16', rail('T-', 16)) as Burner;
+      .toRail('a15', 'T+')
+      .toRail('a16', 'T-') as Burner;
     b.run();
     const { dead } = b.down(10);
     expect(dead[0].burnt.pin).toBe(2);

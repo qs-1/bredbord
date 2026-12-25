@@ -27,7 +27,12 @@ describe('the examples last', () => {
         sim.advance(0.005);
         await new Promise((next) => setTimeout(next, 5));
       }
+      const began = performance.now();
       for (let k = 0; sim.time < SECONDS; k++) {
+        if (performance.now() - began > 40_000) {
+          said.add(`Only got to ${sim.time.toFixed(2)} s`);
+          break;
+        }
         sim.advance(0.05);
         const { dead, cut } = sim.takeGone();
         for (const { id, burnt } of dead)
