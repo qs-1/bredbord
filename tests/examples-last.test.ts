@@ -1,5 +1,6 @@
 // Every example runs for a minute without anything in it burning out or cutting out: parts can, in them.
 
+import { writeSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../src/app/example';
 import { burntText } from '../src/engine/burnt';
@@ -12,7 +13,7 @@ const SECONDS = 60;
 describe('the examples last', () => {
   it.each(EXAMPLES.map(({ title, make }) => [title, make] as const))(
     '%s',
-    async (_, make) => {
+    async (title, make) => {
       const doc = await make();
       expect(doc.burns).toBe(true);
       usePico();
@@ -33,7 +34,9 @@ describe('the examples last', () => {
           said.add(`Only got to ${sim.time.toFixed(2)} s`);
           break;
         }
-        sim.advance(0.05);
+        if (k % 100 === 0)
+          writeSync(2, `EXAMPLE ${title} ${sim.time.toFixed(2)} ${(performance.now() - began).toFixed(0)}\n`);
+        sim.advance(0.05, { deadline: performance.now() + 5000 });
         const { dead, cut } = sim.takeGone();
         for (const { id, burnt } of dead)
           said.add(
