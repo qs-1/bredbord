@@ -43,6 +43,10 @@ export function roundCorners(
   return out;
 }
 
+/** A path without points that lie on the one before. */
+const apart = (path: readonly THREE.Vector3[]): THREE.Vector3[] =>
+  path.filter((p, i) => i === 0 || p.distanceToSquared(path[i - 1]) > 1e-10);
+
 /**
  * A round tube along a polyline, with a ring of vertices only at each point, so straight runs
  * cost almost nothing. Optional flat caps close both ends.
@@ -53,7 +57,7 @@ export function tube(
   radialSegments: number,
   caps = true,
 ): THREE.BufferGeometry {
-  const points = path.filter((p, i) => i === 0 || p.distanceToSquared(path[i - 1]) > 1e-10);
+  const points = apart(path);
   const n = points.length;
   const ring = radialSegments;
   const positions: number[] = [];
@@ -144,7 +148,7 @@ export function disposeOwned(obj: THREE.Object3D): void {
  * triangles a step instead of a tube's dozen, which a big circuit's wires add up to.
  */
 export function ribbon(path: readonly THREE.Vector3[]): THREE.BufferGeometry {
-  const points = path.filter((p, i) => i === 0 || p.distanceToSquared(path[i - 1]) > 1e-10);
+  const points = apart(path);
   const n = points.length;
   if (n < 2) return new THREE.BufferGeometry();
   const position = new Float32Array(n * 6);
@@ -175,4 +179,21 @@ export function ribbon(path: readonly THREE.Vector3[]): THREE.BufferGeometry {
   g.setAttribute('aSide', new THREE.BufferAttribute(side, 1));
   g.setIndex(index);
   return g;
+}
+
+/**
+ * How far along `path` each of the `count` corners of its tube or ribbon is, mm: `each` of them at every point in
+ * turn, and any more are its two caps.
+ */
+export function distancesAlong(path: readonly THREE.Vector3[], count: number, each: number): Float32Array {
+  const points = apart(path);
+  const out = new Float32Array(count);
+  let far = 0;
+  points.forEach((p, i) => {
+    if (i) far += p.distanceTo(points[i - 1]);
+    out.fill(far, i * each, (i + 1) * each);
+  });
+  const round = points.length * each;
+  out.fill(0, round, round + (count - round) / 2);
+  return out.fill(far, round + (count - round) / 2);
 }

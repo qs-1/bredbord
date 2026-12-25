@@ -678,7 +678,7 @@ export class Stepped {
     const n = s.steps && t > s.t[0] ? this.stepAt(s, t) : 0;
     // At rest, what it was changing by at the last is too little to see but still written down.
     if (this.rests && n === s.steps - 1) return 0;
-    return this.along(s.f, k, t);
+    return this.written(s.f, k, t);
   }
 
   /** What amplifier `k`'s output gives at time `t`, the last one read. */
@@ -702,11 +702,11 @@ export class Stepped {
   }
 
   private remembers(k: number, t: number): number {
-    return this.along(this.stretch!.y, k, t);
+    return this.written(this.stretch!.y, k, t);
   }
 
   /** The `k`th of what's written down at each step in `list`, a number for each thing remembered, at time `t`. */
-  private along(list: Float64Array, k: number, t: number): number {
+  private written(list: Float64Array, k: number, t: number): number {
     const s = this.stretch!;
     const M = this.y.length;
     if (!s.steps || t <= s.t[0]) return list[k];

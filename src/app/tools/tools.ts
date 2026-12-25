@@ -3252,6 +3252,12 @@ export class Tools {
     return h;
   }
 
+  /** The wire under the pointer, likewise. */
+  get pointedWire(): Id | null {
+    if (!this.pointerInside || this.gesture || this.dragIn || this.pasting || this.mode === 'place') return null;
+    return this.hoverItem?.kind === 'wire' ? this.hoverItem.id : null;
+  }
+
   /** The chip pin the pointer is on, if any (see `deskPin`). */
   get pointedPin(): { id: Id; pin: number } | null {
     return this.deskPin;

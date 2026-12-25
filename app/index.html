@@ -247,6 +247,8 @@
                       <dd>Zoom to selection</dd>
                       <dt><span class="keycap">Home</span></dt>
                       <dd>Fit</dd>
+                      <dt><span class="keycap">E</span></dt>
+                      <dd>See the electricity: volts and current in the wires</dd>
                       <dt><span class="keycap">O</span></dt>
                       <dd>Lights off, to see what glows</dd>
                       <dt><span class="keycap">M</span></dt>
@@ -459,6 +461,15 @@
                 <button id="schematic" data-tip="Schematic" data-key="S" aria-label="Schematic" aria-pressed="false">
                   <span class="ic" data-ic="schematic"></span>
                 </button>
+                <button
+                  id="electricity"
+                  data-tip="See the electricity"
+                  data-key="E"
+                  aria-label="See the electricity"
+                  aria-pressed="false"
+                >
+                  <span class="ic" data-ic="bolt"></span>
+                </button>
               </div>
               <div class="grp zoom">
                 <button id="fit" data-tip="Fit" data-key="Home" aria-label="Fit">
@@ -480,6 +491,8 @@
                 </button>
               </div>
             </div>
+
+            <div class="volt-key" id="volt-key" role="group" aria-label="What the colours mean" hidden></div>
 
             <div class="overlay" id="tags" aria-hidden="true"></div>
             <div class="hold-layer" id="hold-layer"></div>

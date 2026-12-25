@@ -47,7 +47,7 @@ import {
   cementTexture,
 } from './textures';
 import type { BoardKind } from '../engine/boards';
-import { ESP32_LIGHTS, esp32Obstacles, esp32Pieces } from './esp32';
+import { ESP32_LIGHTS, ESP32_ROW, ESP32_TOP, esp32Obstacles, esp32Pieces } from './esp32';
 import { moduleAtRest, modulePieces, moduleObstacles } from './modules';
 import { boxObstacle, capsuleObstacle, discObstacle, LEG_REACH, type Obstacle } from './routing';
 import { block, cached, centroid, HOLE_DEPTH, mergeGeometries, midpoint, placement, turned } from './solids';
@@ -67,6 +67,37 @@ export function chipSize(def: DipDef): { length: number; width: number; span: nu
   return { length: (def.pins / 2) * PITCH + 0.8, width: def.wide ? 13.2 : 6.35, span: (def.wide ? 6 : 3) * PITCH };
 }
 
+/** How far out past its pins a board has room for a light, mm. */
+const PAST_PIN = 0.88;
+
+/**
+ * Where a small light for each pin of a chip goes: on top of it by the leg, clear of its marking, or on a
+ * microcontroller board out past the pin. None for any other part.
+ */
+export function pinLightSpots(def: PartDef, pins: readonly V[]): V[] {
+  const [out, top] =
+    def.kind === 'dip'
+      ? [chipSize(def).width / 2 - 0.75, CHIP_TOP]
+      : def.kind === 'nano'
+        ? [NANO.span / 2 + PAST_PIN, NANO_TOP]
+        : def.kind === 'pico'
+          ? [PICO.span / 2 + PAST_PIN, PICO_TOP]
+          : def.kind === 'esp32'
+            ? [ESP32_ROW + PAST_PIN, ESP32_TOP]
+            : [0, 0];
+  if (!out) return [];
+  const middle = centroid(pins);
+  const along = pins[pins.length / 2 - 1].clone().sub(pins[0]).normalize();
+  return pins.map((pin) => {
+    const across = pin.clone().sub(middle);
+    const far = across.dot(along);
+    across.addScaledVector(along, -far).setLength(out);
+    return across
+      .addScaledVector(along, far)
+      .add(middle)
+      .setY(H + top + 0.04);
+  });
+}
 const markings = new Map<string, THREE.Material[]>();
 /** A chip's black plastic, and the same plastic with its marking on for the top. */
 function chipMaterials(def: DipDef, label: { length: number; width: number }): THREE.Material[] {

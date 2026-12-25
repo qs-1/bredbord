@@ -1,10 +1,13 @@
-// The two switches by the desk. With the lamp off, what's lit on the board is what lights the desk; only the desk goes
-// dark, and the panels round it stay as they are. Muted, nothing on the desk makes a sound.
+// The switches by the desk. With the lamp off, what's lit on the board is what lights the desk; only the desk goes
+// dark, and the panels round it stay as they are. Muted, nothing on the desk makes a sound. And the electricity in
+// the wires, shown or not, with the key to its colours beside the buttons.
 
 import { isMuted, setMuted } from '../app/pico/host';
+import { isPace, type Seeing } from '../app/seeing';
 import type { View } from '../view/view';
 import { $ } from './dom';
-import { readFlag, writeFlag } from '../app/settings';
+import { readFlag, readSetting, writeFlag, writeSetting } from '../app/settings';
+import { VoltKey } from './volt-key';
 
 /** A button, and its key, for something that's on or off. */
 function bind(id: string, letter: string, isOn: () => boolean, flip: () => void): void {
@@ -28,7 +31,7 @@ function bind(id: string, letter: string, isOn: () => boolean, flip: () => void)
   });
 }
 
-export function bindSwitches(view: View): void {
+export function bindSwitches(view: View, seeing: Seeing): void {
   if (readFlag('lampOff', false)) view.setLamp(false, true);
   bind(
     '#lamp',
@@ -44,4 +47,17 @@ export function bindSwitches(view: View): void {
     setMuted(!isMuted());
     writeFlag('muted', isMuted());
   });
+  const pace = readSetting('markPace');
+  if (isPace(pace)) seeing.setPace(pace);
+  new VoltKey($('#volt-key'), seeing, (chosen) => writeSetting('markPace', chosen));
+  seeing.set(readFlag('electricity', false));
+  bind(
+    '#electricity',
+    'e',
+    () => seeing.isOn,
+    () => {
+      seeing.set(!seeing.isOn);
+      writeFlag('electricity', seeing.isOn);
+    },
+  );
 }

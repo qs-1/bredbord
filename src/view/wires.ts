@@ -25,6 +25,7 @@ import {
 import { isLead, leadRun, Leads, onPost, type Area } from './leads';
 import { BASE_HEIGHT, heightAt, markAlong, Router, WIRE_RADIUS, type Obstacle, type Route } from './routing';
 import { Swing } from './swing';
+import type { WireLook } from './wire-look';
 
 export { WIRE_RADIUS, type Obstacle } from './routing';
 
@@ -322,8 +323,8 @@ const sameRoute = (r: Route | null, s: Route | null): boolean =>
     r.heights.every((h, i) => Math.abs(h - s.heights[i]) < 1e-6));
 
 /** A mesh of wires' insulation; ribbons turn to face the light when they cast their shadows. */
-function insulationMesh(geometry: THREE.BufferGeometry, color: WireColor): THREE.Mesh {
-  const mesh = new THREE.Mesh(geometry, grounded(wireMaterial(color, quality.ribbon)));
+function insulationMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, material);
   if (quality.ribbon) {
     mesh.customDepthMaterial = ribbonDepthMaterial;
     // Its bounds are worked out from the centre lines, a wire's radius short of its edges.
@@ -355,7 +356,9 @@ export class WireLayer {
   private pending: PendingWire | null = null;
   private pendingKey = '';
   private ghost: THREE.Group | null = null;
-  private merged = new Map<WireColor | 'bare', THREE.Mesh>();
+  /** Every wire of a colour; everyone's stripped ends; or, with their electricity showing, every wire there is. */
+  private merged = new Map<WireColor | 'bare' | 'look', THREE.Mesh>();
+  private look: WireLook | null = null;
   private hoverId: Id | null = null;
   private selected = new Set<Id>();
   /** The wire with a bend being dragged. */
@@ -426,6 +429,28 @@ export class WireLayer {
     this.group.add(mesh);
   }
 
+  /** Draws every wire as `look` has it, or in its own colour (null). */
+  see(look: WireLook | null): void {
+    if (look === this.look) return;
+    this.look = look;
+    look?.place(this.entries.keys());
+    this.redraw(new Set([...this.entries.values()].map((e) => e.color)));
+    this.drawSwinging();
+  }
+
+  /** What one wire is drawn with. */
+  private materialOf(color: WireColor): THREE.Material {
+    return this.look?.material(quality.ribbon) ?? grounded(wireMaterial(color, quality.ribbon));
+  }
+
+  /** Merges wires again after a change to some of these colours, or ('bare') to stripped ends. */
+  private redraw(dirty: ReadonlySet<WireColor | 'bare'>): void {
+    const { look } = this;
+    for (const key of [...this.merged.keys()]) if (key !== 'bare' && (key === 'look') !== !!look) this.drop(key);
+    if (look && [...dirty].some((key) => key !== 'bare')) this.rebuild('look');
+    for (const key of dirty) if (key === 'bare' || !look) this.rebuild(key);
+  }
+
   get hidden(): boolean {
     return !this.body.visible;
   }
@@ -445,7 +470,7 @@ export class WireLayer {
     this.endSwing();
     for (const e of this.entries.values()) disposeEntry(e);
     this.entries.clear();
-    for (const key of [...this.merged.keys()]) this.rebuild(key);
+    for (const key of [...this.merged.keys()]) this.drop(key);
   }
 
   /** Redraws every wire in the given quality. */
@@ -582,8 +607,9 @@ export class WireLayer {
       disposeEntry(e);
     }
     this.entries = next;
+    if (dirty.size) this.look?.place(next.keys());
     if (this.before) this.findSwinging(this.before, dirty);
-    for (const key of dirty) this.rebuild(key);
+    this.redraw(dirty);
     this.showGhost(pending, pending ? (routes.get(pending) ?? null) : null);
     if (this.hidden) this.markEnds();
     if (this.hoverId && !next.has(this.hoverId)) this.hoverId = null;
@@ -628,13 +654,23 @@ export class WireLayer {
       const e = this.entries.get(id);
       if (!e) continue;
       s.line = s.swing.at(k, onPost(e.a) ? post(e.doc.a) : null, onPost(e.b) ? post(e.doc.b) : null);
+    }
+    this.drawSwinging();
+    if ([...this.selected, this.hoverId].some((id) => id && this.swinging.has(id))) this.refreshSleeves();
+  }
+
+  /** Draws each wire that's swinging where it is just now. */
+  private drawSwinging(): void {
+    for (const [id, s] of this.swinging) {
+      const e = this.entries.get(id);
+      if (!e) continue;
       const geometry = quality.ribbon ? ribbon(s.line) : tube(s.line, style.radius, SIDES_SWINGING, false);
+      this.look?.mark(geometry, s.line, SIDES_SWINGING, id);
       s.mesh?.removeFromParent();
       s.mesh?.geometry.dispose();
-      s.mesh = insulationMesh(geometry, e.color);
+      s.mesh = insulationMesh(geometry, this.materialOf(e.color));
       this.body.add(s.mesh);
     }
-    if ([...this.selected, this.hoverId].some((id) => id && this.swinging.has(id))) this.refreshSleeves();
   }
 
   /** They're all where they're going. */
@@ -643,7 +679,7 @@ export class WireLayer {
     if (!this.swinging.size) return;
     const colors = new Set([...this.swinging.keys()].flatMap((id) => this.entries.get(id)?.color ?? []));
     this.clearSwinging();
-    for (const c of colors) this.rebuild(c);
+    this.redraw(colors);
     this.refreshSleeves();
   }
 
@@ -717,27 +753,36 @@ export class WireLayer {
     this.refreshSleeves();
   }
 
-  /** Remerges one colour's wires, or ('bare') everyone's stripped ends. */
-  private rebuild(key: WireColor | 'bare'): void {
+  /** Takes what's merged under `key` away. */
+  private drop(key: WireColor | 'bare' | 'look'): void {
     const old = this.merged.get(key);
-    if (old) {
-      old.geometry.dispose();
-      old.removeFromParent();
-      this.merged.delete(key);
-    }
+    if (!old) return;
+    old.geometry.dispose();
+    old.removeFromParent();
+    this.merged.delete(key);
+  }
+
+  /** Remerges one colour's wires, or ('bare') everyone's stripped ends, or ('look') every wire. */
+  private rebuild(key: WireColor | 'bare' | 'look'): void {
+    this.drop(key);
     const geoms: THREE.BufferGeometry[] = [];
     for (const e of this.entries.values()) {
-      const g = key === 'bare' ? e.bare : e.color === key && !this.swinging.has(e.doc.id) ? e.insulation : null;
-      if (g?.attributes.position) geoms.push(g);
+      const all = key === 'look' || e.color === key;
+      const g = key === 'bare' ? e.bare : all && !this.swinging.has(e.doc.id) ? e.insulation : null;
+      if (!g?.attributes.position) continue;
+      if (key === 'look') this.look!.mark(g, e.shape.insulation, this.sides, e.doc.id);
+      geoms.push(g);
     }
     const geometry = geoms.length ? mergeGeometries(geoms) : null;
+    // It's only wanted merged: among wires without it, one that still had it couldn't be.
+    if (key === 'look') for (const g of geoms) g.deleteAttribute('aWire');
     if (!geometry) return;
     let mesh: THREE.Mesh;
     if (key === 'bare') {
       mesh = new THREE.Mesh(geometry, grounded(tinMaterial));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-    } else mesh = insulationMesh(geometry, key);
+    } else mesh = insulationMesh(geometry, key === 'look' ? this.look!.material(quality.ribbon) : this.materialOf(key));
     this.body.add(mesh);
     this.merged.set(key, mesh);
   }

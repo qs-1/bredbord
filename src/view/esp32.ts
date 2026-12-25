@@ -29,7 +29,9 @@ import { canvas2d, speckle, toTexture } from './textures';
 
 const LENGTH = 48.26;
 const WIDTH = 25.4;
-const ROW = (9 * PITCH) / 2;
+/** How far its rows of pins are from its middle, and how high the top of the board is, mm. */
+export const ESP32_ROW = (9 * PITCH) / 2;
+export const ESP32_TOP = PCB_TOP;
 const PINS = 19;
 /** Its two lights, side by side: the red one is on with the power, the blue one is on GPIO 2. */
 export const ESP32_LIGHTS = {
@@ -168,9 +170,9 @@ const board = populated(
     pins: [],
     corner: 1,
     print(p) {
-      const pads = names.map(({ x, side }) => [x, side * ROW] as const);
+      const pads = names.map(({ x, side }) => [x, side * ESP32_ROW] as const);
       rounds(p, '#d9b964', 0.85, ...pads);
-      for (const { name, x, side } of names) p.text(name, x, side * (ROW - 1.5), 0.84);
+      for (const { name, x, side } of names) p.text(name, x, side * (ESP32_ROW - 1.5), 0.84);
       p.text('EN', 20.7, 5.1, 0.85);
       p.text('IO0', 20.7, -5.1, 0.85);
     },
@@ -254,7 +256,7 @@ const lying = (x0: number, x1: number, half: number, y: number): THREE.BufferGeo
 const SHAPES: readonly Shape[] = [
   ...board,
   ...[1, -1].flatMap((side) =>
-    moved(header(PINS), new THREE.Matrix4().makeTranslation(0, 0, side * ROW)).map((s) => ({
+    moved(header(PINS), new THREE.Matrix4().makeTranslation(0, 0, side * ESP32_ROW)).map((s) => ({
       ...s,
       name: `${s.name}${side}`,
     })),
@@ -340,8 +342,8 @@ export function esp32Obstacles(pins: readonly THREE.Vector3[]): Obstacle[] {
       boxObstacle(
         x - (PINS / 2) * PITCH,
         x + (PINS / 2) * PITCH,
-        z + side * ROW - 1.25,
-        z + side * ROW + 1.25,
+        z + side * ESP32_ROW - 1.25,
+        z + side * ESP32_ROW + 1.25,
         H + SPACER,
       ),
     ),

@@ -9,15 +9,39 @@ import { boardPiece } from './board';
 import { partPieces } from './components';
 import { Glow } from './glow';
 import { LED_HEX } from './materials';
+import { PinLights } from './pin-lights';
+import { WireLook } from './wire-look';
 import { WireLayer } from './wires';
 
 /** Between them these have every material parts are made of. */
 const KINDS = ['74LS00', 'led-red', 'resistor', 'cap-ceramic', 'cap-electrolytic', 'button', '7seg-cc', 'power'];
 const PITCH = 2.54;
 
+const at = (col: number, row: number): THREE.Vector3 => new THREE.Vector3(col * PITCH, H, row * PITCH);
+
+function oneWire(): WireLayer {
+  const wires = new WireLayer();
+  wires.update(
+    [{ id: 'w', a: { board: 'a', hole: '' }, b: { board: 'b', hole: '' }, color: 'red' }],
+    (r) => at(r.board === 'a' ? 0 : 8, 0),
+    [],
+  );
+  return wires;
+}
+
+/** The same for what only shows with a circuit's electricity (see Seeing): compiled when that's first turned on. */
+export function electricSample(): THREE.Group {
+  const wires = oneWire();
+  wires.see(new WireLook());
+  const pins = new PinLights();
+  pins.place([at(0, 0)]);
+  const group = new THREE.Group();
+  group.add(wires.group, pins.group);
+  return group;
+}
+
 /** Never put on the desk: it's only for `View.precompile`. */
 export function sample(): THREE.Group {
-  const at = (col: number, row: number): THREE.Vector3 => new THREE.Vector3(col * PITCH, H, row * PITCH);
   const batcher = new InstanceBatcher();
   batcher.rebuild([
     boardPiece('bb830', 0, 0),
@@ -31,12 +55,7 @@ export function sample(): THREE.Group {
       return partPieces(def, pins);
     }),
   ]);
-  const wires = new WireLayer();
-  wires.update(
-    [{ id: 'w', a: { board: 'a', hole: '' }, b: { board: 'b', hole: '' }, color: 'red' }],
-    (r) => at(r.board === 'a' ? 0 : 8, 0),
-    [],
-  );
+  const wires = oneWire();
   const glow = new Glow(false);
   const light = { matrix: new THREE.Matrix4(), color: LED_HEX.red, level: 1, center: at(0, 0) };
   glow.update([

@@ -1,19 +1,21 @@
 // Pointing at a hole for a moment shows a small card by the pointer: the hole's name, every leg and
 // wire end in its strip (the holes joined inside the board), any probe on it, and while the power is
-// on, its voltage and logic level.
+// on, its voltage and logic level. While the electricity is showing, pointing at a wire says its volts and amps.
 
 import { logicLevel } from '../engine/sim/chips';
 import type { HoleHit, SceneSync } from '../app/scene-sync';
 import type { Simulation } from '../app/simulation';
+import type { Seeing } from '../app/seeing';
 import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import { describePin, describeSwitching } from '../app/tools/describe';
 import { boardSpec } from '../engine/breadboard';
-import { holeKey, sameHole } from '../engine/circuit';
+import { holeKey, sameHole, type Id } from '../engine/circuit';
 import { scopeName } from '../engine/scope';
 import { READING_MS } from './card';
 import { $, barred, el } from './dom';
 import { partRef, probeRef, wireRef } from './refs';
+import { wireReads } from './volt-key';
 
 const DELAY_MS = 300;
 
@@ -31,10 +33,13 @@ export function levelOf(v: number): { cls: string; words: string } {
   }
 }
 
+type Pointed = { hole: HoleHit; wire: null } | { hole: null; wire: Id };
+
 export class HoverCard {
   private readonly card = $('#hcard');
   private readonly desk = $('#desk');
-  private hole = '';
+  /** What's pointed at, as text. */
+  private at = '';
   private timer = 0;
   private shown = false;
   private x = 0;
@@ -47,6 +52,7 @@ export class HoverCard {
     private readonly tools: Tools,
     private readonly sync: SceneSync,
     private readonly sim: Simulation,
+    private readonly seeing: Seeing,
   ) {
     const canvas = $('#viewport');
     canvas.addEventListener('pointermove', (e) => {
@@ -58,12 +64,19 @@ export class HoverCard {
     canvas.addEventListener('pointerdown', () => this.hide());
   }
 
+  private pointed(): Pointed | null {
+    const hole = this.tools.pointedHole;
+    if (hole) return { hole, wire: null };
+    const wire = this.seeing.isShown ? this.tools.pointedWire : null;
+    return wire ? { hole: null, wire } : null;
+  }
+
   refresh(): void {
-    const h = this.tools.pointedHole;
-    const key = h ? `${h.ref.board}|${h.ref.hole}` : '';
-    if (key !== this.hole) {
+    const h = this.pointed();
+    const key = !h ? '' : h.hole ? `${h.hole.ref.board}|${h.hole.ref.hole}` : `wire|${h.wire}`;
+    if (key !== this.at) {
       this.hide();
-      this.hole = key;
+      this.at = key;
       if (h) this.timer = window.setTimeout(() => this.show(), DELAY_MS);
       return;
     }
@@ -76,12 +89,12 @@ export class HoverCard {
   private hide(): void {
     window.clearTimeout(this.timer);
     this.shown = false;
-    this.hole = '';
+    this.at = '';
     this.card.classList.remove('show');
   }
 
   private show(): void {
-    const h = this.tools.pointedHole;
+    const h = this.pointed();
     if (!h || !this.fill(h)) return;
     this.shown = true;
     this.card.classList.add('show');
@@ -99,12 +112,34 @@ export class HoverCard {
     c.style.top = `${y}px`;
   }
 
-  /** Fills in the card for a hole; false when there's nothing to say about it (an empty hole, power off). */
-  private fill(h: HoleHit): boolean {
+  /** Fills in the card; false when there's nothing to say about what's pointed at (an empty hole, power off). */
+  private fill(h: Pointed): boolean {
     this.filled = performance.now();
+    const card = h.hole ? this.ofHole(h.hole) : this.ofWire(h.wire);
+    if (!card) return false;
+    const html = card.innerHTML;
+    if (html === this.html) return true;
+    this.html = html;
+    this.card.innerHTML = html;
+    return true;
+  }
+
+  private ofWire(id: Id): HTMLElement | null {
+    const reading = this.seeing.reading(id);
+    const wire = this.store.doc.wires.find((w) => w.id === id);
+    if (!reading || !wire) return null;
+    const card = el('div');
+    card.append(el('div', 'hn', `${wireRef(this.store.doc, id)} (${wire.color} wire)`));
+    const row = el('div', 'hv');
+    row.append(el('span', '', wireReads(reading)));
+    card.append(row);
+    return card;
+  }
+
+  private ofHole(h: HoleHit): HTMLElement | null {
     const name = this.holeName(h);
     const connected = h.terminal ? [] : this.connected(h);
-    if (!h.terminal && !connected.length && !this.sim.result.live) return false;
+    if (!h.terminal && !connected.length && !this.sim.result.live) return null;
     const card = el('div');
     card.append(barred('div', 'hn', name));
     if (!h.terminal) {
@@ -130,11 +165,7 @@ export class HoverCard {
       }
       card.append(row);
     }
-    const html = card.innerHTML;
-    if (html === this.html) return true;
-    this.html = html;
-    this.card.innerHTML = html;
-    return true;
+    return card;
   }
 
   private holeName(h: HoleHit): string {

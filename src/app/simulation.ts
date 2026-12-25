@@ -29,6 +29,7 @@ import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
 import { Checker, Hints } from '../engine/check';
 import { LOGIC_HIGH, LOGIC_LOW } from '../engine/sim/chips';
+import { Currents } from '../engine/sim/currents';
 import { electricalKey, memoryField, Simulator, type Problem, type SimResult } from '../engine/sim/simulator';
 import { tftPicture } from '../engine/sim/tft';
 import {
@@ -148,6 +149,23 @@ interface EdgeBase {
   high: Float64Array;
 }
 
+/** What there is in a circuit's wires just now, for drawing it (see Seeing). */
+export interface InWires {
+  /** Goes up each time the circuit is put together again, when its nets have other numbers. */
+  generation: number;
+  /** The net a hole is on, or -1. */
+  netOf(ref: HoleRef): number;
+  /** Its voltage now, or on average while it switches faster than can be seen; NaN if nothing gives it one. */
+  volts(net: number): number;
+  /** Its voltage this very moment, however fast it switches. */
+  voltsNow(net: number): number;
+  switches(net: number): boolean;
+  /** What goes through a wire from its first end to its second, amps; NaN if that can't be told. */
+  amps(wire: Id): number;
+  /** The voltages what powers it holds nets at. */
+  rails: Iterable<number>;
+}
+
 export class Simulation {
   result: SimResult;
   /** Slow motion: 1 is real time. */
@@ -194,6 +212,8 @@ export class Simulation {
   private meterNets: MeterWatch[] = [];
   /** Volts across the leads of each meter on resistance, diode test or continuity, from its own test current. */
   private readonly testVolts = new Map<Id, number>();
+  /** While somebody is looking at the electricity itself, what's in every wire. */
+  private currents: Currents | null = null;
   /** Pairs of places a card is showing the voltage between, and when each was last asked for. */
   private readonly between = new Map<string, { a: HoleRef; b: HoleRef; trace: Recording; asked: number }>();
   private hit: BreakHit | null = null;
@@ -263,6 +283,31 @@ export class Simulation {
   /** Called on every frame the circuit runs, for things that scroll with it. */
   onFrame(fn: () => void): void {
     this.frameListeners.add(fn);
+  }
+
+  /** Has the current in every wire worked out a few times a second, for `inWires`, or no longer. */
+  followWires(on: boolean): void {
+    if (on === !!this.currents) return;
+    this.currents = on ? new Currents(this.sim) : null;
+    this.hook();
+    if (this.started) this.refresh(true);
+  }
+
+  /** What's in the wires now; null with the power off, or unless it's followed. */
+  inWires(): InWires | null {
+    const { sim, currents, switchingNets } = this;
+    const wired = sim.wired;
+    if (!currents || !this.started || !this.result.live || !wired) return null;
+    const volts = sim.readAll();
+    return {
+      generation: sim.generation,
+      netOf: (ref) => sim.netOf(ref),
+      volts: (n) => (switchingNets[n] ? currents.meanOf(n) : (volts[n] ?? NaN)),
+      voltsNow: (n) => volts[n] ?? NaN,
+      switches: (n) => !!switchingNets[n],
+      amps: (id) => currents.ampsOf(id),
+      rails: wired.rails,
+    };
   }
 
   /** Called when a breakpoint pauses the circuit. */
@@ -983,8 +1028,20 @@ export class Simulation {
       const [net, com] = [a, b].map((ref) => this.sim.netOf(ref));
       if (net >= 0 && com >= 0) this.meterNets.push({ id: key, input: new Input(this.sim, trace, net, com) });
     }
-    const any = this.probeNets.length || this.scopeNets.length || this.meterNets.length;
-    this.sim.between = any ? (from, to) => this.record(from, to) : null;
+    this.hook();
+  }
+
+  /** Has the simulator tell of the time it goes through, if there's anything to follow in it. */
+  private hook(): void {
+    const { currents } = this;
+    const any = this.probeNets.length + this.scopeNets.length + this.meterNets.length > 0;
+    this.sim.between =
+      any || currents
+        ? (from, to) => {
+            currents?.follow(from, to);
+            if (any) this.record(from, to);
+          }
+        : null;
   }
 
   /**
@@ -1196,6 +1253,7 @@ export class Simulation {
     this.playSound();
     if (!readouts) return;
     this.lastReadout = performance.now();
+    this.currents?.read(this.paused || !this.sim.active);
     this.showSupplies();
     for (const fn of this.listeners) fn();
   }

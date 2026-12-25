@@ -16,6 +16,8 @@ const KEYS = {
   wheel: 'bredbord/wheel',
   lampOff: 'bredbord/lamp-off',
   muted: 'bredbord/muted',
+  electricity: 'bredbord/electricity',
+  markPace: 'bredbord/mark-pace',
   recentParts: 'breadboard-sim/recent-parts',
   folded: 'breadboard-sim/folded',
   hideWires: 'breadboard-sim/hide-wires',

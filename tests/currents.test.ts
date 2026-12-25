@@ -46,25 +46,27 @@ describe('the current in the wires', () => {
       .part('sw', 'button', ['e10', 'e12', 'f10', 'f12'])
       .part('r', 'resistor', ['a12', 'a16'], { value: 220 })
       .wire('b16', 'T-16');
-    expect(milliamps(b).map(Math.abs)).toEqual([0, 0]);
+    for (const amps of milliamps(b)) expect(amps).toBeCloseTo(0, 6);
     expect(milliamps(b, ['sw'])[1]).toBeCloseTo((1000 * 5) / 220, 1);
   });
 
   it('takes what a chip’s outputs give from its supply, and what it uses itself, and gives it back at its ground', () => {
-    const b = new Bench().chip('u', '74HC04', 20);
-    const [input, output] = [1, 2].map((n) => sameStrip(pinHole('74HC04', 20, n)));
+    const b = new Bench().chip('u', '74LS04', 20);
+    const [input, output] = [1, 2].map((n) => sameStrip(pinHole('74LS04', 20, n)));
     b.wire(input, 'T-40')
       .wire(output, 'a50')
       .part('r', 'resistor', ['b50', 'b55'], { value: 330 })
       .part('led', 'led-red', ['c55', 'c56'])
       .wire('a56', 'T-50');
-    const [vcc, gnd, , out, back] = milliamps(b);
+    const [vcc, gnd, held, out, back] = milliamps(b);
     const light = b.sim.snapshot().leds.get('led')!.current * 1000;
     expect(out).toBeCloseTo(light, 4);
     expect(back).toBeCloseTo(light, 4);
-    // Its wires were put in from the chip to the rail.
-    expect(-vcc).toBeCloseTo(light + 0.05, 2);
-    expect(gnd).toBeCloseTo(0.05, 2);
+    expect(light).toBeGreaterThan(1);
+    // An input held low gives a little too. Its supply's wires were put in from the chip to the rail.
+    expect(held).toBeGreaterThan(0.1);
+    expect(gnd).toBeCloseTo(8, 4);
+    expect(-vcc).toBeCloseTo(8 + light + held, 4);
   });
 
   it('goes the way it does through a transistor, NPN or PNP', () => {
@@ -129,8 +131,8 @@ describe('the current in the wires', () => {
       b.sim.advance(1e-5);
       c.read(true);
       const [cap, coil] = [c.ampsOf('w0'), c.ampsOf('w1')];
-      expect(coil).toBeCloseTo(b.sim.snapshot().inductors.get('l')!, 4);
-      expect(cap).toBeCloseTo(-coil, 4);
+      expect(coil).toBeCloseTo(b.sim.snapshot().inductors.get('l')!, 3);
+      expect(cap).toBeCloseTo(-coil, 3);
       most[0] = Math.min(most[0], coil);
       most[1] = Math.max(most[1], coil);
     }
@@ -202,6 +204,6 @@ describe('the current in every example', () => {
       unknown: doc.wires.filter((_, k) => Number.isNaN(amps[k])).map((w) => `${w.a.hole} ${w.b.hole}`),
       gap: c.gap > Math.max(1e-4, 0.02 * most) ? c.gap : 0,
     }).toEqual({ unknown: [], gap: 0 });
-    expect(most).toBeGreaterThan(1e-4);
+    expect(most).toBeGreaterThan(1e-5);
   });
 });

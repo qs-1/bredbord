@@ -3,6 +3,7 @@
 import { SceneSync } from './app/scene-sync';
 import { Simulation } from './app/simulation';
 import { LiveSound } from './app/live/live';
+import { Seeing } from './app/seeing';
 import { Store } from './app/store';
 import { benchDoc } from './app/bench';
 import { runStressTest } from './app/stress';
@@ -23,8 +24,9 @@ const sync = new SceneSync(view, store);
 const sim = new Simulation(store, sync, view);
 sim.live = new LiveSound();
 const tools = new Tools(view, store, sync, sim, canvas);
-const ui = new UI(store, tools, view, sync, sim);
-bindSwitches(view);
+const seeing = new Seeing(store, sync, view, sim);
+const ui = new UI(store, tools, view, sync, sim, seeing);
+bindSwitches(view, seeing);
 // In 2D or 3D as it was last left. Before it has been switched, 2D where fingers do the work: there's no turning the
 // desk with one while building with another.
 const was = readSetting('view');
@@ -47,5 +49,5 @@ void ready.then(() => {
 
 // Handy from the browser console while developing.
 Object.assign(window, {
-  bb: { view, store, sync, sim, tools, ui, stress: () => runStressTest(store, sync, view), benchDoc },
+  bb: { view, store, sync, sim, seeing, tools, ui, stress: () => runStressTest(store, sync, view), benchDoc },
 });

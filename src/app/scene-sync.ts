@@ -422,6 +422,11 @@ export class SceneSync {
     this.onHiddenChange?.();
   }
 
+  /** The part or wire left out of the scene, if any. */
+  get hiddenId(): Id | null {
+    return this.hidden;
+  }
+
   /** Whether a part or wire is left out of the scene (see setHidden). */
   isHidden(id: Id): boolean {
     return id === this.hidden;

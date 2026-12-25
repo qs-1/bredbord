@@ -15,12 +15,14 @@ import './embed.css';
 import { EXAMPLES } from './app/example';
 import { SceneSync } from './app/scene-sync';
 import { isMuted, setMuted } from './app/pico/host';
+import { Seeing, type Pace } from './app/seeing';
 import { Simulation } from './app/simulation';
 import { Store } from './app/store';
 import { Tools } from './app/tools/tools';
 import type { BoardType } from './engine/breadboard';
 import { emptyDoc, WIRE_COLORS, type CircuitDoc, type WireColor } from './engine/circuit';
 import { readDoc } from './engine/document';
+import { scaleMarks } from './engine/electricity';
 import { defaultValue, displayId, PARTS, type LedColor } from './engine/parts';
 import { readValue, splitValue, VALUE_EXAMPLE } from './engine/values';
 import { LED_COLORS, optionsOf, pinsOf, subtitleOf, valueUnit, type DeskOption, type DeskPins } from './embed-options';
@@ -36,11 +38,13 @@ import { CodeSession } from './code/session';
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
+import { NOTHING_COLOR, VOLT_COLORS } from './view/wire-look';
 import { DeskDocs } from './embed-docs';
 import { GameScreen } from './embed-game';
 import { PageWindow, wifiSays } from './ui/page-window';
 import { snapPixels } from './ui/px';
 import { NoteLayer } from './ui/notes';
+import { markText, wireReads } from './ui/volt-key';
 import { aboutPart } from './ui/about';
 import { READING_MS } from './ui/card';
 import type { InstrumentTile } from './ui/catalogue';
@@ -139,6 +143,9 @@ export type ToDesk =
       wires?: 'tidy' | 'classic';
       /** Nothing on the desk makes a sound. */
       muted?: boolean;
+      /** The electricity in the wires shows while the power is on, and how fast its marks go. */
+      electricity?: boolean;
+      marks?: Pace;
     };
 
 export type FromDesk =
@@ -203,6 +210,11 @@ export type FromDesk =
       wifi: { text: string } | null;
       /** The page is open. */
       page: boolean;
+      /**
+       * While the electricity shows, the key to it: the colours from the lowest voltage to the highest, what to write
+       * along them, evenly spaced, and the grey of a wire on nothing.
+       */
+      volts: { colors: readonly string[]; marks: string[]; nothing: string } | null;
     }
   /**
    * A circuit was opened: its document as it now stands (how the app learns an example's parts). When
@@ -274,6 +286,7 @@ async function start(): Promise<void> {
   const store = new Store(emptyDoc());
   const sync = new SceneSync(view, store);
   const sim = new Simulation(store, sync, view);
+  const seeing = new Seeing(store, sync, view, sim);
   const tools = new Tools(view, store, sync, sim, canvas);
   const game = new GameScreen(sim);
   const page = new PageWindow(document.body, sim, true, () => {
@@ -370,14 +383,20 @@ async function start(): Promise<void> {
     // A selected wire's own colour shows on the Colour tool, as on the site.
     const wire = many === 1 && sel?.kind === 'wire' ? store.doc.wires.find((w) => w.id === sel.id) : undefined;
     const other = many === 1 && sel && sel.kind !== 'part' ? benchOf(sel.kind, sel.id, bench) : null;
-    const readKey = `${many}|${sel?.kind}|${sel?.id}|${part ? (memFrom.get(part.id) ?? 0) : ''}|${sim.isOn}`;
+    const readKey = `${many}|${sel?.kind}|${sel?.id}|${part ? (memFrom.get(part.id) ?? 0) : ''}|${sim.isOn}|${seeing.isShown}`;
     const now = performance.now();
+    const inWire = wire ? seeing.reading(wire.id) : null;
     // Sent every 200 ms: a little under the gap, so it changes every other time rather than every third.
     if (!readings || readings.key !== readKey || !sim.isOn || sim.isPaused || now - readings.at >= READING_MS - 30)
       readings = {
         key: readKey,
         at: now,
-        reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : (other?.reading ?? ''),
+        reading:
+          many === 1 && part
+            ? readingOf(part.id, PARTS[part.def]?.kind)
+            : inWire
+              ? wireReads(inWire)
+              : (other?.reading ?? ''),
         memory: many === 1 && part ? memoryOf(sim, part, memFrom.get(part.id) ?? 0) : null,
         cpu: many === 1 && part ? cpuOf(sim, part) : null,
       };
@@ -438,6 +457,9 @@ async function start(): Promise<void> {
       play: many === 1 && part ? playOf(part.id) : null,
       wifi: many === 1 && part && PARTS[part.def]?.kind === 'esp32' ? { text: wifiSays(sim, part.id) } : null,
       page: page.isOpen,
+      volts: seeing.isShown
+        ? { colors: VOLT_COLORS, marks: scaleMarks(seeing.scale).map(markText), nothing: NOTHING_COLOR }
+        : null,
     };
     const json = JSON.stringify(message);
     if (json === last) return;
@@ -463,6 +485,7 @@ async function start(): Promise<void> {
   const code = new CodeSession(store, sim, (shown) => post({ type: 'code', state: shown }));
   // Power, pause and the speed change in the simulation, not only through the tools.
   sim.onChange(state);
+  seeing.onChange(state);
   // Probe traces for the app's Probes panel, boiled down to a letter a column so they travel light.
   let tracesOn = false;
   let traceSpan = 1;
@@ -802,6 +825,8 @@ async function start(): Promise<void> {
           setMuted(!!m.muted);
           if (tracesOn) sendTraces();
         }
+        seeing.set(!!m.electricity);
+        if (m.marks) seeing.setPace(m.marks);
         view.setLow(m.graphics === 'low');
         view.invalidateShadows();
         return;
@@ -817,13 +842,14 @@ async function start(): Promise<void> {
       }
       case 'picture': {
         const from = m.view ?? 'top';
-        const jpeg = from === 'current' ? view.picture() : view.pictureAbove(() => sync.boardsBox());
+        const jpeg =
+          from === 'current' ? view.picture() : seeing.aside(() => view.pictureAbove(() => sync.boardsBox()));
         return post({ type: 'picture', jpeg, view: from });
       }
     }
   };
 
-  Object.assign(window, { bredbord: { send: handle }, bb: { view, store, sync, sim, tools } });
+  Object.assign(window, { bredbord: { send: handle }, bb: { view, store, sync, sim, seeing, tools } });
   // The page around a frame can send too, in postMessage.
   if (framed)
     window.addEventListener('message', (e) => {

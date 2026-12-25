@@ -45,6 +45,7 @@ import { Settle } from '../app/settle';
 import { SaveNote } from './save-note';
 import { CircuitsUI } from './circuits-ui';
 import type { SceneSync } from '../app/scene-sync';
+import type { Seeing } from '../app/seeing';
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
 import { ZOOM_STEP, type Tools } from '../app/tools/tools';
@@ -125,6 +126,7 @@ export class UI {
     private readonly view: View,
     private readonly sync: SceneSync,
     private readonly sim: Simulation,
+    private readonly seeing: Seeing,
   ) {
     snapPixels();
     installMenus();
@@ -179,7 +181,7 @@ export class UI {
     );
     this.issues = new Issues(store, tools, sim);
     this.holdChips = new HoldChips(tools, sim, sync, view);
-    this.hover = new HoverCard(store, tools, sync, sim);
+    this.hover = new HoverCard(store, tools, sync, sim, seeing);
     this.selectionBar = new SelectionBar(tools, view);
 
     this.bindBar1();
@@ -593,7 +595,7 @@ export class UI {
     if (c.picture && c.picture >= c.changed) return;
     void setLocalPicture(
       id,
-      this.view.pictureAbove(() => this.sync.boardsBox()),
+      this.seeing.aside(() => this.view.pictureAbove(() => this.sync.boardsBox())),
     );
   }
 
