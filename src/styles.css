@@ -3802,8 +3802,12 @@ a.primary {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 12px 0 64px;
+  /* Clear of the camera buttons, and of a lesson beside them. */
+  padding: 12px 12px 0 max(64px, var(--lw, 0px));
   pointer-events: none;
+}
+.schem:not(.schem-full) .schem-page {
+  margin-left: var(--lw, 0px);
 }
 .schem.schem-full .schem-bar {
   padding-left: 12px;

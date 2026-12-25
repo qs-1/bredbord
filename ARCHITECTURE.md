@@ -335,7 +335,8 @@ What's true is never a comparison with a right answer. `check.ts` works out what
 circuit changes ("an LED the right way round with 220 Ω to 1 kΩ in line, from + to −"), and watches the rest as it
 runs ("lit only while the button's down"), so any way of building it that works will do. When something is nearly
 right it says what's wrong, and the simulator's own problems come before anything a step asks for. `facts.ts` turns
-the lessons' names for places ('+', 'NE555.OUT', 'led.-') into nets, and `spots.ts` into free holes to light up.
+the lessons' names for places ('+', 'NE555.OUT', 'led.-') into nets, and `spots.ts` into free holes to light up:
+'led.+|c20' is that leg wherever the LED was put, and the hole till there is one.
 `tests/lessons.test.ts` builds each lesson step by step, and wrong ones that mustn't pass.
 
 `src/ui/lesson-panel.ts` is the panel, and `src/ui/lessons.ts` decides which is up. A lesson goes on the desk as an

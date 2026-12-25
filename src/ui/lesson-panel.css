@@ -18,6 +18,10 @@
 .lesson [hidden] {
   display: none;
 }
+/* While a circuit's picture is framed there's only the frame. */
+.desk:has(.framer) .lesson {
+  display: none;
+}
 .lesson .hd {
   flex: none;
   display: flex;
