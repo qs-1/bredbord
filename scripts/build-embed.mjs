@@ -74,6 +74,13 @@ await writeFile(
 );
 console.log('mobile/src/generated/px.ts written');
 
+// What looks like a password in a program, asked about before a circuit is shared, on both.
+await writeFile(
+  join(root, 'mobile', 'src', 'generated', 'secrets.ts'),
+  `// Copied from src/app/secrets.ts by scripts/build-embed.mjs. Don't edit: change it there.\n${await readFile(join(root, 'src', 'app', 'secrets.ts'), 'utf8')}`,
+);
+console.log('mobile/src/generated/secrets.ts written');
+
 // The parts, with the same pictures as the parts panel on the website (src/ui/pictures.ts), so the
 // app shows parts exactly as the site does.
 const vite = await createServer({

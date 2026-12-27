@@ -314,6 +314,8 @@ sandboxed frame made from the answer (`board-page.ts`), its scripts, styles and 
 and its links, forms and `fetch` calls sent back out to be asked of the board. The frame has no origin and a policy
 that lets it fetch nothing, so a page can reach the board and nothing else. The app shows the same window over its desk
 (message `page`).
+In somebody else's circuit, or a remix, the frame gets nothing from the web until the visitor allows it (`policyFor`), and
+`frame-src` on the desk's own pages keeps it from going to another site.
 
 **Problems.** The simulator also reports: a chip with no power, outputs fighting, too much current
 through an LED, a transistor or a chip's output pin, a chip's supply above its absolute maximum, an
@@ -468,7 +470,11 @@ what). The security is in the database: row-level rules in `supabase/migrations/
 and writes each row, and limits (circuits a day, size) are enforced there, not in the clients. The
 app and the site hold only the publishable key. The one function that needs the secret key,
 `delete-account`, runs inside Supabase. `node scripts/check-supabase.mjs` checks the rules from
-outside with the publishable key.
+outside with the publishable key, and `tests/database-rules.test.ts` runs the migrations in a Postgres of its own and
+tries to get round them.
+
+Before a circuit is shared, its programs are looked through for passwords and keys (`src/app/secrets.ts`, which
+`build:desk` copies into the app).
 
 A circuit row has a visibility: `private` (only its owner can read it), `link` (anyone with its
 link code, through `circuit_by_link`) or `public` (in Community). The phone keeps every circuit of

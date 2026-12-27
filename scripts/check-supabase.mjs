@@ -106,6 +106,21 @@ await expect(
   refused,
 );
 await expect(
+  'nobody but the admin can block',
+  () =>
+    call('/rest/v1/rpc/set_blocked', {
+      method: 'POST',
+      body: JSON.stringify({ person: '00000000-0000-0000-0000-000000000000', block: true }),
+    }),
+  refused,
+);
+await expect('nobody can read who is blocked', () => call('/rest/v1/blocked?select=id'), refused);
+await expect(
+  'the limits for each account are in',
+  () => call('/rest/v1/rpc/is_blocked', { method: 'POST', body: '{}' }),
+  (s, b) => s === 200 && b === 'false',
+);
+await expect(
   'signed out, nobody can upload pictures',
   () =>
     call('/storage/v1/object/pictures/someone/x.jpg', {

@@ -1,9 +1,10 @@
 // The web page a program on the ESP32 serves, asked for over the board's own network.
 
+import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { EXAMPLES } from '../src/code/esp32/examples';
 import { NoAnswer, readAnswer, type WebAnswer, type WebRequest } from '../src/engine/sim/esp32/web';
-import { withLocation } from '../src/ui/board-page';
+import { policyFor, withLocation } from '../src/ui/board-page';
 import { Rig, useEsp32 } from './helpers/rig';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -96,6 +97,16 @@ describe('reading what a board answers', () => {
     expect(read('<h1>Hi</h1>')).toBe(null);
     expect(read('<h1>Hi</h1>', true)).toEqual([200, '<h1>Hi</h1>']);
   });
+});
+
+it('lets nothing from the web into somebody else’s page', () => {
+  expect(policyFor(true)).toContain('img-src data: blob: https:;');
+  const shut = policyFor(false);
+  expect(shut).not.toMatch(/http|\*|'self'(?!$)/);
+  expect(shut).toMatch(/^default-src 'none'; /);
+  // A frame can't take itself off to another site either: the desk's own page says so.
+  for (const page of ['app', 'play', 'embed'])
+    expect(readFileSync(`${page}/index.html`, 'utf8')).toMatch(/Content-Security-Policy" content="frame-src 'self'/);
 });
 
 it('gives a page’s scripts the board’s address', () => {

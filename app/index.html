@@ -6,6 +6,9 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
+    <!-- A page that a board serves is shown in a frame, and mustn't take itself off to another site from there. Google's is
+         the sign-in button. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'self' https://accounts.google.com" />
     <title>Bredbord</title>
     <meta
       name="description"

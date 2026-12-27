@@ -65,7 +65,14 @@ export type ToDesk =
    * one already here, to take only if that hasn't changed since: `after` is the `n` of the last 'doc' the
    * app has saved.
    */
-  | { type: 'load'; doc: unknown; key?: number; after?: number }
+  | {
+      type: 'load';
+      doc: unknown;
+      key?: number;
+      after?: number;
+      /** It's somebody else's, or made from theirs: what's said of that over a page its program serves. */
+      theirs?: string;
+    }
   /**
    * What's put on the desk from now on is only played, as on the website (src/play): what a hand does at the bench works,
    * and nothing changes the circuit or is sent to be kept. Said before there's a circuit. Its power comes on by itself.
@@ -373,11 +380,19 @@ async function start(): Promise<void> {
   const seeing = new Seeing(store, sync, view, sim);
   const tools = new Tools(view, store, sync, sim, canvas);
   const game = new GameScreen(sim);
-  const page = new PageWindow(document.body, sim, true, () => {
-    // The circuit stays in view above it.
-    view.fit(sync.boardsBox());
-    state();
-  });
+  let theirs: { says: string; key: string } | null = null;
+  let circuits = 0;
+  const page = new PageWindow(
+    document.body,
+    sim,
+    true,
+    () => {
+      // The circuit stays in view above it.
+      view.fit(sync.boardsBox());
+      state();
+    },
+    () => theirs,
+  );
   let card = { height: 0, right: 0 };
   view.coveredBottom = () => Math.max(page.height, card.height);
   view.coveredRight = () => card.right;
@@ -763,6 +778,7 @@ async function start(): Promise<void> {
       case 'toNote':
         return notes.show(m.index);
       case 'load':
+        theirs = typeof m.theirs === 'string' ? { says: m.theirs, key: `${++circuits}` } : null;
         return load(m.doc, m.key, m.after);
       case 'finish':
         if (code.isOpen) code.open();
@@ -785,6 +801,7 @@ async function start(): Promise<void> {
         if (!example) return;
         // Only looked at, an example isn't the user's circuit yet: the app hears of its document when
         // it's first changed, like any other edit.
+        theirs = null;
         void Promise.resolve(example.make()).then((doc) => load(doc));
         return;
       }

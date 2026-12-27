@@ -66,6 +66,36 @@
   color: var(--ink);
   font: 400 13px/1.45 var(--font);
 }
+.webw-whose {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 2px 6px 2px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font: 400 13px/1.45 var(--font);
+}
+.webw-whose span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.webw-whose button {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+.webw.sheet .webw-whose button {
+  height: 36px;
+}
 .webw iframe {
   flex: 1;
   width: 100%;

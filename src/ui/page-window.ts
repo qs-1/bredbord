@@ -33,6 +33,12 @@ export class PageWindow {
   private readonly back = button('chevl', 'Back');
   private readonly frame = el('iframe');
   private readonly says = el('p', 'webw-says');
+  /** Over somebody else's page: whose it is, and a way to let it have what it asked for from the web. */
+  private readonly whose = el('div', 'webw-whose');
+  private readonly name = el('span');
+  private readonly allow = el('button', '', 'Allow web content');
+  /** The circuit whose page may have things from the web in it, as asked for here. */
+  private allowed: string | null = null;
   private url = HOME;
   private readonly been: string[] = [];
   private cookies = new Map<string, string>();
@@ -46,6 +52,11 @@ export class PageWindow {
     /** A sheet across the bottom, as on a phone, and what to do when it opens or closes. */
     private readonly sheet = false,
     private readonly changed: () => void = () => {},
+    /**
+     * Somebody else's circuit, or one made from theirs: what's said of it, and which one it is. The program in it is
+     * theirs, and so is what its page asks for. Null for the visitor's own.
+     */
+    private readonly theirs: () => { says: string; key: string } | null = () => null,
   ) {}
 
   get isOpen(): boolean {
@@ -110,8 +121,14 @@ export class PageWindow {
     this.frame.setAttribute('referrerpolicy', 'no-referrer');
     this.frame.title = 'The page';
     this.says.setAttribute('role', 'status');
+    this.allow.addEventListener('click', () => {
+      this.allowed = this.theirs()?.key ?? null;
+      this.go(this.url, {}, false);
+    });
+    this.whose.append(this.name, this.allow);
     const corner = el('div', 'webw-corner');
-    root.append(bar, this.frame, this.says, corner);
+    root.append(bar, this.whose, this.frame, this.says, corner);
+    this.whose.hidden = true;
     this.root = root;
     this.host.append(root);
     const box = readJson('pageWindow', null) as Box | null;
@@ -266,15 +283,25 @@ export class PageWindow {
   }
 
   private async show(answer: WebAnswer, url: string, turn: number): Promise<void> {
+    const theirs = this.theirs();
+    this.whose.hidden = !theirs;
+    this.name.textContent = theirs?.says ?? '';
+    this.allow.hidden = true;
     if (!answer.body.length) return this.say(`It answered ${answer.status}, with nothing to show`);
     const sent = { type: answer.headers.get('content-type') ?? '', body: answer.body };
-    const page = await boardPage(sent, url, this.cookieLine(), async (part) => {
-      if (turn !== this.turn || !isBoard(part)) return null;
-      const got = await this.ask(part, {}).catch(() => null);
-      return got && got.status < 400
-        ? { status: got.status, type: got.headers.get('content-type') ?? '', body: got.body }
-        : null;
-    });
+    const page = await boardPage(
+      sent,
+      url,
+      this.cookieLine(),
+      async (part) => {
+        if (turn !== this.turn || !isBoard(part)) return null;
+        const got = await this.ask(part, {}).catch(() => null);
+        return got && got.status < 400
+          ? { status: got.status, type: got.headers.get('content-type') ?? '', body: got.body }
+          : null;
+      },
+      !theirs || theirs.key === this.allowed,
+    );
     if (turn !== this.turn) return;
     this.say('');
     this.frame.srcdoc = page.html;
@@ -288,6 +315,7 @@ export class PageWindow {
     const m = e.data;
     if ('go' in m) this.go(String(m.go), { method: m.method, type: m.type, body: m.body }, !m.again);
     else if ('cookie' in m) this.setCookie(String(m.cookie));
+    else if ('kept' in m) this.allow.hidden = false;
     else if ('fetch' in m) void this.fetchFor(m);
   };
 

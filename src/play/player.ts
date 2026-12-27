@@ -149,7 +149,11 @@ class Player {
       if (!PHONE) view.refit();
     };
     this.code = new CodePanel(store, sim, toast, toggled, true);
-    this.page = new PageWindow($('#desk'), sim, PHONE);
+    this.page = new PageWindow($('#desk'), sim, PHONE, undefined, () => {
+      const c = about();
+      if (c?.own && !c.remix) return null;
+      return { says: c && !c.own && c.by ? `By ${c.by}` : 'Remix', key: '' };
+    });
     const dock = new Dock(store, sync, sim, tools, PHONE);
     this.inspector = new Inspector(
       {
