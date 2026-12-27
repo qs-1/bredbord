@@ -152,7 +152,7 @@ async function pushOne(id: string): Promise<void> {
       throw new NoRoom(`This browser’s storage is full, so “${info.name}” can’t be saved to your account`);
     const { data, error } = await sb
       .from('circuits')
-      .insert({ ...fields, remix_of: info.remixOf ?? null, is_remix: !!info.remixOf })
+      .insert({ ...fields, remix_of: info.remixOf ?? null, is_remix: !!(info.remixed || info.remixOf) })
       .select('id, link_code, updated_at')
       .single();
     if (error) throw new Error(error.message);
@@ -344,6 +344,7 @@ async function pull(uid: string): Promise<boolean> {
       picturePath: (r.picture_path as string | null) ?? null,
       pictureCustom: r.picture_custom === true,
       remixOf: (r.remix_of as string | null) ?? null,
+      remixed: r.is_remix === true,
       synced: r.updated_at as string,
       base,
     };

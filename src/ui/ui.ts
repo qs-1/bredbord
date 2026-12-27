@@ -92,6 +92,7 @@ import { SelectionBar } from './selection-bar';
 import { cardSheet, panelSheet } from './sheets';
 import { toast } from './toast';
 import { ViewButtons } from './view-buttons';
+import { aboutSecrets, secretsIn } from '../app/secrets';
 import { readFlag, readSetting, writeFlag, writeSetting } from '../app/settings';
 import { TagLayer } from './tags';
 import { NoteLayer } from './notes';
@@ -121,6 +122,8 @@ export class UI {
   private readonly run: RunBar;
   private readonly lessons: Lessons;
   private wiresHidden = false;
+  /** The shared circuits it's been said of that there's a password in them. */
+  private readonly warned = new Set<string>();
   /** What to do once the "save first?" popup is answered. */
   private asked: (() => void) | null = null;
   /** The popup's main button saves first (`save`), or only goes ahead (`go`). */
@@ -154,7 +157,10 @@ export class UI {
       (text) => this.toast(text),
       () => this.refresh(),
     );
-    this.page = new PageWindow($('#desk'), sim, PHONE);
+    this.page = new PageWindow($('#desk'), sim, PHONE, undefined, () => {
+      const c = this.example ? null : getCircuit(currentId() ?? '');
+      return c && (c.remixed || c.remixOf) ? { says: 'Remix', key: c.id } : null;
+    });
     this.dock = new Dock(store, sync, sim, tools);
     let wasPlayOnly = false;
     this.schematic = new SchematicView(
@@ -523,7 +529,18 @@ export class UI {
     if (this.swapping) return true;
     const kept = this.example ? !this.store.changed || this.keepExample() : this.keeper.keep();
     if (!kept) this.retryTimer = window.setTimeout(() => this.keepDesk(), 10_000);
+    else this.sayShared();
     return kept;
+  }
+
+  /** Says so, once, when a password seems to be in the program of a circuit that others can open already. */
+  private sayShared(): void {
+    const c = this.example ? null : getCircuit(currentId() ?? '');
+    if (!c || c.visibility === 'me' || this.warned.has(c.id)) return;
+    const found = secretsIn(this.store.doc);
+    if (!found.length) return;
+    this.warned.add(c.id);
+    this.toast(`This circuit is shared. ${aboutSecrets(found, (def) => PARTS[def]?.title ?? def)}`, 12000);
   }
 
   private sayNotSaved(): void {
@@ -1370,7 +1387,7 @@ export class UI {
     // "Copy of …", so it's plainly yours and not the original.
     const doc = { ...read.doc, name: `Copy of ${title}` };
     const go = (): Promise<void> =>
-      this.placeNew(doc, { remixOf: c.id }).then((there) => {
+      this.placeNew(doc, { remixOf: c.id, remixed: true }).then((there) => {
         if (there)
           this.toast(
             `Your copy of “${title}” is in My circuits. ${by ? `${by}’s` : 'The original'} stays as it is`,
@@ -1403,6 +1420,7 @@ export class UI {
           remote: { id: c.id, code: c.link_code, owner: uid },
           picturePath: c.picture_path,
           remixOf: c.remix_of,
+          remixed: c.is_remix,
           parts: c.parts ?? {},
           synced: c.updated_at,
           base: docHash(c.doc),

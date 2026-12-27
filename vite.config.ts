@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
@@ -49,6 +50,33 @@ const lessonPages: Plugin = {
   },
 };
 
+/** The pages with a desk on them. What a board serves is shown in a frame there and takes the page's rules on. */
+const DESKS = /^\/(app|play|embed)\//;
+/**
+ * The other built pages only run scripts that came with them, so that nothing somebody wrote in a title or a description
+ * could ever run as one. What's written into the page itself is known by its hash. Google's is the sign-in.
+ */
+const ownScripts: Plugin = {
+  name: 'own-scripts',
+  apply: 'build',
+  transformIndexHtml: {
+    order: 'post',
+    handler(html, { path }) {
+      if (DESKS.test(path)) return html;
+      const inPage = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)].map(
+        ([, code]) => `'sha256-${createHash('sha256').update(code).digest('base64')}'`,
+      );
+      // The pages to fetch ahead are said by a script (site.ts), and the home page's 3D models unpack in WebAssembly.
+      const more = "'inline-speculation-rules' 'wasm-unsafe-eval' https://accounts.google.com";
+      const policy = ["script-src 'self'", ...inPage, more].join(' ');
+      return html.replace(
+        /<meta charset="utf-8" \/>/,
+        `$&\n    <meta http-equiv="Content-Security-Policy" content="${policy}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'" />`,
+      );
+    },
+  },
+};
+
 /** The addresses middleware.ts sends phones from. */
 const PHONE_PAGES = /^\/(community|mine|account|about|edit|app)\/?$|^\/c(\/.*)?$|^\/u\/.+/;
 
@@ -84,7 +112,7 @@ function redirect(req: IncomingMessage, res: ServerResponse, next: () => void): 
 }
 
 export default defineConfig({
-  plugins: [appSlash, lessonPages],
+  plugins: [appSlash, lessonPages, ownScripts],
   server: { port: 5173, strictPort: true },
   test: { include: ['tests/**/*.test.ts'] },
   // Changes with every build, so caches of what the 3D models look like (part thumbnails) start afresh.

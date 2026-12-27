@@ -139,11 +139,12 @@ export async function setHidden(circuitId: string, hide: boolean): Promise<void>
   if (error) throw new Error(error.message);
 }
 
+type Maker = Pick<Profile, 'id' | 'username'>;
 export interface Report {
   id: number;
   reason: string;
   created_at: string;
-  circuit: { id: string; title: string; link_code: string; hidden: boolean; maker: { username: string } | null } | null;
+  circuit: { id: string; title: string; link_code: string; hidden: boolean; maker: Maker | null } | null;
 }
 
 /** Reports nobody has dealt with yet, newest first (admin only; the database shows nobody else any). */
@@ -152,7 +153,7 @@ export async function openReports(): Promise<Report[]> {
   const { data, error } = await sb
     .from('reports')
     .select(
-      'id, reason, created_at, circuit:circuits(id, title, link_code, hidden, maker:profiles!circuits_owner_fkey(username))',
+      'id, reason, created_at, circuit:circuits(id, title, link_code, hidden, maker:profiles!circuits_owner_fkey(id, username))',
     )
     .eq('handled', false)
     .not('circuit_id', 'is', null)
@@ -167,6 +168,28 @@ export async function handleReports(circuitId: string): Promise<void> {
   const sb = await need();
   const { error } = await sb.from('reports').update({ handled: true }).eq('circuit_id', circuitId);
   if (error) throw new Error(error.message);
+}
+
+/** Blocks an account and hides what it has shared, or lifts the block (admin only; the database refuses anyone else). */
+export async function setBlocked(person: string, block: boolean): Promise<void> {
+  const sb = await need();
+  const { error } = await sb.rpc('set_blocked', { person, block });
+  if (error) throw new Error(error.message);
+}
+
+export interface Blocked {
+  id: string;
+  /** Null when the account was deleted: the block stays. */
+  username: string | null;
+  blocked_at: string;
+}
+
+/** Blocked accounts (admin only), the last blocked first. */
+export async function blockedAccounts(): Promise<Blocked[]> {
+  const sb = await need();
+  const { data, error } = await sb.rpc('blocked_accounts');
+  if (error) throw new Error(error.message);
+  return (data ?? []) as Blocked[];
 }
 
 /** Hidden circuits (admin only), newest first. */

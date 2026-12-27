@@ -3592,6 +3592,11 @@ a.primary {
 .share .dlg-b {
   margin-top: 18px;
 }
+.share-sure {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
 /* Edit: a circuit's preview picture, title, description and tags, as on the phone app's Edit screen. */
 .dlg.edit {
   width: 440px;

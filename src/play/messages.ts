@@ -12,6 +12,8 @@ export interface PlayedCircuit {
   /** Where it's opened to be changed: itself if it's the visitor's own, or else a remix. */
   changeHref: string;
   own: boolean;
+  /** Made from somebody else's, so what's in it may be theirs. */
+  remix: boolean;
 }
 
 export type ToPlayer =

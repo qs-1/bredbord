@@ -2,8 +2,18 @@
 // (Only me, Anyone with the link, Public) and copies its link, like the app's sheet. Edit sets its
 // title, description, tags and preview picture, and who can open it, like the app's Edit screen.
 
-import { autoTags, changeCircuit, getCircuit, onCircuitsChange, readCircuit, type Visibility } from '../app/circuits';
+import {
+  autoTags,
+  changeCircuit,
+  getCircuit,
+  onCircuitsChange,
+  rawCircuit,
+  readCircuit,
+  type Visibility,
+} from '../app/circuits';
 import { readPicture } from '../app/pictures';
+import { aboutSecrets, secretsIn } from '../app/secrets';
+import { PARTS } from '../engine/parts';
 import { canSignIn, getAccount, onAccountChange } from '../community/account';
 import { linkFor } from '../community/links';
 import { push, setPicture } from '../community/sync';
@@ -96,6 +106,8 @@ export class CircuitsUI {
   private shareProblem = '';
   /** Who can open it is being changed (from Share or from Edit). */
   private visBusy = false;
+  /** Asked before it's shared: there seems to be a password in it. `v`: who was picked. */
+  private unsure: { id: string; v: Visibility; says: string } | null = null;
 
   constructor(private readonly host: CircuitsHost) {
     onCircuitsChange(() => {
@@ -120,6 +132,7 @@ export class CircuitsUI {
       typing: '',
       problem: '',
     };
+    this.unsure = null;
     this.shareProblem = '';
     this.renderEdit();
     this.edit.show();
@@ -304,6 +317,7 @@ export class CircuitsUI {
 
   openShare(id: string): void {
     this.sharing = id;
+    this.unsure = null;
     this.shareProblem = '';
     this.renderShare();
     this.share.show();
@@ -400,6 +414,17 @@ export class CircuitsUI {
     }
 
     const parts: Node[] = [h('div', { className: 'flabel' }, 'Who can open it'), choices];
+    const asks = this.unsure;
+    if (asks?.id === id && c.visibility === 'me') {
+      const no = button('Cancel', 'btn', () => {
+        this.unsure = null;
+        redraw();
+      });
+      const yes = button('Share', 'btn bad', () => void this.setVisibility(id, asks.v, redraw, true));
+      const question = h('p', { className: 'acct-err' }, asks.says);
+      question.setAttribute('role', 'alert');
+      parts.push(question, h('div', { className: 'share-sure' }, no, yes));
+    }
     if (c.visibility !== 'me') {
       const link = c.remote ? linkFor(c.remote.code) : 'Saving…';
       const copyB: HTMLButtonElement = button(
@@ -418,7 +443,7 @@ export class CircuitsUI {
     return parts;
   }
 
-  private async setVisibility(id: string, v: Visibility, redraw: () => void): Promise<void> {
+  private async setVisibility(id: string, v: Visibility, redraw: () => void, sure = false): Promise<void> {
     const before = getCircuit(id)?.visibility;
     if (!before || before === v || this.visBusy) return;
     if (!getAccount().profile) {
@@ -427,6 +452,13 @@ export class CircuitsUI {
       this.share.close();
       if (canSignIn) this.host.signIn();
       return;
+    }
+    this.unsure = null;
+    const found = before === 'me' && !sure ? secretsIn(rawCircuit(id)) : [];
+    if (found.length) {
+      this.shareProblem = '';
+      this.unsure = { id, v, says: aboutSecrets(found, (def) => PARTS[def]?.title ?? def) };
+      return redraw();
     }
     this.visBusy = true;
     this.share.busy = this.share.isOpen;

@@ -6,7 +6,9 @@
 export type FromPage =
   | { go: string; method?: string; type?: string; body?: Uint8Array; again?: boolean }
   | { fetch: number; url: string; method: string; headers: Record<string, string>; body?: Uint8Array }
-  | { cookie: string };
+  | { cookie: string }
+  /** Something from the web that it asked for was kept out. */
+  | { kept: 'out' };
 export interface FetchedForPage {
   fetched: number;
   status?: number;
@@ -23,10 +25,18 @@ export interface BoardPage {
 
 type Get = (url: string) => Promise<{ status: number; type: string; body: Uint8Array } | null>;
 
-/** What the frame may use: its own content, and scripts, styles and pictures from the web, as a real page's would be. */
-const POLICY =
-  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https:; style-src 'unsafe-inline' data: https:; " +
-  "img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; form-action 'none'; base-uri 'self'";
+/**
+ * What the frame may use: its own content, and with `web` also scripts, styles and pictures from the web, as a real
+ * page's would. Without, nothing that's typed into it can be sent anywhere in a picture's address.
+ */
+export const policyFor = (web: boolean): string => {
+  const from = web ? ' https:' : '';
+  return (
+    `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:${from}; ` +
+    `style-src 'unsafe-inline' data:${from}; img-src data: blob:${from}; font-src data:${from}; ` +
+    `media-src data: blob:${from}; form-action 'none'; base-uri 'self'`
+  );
+};
 
 /**
  * `code` with the page's address made ours: `location` can't be replaced in a browser, and programs' pages go places by
@@ -86,12 +96,16 @@ function dataUrl(type: string, bytes: Uint8Array): string {
 /** Text for inside an element whose end it mustn't have in it. */
 const inside = (code: string, tag: string): string => code.replaceAll(new RegExp(`</(${tag})`, 'gi'), '<\\/$1');
 
-/** What the board sent at `url`, as a page. `get` gets what's on the board that it has in it, and null for the rest. */
+/**
+ * What the board sent at `url`, as a page. `get` gets what's on the board that it has in it, and null for the rest. `web`:
+ * it may have things from the web in it.
+ */
 export async function boardPage(
   sent: { type: string; body: Uint8Array },
   url: string,
   cookies: string,
   get: Get,
+  web = true,
 ): Promise<BoardPage> {
   const type = sent.type.split(';')[0].trim().toLowerCase();
   const plain = new DOMParser().parseFromString('<!doctype html><body></body>', 'text/html');
@@ -128,7 +142,9 @@ export async function boardPage(
     }
     if (what === 'refresh' || what === 'content-security-policy') meta.remove();
   }
-  for (const icon of doc.querySelectorAll('link[rel~=icon], link[rel=manifest], base')) icon.remove();
+  // (Those last few would tell another site's address something, and no policy stops them.)
+  const ahead = web ? '' : ', link[rel~=dns-prefetch], link[rel~=preconnect], link[rel~=prefetch]';
+  for (const icon of doc.querySelectorAll(`link[rel~=icon], link[rel=manifest], base${ahead}`)) icon.remove();
 
   // One after another, as the board answers one at a time.
   for (const link of doc.querySelectorAll<HTMLLinkElement>('link[rel~=stylesheet][href]')) {
@@ -167,9 +183,12 @@ export async function boardPage(
 
   const policy = doc.createElement('meta');
   policy.httpEquiv = 'Content-Security-Policy';
-  policy.content = POLICY;
+  policy.content = policyFor(web);
   const shim = doc.createElement('script');
-  shim.textContent = inside(`(${inTheFrame.toString()})(${JSON.stringify(url)}, ${JSON.stringify(cookies)})`, 'script');
+  shim.textContent = inside(
+    `(${inTheFrame.toString()})(${JSON.stringify(url)}, ${JSON.stringify(cookies)}, ${web})`,
+    'script',
+  );
   const base = doc.createElement('base');
   base.href = url;
   doc.head.prepend(policy, base, shim);
@@ -184,13 +203,23 @@ export async function boardPage(
  * Runs in the frame before anything of the page's: gives it the address it thinks it's at, and sends what it asks the
  * board for up to the window. It goes there as text, so nothing out here can be used in it.
  */
-function inTheFrame(url: string, cookies: string): void {
+function inTheFrame(url: string, cookies: string, web: boolean): void {
   type Any = any;
   const w = window as Any;
   const here = new URL(url);
   const NativeRequest = Request;
   const up = (message: Any): void => parent.postMessage(message, '*');
   const go = (to: string, more: Any = {}): void => up({ go: new URL(to, here).href, ...more });
+  if (!web) {
+    // A call to another computer isn't something a policy covers.
+    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) delete w[name];
+    let told = false;
+    document.addEventListener('securitypolicyviolation', (e) => {
+      if (told || !/^https?:/.test(e.blockedURI)) return;
+      told = true;
+      up({ kept: 'out' });
+    });
+  }
   const toHash = (hash: string): void => {
     here.hash = hash;
     const id = decodeURIComponent(here.hash.slice(1));

@@ -42,6 +42,8 @@ export interface CircuitInfo {
   pictureUp?: number;
   /** Remixed from someone's shared circuit: its id in the account, so the maker is credited. */
   remixOf?: string | null;
+  /** It's a remix, also when what it was made from is gone. */
+  remixed?: boolean;
   parts: Record<string, number>;
   created: number;
   changed: number;
@@ -481,7 +483,13 @@ export async function duplicateCircuit(id: string): Promise<CircuitInfo | null> 
   const name = freeName(`${from.name.trim() || 'Untitled circuit'} copy`);
   const copy = addRaw(
     { ...doc, name },
-    { name, description: from.description, tags: from.tags ? [...from.tags] : null, remixOf: from.remixOf ?? null },
+    {
+      name,
+      description: from.description,
+      tags: from.tags ? [...from.tags] : null,
+      remixOf: from.remixOf ?? null,
+      remixed: from.remixed,
+    },
   );
   if (!copy) return null;
   const jpeg = from.picture ? await readPicture(id) : null;

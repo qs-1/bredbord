@@ -145,7 +145,7 @@ function startMine(id: string): void {
     picture_path: c.picturePath,
     visibility: 'private',
     remix_of: c.remixOf ?? null,
-    is_remix: !!c.remixOf,
+    is_remix: !!(c.remixed || c.remixOf),
     like_count: 0,
     remix_count: 0,
     created_at: new Date(c.created).toISOString(),
@@ -660,6 +660,7 @@ function played(c: RemoteCircuit): PlayedCircuit {
     description: c.description.trim(),
     changeHref: change,
     own,
+    remix: c.is_remix,
   };
 }
 

@@ -13,12 +13,15 @@ function, inside Supabase. It is never put in the app, the website, this repo or
    `migrations/` in name order, pasting all of it: `20261117000000_community.sql`, then
    `20261118000000_picture_replace.sql` (lets a circuit's picture be replaced), then
    `20261118100000_private_circuits.sql` (every circuit kept in its owner's account, private ones too), then
-   `20261120100000_custom_circuit_pictures.sql` (keeps custom preview behavior in step across devices).
+   `20261118200000_names_with_spaces.sql` (names may have spaces), then
+   `20261120100000_custom_circuit_pictures.sql` (keeps custom preview behavior in step across devices), then
+   `20261227100000_account_limits.sql` (room for each account, blocked accounts, names nobody can take).
 2. **Check the rules from outside.** From the main project:
    ```bash
    node scripts/check-supabase.mjs
    ```
-   Every line should say `ok`. It uses only the publishable key.
+   Every line should say `ok`. It uses only the publishable key. `npx vitest run tests/database-rules.test.ts` tries the
+   files themselves in a database of its own on this computer, and touches nothing else.
 3. **Sign-in is Google only** (no email), on the app and the site. Authentication, then Sign In /
    Providers: turn Email off. No redirect URLs are needed: neither the app nor the site goes through
    a Supabase address (`bredbord://auth` can be removed from URL Configuration).
@@ -72,6 +75,10 @@ and `VITE_GOOGLE_CLIENT_ID`.
 | Like                                | no                 | public circuits, as themselves  |                 |
 | Change like or remix counts, unhide | no                 | no                              | hide and unhide |
 | Report                              | no                 | 20 a day                        | read and handle |
-| Keep                                | no                 | 200 new a day, 2000 in all      |                 |
+| Keep                                | no                 | 200 new a day, 2000 or 25 MB    |                 |
 | Share                               | no                 | 30 a day, 500 in all, 1 MB each |                 |
-| Pictures                            | read by address    | their own folder, JPEG, 256 KB  |                 |
+| Pictures                            | read by address    | JPEG, 256 KB each, 100 MB       |                 |
+| Block an account                    | no                 | no                              | yes             |
+
+A blocked account keeps its own circuits, but can't share, like, report or put up pictures, and a new account with the same
+email address is blocked too. The admin blocks and unblocks on the site, at `/account`.
