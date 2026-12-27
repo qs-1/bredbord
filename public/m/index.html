@@ -22,6 +22,11 @@
         overscroll-behavior: none;
         -webkit-tap-highlight-color: transparent;
       }
+      /* A browser's own boxes don't get narrower than 20 letters, and stick out of the field they're drawn in. */
+      input,
+      textarea {
+        min-width: 0;
+      }
       #root {
         display: flex;
         height: 100%;
@@ -32,6 +37,6 @@
   <body>
     <noscript>Bredbord needs JavaScript to run.</noscript>
     <div id="root"></div>
-  <script src="/m/_expo/static/js/web/index-44fd33bd7c2b733f37601eff00f98778.js" defer></script>
+  <script src="/m/_expo/static/js/web/index-1d9fdd161631ac4c51586af011392aa7.js" defer></script>
 </body>
 </html>

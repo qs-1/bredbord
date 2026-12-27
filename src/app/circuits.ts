@@ -17,6 +17,7 @@
 
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
+import { dropCopied } from './copied';
 import { dropPicture, keepPicture, readPicture } from './pictures';
 
 /** Who can open a circuit: its owner only, anyone with its link, or everyone (in Community). */
@@ -86,7 +87,8 @@ const set = (key: string, value: string): boolean => {
     localStorage.setItem(key, value);
     return true;
   } catch {
-    return false;
+    // What's been copied makes way for a circuit.
+    return dropCopied() && set(key, value);
   }
 };
 const remove = (key: string): void => {
@@ -116,7 +118,7 @@ const RULES: [RegExp, string][] = [
   [/^CD40/, 'Logic'],
   [/^(W65C|65C|6502|6522)/, 'CPU'],
   [/^(AT28|28C|62256)/, 'Memory'],
-  [/^nano$/, 'Arduino'],
+  [/^(nano|uno)$/, 'Arduino'],
   [/^pico$/, 'Raspberry Pi'],
   [/^esp32$/, 'ESP32'],
   [/^(lcd|7seg|tft|oled|matrix|tm1637)/, 'Displays'],

@@ -17,8 +17,8 @@ simulator runs in Node. Most of the tests in `tests/` use it that way.
 
 The landing page (`index.html`, `src/landing/`) is a separate entry with its own small Three.js
 scene; the simulator itself is `app/index.html`, which `src/main.ts` boots. A third entry,
-`embed/index.html` (`src/embed.ts`), is the desk alone: the phone app shows it, and a circuit's
-page plays circuits in it (below).
+`embed/index.html` (`src/embed.ts`), is the desk alone, which the phone app shows. A circuit somebody
+shared is played in `play/index.html` (`src/play/`), in a frame over its page (see Play below).
 
 ## The document
 
@@ -27,6 +27,12 @@ their desk positions, and parts whose pins are hole references (`{ board, hole: 
 holds wires (two hole references plus optional bends), probes, bench instruments, and any EEPROM or
 firmware bytes. Nothing in the document is derived: which holes are joined, where the 3D models
 sit, and what the simulator works out are all computed from it.
+
+An Arduino Uno lies on the desk with wires in its sockets, and it's two things there: a board, whose holes are those
+sockets, and a part, whose pins are all of them. So wires, leads and probes go to it as to any hole, and its card, its
+program and the simulator have a part like any other. `desk-boards.ts` puts the two down together and finds one from the
+other; whoever counts or numbers breadboards asks it for them (`breadboardsOf`). Two of its sockets can be one pin, as
+SDA and A4 are (`isPinAgain` in `uno.ts`).
 
 `Store` (`src/app/store.ts`) owns the document. Every change goes through
 `store.update(doc => ...)`, which records an undo step (unless asked not to, as for a turned knob),
@@ -83,6 +89,9 @@ this version doesn't know can be looked at and run, but is never saved over.
   don't stop it.
 - The scope and the bench supply (`scope.ts`, `supply.ts`) are built from the same pieces
   (`instrument.ts`) and follow real ones. A control on their front panels has to do something.
+- The scope comes with two or four channels: the same instrument with another front. What its channels are set to is
+  only read and changed through `channelOf` and `channelChange` (`src/engine/scope.ts`). Its frequencies are worked out
+  in `src/engine/spectrum.ts` from the same recording its waves are drawn from.
 - What's in the way of the hole you're aiming at fades round the pointer (`lens.ts`): the boards alone are drawn again
   round that spot and laid over what's nearer. The little model of the desk in the corner (`src/ui/gizmo.ts`) turns
   with the view and turns it.
@@ -121,11 +130,21 @@ On a touch screen one finger works like the mouse button. Two fingers move the v
 magnified circle of the spot, which the finger itself hides. On phones (`.phone` on `<html>`, set
 before the first paint) the CSS moves the tools to a bottom bar of equal tiles and the parts list
 and card into sheets from the bottom, as the phone app has them; `src/ui/selection-bar.ts` puts
-Rotate, Duplicate and Delete in a column at the right edge after a touch. Placing a part, a finger
+Rotate, Duplicate, Cut and Delete in a column at the right edge after a touch. Placing a part, a finger
 that lands off the holes moves the view. On Android, the first visit offers the app (`src/main.ts`).
 
+What's copied (`src/app/copied.ts`) is kept in the browser as a small circuit of its own and read back
+through `readDoc`, so it's there after a reload, on another circuit and in another tab. It makes way
+when the browser has no room for a circuit, and leaves a short mark, so another tab doesn't paste what it
+had from before. In the phone app a circuit's page has no storage, so the app keeps it and hands it to the
+next one (`mobile/src/copied.ts`).
+
+The parts panel can also list what's on the desk (`src/ui/desk-list.ts`). What's in the list and how
+it's searched is in `src/shared/on-desk.ts`, which the app's list is made from too.
+
 `Tools.playOnly` makes the desk run only: power, buttons, switches, knobs and the view work, and
-nothing can be picked, moved, wired or deleted. A circuit's page uses it (see Play below).
+nothing can be picked, moved, wired or deleted. The phone's Look uses it, and so does the schematic. A
+circuit that's played uses `Tools.visit`: the same, but a click picks a thing for its card.
 
 ## The simulator
 
@@ -135,7 +154,9 @@ nothing can be picked, moved, wired or deleted. A circuit's page uses it (see Pl
 switches, diodes and capacitors form _clusters_. Supply rails have a fixed voltage, so they split
 clusters apart instead of joining them. A bench supply's voltage moves only when it reaches its current
 limit: it then runs in constant current, and `regulate()` in `simulator.ts` finds the voltage at
-which the circuit draws exactly the limit. Chip outputs and TTL inputs feed into a cluster as Thevenin
+which the circuit draws exactly the limit. A coil's current can't be told that way, as it's the same at any
+voltage for the moment. So a supply with a coil on it isn't a rail: it's an amplifier in the coil's cluster that
+gives its voltage and no more than its limit (`giveFreely()`). Chip outputs and TTL inputs feed into a cluster as Thevenin
 sources (a voltage behind a resistance). A cluster is solved again by nodal analysis only when
 something feeding it changes.
 
@@ -155,7 +176,8 @@ something feeding it changes.
   constants come from the symmetric part of the matrix and are approximate.
 
 - _Op-amps and comparators_ (`opamps.ts`) are worked out with the parts round them, as each output hangs on its
-  inputs and the other way round, within what their datasheets say of their swing, speed and current.
+  inputs and the other way round, within what their datasheets say of their swing, speed and current. An LM386 (`lm386.ts`)
+  is one with the resistors that are inside it, and so is a module with a comparator on its board.
 
 **Signals** (`stepped/`). A diode that's on or off, and a transistor made of two of them, are right for anything that
 switches and wrong for anything that amplifies. So a cluster is gone through in small steps instead, with the real
@@ -180,7 +202,9 @@ past a voltage, which the chip changes as it goes. It's no reason by itself to g
 - `kernel.ts` writes all of a solve as WebAssembly for that one circuit (`wasm.ts` is the assembler), once there's been
   enough to solve for that to pay. The same thing in plain TypeScript, in `stepped.ts`, does it till then, and where a
   browser won't make code, and the tests hold one to the other.
-- It has coils and transformers too, which no part uses yet.
+- A cluster with a coil in it is always gone through this way. There are transformers in it too, which no part uses yet.
+- What a battery gives is added up over the steps (`tally` in `electrical.ts`), and exactly in clusters that aren't
+  stepped. Its card goes by the average of the last second while that goes up and down (`modules/battery.ts`).
 
 **Sound.** The speaker, and a probe with headphones on (the button on its lane), each have an `Ear` (`ear.ts`). As the
 simulator goes from one event to the next, `Network.sum` gives it the area under a net's voltage for every 192,000th
@@ -235,8 +259,10 @@ what the USB adapter's terminal shows. Microsoft BASIC is assembled from their s
 answers on its wire with the real timing, at whatever temperature or distance its card is set to (`around.ts`). Parts
 on I2C are written once as a device (`i2c.ts`), whether their bytes come edge by edge or whole.
 
-**The Arduino Nano** (`nano.ts`, `avr.ts`) runs either a built-in sketch, written as a generator that yields
-how long until its next step, or ATmega328P Intel HEX firmware through
+**The Arduino Nano and Uno** (`nano.ts`, `avr.ts`) have one chip and one model of it, which goes by the names of their
+pins; what's different about a board is in `boards.ts` and `board-power.ts`. An Uno with enough on VIN lets go of its USB's
+5 V, as the real one does (`offUsb` in `sources.ts`), and from there on is one with its USB out. It runs either a built-in sketch, written as
+a generator that yields how long until its next step, or ATmega328P Intel HEX firmware through
 [avr8js](https://github.com/wokwi/avr8js)'s peripherals, with its GPIO wired to the simulated board. The program itself
 is compiled to JavaScript a block at a time (`avr-jit.ts`). It runs up to a millisecond ahead of the circuit, and stops
 where it looks at a pin or changes one that matters.
@@ -257,7 +283,8 @@ did. A bus to a part that reads it whole, a TFT (`src/engine/sim/tft.ts`) or an 
 (`src/engine/sim/amp.ts`), is handed over a word at a time when nothing else is on those wires, and
 followed edge by edge when something is. `src/app/pico/host.ts` fetches the core and firmware and plays
 what the amplifiers are handed. The Nano's screens and LED strips are handed over the same way, and so is a wire read by
-the length of its pulses, on either board: `BusLink` in `chips.ts`. A probe or a scope on such a wire puts every edge
+the length of its pulses, on either board: `BusLink` in `chips.ts`. A part on the Nano's SPI can answer that way too, a
+byte for each byte. A probe or a scope on such a wire puts every edge
 back on the circuit, and both ways have to come to the same.
 
 Two chips that run ahead and are wired together have to wait for each other. Neither can know what the other will do
@@ -308,11 +335,52 @@ frame (or slower, at a chosen speed), and averages LED brightness over each fram
 therefore looks dimmer, and multiplexed displays look steady. A circuit that can't keep up gets more of each second and
 the drawing less, easing in and out (`pace.ts`).
 
+**Seeing the electricity** (`src/app/seeing.ts`, the E key) draws every wire in the colour of its voltage, with marks that
+go along it as the current does, and lights each logic pin of a chip. It's kept in the browser, not in the circuit, and
+off, nothing of it is worked out or drawn.
+
+- The simulator knows a net's voltage but not which of its wires carries what. `Simulator.legs` says what every leg
+  gives and draws. `WireFlow` (`src/engine/flow.ts`) has that find its way through the strips and wires, and where wires
+  make a ring, shares it as if each had the same resistance. A new kind of part has to be in `legs`; every example is
+  tested for all its current coming back to where it came from.
+- What a source gives isn't known by itself: its pins at one voltage are a hub, whose current is what's left over once
+  the rest of the net is counted. Where two sources feed a net side by side nobody can say which gives how much, so
+  those wires show no current, and neither do any whose legs don't add up.
+- `Currents` (`src/engine/sim/currents.ts`) looks at the legs at some 50 moments picked at random between one reading and
+  the next, so what switches fast shows as its average, smoothed from reading to reading. A wire whose current has
+  come out the same three times running isn't smoothed: a light that has gone out has no current.
+- A bus that's handed over whole, or a 6502's, stands still in the circuit while its edges are only counted. Its wires
+  are coloured by how much of the time they're high, and show no current (`InWires.unseen`).
+- `WireLook` (`src/view/wire-look.ts`) draws all the wires as one mesh. A small picture has a dot for each wire, its
+  colour and how far its marks have gone, which the shader reads: only that is sent again as they change.
+
 **Reading wires.** `src/engine/decode.ts` reads I2C, SPI, serial and LED colours off probed wires, the way a logic
 analyser does, and the panel under the desk (`src/ui/dock.ts`) puts them in words under the traces.
 
 **The schematic** (`src/engine/schematic/`, `src/ui/schematic-view.ts`) is laid out from the circuit alone, sheet by
 sheet, as SVG on the page and as PDF to keep.
+
+## Lessons
+
+A lesson (`src/lessons/all/`, one file each, fetched when it's opened) is data: a circuit to start from, the
+parts panel's tiles it needs, and steps. `lesson.ts` is the format, and `list.ts` has what the list of them says.
+Each step has a title, what to do, what the hint lights up, and what has to be true to go on. Its picture is the
+board with the step done, `public/lesson-pictures/<lesson>-<step>.jpg`.
+
+What's true is never a comparison with a right answer. `check.ts` works out what it can from the wiring when the
+circuit changes ("an LED the right way round with 220 Ω to 1 kΩ in line, from + to −"), and watches the rest as it
+runs ("lit only while the button's down"), so any way of building it that works will do. When something is nearly
+right it says what's wrong, and the simulator's own problems come before anything a step asks for. `facts.ts` turns
+the lessons' names for places ('+', 'NE555.OUT', 'led.-') into nets, and `spots.ts` into free holes to light up:
+'led.+|c20' is that leg wherever the LED was put, and the hole till there is one.
+`tests/lessons.test.ts` builds each lesson step by step, and wrong ones that mustn't pass.
+
+`src/ui/lesson-panel.ts` is the panel, and `src/ui/lessons.ts` decides which is up. A lesson goes on the desk as an
+example does: it joins My circuits on the first change, and the circuit that was there stays as it was. How far each
+one is, and which circuit it's in, is kept in this browser (`progress.ts`). `/app/?lesson=light` opens one.
+
+To add one: a file in `all/`, its pictures, a line in `load.ts`, `list.ts` and `public/sitemap.xml`, and in the tests a circuit
+that's right and a few that are wrong.
 
 ## The Code panel
 
@@ -338,7 +406,8 @@ going, and writes the chip when it's done if Write was pressed meanwhile.
 
 Arduino C++ (`src/code/arduino/`) is compiled in the browser by the real GCC, so nothing is sent anywhere.
 `sketch.ts` makes the sketch a C++ file as the Arduino IDE does, `worker.ts` gets the compiler (about 5 MB,
-once, from `public/arduino/`) and `toolchain.ts` runs its three programs. `native/avr/` builds it all.
+once, from `public/arduino/`) and `toolchain.ts` runs its three programs, told which board it's for (`forBoard`).
+`native/avr/` builds it all.
 The libraries sketches include for the parts here are in `libraries/`, written for Bredbord with the names and
 functions of the well-known ones; a new header there is found by itself. The Pico's drivers are in `src/code/pico/`,
 and are saved on it when a program imports them.
@@ -369,9 +438,6 @@ and fonts inside it. The app and the desk talk in messages, typed in `src/embed.
 for the bars, the selected part's settings and pins, the document after each change, notes and
 problems). So the simulator, the tools and the 3D view are the same code on the site and on the
 phone.
-
-The same page, as `/embed/?play` in a frame, is the player on a circuit's page: it runs only
-(`Tools.playOnly`), and talks to the page around it in `postMessage` with the same messages.
 
 The parts list is shared too: `src/ui/catalogue.ts` is the one list of parts and their sections. The
 site's Library builds from it, and `build:desk` writes it into the app as
@@ -423,6 +489,8 @@ Community. Pages, each its own Vite page so none of them loads the simulator (on
 | Address      | Files                                                | What            |
 | ------------ | ---------------------------------------------------- | --------------- |
 | `/community` | `community/index.html`, `src/site/community-page.ts` | public circuits |
+| `/lessons` | `lessons/index.html`, `src/site/lessons-page.ts` | the lessons |
+| `/lessons/<name>` | made from `/lessons` by `vite.config.ts` | one lesson |
 | `/c/<code>`  | `c/index.html`, `src/shared/shared.ts`               | one circuit     |
 | `/mine`      | `mine/index.html`, `src/site/mine-page.ts`           | your circuits   |
 | `/u/<name>`  | `u/index.html`, `src/site/profile-page.ts`           | a person's page |
@@ -464,11 +532,23 @@ the phone's `mobile/src/community.ts`.
   One of your own that isn't shared has the same page at `/c/?mine=<id>`, drawn from this browser:
   Edit, and ⋯ with Edit details, Share and Delete (no like or link to copy). My circuits' cards open
   a circuit's page; their ⋯ has Open (the simulator), Edit details, Share and Delete.
-- **Play, Edit and Remix** follow one model, as Tinkercad's do: the simulator only ever shows your own
+- **Play, Edit and Remix** follow one model: the simulator only ever shows your own
   circuits.
-  - **Play** (over the picture) runs the circuit right on its page, in the desk on its own
-    (`/embed/?play`) in a frame: Power, and full window (Esc puts it back). Nothing can be changed.
-    Old `/app/?play=<code>` links go to the circuit's page.
+  - **Play** (over the picture, or `/c/<code>?play` straight away) opens `/play/` in a frame over the
+    whole page, so none of the desk is fetched until it's asked for, and Back comes back to the page.
+    `src/play/play.ts` is small and shows at once: the bar, what the circuit is, and what it's waiting
+    for. The page sends it the circuit in `postMessage` (`messages.ts`), and then `player.ts` builds the
+    desk from the workbench's own pieces: the tools, the cards, the dock, the notes, the running and the
+    view buttons (`run-bar.ts`, `view-buttons.ts` and `sheets.ts` in `src/ui/` are both's).
+    What a hand does at a bench works, a button, a knob, what a sensor feels, an instrument. What the
+    circuit is built of is there to read: the cards say it instead of asking (`Card.setting`), Code
+    shows the program a part really runs, never the editor's example or what was typed and not written to it
+    (`sourceOf`), and takes what's typed into its serial monitor. Under all of it the store takes no edits (`Store.playedOnly`), so
+    nothing that's missed can change it either, and the player has no way to save anything: it
+    never loads My circuits or the account. The code editor and the schematic are fetched when
+    they're first opened. `visit.ts` starts the circuit, here and on the phone app's desk.
+    Windows under 900 px have the phone layout. Old `/app/?play=<code>` links go to the circuit's page, and so does
+    that address from a phone, where it's a circuit being played.
   - **Edit** goes to `/app/?edit=<code>`: your own circuit opens as itself, the one in My circuits
     (brought into this browser first if it isn't here yet), and its changes update the shared one.
   - **Remix** goes to `/app/?remix=<code>`: a copy in My circuits, credited to the original
@@ -542,9 +622,11 @@ A link to a shared circuit shows that circuit in a chat (its name, maker, descri
 `middleware.ts` puts the tags in the page for programs that read links, and nobody else.
 
 Changing who can see a circuit or deleting it from its page goes straight to the account; a browser with
-that circuit changed and not yet saved puts its own version back (the newest edit wins). The app's Play
-still opens someone else's circuit on the workbench, where it can be changed; it should run only, as on
-the website.
+that circuit changed and not yet saved puts its own version back (the newest edit wins).
+
+The app plays circuits too, on its own Workbench screen. It tells the desk so (`visit` in `src/embed.ts`)
+before there's a circuit on it. From then on the desk takes only the messages marked in `PLAYED`, a card
+says what would be an edit, no circuit is sent to be kept, and the desk says what there is to try.
 
 ## Tests and CI
 

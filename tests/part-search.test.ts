@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOGUE } from '../src/ui/catalogue';
+import { CATALOGUE, SAME_TILE } from '../src/ui/catalogue';
 import { colorIn, searchParts } from '../src/ui/part-search';
 
 const find = (q: string): string[] => searchParts(CATALOGUE, q).map((t) => t.id);
@@ -29,13 +29,35 @@ describe('searching the parts panel', () => {
     expect(find('arduino')).toContain('nano');
     expect(find('leds')).toContain('led');
     expect(find('proximity')).toEqual(['sensor-hcsr04']);
-    for (const q of ['pixels', 'sk6812']) expect(find(q)).toEqual(['pixels-ws2812-8', 'pixels-ws2812-16']);
+    for (const q of ['fft', 'spectrum analyzer', 'dso', 'frequencies']) expect(find(q)).toEqual(['scope', 'scope4']);
+    for (const q of ['four channel scope', '4 channel oscilloscope', 'fft 4']) expect(find(q)).toEqual(['scope4']);
+    for (const q of ['pixels', 'sk6812'])
+      expect(find(q)).toEqual(['pixels-ws2812-8', 'pixels-ws2812-16', 'pixels-ws2812-64', 'pixels-ws2812-30']);
+    expect(find('tilt')).toEqual(expect.arrayContaining(['tilt-switch', 'sensor-mpu6050']));
+    for (const [q, id] of [
+      ['soil moisture', 'sensor-soil'],
+      ['water', 'sensor-water'],
+      ['ky-038', 'sensor-sound'],
+      ['rc522', 'rfid-rc522'],
+      ['nfc', 'rfid-rc522'],
+      ['microphone', 'sensor-sound'],
+      ['sw-520d', 'tilt-switch'],
+    ])
+      expect(find(q)[0]).toBe(id);
+    for (const q of ['arduino uno', 'uno r3']) expect(find(q)).toEqual(['uno']);
     for (const q of ['8x8', 'led display']) expect(find(q)).toContain('matrix-max7219');
+    for (const q of ['5461as', '4 digit', 'four digit display']) expect(find(q)[0]).toBe('digits-4-cc');
+  });
+
+  it('finds a part that shares its tile with another by the name printed on it', () => {
+    const printed = Object.entries(SAME_TILE).filter(([id]) => /^[\dA-Z]+$/.test(id));
+    expect(printed.length).toBeGreaterThan(4);
+    for (const [id, tile] of printed) expect(find(id), id).toContain(tile);
   });
 
   it('shows what fits best when not every word does', () => {
     expect(find('10k resistor')).toContain('resistor');
-    expect(find('arduino uno')).toContain('nano');
+    expect(find('arduino mega')).toEqual(expect.arrayContaining(['nano', 'uno']));
   });
 
   it('forgives one slip, but not in a part number', () => {

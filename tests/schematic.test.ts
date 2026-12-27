@@ -42,6 +42,11 @@ describe('schematic', () => {
     expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
     for (const n of nets) if (n.volts !== null) expect(n.name).toMatch(n.volts === 0 ? /^GND/ : /^\+[\d.]+V/);
     expect(nets.some((n) => n.volts === 0)).toBe(true);
+    // Each is one circuit, with one ground, and what most of it runs on is the plain supply.
+    expect(new Set(nets.flatMap((n) => (n.volts === 0 ? [n.name] : [])))).toEqual(new Set(['GND']));
+    const pins = (more: boolean) =>
+      Math.max(0, ...nets.filter((n) => n.volts && n.name.includes('_') === more).map((n) => n.pins.length));
+    expect(pins(true)).toBeLessThanOrEqual(pins(false));
   });
 
   // The 8-bit computer is 22 sheets of it, and a CI machine can be slow.
@@ -124,6 +129,36 @@ describe('schematic', () => {
     const fed = sch.nets.filter((n) => n.pins.some((p) => p.part === 'ps_test'));
     expect(fed).toHaveLength(2);
     for (const n of fed) expect(new Set(n.pins.map((p) => p.part)).size).toBeGreaterThan(3);
+  });
+
+  it('gives batteries that aren’t joined a ground each, and one between them once they are', () => {
+    const at = (hole: string) => ({ board: 'b1', hole });
+    const doc: CircuitDoc = {
+      ...createDoc(),
+      boards: [{ id: 'b1', type: 'bb830', x: 0, z: 0 }],
+      parts: [
+        { id: 'b1t', def: 'battery-9v', pins: [at('T+5'), at('T-5')] },
+        { id: 'b2t', def: 'battery-9v', pins: [at('B+5'), at('B-5')] },
+        { id: 'r1', def: 'resistor', pins: [at('a10'), at('a15')], value: 1000 },
+      ],
+      wires: [],
+    };
+    const supplies = () =>
+      draw(doc)
+        .nets.flatMap((n) => (n.volts === null ? [] : [n.name]))
+        .sort();
+    const said = (words: string) => draw(doc).sheets[0].prims.filter((p) => p.k === 'text' && p.s === words).length;
+    expect(supplies()).toEqual(['+9V', '+9V_2', 'GND', 'GND_2']);
+    // The first is the plain sign, as ever.
+    expect([said('GND'), said('GND_2')]).toEqual([0, 1]);
+    // Something from one to the other doesn't make them one ground; a wire does.
+    doc.wires.push(
+      { id: 'w1', color: 'black', a: at('T-10'), b: at('b10') },
+      { id: 'w2', color: 'black', a: at('B-10'), b: at('b15') },
+    );
+    expect(supplies()).toContain('GND_2');
+    doc.wires.push({ id: 'w3', color: 'black', a: at('T-20'), b: at('B-20') });
+    expect(supplies()).toEqual(['+9V', '+9V_2', 'GND']);
   });
 
   it('draws a signal generator with its wave, on the nets its leads are on', () => {

@@ -19,6 +19,7 @@ import { keyName, uf2Blocks } from '../engine/sim/pico/program';
 import { parseFirmwareHex, sketchImage, sketchOf } from '../engine/sim/nano';
 import { ARDUINO } from './arduino/arduino';
 import { compileSketch } from './arduino/compiler';
+import type { SketchBoard } from './arduino/sketch';
 import { EXAMPLES, programmer } from './arduino/examples';
 import { ASM6502 } from './asm6502';
 import type { Language } from './language';
@@ -54,6 +55,10 @@ export interface Programmable {
     language: Language;
     /** What the editor starts with before anything's been written. */
     starter(part: PartDoc): string;
+    /** The code it really runs, whatever has been typed since, or null if all there is of it is what was compiled. */
+    own(part: PartDoc): string | null;
+    /** Whether what's on it was made from this code, where that can be told without a compiler. */
+    madeFrom?(part: PartDoc, source: string): boolean;
     /** What the part is called when saying whether the code is on it: "chip". */
     on: string;
     /** The button that puts the code into the part. */
@@ -95,6 +100,12 @@ const change = ({ store, part }: Bench, edit: (p: PartDoc) => void, history = tr
     { history, work: true },
   );
 
+/** An EEPROM's bytes with this code in it, or null when there's none in it. Throws what's wrong with it. */
+function assembled(source: string, part: PartDoc): { image: string; start: number; end: number } | null {
+  const { rom, start, end } = buildRom(source.split(/\r?\n/), CHIP_MODELS[part.def]?.nonvolatile);
+  return end < start ? null : { image: encodeBytes(rom), start, end };
+}
+
 const hex4 = (n: number): string => `$${n.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /** An EEPROM with room for a 6502's program. */
@@ -103,16 +114,25 @@ const EEPROM: Programmable = {
   code: {
     language: ASM6502,
     starter: () => COUNTER_SOURCE.join('\n'),
+    own: () => null,
+    madeFrom(part, source) {
+      try {
+        return assembled(source, part)?.image === part.data;
+      } catch {
+        return false;
+      }
+    },
     on: 'chip',
     action: 'Write to chip',
     build(source, part) {
       try {
-        const { rom, start, end } = buildRom(source.split(/\r?\n/), CHIP_MODELS[part.def]?.nonvolatile);
-        if (end < start) return { problems: [], image: null, about: '' };
+        const made = assembled(source, part);
+        if (!made) return { problems: [], image: null, about: '' };
+        const { image, start, end } = made;
         const size = end - start + 1;
         return {
           problems: [],
-          image: encodeBytes(rom),
+          image,
           about: `${size} ${size === 1 ? 'byte' : 'bytes'} at ${hex4(start)}–${hex4(end)}`,
         };
       } catch (err) {
@@ -134,7 +154,7 @@ const OWN = 'own';
 /** Asked for many times a second while the circuit runs. Parts are replaced when they change. */
 const sources = new WeakMap<PartDoc, string>();
 
-/** The Arduino code for the sketch a Nano comes with, the EEPROM programmer with the bytes it's set to write. */
+/** The Arduino code for the sketch an Arduino comes with, the EEPROM programmer with the bytes it's set to write. */
 function sketchSource(part: PartDoc): string {
   let source = sources.get(part);
   if (source === undefined) {
@@ -147,34 +167,34 @@ function sketchSource(part: PartDoc): string {
   return source;
 }
 
-/** An ATmega328P's flash with the bootloader's share taken off, and its RAM. */
-const NANO_FLASH = 30720;
-const NANO_RAM = 2048;
+/** An ATmega328P's RAM. */
+const RAM = 2048;
 
-const NANO: Programmable = {
+/** An Arduino called `name` with an ATmega328P: `flash` is what its bootloader leaves of the chip's 32 KB. */
+const arduino = (name: string, board: SketchBoard, flash: number): Programmable => ({
   runs: ({ part }) => (part.firmware ? (part.firmwareName ?? ARDUINO.name) : sketchOf(part).title),
   code: {
     language: ARDUINO,
     starter: sketchSource,
-    action: 'Write to Nano',
-    on: 'Nano',
+    own: (part) => (part.firmware ? null : sketchSource(part)),
+    action: `Write to ${name}`,
+    on: name,
     async build(source, _part, progress) {
       progress('Compiling');
-      const done = await compileSketch(source, (got) =>
+      const done = await compileSketch(source, board, (got) =>
         progress(got < 1 ? `Getting the compiler, ${Math.floor(got * 100)} %` : 'Compiling'),
       );
       if (!done) return null;
       const problems = done.diagnostics.filter((d) => d.error).map(({ line, text }) => ({ line, text }));
       const { image, ram } = done;
       if (!image) return { problems, image: null, about: '' };
-      if (image.length > NANO_FLASH)
-        problems.push({ line: 0, text: `Too big: ${image.length} bytes, and a Nano has room for ${NANO_FLASH}` });
-      if (ram > NANO_RAM)
-        problems.push({ line: 0, text: `Its variables take ${ram} bytes, and a Nano has ${NANO_RAM}` });
+      if (image.length > flash)
+        problems.push({ line: 0, text: `Too big: ${image.length} bytes, and the ${name} has room for ${flash}` });
+      if (ram > RAM) problems.push({ line: 0, text: `Its variables take ${ram} bytes, and the ${name} has ${RAM}` });
       return {
         problems,
         image: problems.length ? null : encodeBytes(image),
-        about: `${image.length.toLocaleString('en')} bytes (${Math.round((image.length / NANO_FLASH) * 100)} % of its flash), ${ram.toLocaleString('en')} bytes of RAM`,
+        about: `${image.length.toLocaleString('en')} bytes (${Math.round((image.length / flash) * 100)} % of its flash), ${ram.toLocaleString('en')} bytes of RAM`,
       };
     },
     holds: (part, image) => part.firmware === image,
@@ -200,12 +220,17 @@ const NANO: Programmable = {
   },
   serial: ({ sim, part }) => (sim.isOn ? (sim.result.mcus.get(part.id)?.serial ?? '') : null),
   type: ({ sim, part }, text) => sim.typeSerial(part.id, text),
-};
+});
+const NANO = arduino('Nano', 'NANO', 30720);
+const UNO = arduino('Uno', 'UNO', 32256);
 
 /** MicroPython on a board called `name`: main.py is what's kept in the circuit. */
 const micropython = (language: Language, name: string): NonNullable<Programmable['code']> => ({
   language,
   starter: (part) => mainOf(part) ?? language.examples![0].source,
+  own: mainOf,
+  // What's on it is shown instead, if there's anything.
+  madeFrom: (part) => mainOf(part) !== null,
   on: name,
   action: `Save to ${name}`,
   async build(source, _part, progress) {
@@ -300,11 +325,27 @@ const TERMINAL: Programmable = {
   terminal: true,
 };
 
+/**
+ * The code a part really runs, for somebody who came to read it, or why there's none. The editor would open on what was
+ * typed last or on an example instead, which needn't be what's running. `unlike` says so where that can be told.
+ */
+export function sourceOf(part: PartDoc): { source: string; unlike?: string } | { missing: string } | null {
+  const code = programmable(part)?.code;
+  if (!code || !(code.runsCode?.(part) ?? true)) return null;
+  const source = code.own(part) ?? part.source ?? null;
+  if (source !== null)
+    return (code.madeFrom?.(part, source) ?? true)
+      ? { source }
+      : { source, unlike: `What’s on the ${code.on} isn’t made from this code` };
+  return { missing: part.data || part.firmware ? 'Its code didn’t come with the circuit' : 'There’s no program on it' };
+}
+
 /** How a part is programmed, or null if it isn't. */
 export function programmable(part: PartDoc): Programmable | null {
   if (part.def === 'usb-serial') return TERMINAL;
   const kind = PARTS[part.def]?.kind;
   if (kind === 'nano') return NANO;
+  if (kind === 'uno') return UNO;
   if (kind === 'pico') return PICO;
   if (kind === 'esp32') return ESP32;
   return (CHIP_MODELS[part.def]?.nonvolatile ?? 0) >= 8192 ? EEPROM : null;

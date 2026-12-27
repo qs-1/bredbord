@@ -2,9 +2,20 @@
 // on grid points. Two-legged parts are drawn lying left to right and turned by the layout; chips are
 // boxes with their inputs on the left and outputs on the right, and logic chips show their gates.
 
+import { BATTERIES } from '../batteries';
 import type { GeneratorDoc, PartDoc } from '../circuit';
 import { isSound, WAVE_NAMES } from '../generator';
-import { buttonPairs, formatFarads, formatSpeed, PARTS, speedOf, type PartDef } from '../parts';
+import {
+  buttonPairs,
+  ebc,
+  formatFarads,
+  formatHenries,
+  formatSpeed,
+  type PartDef,
+  PARTS,
+  speedOf,
+  type TransistorDef,
+} from '../parts';
 import { formatFrequency, formatVolts } from '../scope';
 import { CHIP_MODELS, GATE_LAYOUTS, type GateLayout } from '../sim/chips';
 import { KAPPA, Pen, primBox, type Box, type Prim } from './draw';
@@ -56,6 +67,9 @@ export function ohmsShort(ohms: number): string {
 export function faradsShort(farads: number): string {
   return formatFarads(farads).replace(' µF', 'u').replace(' nF', 'n').replace(' pF', 'p');
 }
+
+export const henriesShort = (henries: number): string =>
+  formatHenries(henries).replace(' µH', 'u').replace(' mH', 'm').replace(' H', 'H');
 
 /** An arrowhead with its tip at (x, y), pointing along (dx, dy). */
 function arrowhead(x: number, y: number, dx: number, dy: number, len = 4, half = 2): Prim {
@@ -110,6 +124,12 @@ function capacitor(value: string, polar: boolean): Sym {
   return twoLegged(body, value);
 }
 
+function inductor(value: string): Sym {
+  const pen = new Pen().M(10, 0);
+  for (let x = 10; x < 30; x += 5) pen.C(x, -5, x + 5, -5, x + 5, 0);
+  return twoLegged([{ k: 'path', ink: 'sym', d: pen.d }], value);
+}
+
 function crystal(value: string): Sym {
   const pen = new Pen().line(10, 0, 15, 0).line(15, -8, 15, 8).line(25, -8, 25, 8).line(25, 0, 30, 0);
   return twoLegged([{ k: 'path', ink: 'sym', d: pen.rect(17.5, -10, 5, 20).d }], value);
@@ -159,7 +179,9 @@ function pot(value: string): Sym {
   };
 }
 
-function transistor(value: string, pnp: boolean): Sym {
+function transistor(def: TransistorDef): Sym {
+  const { pnp } = def;
+  const [emitter, base, collector] = ebc(def, [0, 1, 2]);
   const pen = new Pen().line(0, 0, 16, 0).line(16, -8, 16, 8).line(16, -4, 30, -12).line(30, -12, 30, -20);
   pen.line(16, 4, 30, 12).line(30, 12, 30, 20);
   const prims: Prim[] = [
@@ -173,18 +195,18 @@ function transistor(value: string, pnp: boolean): Sym {
     prims,
     pins: pnp
       ? [
-          { pins: [0], x: 30, y: -20, dir: 3 },
-          { pins: [1], x: 0, y: 0, dir: 2 },
-          { pins: [2], x: 30, y: 20, dir: 1 },
+          { pins: [emitter], x: 30, y: -20, dir: 3 },
+          { pins: [base], x: 0, y: 0, dir: 2 },
+          { pins: [collector], x: 30, y: 20, dir: 1 },
         ]
       : [
-          { pins: [0], x: 30, y: 20, dir: 1 },
-          { pins: [1], x: 0, y: 0, dir: 2 },
-          { pins: [2], x: 30, y: -20, dir: 3 },
+          { pins: [emitter], x: 30, y: 20, dir: 1 },
+          { pins: [base], x: 0, y: 0, dir: 2 },
+          { pins: [collector], x: 30, y: -20, dir: 3 },
         ],
     labels: 'side',
     turns: false,
-    value,
+    value: def.id,
   };
 }
 
@@ -299,6 +321,25 @@ function source(value: string, inside = plusMinus): Sym {
       { k: 'path', ink: 'sym', d: pen.d },
       { k: 'circle', ink: 'sym', x: 0, y: 20, r: 12 },
     ],
+    pins: [
+      { pins: [0], x: 0, y: 0, dir: 3 },
+      { pins: [1], x: 0, y: 40, dir: 1 },
+    ],
+    labels: 'side',
+    turns: false,
+    value,
+  };
+}
+
+/** A battery, + at the top: a long and a short plate for a cell, and twice that for a row of them. */
+function battery(value: string, cells: number): Sym {
+  const pen = new Pen().line(-10, 8, -5, 8).line(-7.5, 5.5, -7.5, 10.5);
+  const plates = cells > 1 ? [12.5, 17.5, 22.5, 27.5] : [17.5, 22.5];
+  plates.forEach((y, i) => (i % 2 ? pen.line(-4.5, y, 4.5, y) : pen.line(-10, y, 10, y)));
+  pen.line(0, 0, 0, plates[0]).line(0, plates[plates.length - 1], 0, 40);
+  if (cells > 1) pen.line(0, 17.5, 0, 22.5);
+  return {
+    prims: [{ k: 'path', ink: 'sym', d: pen.d }],
     pins: [
       { pins: [0], x: 0, y: 0, dir: 3 },
       { pins: [1], x: 0, y: 40, dir: 1 },
@@ -702,6 +743,32 @@ function nano(def: PartDef & { kind: 'nano' }): Sym {
   return box({ left: digital.map(at), right, top, bottom }, 'NANO');
 }
 
+/** An Uno: sockets joined on its board are one pin of its symbol. */
+function uno(def: PartDef & { kind: 'uno' }): Sym {
+  const names = pinNames(def);
+  const all = names.map((_, i) => i);
+  const at = (i: number): BoxPin => ({ pins: [i], name: names[i] });
+  const joined = (name: string, ...sockets: string[]): BoxPin => ({
+    pins: all.filter((i) => sockets.includes(names[i])),
+    name,
+  });
+  const digital = all.filter((i) => /^D\d/.test(names[i])).sort((a, b) => num(names[a]) - num(names[b]));
+  return box(
+    {
+      left: digital.map(at),
+      right: [
+        ...['A0', 'A1', 'A2', 'A3'].map((n) => at(names.indexOf(n))),
+        joined('A4/SDA', 'A4', 'SDA'),
+        joined('A5/SCL', 'A5', 'SCL'),
+        ...['AREF', 'RESET', 'NC'].map((n) => at(names.indexOf(n))),
+      ],
+      top: [at(names.indexOf('VIN')), joined('5V', '5V', 'IOREF'), at(names.indexOf('3V3'))],
+      bottom: [joined('GND', 'GND')],
+    },
+    'UNO',
+  );
+}
+
 const num = (s: string): number => Number(/\d+/.exec(s)?.[0] ?? 0);
 
 function lcd(def: PartDef & { kind: 'lcd' }): Sym {
@@ -816,6 +883,8 @@ export function partSymbol(part: PartDoc): Sym | null {
       return resistor(ohmsShort(part.value ?? 470));
     case 'capacitor':
       return capacitor(faradsShort(part.value ?? 1e-6), def.style === 'electrolytic');
+    case 'inductor':
+      return inductor(henriesShort(part.value ?? 10e-3));
     case 'led':
       return diode(def.color[0].toUpperCase() + def.color.slice(1), LIGHT[def.color]);
     case 'diode':
@@ -823,7 +892,7 @@ export function partSymbol(part: PartDoc): Sym | null {
     case 'pot':
       return pot(ohmsShort(part.value ?? 1e6));
     case 'transistor':
-      return transistor(def.id, def.pnp);
+      return transistor(def);
     case 'button':
       return button(part);
     case 'slide':
@@ -842,6 +911,8 @@ export function partSymbol(part: PartDoc): Sym | null {
       return bargraph(def);
     case 'nano':
       return nano(def);
+    case 'uno':
+      return uno(def);
     case 'lcd':
       return lcd(def);
     case 'pico':
@@ -854,6 +925,7 @@ export function partSymbol(part: PartDoc): Sym | null {
       return amp(def);
     case 'module':
       if (def.id === 'speaker-8ohm') return loudspeaker('8 ohm');
+      if (BATTERIES[def.id]) return battery(`${BATTERIES[def.id].volts}V`, BATTERIES[def.id].cells);
       return def.id === 'crystal' ? crystal(formatSpeed(speedOf(part), 'Hz')) : moduleBox(def, part);
     case 'power':
       return powerModule();

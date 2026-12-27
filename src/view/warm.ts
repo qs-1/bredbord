@@ -55,7 +55,10 @@ function oneOfEach(
       if (!kinds.has(key)) kinds.set(key, like(o, wear(o, m)));
     }
   });
-  return new THREE.Group().add(...kinds.values());
+  const all = new THREE.Group();
+  // One at a time: three.js calls it an error to be given none, as on an empty desk.
+  for (const mesh of kinds.values()) all.add(mesh);
+  return all;
 }
 
 /** What casts a shadow in `scene`, a thing of each kind, wearing `material`. */

@@ -2,6 +2,7 @@
 
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
+import { dropCopied } from './copied';
 import { Settle } from './settle';
 
 const STORAGE_KEY = 'breadboard-sim/doc';
@@ -27,6 +28,11 @@ export class Store {
    * circuit that was there before until the example is changed and becomes one of My circuits.
    */
   private held = false;
+  /**
+   * Set where a circuit is only played (src/play): what a hand does at the bench goes in, as flipping a switch does,
+   * and an edit doesn't, whichever button or key it came from.
+   */
+  playedOnly = false;
   /** Set while autosave is failing, so the warning is given once rather than on every change. */
   private saveFailing = false;
 
@@ -77,17 +83,21 @@ export class Store {
   }
 
   /**
-   * Applies a change. Edits are undoable; flipping switches and power (`history: false`) isn't,
-   * and undo leaves switch positions as they are, the way a real bench works. Code typed for a part
+   * Applies a change. Edits are undoable; flipping switches, turning an instrument's knobs and the like
+   * (`history: false`) isn't, and undo leaves those as they are, the way a real bench works. Code typed for a part
    * isn't undoable here either (its editor has its own undo), but it's work to keep: `work` says so.
    */
   update(mutate: (doc: CircuitDoc) => void, options: { history?: boolean; work?: boolean } = {}): void {
     if (options.history === false) {
+      const steps = [...this.past, ...this.future];
+      const before = steps.length ? settingsOf(this.doc) : null;
       mutate(this.doc);
+      if (before) carryInto(steps, before, this.doc);
       if (options.work) this.cleanAt = -1;
       this.emit();
       return;
     }
+    if (this.playedOnly) return;
     const before = structuredClone(this.doc);
     mutate(this.doc);
     // Undone back past the clean point, then edited: that state is gone with the redo history.
@@ -109,11 +119,15 @@ export class Store {
   replace(doc: CircuitDoc): void {
     this.opened++;
     if (this.loadProblem !== null) this.persist = true;
+    // Another circuit altogether isn't an edit to this one.
+    const played = this.playedOnly;
+    this.playedOnly = false;
     this.update((d) => {
       // Nothing of the old one stays behind, not even fields the new one leaves out (probes, a name).
       for (const key of Object.keys(d)) delete (d as unknown as Record<string, unknown>)[key];
       Object.assign(d, structuredClone(doc));
     });
+    this.playedOnly = played;
     this.past = [];
     this.future = [];
     this.cleanAt = 0;
@@ -171,6 +185,55 @@ export class Store {
   }
 }
 
+type Fields = Record<string, unknown>;
+
+/** What only an edit changes: which thing it is, and where. A drag's own steps come without history too. */
+const EDITED: ReadonlySet<string> = new Set(['id', 'def', 'pins', 'at', 'x', 'z']);
+
+/** What has settings that aren't all edits. */
+const SET = ['parts', 'probes', 'supplies', 'meters', 'scopes', 'generators'] as const;
+
+const listOf = (doc: CircuitDoc, kind: (typeof SET)[number]): Fields[] => (doc[kind] ?? []) as unknown as Fields[];
+/** The one by that id, which is nearly always at the same place in the list. */
+const byId = (list: readonly Fields[], id: unknown, i: number): Fields | undefined =>
+  list[i]?.id === id ? list[i] : list.find((o) => o.id === id);
+
+interface Settings {
+  name: string | undefined;
+  lists: Fields[][];
+}
+/** The circuit's name and every setting in it as they are now. A setting is replaced, never changed inside. */
+const settingsOf = (doc: CircuitDoc): Settings => ({
+  name: doc.name,
+  lists: SET.map((kind) => listOf(doc, kind).map((o) => ({ ...o }))),
+});
+
+/**
+ * Puts what was set since `before` in every step of the history as well. The same settings can be edits: a supply's volts
+ * typed on its card are, and turned on its knob aren't. So undo can't tell by the field which to leave as they are.
+ */
+function carryInto(steps: readonly CircuitDoc[], before: Settings, doc: CircuitDoc): void {
+  if (doc.name !== before.name) for (const step of steps) step.name = doc.name;
+  SET.forEach((kind, k) =>
+    listOf(doc, kind).forEach((now, i) => {
+      const was = byId(before.lists[k], now.id, i);
+      if (!was) return;
+      for (const key of Object.keys({ ...was, ...now })) {
+        if (EDITED.has(key) || was[key] === now[key]) continue;
+        for (const step of steps) {
+          const it = byId(listOf(step, kind), now.id, i);
+          if (it) put(it, key, now[key]);
+        }
+      }
+    }),
+  );
+}
+
+function put(o: Fields, key: string, to: unknown): void {
+  if (to === undefined) delete o[key];
+  else o[key] = to;
+}
+
 /**
  * Carries switch, knob and power positions, what memories hold and the programs put in parts over from
  * the current document into one from the history: undo takes back edits, not things the circuit or its
@@ -223,7 +286,7 @@ function save(text: string): boolean {
     localStorage.setItem(STORAGE_KEY, text);
     return true;
   } catch {
-    // Storage blocked or full: keep working, just without autosave.
-    return false;
+    // Storage blocked or full: keep working, just without autosave, once what's been copied has made way.
+    return dropCopied() && save(text);
   }
 }

@@ -30,7 +30,7 @@ import { Adc, Comparator } from './avr-analog';
 import { AvrJit, tick } from './avr-jit';
 import { I2cSlave, SpiSlave } from './avr-slave';
 import { avrTimer, type AvrTimer } from './avr-timer';
-import type { AvrRun, BusLink, ChipIO, I2cBus } from './chips';
+import { LIGHT_TIME, type AvrRun, type BusLink, type ChipIO, type I2cBus } from './chips';
 import type { I2cDevice } from './i2c';
 import { openVolts } from './open-pin';
 import { OpenReads } from './reads';
@@ -154,6 +154,7 @@ export class AvrFirmwareRun implements AvrRun {
   readonly ports: Record<PortName, AVRIOPort>;
   serial = '';
   txUntil = 0;
+  rxUntil = 0;
   readonly open = new OpenReads();
   /** Circuit time the pins that can interrupt it were last noted. */
   private noted = -Infinity;
@@ -314,7 +315,7 @@ export class AvrFirmwareRun implements AvrRun {
     this.usart.onByteTransmit = (value) => {
       const text = this.serial + this.text.decode(Uint8Array.of(value), { stream: true });
       this.serial = text.length > SERIAL_KEEP ? text.slice(-SERIAL_KEEP) : text;
-      this.txUntil = this.io.now + 0.04;
+      this.txUntil = this.io.now + LIGHT_TIME;
       this.play(this.sendSerial(value));
     };
     // Of the port's register for how it's doing, most is only its own to write: avr8js forgets there that it's ready for
@@ -442,7 +443,10 @@ export class AvrFirmwareRun implements AvrRun {
   private run(): void {
     const { cpu, usart } = this;
     const { data } = cpu;
-    if (this.typed.length && usart.rxEnable && !usart.rxBusy) usart.writeByte(this.typed.shift()!);
+    if (this.typed.length && usart.rxEnable && !usart.rxBusy) {
+      usart.writeByte(this.typed.shift()!);
+      this.rxUntil = this.io.now + LIGHT_TIME;
+    }
     const from = cpu.cycles;
     // Until the next thing due in the circuit its pins stay as they are, but for what it does to them itself, and
     // it stops at that.
@@ -750,8 +754,7 @@ export class AvrFirmwareRun implements AvrRun {
     this.pins.ports.forEach(({ pin }, i) => {
       const state = shown.states[i];
       io.set(pin, state === PinState.Low ? 0 : state === PinState.High ? 1 : null);
-      // The Nano's USB chip holds RX high when it has nothing to say.
-      io.pull?.(pin, state === PinState.InputPullUp || pin === pinOf.rx);
+      io.pull?.(pin, state === PinState.InputPullUp);
     });
     if (shown.tx) io.set(pinOf.tx, line.tx);
     if (shown.rx) io.set(pinOf.rx, null);
@@ -843,14 +846,14 @@ export class AvrFirmwareRun implements AvrRun {
     this.cpu.addClockEvent(act, Math.round(cycles));
   }
 
-  /** Gives a byte on SPI straight to the part reading it, if there's one alone on its wires. */
+  /** Gives a byte on SPI straight to the part reading it, if there's one alone on its wires, and takes its answer. */
   private handSpi(value: number): boolean {
     const { spi, pinOf, io } = this;
     const link = io.links?.find((l) => l.mode === 'serial' && l.clock === pinOf.sck && l.data === pinOf.mosi);
     // Read on SCK's rising edge, most significant bit first, which is modes 0 and 3.
     if (!link || (spi.spiMode !== 0 && spi.spiMode !== 3) || spi.dataOrder !== 'msbFirst') return false;
-    link.deliver(value, 0, 8, this.time);
-    const got = io.get(pinOf.miso) ? 0xff : 0;
+    const said = link.deliver(value, 0, 8, this.time);
+    const got = said ?? (io.get(pinOf.miso) ? 0xff : 0);
     this.after(spi.transferCycles, () => spi.completeTransfer(got));
     return true;
   }

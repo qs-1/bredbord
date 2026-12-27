@@ -15,6 +15,14 @@ const MARGIN = 0.5;
 /** A body this far (mm) over the board leaves room to plug a wire in under it. */
 const ROOM_UNDER = 7.5;
 
+/** Whether one of a part's solid pieces is over a hole at `x`, `z`, so that nothing can be plugged in there. */
+export function covers(o: Obstacle, x: number, z: number): boolean {
+  if (o.bottom - H >= ROOM_UNDER || x < o.minX || x > o.maxX || z < o.minZ || z > o.maxZ) return false;
+  // Thin legs never cover a hole: the body has to reach right round it.
+  const inside = (x: number, z: number): boolean => o.distance(x, z) === 0;
+  return inside(x - MARGIN, z) && inside(x + MARGIN, z) && inside(x, z - MARGIN) && inside(x, z + MARGIN);
+}
+
 /** A board's holes in order across it, to find the ones under something without trying them all. */
 const byX = new WeakMap<BoardSpec, { xs: Float64Array; holes: Hole[] }>();
 function holesByX(spec: BoardSpec): { xs: Float64Array; holes: Hole[] } {
@@ -47,8 +55,6 @@ export function coveredHoles(doc: CircuitDoc, solids?: ReadonlyMap<Id, readonly 
     for (const o of solids?.get(part.id) ??
       partObstacles(def, world, { value: part.value, state: part.state, facing })) {
       if (o.bottom - H >= ROOM_UNDER) continue;
-      // Thin legs never cover a hole: the body has to reach right round it.
-      const inside = (x: number, z: number): boolean => o.distance(x, z) === 0;
       for (const b of boards) {
         const { x: bx, z: bz } = b.doc;
         if (
@@ -68,11 +74,7 @@ export function coveredHoles(doc: CircuitDoc, solids?: ReadonlyMap<Id, readonly 
         }
         for (let i = lo; i < xs.length && xs[i] <= o.maxX - bx; i++) {
           const h = holes[i];
-          const x = bx + h.x;
-          const z = bz + h.z;
-          if (z < o.minZ || z > o.maxZ) continue;
-          if (!(inside(x - MARGIN, z) && inside(x + MARGIN, z) && inside(x, z - MARGIN) && inside(x, z + MARGIN)))
-            continue;
+          if (!covers(o, bx + h.x, bz + h.z)) continue;
           const key = holeKey({ board: b.doc.id, hole: h.name });
           if (!own.has(key)) out.set(key, part.id);
         }

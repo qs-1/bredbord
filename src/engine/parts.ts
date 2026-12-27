@@ -1,6 +1,7 @@
 // The parts bin: what each component is, its pinout, and how it sits in the board.
 
 import type { TerminalRow } from './breadboard';
+import { UNO_SOCKETS } from './uno';
 
 export type LedColor = 'red' | 'green' | 'yellow' | 'blue' | 'white';
 
@@ -28,6 +29,10 @@ export interface LedDef extends PartBase {
 
 export interface ResistorDef extends PartBase {
   readonly kind: 'resistor';
+  /** The heat it's sold for, and its body's length and radius, mm: the more it has to get rid of, the bigger it is. */
+  readonly watts: number;
+  readonly length: number;
+  readonly radius: number;
 }
 
 /**
@@ -117,6 +122,11 @@ export interface CapacitorDef extends PartBase {
   readonly style: 'ceramic' | 'electrolytic';
 }
 
+/** A coil of copper wire on a ferrite core, on two legs. `value` is in henries. */
+export interface InductorDef extends PartBase {
+  readonly kind: 'inductor';
+}
+
 /** An axial diode, anode then cathode (the band). */
 export interface DiodeDef extends PartBase {
   readonly kind: 'diode';
@@ -135,9 +145,13 @@ export interface PotDef extends PartBase {
   readonly kind: 'pot';
 }
 
-/** A TO-92 transistor, three legs in a row: emitter, base, collector (datasheet pins 1–3, flat face towards you). */
+/** A TO-92 transistor, three legs in a row (datasheet pins 1–3, flat face towards you). */
 export interface TransistorDef extends PartBase {
   readonly kind: 'transistor';
+  /** What each leg is: emitter, base and collector, or the other way round. */
+  readonly legs: 'EBC' | 'CBE';
+  /** What's printed on it. */
+  readonly marking?: string;
   readonly pnp: boolean;
   /** Forward current gain. */
   readonly beta: number;
@@ -148,6 +162,10 @@ export interface TransistorDef extends PartBase {
   /** Collector current it is rated for, amps. */
   readonly maxAmps: number;
 }
+
+/** Of a transistor's `legs`, in the order they're in: its emitter's, its base's and its collector's. */
+export const ebc = <T>(def: TransistorDef, legs: readonly T[]): [emitter: T, base: T, collector: T] =>
+  def.legs === 'EBC' ? [legs[0], legs[1], legs[2]] : [legs[2], legs[1], legs[0]];
 
 /** SPDT slide switch, three legs in a row: the middle one joins the first (state 0) or the last (state 1). */
 export interface SlideDef extends PartBase {
@@ -193,6 +211,16 @@ export interface NetworkDef extends PartBase {
  */
 export interface NanoDef extends PartBase {
   readonly kind: 'nano';
+  readonly pins: number;
+  readonly pinNames: readonly string[];
+}
+
+/**
+ * An Arduino Uno: a Nano's chip on a board that lies on the desk by itself, which is a board of the circuit as well
+ * (desk-boards.ts). Its pins are that board's sockets, so it's never in a breadboard's holes.
+ */
+export interface UnoDef extends PartBase {
+  readonly kind: 'uno';
   readonly pins: number;
   readonly pinNames: readonly string[];
 }
@@ -253,7 +281,11 @@ export interface ModuleDef extends PartBase {
   readonly apart?: number;
   /** It lies on the desk beside the board, plugged in by its lead, so it always faces off the edge nearer its pins. */
   readonly beside?: true;
+  /** Put on a power rail, its + goes in the + row and its − in the − row next to it: a battery. */
+  readonly rails?: true;
   readonly senses?: readonly Sense[];
+  /** What can be done to it from its card as well as on it: the name of its control, and what the button says. */
+  readonly does?: readonly (readonly [control: string, label: string])[];
   /** What the part's value sets, for one that has it: how fast it goes. */
   readonly speed?: Speed;
 }
@@ -294,6 +326,8 @@ export interface Sense {
   readonly usual: number;
   /** The slider goes up by so many times rather than by so much, as light does to the eye. `min` is over 0. */
   readonly byRatio?: true;
+  /** It has no ends to slide between, only a step on and a step back: a knob that goes round and round. */
+  readonly endless?: true;
   /** A few to choose from instead of a slider: whether anything's moving in front of it. */
   readonly choices?: readonly (readonly [number, string])[];
 }
@@ -407,6 +441,7 @@ export type PartDef =
   | ButtonDef
   | SwitchDef
   | CapacitorDef
+  | InductorDef
   | DiodeDef
   | PotDef
   | SlideDef
@@ -414,6 +449,7 @@ export type PartDef =
   | TransistorDef
   | DisplayDef
   | NanoDef
+  | UnoDef
   | BarGraphDef
   | NetworkDef
   | LcdDef
@@ -433,6 +469,9 @@ export const LED_VF: Readonly<Record<LedColor, number>> = { red: 1.64, yellow: 2
 /** Seven-segment pins (1–10) of segments a–g and the decimal point. The two common pins are 3 and 8. */
 export const SEGMENT_PINS: readonly number[] = [7, 6, 4, 2, 1, 9, 10, 5];
 export const SEGMENT_NAMES: readonly string[] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
+
+/** An Uno's sockets as its pins: the power and analog side from the USB end, then the digital side back to it. */
+export const UNO_PIN_NAMES: readonly string[] = UNO_SOCKETS.map((s) => s.name);
 
 /** Nano header pins 1–30, counted like a DIP from TX, at the end away from the USB socket. */
 export const NANO_PIN_NAMES: readonly string[] = [
@@ -580,6 +619,19 @@ function led(color: LedColor): LedDef {
     color,
   };
 }
+
+/** A battery on two leads: how full it is when the power comes on is set on its card. */
+const battery = (id: string, title: string, subtitle: string): ModuleDef => ({
+  kind: 'module',
+  id,
+  title,
+  subtitle,
+  pinNames: ['+', '−'],
+  ref: 'BT',
+  beside: true,
+  rails: true,
+  senses: [{ key: 'charge', label: 'Charge', unit: '%', min: 0, max: 100, step: 1, usual: 100 }],
+});
 
 /** The pins nearly every double op-amp and comparator has. */
 const DOUBLE_AMP = ['1OUT', '1IN−', '1IN+', 'V−', '2IN+', '2IN−', '2OUT', 'V+'];
@@ -954,6 +1006,13 @@ export const PART_LIST: readonly PartDef[] = [
   dip('TL072', 'TL072CP', 'Dual op-amp, JFET inputs', DOUBLE_AMP, 'analog'),
   dip('LM741', 'LM741CN', 'Op-amp', ['NULL', 'IN−', 'IN+', 'V−', 'NULL', 'OUT', 'V+', 'NC'], 'analog'),
   dip('LM393', 'LM393P', 'Dual comparator', DOUBLE_AMP, 'analog'),
+  dip(
+    'LM386',
+    'LM386N-1',
+    'Speaker amplifier',
+    ['GAIN', 'IN−', 'IN+', 'GND', 'VOUT', 'VS', 'BYPASS', 'GAIN'],
+    'analog',
+  ),
   dip('L293D', 'L293D', 'Motor driver, 2 motors both ways', [
     'EN1,2',
     '1A',
@@ -989,6 +1048,76 @@ export const PART_LIST: readonly PartDef[] = [
     'OUT3',
     'OUT2',
     'OUT1',
+  ]),
+  dip('CD4017', 'CD4017BE', 'Decade counter, 10 outputs', [
+    'Q5',
+    'Q1',
+    'Q0',
+    'Q2',
+    'Q6',
+    'Q7',
+    'Q3',
+    'VSS',
+    'Q8',
+    'Q4',
+    'Q9',
+    'CO',
+    'INH',
+    'CLK',
+    'RST',
+    'VDD',
+  ]),
+  dip('CD4026', 'CD4026BE', 'Decade counter, 7-segment outputs', [
+    'CLK',
+    'INH',
+    'DE IN',
+    'DE OUT',
+    'CO',
+    'f',
+    'g',
+    'VSS',
+    'd',
+    'a',
+    'e',
+    'b',
+    'c',
+    'UC',
+    'RST',
+    'VDD',
+  ]),
+  dip('CD4511', 'CD4511BE', 'BCD to 7-segment, with a latch', [
+    'B',
+    'C',
+    'LT',
+    'BL',
+    'LE',
+    'D',
+    'A',
+    'VSS',
+    'e',
+    'd',
+    'c',
+    'b',
+    'a',
+    'g',
+    'f',
+    'VDD',
+  ]),
+  dip('CD40106', 'CD40106BE', 'Hex Schmitt-trigger inverter', [
+    '1A',
+    '1Y',
+    '2A',
+    '2Y',
+    '3A',
+    '3Y',
+    'VSS',
+    '4Y',
+    '4A',
+    '5Y',
+    '5A',
+    '6Y',
+    '6A',
+    'VDD',
   ]),
   dip(
     '74LS189',
@@ -1040,7 +1169,52 @@ export const PART_LIST: readonly PartDef[] = [
   led('yellow'),
   led('blue'),
   led('white'),
-  { kind: 'resistor', id: 'resistor', title: 'Resistor', subtitle: '¼ W axial' },
+  {
+    kind: 'resistor',
+    id: 'resistor',
+    title: 'Resistor',
+    subtitle: '¼ W axial',
+    watts: 0.25,
+    length: 6.3,
+    radius: 1.25,
+  },
+  {
+    kind: 'resistor',
+    id: 'resistor-half',
+    title: '½ W resistor',
+    subtitle: '½ W axial',
+    watts: 0.5,
+    length: 8.8,
+    radius: 1.6,
+  },
+  {
+    kind: 'resistor',
+    id: 'resistor-1w',
+    title: '1 W resistor',
+    subtitle: '1 W axial',
+    watts: 1,
+    length: 11,
+    radius: 2.2,
+  },
+  {
+    kind: 'resistor',
+    id: 'resistor-2w',
+    title: '2 W resistor',
+    subtitle: '2 W axial',
+    watts: 2,
+    length: 15,
+    radius: 2.6,
+  },
+  {
+    kind: 'resistor',
+    id: 'resistor-5w',
+    title: '5 W resistor',
+    subtitle: '5 W, in cement',
+    watts: 5,
+    length: 21.5,
+    radius: 4.5,
+  },
+  { kind: 'inductor', id: 'inductor', title: 'Inductor', subtitle: 'Not polarised' },
   { kind: 'capacitor', id: 'cap-ceramic', title: 'Ceramic capacitor', subtitle: 'Not polarised', style: 'ceramic' },
   {
     kind: 'capacitor',
@@ -1085,6 +1259,7 @@ export const PART_LIST: readonly PartDef[] = [
     id: '2N3904',
     title: '2N3904',
     subtitle: 'NPN, 200 mA',
+    legs: 'EBC',
     pnp: false,
     beta: 150,
     betaR: 0.737,
@@ -1096,6 +1271,7 @@ export const PART_LIST: readonly PartDef[] = [
     id: '2N2222',
     title: '2N2222',
     subtitle: 'NPN, 600 mA',
+    legs: 'EBC',
     pnp: false,
     beta: 150,
     betaR: 6.09,
@@ -1107,11 +1283,53 @@ export const PART_LIST: readonly PartDef[] = [
     id: '2N3906',
     title: '2N3906',
     subtitle: 'PNP, 200 mA',
+    legs: 'EBC',
     pnp: true,
     beta: 120,
     betaR: 4.98,
     is: 1.41e-15,
     maxAmps: 0.2,
+  },
+  // These four from what their datasheets say they usually do: the gain, the volts on the base at 2 mA (10 mA for the
+  // S8050) and what's left across them when they're full on.
+  {
+    kind: 'transistor',
+    id: 'BC547',
+    title: 'BC547',
+    subtitle: 'NPN, 100 mA',
+    legs: 'CBE',
+    marking: 'BC547B',
+    pnp: false,
+    beta: 290,
+    betaR: 0.72,
+    is: 2.39e-14,
+    maxAmps: 0.1,
+  },
+  {
+    kind: 'transistor',
+    id: 'BC557',
+    title: 'BC557',
+    subtitle: 'PNP, 100 mA',
+    legs: 'CBE',
+    marking: 'BC557B',
+    pnp: true,
+    beta: 290,
+    betaR: 1.32,
+    is: 7.7e-14,
+    maxAmps: 0.1,
+  },
+  {
+    kind: 'transistor',
+    id: 'S8050',
+    title: 'S8050',
+    subtitle: 'NPN, 500 mA',
+    legs: 'EBC',
+    marking: 'S8050 D',
+    pnp: false,
+    beta: 245,
+    betaR: 2.5,
+    is: 1.46e-13,
+    maxAmps: 0.5,
   },
   { kind: 'power', id: 'power', title: 'Power module', subtitle: '5 V or 3.3 V per side' },
   { kind: 'button', id: 'button', title: 'Push button', subtitle: '6 mm tactile switch' },
@@ -1138,6 +1356,14 @@ export const PART_LIST: readonly PartDef[] = [
     pins: 9,
   },
   { kind: 'nano', id: 'nano', title: 'Arduino Nano', subtitle: 'ATmega328P', pins: 30, pinNames: NANO_PIN_NAMES },
+  {
+    kind: 'uno',
+    id: 'uno',
+    title: 'Arduino Uno',
+    subtitle: 'ATmega328P',
+    pins: UNO_PIN_NAMES.length,
+    pinNames: UNO_PIN_NAMES,
+  },
   {
     kind: 'lcd',
     id: 'lcd-1602',
@@ -1214,6 +1440,10 @@ export const PART_LIST: readonly PartDef[] = [
     ref: 'MT',
     beside: true,
   },
+  battery('battery-9v', '9 V battery', 'PP3, on a clip'),
+  battery('battery-2aa', '2 AA batteries', '3 V, in a holder'),
+  battery('battery-4aa', '4 AA batteries', '6 V, in a holder'),
+  battery('battery-coin', 'Coin cell', '3 V, CR2032 in a holder'),
   {
     kind: 'module',
     id: 'motor-dc',
@@ -1376,6 +1606,41 @@ export const PART_LIST: readonly PartDef[] = [
   },
   {
     kind: 'module',
+    id: 'sensor-lm35',
+    title: 'Temperature sensor',
+    subtitle: 'LM35, gives volts',
+    pinNames: ['+VS', 'VOUT', 'GND'],
+    senses: [{ key: 'temperature', label: 'Temperature', unit: '°C', min: 0, max: 100, step: 0.5, usual: 22 }],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-water',
+    title: 'Water level sensor',
+    subtitle: 'Gives more volts the deeper it is',
+    pinNames: ['S', '+', '−'],
+    beside: true,
+    senses: [{ key: 'water', label: 'Water', unit: 'mm', min: 0, max: 40, step: 1, usual: 20 }],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-soil',
+    title: 'Soil sensor',
+    subtitle: 'Capacitive, gives fewer volts the wetter it is',
+    pinNames: ['GND', 'VCC', 'AOUT'],
+    beside: true,
+    senses: [{ key: 'moisture', label: 'Moisture', unit: '%', min: 0, max: 100, step: 1, usual: 40 }],
+  },
+  {
+    kind: 'module',
+    id: 'tilt-switch',
+    title: 'Tilt switch',
+    subtitle: 'SW-520D, opens past 45°',
+    pinNames: ['1', '2'],
+    ref: 'S',
+    senses: [{ key: 'lean', label: 'Leaning', unit: '°', min: 0, max: 90, step: 1, usual: 0 }],
+  },
+  {
+    kind: 'module',
     id: 'sensor-thermistor',
     title: 'Thermistor',
     subtitle: '10 kΩ at 25 °C, less when warmer',
@@ -1393,6 +1658,20 @@ export const PART_LIST: readonly PartDef[] = [
     senses: [
       { key: 'light', label: 'Light', unit: 'lux', min: 0.1, max: 20_000, step: 0.1, usual: 200, byRatio: true },
     ],
+  },
+  {
+    kind: 'module',
+    id: 'sensor-sound',
+    title: 'Sound sensor',
+    subtitle: 'Microphone and comparator, KY-038',
+    pinNames: ['DO', '+', 'G', 'AO'],
+    beside: true,
+    senses: [
+      { key: 'sound', label: 'Sound', unit: 'dB', min: 30, max: 120, step: 1, usual: 40 },
+      // The 25 turns of a real one go on to 100 kΩ. Past these it's no use, as the microphone gets no volts.
+      { key: 'trimmer', label: 'Trimmer', unit: 'kΩ', min: 4, max: 16, step: 0.05, usual: 9.8 },
+    ],
+    does: [['clap', 'Clap']],
   },
   {
     kind: 'module',
@@ -1468,6 +1747,24 @@ export const PART_LIST: readonly PartDef[] = [
   },
   {
     kind: 'module',
+    id: 'pixels-ws2812-64',
+    title: 'LED panel',
+    subtitle: '64 colour LEDs, WS2812B',
+    pinNames: ['GND', 'DIN', 'VCC', 'DOUT'],
+    ref: 'D',
+    beside: true,
+  },
+  {
+    kind: 'module',
+    id: 'pixels-ws2812-30',
+    title: 'LED strip',
+    subtitle: '30 colour LEDs, WS2812B',
+    pinNames: ['GND', 'DIN', 'VCC', 'DOUT'],
+    ref: 'D',
+    beside: true,
+  },
+  {
+    kind: 'module',
     id: 'rgb-led',
     title: 'RGB LED',
     subtitle: 'Red, green and blue in one, common cathode',
@@ -1481,6 +1778,24 @@ export const PART_LIST: readonly PartDef[] = [
     subtitle: 'Red, green and blue in one, common anode',
     pinNames: ['R', '+', 'G', 'B'],
     ref: 'D',
+  },
+  {
+    kind: 'module',
+    id: 'digits-4-cc',
+    title: '4-digit display',
+    subtitle: 'Common cathode',
+    pinNames: ['e', 'd', 'dp', 'c', 'g', 'DIG4', 'b', 'DIG3', 'DIG2', 'f', 'a', 'DIG1'],
+    ref: 'DS',
+    across: { pins: 12, wide: true, legs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  },
+  {
+    kind: 'module',
+    id: 'digits-4-ca',
+    title: '4-digit display',
+    subtitle: 'Common anode',
+    pinNames: ['e', 'd', 'dp', 'c', 'g', 'DIG4', 'b', 'DIG3', 'DIG2', 'f', 'a', 'DIG1'],
+    ref: 'DS',
+    across: { pins: 12, wide: true, legs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
   },
   {
     kind: 'module',
@@ -1509,6 +1824,43 @@ export const PART_LIST: readonly PartDef[] = [
   },
   {
     kind: 'module',
+    id: 'encoder-ky040',
+    title: 'Rotary encoder',
+    subtitle: 'KY-040, turns without end, with a switch',
+    pinNames: ['CLK', 'DT', 'SW', '+', 'GND'],
+    ref: 'S',
+    beside: true,
+    senses: [
+      { key: 'turn', label: 'Turned', unit: 'clicks', min: -10000, max: 10000, step: 1, usual: 0, endless: true },
+    ],
+    does: [['knob', 'Press']],
+  },
+  {
+    kind: 'module',
+    id: 'rfid-rc522',
+    title: 'RFID reader',
+    subtitle: 'RC522, with a card and a key fob',
+    pinNames: ['3.3V', 'RST', 'GND', 'IRQ', 'MISO', 'MOSI', 'SCK', 'SDA'],
+    beside: true,
+    senses: [
+      {
+        key: 'held',
+        label: 'Held to it',
+        unit: '',
+        min: 0,
+        max: 2,
+        step: 1,
+        usual: 0,
+        choices: [
+          [0, 'Nothing'],
+          [1, 'Card'],
+          [2, 'Fob'],
+        ],
+      },
+    ],
+  },
+  {
+    kind: 'module',
     id: 'joystick-ky023',
     title: 'Joystick',
     subtitle: 'Two axes and a switch, KY-023',
@@ -1532,12 +1884,23 @@ export const PART_LIST: readonly PartDef[] = [
 
 export const PARTS: Readonly<Record<string, PartDef>> = Object.fromEntries(PART_LIST.map((p) => [p.id, p]));
 
+/** Lead there has to be past the ends of a resistor's body for it to bend down into its holes, both together, mm. */
+export const LEAD_BENDS = 1.3;
+/** The sizes a resistor comes in, smallest first. */
+export const RESISTOR_SIZES: readonly ResistorDef[] = PART_LIST.filter((p) => p.kind === 'resistor');
+
+// The values offered first. Any other can be typed (values.ts).
 export const RESISTOR_VALUES: readonly number[] = [220, 330, 470, 1000, 2200, 4700, 10000, 47000, 100000, 1000000];
-export const CERAMIC_VALUES: readonly number[] = [100e-12, 1e-9, 10e-9, 100e-9, 1e-6];
+export const CERAMIC_VALUES: readonly number[] = [
+  22e-12, 47e-12, 100e-12, 220e-12, 470e-12, 1e-9, 2.2e-9, 4.7e-9, 10e-9, 22e-9, 47e-9, 100e-9, 220e-9, 470e-9, 1e-6,
+];
 export const ELECTROLYTIC_VALUES: readonly number[] = [
   1e-6, 2.2e-6, 4.7e-6, 10e-6, 22e-6, 47e-6, 100e-6, 220e-6, 470e-6, 1000e-6,
 ];
-export const POT_VALUES: readonly number[] = [1000, 10000, 100000, 1000000];
+export const INDUCTOR_VALUES: readonly number[] = [
+  10e-6, 22e-6, 47e-6, 100e-6, 220e-6, 470e-6, 1e-3, 2.2e-3, 4.7e-3, 10e-3, 22e-3, 47e-3, 100e-3,
+];
+export const POT_VALUES: readonly number[] = [1000, 5000, 10000, 50000, 100000, 250000, 500000, 1000000];
 /** Resistor networks: LED current limiting, and pull-ups or pull-downs. */
 export const NETWORK_VALUES: readonly number[] = [220, 330, 470, 1000, 4700, 10000];
 
@@ -1550,6 +1913,8 @@ export function defaultValue(def: PartDef): number | undefined {
       return 470;
     case 'capacitor':
       return def.style === 'ceramic' ? 100e-9 : 1e-6;
+    case 'inductor':
+      return 10e-3;
     case 'pot':
       return 1000000;
     case 'network':
@@ -1567,10 +1932,12 @@ export function pinCount(def: PartDef): number {
     case 'led':
     case 'resistor':
     case 'capacitor':
+    case 'inductor':
     case 'diode':
       return 2;
     case 'dip':
     case 'nano':
+    case 'uno':
     case 'pico':
     case 'esp32':
     case 'network':
@@ -1647,16 +2014,18 @@ export function dipPinHoles(
 
 const BAND_NAMES = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'blue', 'violet', 'grey', 'white'];
 
+/** A value as two figures and how many zeros go after them: 22 and 3 for 22 000. */
+function twoFigures(value: number): [figures: number, zeros: number] {
+  const zeros = Math.floor(Math.log10(value) + 1e-9) - 1;
+  const figures = Math.round(value / 10 ** zeros);
+  return figures >= 100 ? [Math.round(figures / 10), zeros + 1] : [figures, zeros];
+}
+
 /** Four-band colour code: two digits, a multiplier, then gold for 5 % tolerance. */
 export function resistorBands(ohms: number): string[] {
-  let exp = Math.floor(Math.log10(ohms)) - 1;
-  let sig = Math.round(ohms / 10 ** exp);
-  if (sig >= 100) {
-    sig = Math.round(sig / 10);
-    exp += 1;
-  }
-  const multiplier = exp >= 0 ? BAND_NAMES[exp] : exp === -1 ? 'gold' : 'silver';
-  return [BAND_NAMES[Math.floor(sig / 10)], BAND_NAMES[sig % 10], multiplier, 'gold'];
+  const [figures, zeros] = twoFigures(ohms);
+  const multiplier = zeros >= 0 ? BAND_NAMES[zeros] : zeros === -1 ? 'gold' : 'silver';
+  return [BAND_NAMES[Math.floor(figures / 10)], BAND_NAMES[figures % 10], multiplier, 'gold'];
 }
 
 export function formatOhms(ohms: number): string {
@@ -1674,16 +2043,33 @@ export function formatFarads(farads: number): string {
   return `${trim(farads * 1e12)} pF`;
 }
 
-/** The three-digit code printed on a ceramic capacitor: 104 is 10 × 10⁴ pF = 0.1 µF. */
-/** A resistor network's three-digit value code: two figures and a count of zeros (102 is 1 kΩ). */
-export function ohmsCode(ohms: number): string {
-  const exp = Math.max(0, Math.floor(Math.log10(ohms) + 1e-9) - 1);
-  return `${Math.round(ohms / 10 ** exp)}${exp}`;
+/** What a resistor is sold for, as shops write it: ¼ W, 2 W. */
+export const formatWatts = (watts: number): string => `${watts === 0.25 ? '¼' : watts === 0.5 ? '½' : watts} W`;
+
+export function formatHenries(henries: number): string {
+  const trim = (v: number): string => String(Number(v.toPrecision(3)));
+  if (henries >= 0.9995) return `${trim(henries)} H`;
+  if (henries >= 0.9995e-3) return `${trim(henries * 1e3)} mH`;
+  return `${trim(henries * 1e6)} µH`;
 }
 
-export function capacitorCode(farads: number): string {
-  const pf = farads * 1e12;
-  if (pf < 10) return `${Math.round(pf)}`;
-  const exp = Math.floor(Math.log10(pf) + 1e-9) - 1;
-  return `${Math.round(pf / 10 ** exp)}${exp}`;
+/** Ohms of a coil's own wire: the more turns it takes, the longer and thinner that is. About as small ones are sold. */
+export const windingOhms = (henries: number): number => Number((3 * (henries / 1e-3) ** 0.65).toPrecision(2));
+
+/** What's printed on parts too small for more: two figures and a count of zeros, or under 10 an R for the point (4R7). */
+function printedCode(value: number): string {
+  const [figures, zeros] = twoFigures(value);
+  if (zeros >= 0) return `${figures}${zeros}`;
+  return String(Number((figures * 10 ** zeros).toPrecision(2)))
+    .replace(/^0?\./, 'R')
+    .replace('.', 'R');
 }
+
+/** A resistor network's value code: 102 is 1 kΩ. */
+export const ohmsCode = (ohms: number): string => printedCode(ohms);
+
+/** The code printed on a ceramic capacitor: 104 is 10 × 10⁴ pF = 0.1 µF. */
+export const capacitorCode = (farads: number): string => printedCode(farads * 1e12);
+
+/** The code printed on a coil: 103 is 10 × 10³ µH = 10 mH. */
+export const inductorCode = (henries: number): string => printedCode(henries * 1e6);

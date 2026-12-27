@@ -24,6 +24,7 @@ export const fromPico = (source: string): string =>
     .replace('Pin("LED"', 'Pin(25')
     .replace(/\bPin\(\d+/g, moved)
     .replace(/_pin=\d+/g, moved)
+    .replace(/\b(sck|mosi|miso|rst|cs)=\d+/g, moved)
     .replace(/for n in \([\d, ]+\)/g, moved)
     // It reads up to 1 V unless told.
     .replace(/\bADC\((\d+)\)/g, (_, n: string) => `ADC(${moved(n)}, atten=ADC.ATTN_11DB)`)

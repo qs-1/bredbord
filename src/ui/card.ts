@@ -6,7 +6,9 @@ import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import type { Id } from '../engine/circuit';
+import { nextValue, readValue, splitValue, UNITS, VALUE_EXAMPLE, type Unit } from '../engine/values';
 import { el, setText } from './dom';
+import { syncSelect } from './dropdowns';
 import { icon, pxSVG } from './px';
 import { readJson, writeJson } from '../app/settings';
 
@@ -16,6 +18,11 @@ export interface InspectorDeps {
   readonly sim: Simulation;
   readonly sync: SceneSync;
   toast(message: string, ms?: number): void;
+  /**
+   * The circuit is somebody else's, to play with and look at (src/play): what a hand does at a bench works, a switch
+   * or a knob or what a sensor feels, and what it's built of is only there to read.
+   */
+  readonly readOnly?: boolean;
   /** Opens the file picker for an EEPROM's image, or one for a Nano to program, to be loaded into part `id`. */
   pickFile(id: Id): void;
   /** Opens the Code panel on this part. */
@@ -24,6 +31,8 @@ export interface InspectorDeps {
   openPage(id: Id): void;
   /** Shows the dock's bus trace. */
   showBus(): void;
+  /** Cards open with their settings alone, what a part is folded away. */
+  brief?(): boolean;
 }
 
 /** Registers something to run on every refresh while its card is up (readings that change as the circuit runs). */
@@ -34,6 +43,28 @@ export type Live = (update: () => void) => void;
  * card while the circuit runs: every frame, they flicker too fast to read. Paused or stepped, they change at once.
  */
 export const READING_MS = 400;
+
+/**
+ * Brings such numbers up to date as the circuit changes: every so often, and once more after the last change. What a
+ * circuit settles at often comes right after the change before it, too soon to be shown, with nothing after it.
+ */
+export class Readings {
+  private at = -Infinity;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly update: () => void) {}
+
+  changed(atOnce: boolean): void {
+    clearTimeout(this.timer);
+    if (atOnce || performance.now() - this.at >= READING_MS) this.read();
+    if (!atOnce) this.timer = setTimeout(() => this.read(), READING_MS);
+  }
+
+  private read(): void {
+    this.at = performance.now();
+    this.update();
+  }
+}
 
 /** A reading to three figures, in the size of unit that suits it: 12.3 mA, 5.00 V, 410 µA. */
 export function formatAmount(amount: number, unit: 'V' | 'A' | 'W'): string {
@@ -60,6 +91,7 @@ export class Card {
     readonly live: Live,
     /** Like `live`, for numbers that change all the time: brought up to date a few times a second while it runs. */
     readonly slow: Live = live,
+    readonly readOnly = false,
   ) {}
 
   row(label: string | HTMLElement, control: HTMLElement | string, into: HTMLElement = this.body): HTMLElement {
@@ -69,6 +101,11 @@ export class Card {
     row.append(typeof control === 'string' ? el('span', 'val', control) : control);
     into.append(row);
     return row;
+  }
+
+  /** A row that changes what the circuit is built of; where that can't be changed, `now` says what it is. */
+  setting(label: string, now: string, control: () => HTMLElement): void {
+    this.row(label, this.readOnly ? now : control());
   }
 
   note(text: string, into: HTMLElement = this.body): HTMLElement {
@@ -181,6 +218,84 @@ export function valueSelect(
     pick,
     label,
   );
+}
+
+/**
+ * A box to type a value in as it's printed (4k7, 22n), with its unit beside it. The up and down keys go
+ * through the values that are sold. `leave`: it was left without a new value.
+ */
+export function valueField(
+  unit: Unit,
+  current: number,
+  pick: (v: number) => void,
+  label: string,
+  leave?: () => void,
+): { pair: HTMLElement; input: HTMLInputElement } {
+  const pair = el('div', 'pair');
+  const input = el('input', 'inp');
+  const { n, scale } = splitValue(current, unit);
+  input.value = String(n);
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.setAttribute('aria-label', label);
+  input.dataset.tip = `Type it as it’s printed, like ${VALUE_EXAMPLE[unit]}`;
+  const units = select(UNITS[unit], scale, () => commit(), 'Unit');
+  const show = (v: number): void => {
+    const at = splitValue(v, unit);
+    input.value = String(at.n);
+    units.value = String(at.scale);
+    syncSelect(units);
+  };
+  const written = (): string => `${input.value} ${units.value}`;
+  const before = written();
+  const commit = (): void => {
+    const v = written() === before ? null : readValue(input.value, unit, Number(units.value));
+    // Written its own way first: the same value again changes nothing, so nothing else would.
+    if (v !== null) return (show(v), pick(v));
+    show(current);
+    leave?.();
+  };
+  // Going from the number to its unit isn't leaving: the two are one value.
+  pair.addEventListener('focusout', (e) => {
+    const to = e.relatedTarget as Element | null;
+    if (!pair.contains(to) && !to?.closest('.ddm')) commit();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') show(current);
+    if (e.key === 'Enter' || e.key === 'Escape') input.blur();
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const from = readValue(input.value, unit, Number(units.value)) ?? current;
+    show(nextValue(from, e.key === 'ArrowUp' ? 1 : -1, unit));
+  });
+  pair.append(input, units);
+  return { pair, input };
+}
+
+/** A dropdown of the usual values, with "Other…" for typing any. */
+export function valueOrOther(
+  values: readonly number[],
+  current: number,
+  format: (v: number) => string,
+  unit: Unit,
+  pick: (v: number) => void,
+  label: string,
+): HTMLElement {
+  const box = el('div', 'value');
+  const list = values.includes(current) ? values : [...values, current].sort((a, b) => a - b);
+  const other = -1;
+  const usual = (): void => {
+    const s = select([...list.map((v) => [v, format(v)] as const), [other, 'Other…'] as const], current, choose, label);
+    box.replaceChildren(s);
+  };
+  const choose = (v: number): void => {
+    if (v !== other) return pick(v);
+    const { pair, input } = valueField(unit, current, pick, label, usual);
+    box.replaceChildren(pair);
+    input.select();
+  };
+  usual();
+  return box;
 }
 
 /** A square checkbox with its label. */

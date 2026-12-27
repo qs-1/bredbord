@@ -167,6 +167,42 @@ describe('the stepped solver', () => {
     }
   });
 
+  it('adds up what goes through a resistance, wherever it’s stopped and once it rests', () => {
+    // 5 V and 100 Ω into 10 mH.
+    const s = new Stepped(1, [0, 5]);
+    const r = s.meter(s.conductance(2, 0, 1 / 100));
+    s.coilsOn([{ a: 0, b: 1, henries: 0.01, ohms: 0 }]);
+    s.begin(0);
+    const by = (t: number): number => 0.05 * (t - 1e-4 * (1 - Math.exp(-t / 1e-4)));
+    for (let k = 1; k <= 100; k++) {
+      const t = k * 7.3e-6;
+      while (s.front < t) s.ahead(s.front);
+      s.read(t);
+      if (k > 10) within(s.carried[r], by(t), 0.01);
+      // It goes on from there afresh, as when something round it switches.
+      if (k % 3 === 0) s.disturb(t);
+    }
+    while (!s.resting && s.front < 1) s.ahead(s.front);
+    expect(s.resting).toBe(true);
+    s.read(1000);
+    within(s.carried[r], by(1000), 1e-4);
+  });
+
+  it('stays at the same moment however often something changes in it', () => {
+    // 5 V and 1 Ω into 330 nF, looked at again as often as a part that settles may.
+    const s = new Stepped(1, [0, 5]);
+    const g = s.conductance(2, 0, 1);
+    s.capacitor(0, 1, 330e-9);
+    s.begin(0);
+    for (let k = 0; k < 400; k++) {
+      s.setConductance(g, k % 2 ? 1 : 0.99);
+      s.disturb(0);
+    }
+    expect(s.front).toBe(0);
+    s.read(0);
+    expect(s.volts[0]).toBeLessThan(0.1);
+  });
+
   it('lets a coil and a capacitor ring on', () => {
     // 1 kHz: 25.33 mH and 1 µF, charged to 1 V, with next to nothing to lose it in.
     const s = new Stepped(1, [0]);

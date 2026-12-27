@@ -4,6 +4,7 @@
 import type { PartDoc } from '../circuit';
 import { Cpu65, FLAG } from './cpu65';
 import { L293D_MODEL, ULN2003A_MODEL } from './drivers';
+import { LM386_MODEL } from './lm386';
 import { OPAMP_MODELS, type Amplifiers } from './opamps';
 import type { I2cTarget } from './i2c';
 import type { LcdState } from './lcd';
@@ -18,14 +19,15 @@ import { W65C51_MODEL } from './w65c51';
 export type Bit = 0 | 1;
 /** What an output pin is doing: driving low, driving high, or letting go (high impedance). */
 export type Drive = Bit | null;
-export type Family = 'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040' | 'ESP32' | 'ANALOG';
+export type Family =
+  'LS' | 'HC' | 'CMOS' | 'NE555' | 'AVR' | 'C02' | 'RP2040' | 'ESP32' | 'CD4000' | 'CD4511' | 'ANALOG';
 
 export interface FamilyTraits {
   /** High output level for a given supply voltage, and its source resistance. */
   voh: (vcc: number) => number;
-  roh: number;
+  roh: (vcc: number) => number;
   vol: number;
-  rol: number;
+  rol: (vcc: number) => number;
   /**
    * Bipolar TTL inputs: source ~0.4 mA when pulled low (g = 1/4kΩ to 1.6 V).
    * Above 1.6 V the junction is reverse-biased, so only a tiny leak current flows.
@@ -42,17 +44,17 @@ export interface FamilyTraits {
   supply: { min: number; off: number };
 }
 
-/** Inputs that switch at the same voltage whatever the supply (TTL, and parts made to be driven by it). */
-const at = (volts: number) => (): number => volts;
+/** The same whatever the supply: where the inputs of TTL switch, and of parts made to be driven by it. */
+const at = (value: number) => (): number => value;
 /** CMOS inputs, which switch at about half the supply. */
 const half = (vcc: number): number => vcc / 2;
 
 export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   LS: {
     voh: (vcc) => vcc - 1.4,
-    roh: 110,
+    roh: at(110),
     vol: 0.12,
-    rol: 25,
+    rol: at(25),
     input: { volts: 1.6, g: 1 / 4000, leak: 1 / 200000 },
     threshold: at(1.3),
     pull: 20000,
@@ -60,9 +62,9 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   },
   HC: {
     voh: (vcc) => vcc,
-    roh: 45,
+    roh: at(45),
     vol: 0,
-    rol: 30,
+    rol: at(30),
     input: null,
     threshold: half,
     pull: 20000,
@@ -71,9 +73,9 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   // The memories: 5 V parts with inputs a 74LS can drive.
   CMOS: {
     voh: (vcc) => vcc,
-    roh: 100,
+    roh: at(100),
     vol: 0,
-    rol: 50,
+    rol: at(50),
     input: null,
     threshold: at(1.4),
     pull: 20000,
@@ -81,9 +83,9 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   },
   NE555: {
     voh: (vcc) => vcc - 1.7,
-    roh: 12,
+    roh: at(12),
     vol: 0.1,
-    rol: 8,
+    rol: at(8),
     input: null,
     threshold: half,
     pull: 20000,
@@ -92,9 +94,9 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   // The ATmega328P at a Nano's 16 MHz.
   AVR: {
     voh: (vcc) => vcc,
-    roh: 25,
+    roh: at(25),
     vol: 0,
-    rol: 25,
+    rol: at(25),
     input: null,
     threshold: half,
     pull: 35000,
@@ -103,9 +105,9 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   // The W65C02S: rail to rail, with outputs a little weaker than an HC gate's.
   C02: {
     voh: (vcc) => vcc,
-    roh: 60,
+    roh: at(60),
     vol: 0,
-    rol: 40,
+    rol: at(40),
     input: null,
     threshold: half,
     pull: 20000,
@@ -114,9 +116,9 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   // The RP2040's pads run from the Pico's own 3.3 V: 4 mA drive, 50 kΩ pulls.
   RP2040: {
     voh: () => 3.3,
-    roh: 75,
+    roh: at(75),
     vol: 0,
-    rol: 60,
+    rol: at(60),
     input: null,
     threshold: at(1.65),
     pull: 50000,
@@ -125,20 +127,43 @@ export const FAMILIES: Readonly<Record<Family, FamilyTraits>> = {
   // The ESP32's pads, on 3.3 V as well: 20 mA drive unless a program asks for another, 45 kΩ pulls.
   ESP32: {
     voh: () => 3.3,
-    roh: 33,
+    roh: at(33),
     vol: 0,
-    rol: 25,
+    rol: at(25),
     input: null,
     threshold: at(1.65),
     pull: 45000,
     supply: { min: 3, off: 2.43 },
   },
+  // The CD4000 chips, which work from 3 V to 18. Their outputs are weak, the more so the less supply they get: each is
+  // a transistor that by itself holds an LED to about 4 mA at 5 V and 18 at 10.
+  CD4000: {
+    voh: (vcc) => vcc,
+    roh: (vcc) => 200 + 2400 / vcc,
+    vol: 0,
+    rol: (vcc) => 200 + 3000 / vcc,
+    input: null,
+    threshold: half,
+    pull: 20000,
+    supply: { min: 3, off: 3 },
+  },
+  // The one of them made to light displays: a bipolar transistor gives its outputs 25 mA.
+  CD4511: {
+    voh: (vcc) => vcc - 0.45,
+    roh: at(40),
+    vol: 0,
+    rol: (vcc) => 200 + 3000 / vcc,
+    input: null,
+    threshold: half,
+    pull: 20000,
+    supply: { min: 3, off: 3 },
+  },
   // Op-amps and comparators, which have no levels: only their supply counts here (see opamps.ts).
   ANALOG: {
     voh: (vcc) => vcc,
-    roh: 100,
+    roh: at(100),
     vol: 0,
-    rol: 100,
+    rol: at(100),
     input: null,
     threshold: half,
     pull: 20000,
@@ -200,6 +225,10 @@ export interface ChipIO {
   join?(k: number, siemens: number, volts?: number): void;
   /** The current through link `k`, amps, from its first pin to its second. */
   amps?(k: number): number;
+  /** The charge that has gone through it so far, coulombs, if it's one of its model's `counts`. */
+  carried?(k: number): number;
+  /** The least and the most amps there have been in such a one since it was last told to start `over`. */
+  swing?(k: number, over?: boolean): { low: number; high: number };
   /** What the output of amplifier `k` of its model's `amplifiers` gives once capacitors have charged, amps; below 0 it takes. */
   gives?(k: number): number;
   /** Whether a button on the part itself (a keypad's key) is being pressed, by its name (see ModuleModel.controls). */
@@ -320,6 +349,8 @@ export interface BusReader {
   select: number;
   /** The other pins that say what its words mean: a screen's RES and DC, in that order. */
   also?: readonly number[];
+  /** Where it answers as it's told, a bit for a bit (MISO): only for a microcontroller that waits for that. */
+  answer?: number;
 }
 
 /**
@@ -335,9 +366,11 @@ export interface BusLink {
   /**
    * A serial byte; or an I2S sample, `channel` 0 left, 1 right, MSB at bit 31; or the level a wire has gone to. `at`
    * is when it was sent, in circuit seconds: a run of words between two changes on the chip's other pins can come at
-   * once.
+   * once. What comes back is the byte that came the other way, from a part that has one.
    */
-  deliver(value: number, channel: number, bits: number, at: number): void;
+  deliver(value: number, channel: number, bits: number, at: number): number | void;
+  /** The pin that byte would have come in on. */
+  answer?: number;
   /** A 'wire' to nowhere: `data` has nothing on it, and what's delivered is only counted. */
   bare?: boolean;
   /**
@@ -397,17 +430,25 @@ export interface SketchRun {
   serial: string;
   /** How far through its job it is, 0–1, if it has one. */
   progress?: number;
-  /** Circuit time its TX light stays on until. */
+  /** Circuit time its TX light stays on until, and its RX light. */
   txUntil: number;
+  rxUntil?: number;
   /** The pins it has read with nothing holding them. */
   readonly open: OpenReads;
 }
+
+/**
+ * How long a byte keeps an Arduino's TX or RX light on, seconds: longer than a real one's does, or one byte could come
+ * and go between two pictures of the desk.
+ */
+export const LIGHT_TIME = 0.04;
 
 /** A compiled AVR program attached to a clocked chip. */
 export interface AvrRun {
   key: string;
   serial: string;
   txUntil: number;
+  rxUntil?: number;
   readonly open: OpenReads;
   progress?: number;
   /** How long until it next does something, seconds. */
@@ -418,6 +459,15 @@ export interface AvrRun {
   type(text: string): void;
 }
 
+/** Some of a chip's outputs: what those that are high may give between them, or those that are low may take. */
+export interface Together {
+  pins: readonly number[];
+  level: Bit;
+  amps: number;
+  /** Which they are, in words. */
+  called: string;
+}
+
 export interface ChipModel {
   family: Family;
   vcc: number;
@@ -426,7 +476,9 @@ export interface ChipModel {
   inputs: readonly number[];
   /** Pins that can drive, including tri-state and open-collector ones. */
   outputs: readonly number[];
-  /** Fixed internal pulls while powered, like the 555's divider on its control pin. */
+  /** Pins that get their current from the same place in it, and the most they may give or take together, amps. */
+  together?: readonly Together[];
+  /** Fixed pulls while powered, inside it or on its board, like the 555's divider on its control pin. */
   bias?: readonly { pin: number; volts: (vcc: number) => number; g: number }[];
   /**
    * For inputs read as voltages: where (volts above the chip's ground) the pin starts doing
@@ -437,10 +489,10 @@ export interface ChipModel {
   crossings?(pin: number, s: ChipState): readonly number[];
   /**
    * Schmitt-trigger inputs: an input reads high once it climbs above `rise` and low once it falls
-   * below `fall` (volts above the chip's ground), and holds its last reading in between. A floating
-   * input reads high.
+   * below `fall` (volts above the chip's ground, or parts of the supply if they're `ofSupply`), and holds
+   * its last reading in between. A floating input of a TTL chip reads high.
    */
-  schmitt?: { rise: number; fall: number };
+  schmitt?: { rise: number; fall: number; ofSupply?: true };
   eval(io: ChipIO, s: ChipState): void;
   /** Fresh state at power-up. */
   init?(): Partial<ChipState>;
@@ -450,12 +502,18 @@ export interface ChipModel {
   eeprom?: number;
   /** Does things by itself as time passes (a microcontroller): `state.wake` says when next. */
   clocked?: boolean;
+  /** The output that a little light on a microcontroller's board follows. */
+  lamp?: number;
   /** A CPU: which pins to log in the bus trace panel. */
   bus?: BusTap;
   /** The least supply it works from, volts, if that isn't its family's (see `supplyOf`). */
   minVcc?: number;
   /** And the most it stands. */
   maxVcc?: number;
+  /** What it uses itself, amps, if that isn't what its family does. */
+  idle?: number;
+  /** Points of the circuit inside it that are on no pin of its own: as pins, they're numbered on from its last. */
+  within?: number;
   /** The op-amps or comparators in it. The circuit works them itself, so their pins aren't `inputs` it reads. */
   amplifiers?: Amplifiers;
   /**
@@ -463,7 +521,7 @@ export interface ChipModel {
    * handed words through `word` instead of following edges in `eval` (which it still does otherwise).
    */
   reads?: BusReader;
-  word?(io: ChipIO, s: ChipState, value: number, channel: number, bits: number, at: number): void;
+  word?(io: ChipIO, s: ChipState, value: number, channel: number, bits: number, at: number): number | void;
   /** A screen's state, from a microcontroller that has run its controller for it (see BusLink.screen). */
   show?(s: ChipState, tft: TftState): void;
   /**
@@ -472,11 +530,15 @@ export interface ChipModel {
    * `inputs` moves.
    */
   passive?: boolean;
+  /** It gives power itself, so its `joins` are nothing a meter can measure and no way round for a wire: a battery. */
+  powers?: boolean;
   /**
    * Links between two of its pins that current flows through, set with `io.join`: a relay's contacts, a motor's
    * winding, a resistance that follows the light. Without power they're open, or as `rest` leaves them.
    */
   joins?: readonly (readonly [number, number])[];
+  /** Which of its `joins`, by number, it's told the charge through: none that only go one way. */
+  counts?: readonly number[];
   /** The two pins it makes a sound of the voltage across, for a module whose `sound` is an `Ear`. */
   hears?: readonly [number, number];
   /**
@@ -494,6 +556,8 @@ export interface ChipModel {
   i2c?: { sda: number; scl: number; port(s: ChipState): I2cTarget };
   /** A microcontroller that can hand such a bus over (it's given `io.links` and `io.i2c`). */
   taps?: boolean;
+  /** Whether it takes what comes back for each byte of that (see `BusReader.answer`). */
+  waits?: boolean;
   /** Pins it can keep to itself when they change very fast with nothing on them: it's given links for those too. */
   bares?: readonly number[];
   /** Its buses go too fast to follow, so they're handed over even while somebody looks at them. */
@@ -592,11 +656,15 @@ function triple(
   };
 }
 
+/** The segments that light, a–g, as bits from a up. */
+const segments = (shapes: readonly string[]): readonly number[] =>
+  shapes.map((lit) => [...lit].reduce((mask, seg) => mask | (1 << (seg.charCodeAt(0) - 97)), 0));
+
 /**
  * 74LS47 segment patterns for BCD 0–15 as the segments that light (a–g). Its 6 and 9 have no tails (TI's
  * 74LS247 is the one that draws them), and 10–15 are the chip's odd shapes.
  */
-const SEGMENTS_47 = [
+const SEGMENTS_47 = segments([
   'abcdef',
   'bc',
   'abdeg',
@@ -613,9 +681,32 @@ const SEGMENTS_47 = [
   'adfg',
   'defg',
   '',
-].map((lit) => [...lit].reduce((mask, seg) => mask | (1 << (seg.charCodeAt(0) - 97)), 0));
-/** 74LS47 output pins for segments a–g. */
+]);
+/** 74LS47 output pins for segments a–g; a CD4511 has the same. */
 const SEGMENT_PINS_47 = [13, 12, 11, 10, 9, 15, 14] as const;
+/** A CD4026's 0–9, whose 6 and 9 do have tails, and its output pins for them. */
+const SEGMENTS_4026 = segments([
+  'abcdef',
+  'bc',
+  'abdeg',
+  'abcdg',
+  'bcfg',
+  'acdfg',
+  'acdefg',
+  'abc',
+  'abcdefg',
+  'abcdfg',
+]);
+const SEGMENT_PINS_4026 = [10, 12, 13, 9, 11, 6, 7] as const;
+
+/**
+ * Whether a CD4000 counter counts now: its clock goes high while its inhibit is low. Inside, the two meet in a gate, so
+ * the inhibit going low while the clock is high does it too.
+ */
+function counts(io: ChipIO, clock: number, inhibit: number): boolean {
+  const was = (pin: number): number => (io.rose(pin) ? 0 : io.fell(pin) ? 1 : io.get(pin));
+  return !!io.get(clock) && !io.get(inhibit) && !(was(clock) && !was(inhibit));
+}
 
 const STANDARD_GATES = [
   [1, 2, 3],
@@ -657,7 +748,7 @@ const BUFFERS = [
  */
 export interface GateLayout {
   gate: 'and' | 'nand' | 'or' | 'nor' | 'xor' | 'not' | 'buffer' | 'amp';
-  /** Inputs with hysteresis (the 74LS14). */
+  /** Inputs with hysteresis (the 74LS14 and the CD40106). */
   schmitt?: boolean;
   gates: readonly { inputs: readonly number[]; output: number; enable?: number }[];
 }
@@ -678,6 +769,7 @@ export const GATE_LAYOUTS: Readonly<Record<string, GateLayout>> = {
   '74LS27': { gate: 'nor', gates: three },
   '74LS04': { gate: 'not', gates: inverters },
   '74LS14': { gate: 'not', schmitt: true, gates: inverters },
+  CD40106: { gate: 'not', schmitt: true, gates: inverters },
   '74LS125': { gate: 'buffer', gates: BUFFERS.map(([g, a, y]) => ({ inputs: [a], output: y, enable: g })) },
   ...Object.fromEntries(
     Object.entries(OPAMP_MODELS).map(([id, { amplifiers }]): [string, GateLayout] => [
@@ -685,6 +777,7 @@ export const GATE_LAYOUTS: Readonly<Record<string, GateLayout>> = {
       { gate: 'amp', gates: amplifiers!.units.map(({ plus, minus, out }) => ({ inputs: [minus, plus], output: out })) },
     ]),
   ),
+  LM386: { gate: 'amp', gates: [{ inputs: [2, 3], output: 5 }] },
 };
 
 const hexInverter: ChipModel = {
@@ -1087,6 +1180,58 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
     },
   },
 
+  // Six inverters like the 74LS14's, from 3 V to 18: they switch up at about 0.59 of the supply and down at 0.39.
+  CD40106: { ...hexInverter, family: 'CD4000', schmitt: { rise: 0.587, fall: 0.388, ofSupply: true } },
+
+  // Decade counter with an output for each count: one of the ten is high at a time. RESET high takes it to 0 at once.
+  // CARRY is high for 0–4 and low for 5–9, so it clocks the next one as this one starts over.
+  CD4017: {
+    family: 'CD4000',
+    vcc: 16,
+    gnd: 8,
+    inputs: [13, 14, 15],
+    outputs: [3, 2, 4, 7, 10, 1, 5, 6, 9, 11, 12],
+    eval(io, s) {
+      if (io.get(15)) s.q = 0;
+      else if (counts(io, 14, 13)) s.q = (s.q + 1) % 10;
+      put(io, [3, 2, 4, 7, 10, 1, 5, 6, 9, 11], 1 << s.q);
+      io.set(12, s.q < 5 ? 1 : 0);
+    },
+  },
+
+  // The same counter with the segments of a digit for outputs, high to light. DISPLAY ENABLE low turns those off and
+  // is passed on; the carry and the second c, which is low only for a 2, go on regardless.
+  CD4026: {
+    family: 'CD4000',
+    vcc: 16,
+    gnd: 8,
+    inputs: [1, 2, 3, 15],
+    outputs: [...SEGMENT_PINS_4026, 4, 5, 14],
+    eval(io, s) {
+      if (io.get(15)) s.q = 0;
+      else if (counts(io, 1, 2)) s.q = (s.q + 1) % 10;
+      put(io, SEGMENT_PINS_4026, io.get(3) ? SEGMENTS_4026[s.q] : 0);
+      io.set(4, io.get(3));
+      io.set(5, s.q < 5 ? 1 : 0);
+      io.set(14, s.q === 2 ? 0 : 1);
+    },
+  },
+
+  // BCD to 7-segment decoder that keeps its number, its outputs high to light: it follows its inputs while LE is low
+  // and holds the last while it's high. LT low lights everything; otherwise BL low blanks it, as does a number over 9.
+  CD4511: {
+    family: 'CD4511',
+    vcc: 16,
+    gnd: 8,
+    inputs: [7, 1, 2, 6, 3, 4, 5],
+    outputs: SEGMENT_PINS_47,
+    eval(io, s) {
+      if (!io.get(5)) s.latch = bits(io, [7, 1, 2, 6]);
+      const lit = !io.get(3) ? 127 : !io.get(4) || s.latch > 9 ? 0 : SEGMENTS_47[s.latch];
+      put(io, SEGMENT_PINS_47, lit);
+    },
+  },
+
   // 2K × 8 EEPROM: reads while CE and OE are low; a WE pulse (with CE low) writes the data pins.
   '28C16': {
     family: 'CMOS',
@@ -1189,5 +1334,6 @@ export const CHIP_MODELS: Readonly<Record<string, ChipModel>> = {
 
   L293D: L293D_MODEL,
   ...OPAMP_MODELS,
+  LM386: LM386_MODEL,
   ULN2003A: ULN2003A_MODEL,
 };

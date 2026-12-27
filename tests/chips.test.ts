@@ -166,8 +166,8 @@ describe('Logic chips', () => {
       const g2 = ls.input!.g;
       return { v: (vout * g1 + ls.input!.volts * g2) / (g1 + g2), r: 1 / (g1 + g2) };
     };
-    const high = source(ls.voh(5), ls.roh);
-    const low = source(ls.vol, ls.rol);
+    const high = source(ls.voh(5), ls.roh(5));
+    const low = source(ls.vol, ls.rol(5));
     const charge = high.r * C * Math.log((high.v - 0.8) / (high.v - 1.6));
     const discharge = low.r * C * Math.log((1.6 - low.v) / (0.8 - low.v));
     expect(measured).toBeGreaterThan((charge + discharge) * 0.95);

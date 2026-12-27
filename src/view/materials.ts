@@ -166,15 +166,16 @@ const tubes = new Map<WireColor, THREE.MeshStandardMaterial>();
 export function wireMaterial(color: WireColor, ribbon: boolean): THREE.MeshStandardMaterial {
   const cache = ribbon ? ribbons : tubes;
   let m = cache.get(color);
-  if (!m) {
-    m = new THREE.MeshStandardMaterial({ color: WIRE_HEX[color], roughness: 0.42, metalness: 0 });
-    if (ribbon) asRibbon(m);
-    else {
-      m.onBeforeCompile = shaded;
-      m.customProgramCacheKey = () => 'wire-tube';
-    }
-    cache.set(color, m);
-  }
+  if (!m) cache.set(color, (m = newWireMaterial(WIRE_HEX[color], ribbon)));
+  return m;
+}
+
+/** The same for a material of its own. */
+export function newWireMaterial(hex: number, ribbon: boolean): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.42, metalness: 0 });
+  if (ribbon) return asRibbon(m);
+  m.onBeforeCompile = shaded;
+  m.customProgramCacheKey = () => 'wire-tube';
   return m;
 }
 

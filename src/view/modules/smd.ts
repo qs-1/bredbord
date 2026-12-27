@@ -49,14 +49,23 @@ const fill = (g: Pen, color: string, x: number, z: number, w: number, d: number)
 };
 
 /** Lettering in mm, its middle at x, z. Set large and shrunk, as text of a pixel or two isn't laid out well. */
-export function letters(g: Pen, words: string, x: number, z: number, size: number, color = SILK, turn = 0): void {
+export function letters(
+  g: Pen,
+  words: string,
+  x: number,
+  z: number,
+  size: number,
+  color = SILK,
+  turn = 0,
+  from: CanvasTextAlign = 'center',
+): void {
   const big = 40;
   g.save();
   g.translate(x, z);
   g.rotate(turn);
   g.scale(size / big, size / big);
   g.fillStyle = color;
-  g.textAlign = 'center';
+  g.textAlign = from;
   g.textBaseline = 'middle';
   g.font = canvasFont('label', 600, 1.35 * big);
   g.fillText(words, 0, 0.04 * big);
@@ -125,9 +134,17 @@ export const row = (n: number): number[] => Array.from({ length: n }, (_, i) => 
 /** A square chip with its contacts under its edges, on the pads that show round it. */
 export function flatChip(
   [x, z, turn]: At,
-  o: { size: number; height: number; pitch: number; sides: number; pads: number; marks: readonly string[] },
+  o: {
+    size: number;
+    height: number;
+    pitch: number;
+    sides: number;
+    pads: number;
+    marks: readonly string[];
+    mark?: number;
+  },
 ): Smd {
-  const { size, height, pitch, sides, pads, marks } = o;
+  const { size, height, pitch, sides, pads, marks, mark = 0.56 } = o;
   const each = [0, 1, 2, 3].flatMap((k) => row(sides).map((i) => [k, i * pitch] as const));
   const out = size / 2 + pads / 2 - 0.1;
   return {
@@ -140,21 +157,61 @@ export function flatChip(
       g.beginPath();
       g.arc(-size / 2 + 0.55, -size / 2 + 0.55, 0.2, 0, Math.PI * 2);
       g.fill();
-      marks.forEach((line, i) => letters(g, line, 0, (i - (marks.length - 1) / 2) * 0.86, 0.56, '#a9abb0'));
+      marks.forEach((line, i) => letters(g, line, 0, (i - (marks.length - 1) / 2) * mark * 1.54, mark, '#a9abb0'));
     },
     build(put) {
       put.body(EPOXY, block(size, height, size, 0, height / 2, 0, 0.08));
       put.face(size - 0.16, size - 0.16, height);
       put.metal(
-        ...each.map(([k, at]) => block(0.27, 0.16, pads + 0.2, at, 0.08, out).rotateY((k * Math.PI) / 2)),
-        ...each.map(([k, at]) => block(0.25, height * 0.45, 0.1, at, height * 0.23, size / 2).rotateY(k * HALF_TURN)),
+        ...each.map(([k, at]) => block(pitch * 0.54, 0.16, pads + 0.2, at, 0.08, out).rotateY((k * Math.PI) / 2)),
+        ...each.map(([k, at]) =>
+          block(pitch * 0.5, height * 0.45, 0.1, at, height * 0.23, size / 2).rotateY(k * HALF_TURN),
+        ),
+      );
+    },
+  };
+}
+
+/** A regulator: three legs along its front and a wide tab at its back. `marks` are what's on it. */
+export function sot223([x, z, turn]: At, marks: readonly [string, string]): Smd {
+  const [length, width, height] = [6.5, 3.5, 1.7];
+  return {
+    x,
+    z,
+    turn,
+    print(g) {
+      for (const i of row(3)) fill(g, PAD, i * 2.3, 2.95, 1.2, 1.9);
+      fill(g, PAD, 0, -2.95, 3.5, 1.9);
+      fill(g, '#242528', 0, 0, length, width);
+      letters(g, marks[0], 0, -0.6, 0.95, '#a9abb0');
+      letters(g, marks[1], 0, 0.75, 0.85, '#8d8f94');
+    },
+    build(put) {
+      put.body(EPOXY, block(length, height, width, 0, height / 2 + 0.05, 0, 0.14));
+      put.face(length - 0.26, width - 0.26, height + 0.05);
+      put.metal(
+        ...row(3).flatMap((i) => [
+          block(0.75, 0.28, 0.9, i * 2.3, 0.75, 1.95),
+          block(0.75, 0.8, 0.26, i * 2.3, 0.4, 2.35),
+          block(0.75, 0.22, 1.2, i * 2.3, 0.11, 2.95),
+        ]),
+        block(3, 0.28, 0.9, 0, 0.75, -1.95),
+        block(3, 0.8, 0.26, 0, 0.4, -2.35),
+        block(3, 0.22, 1.2, 0, 0.11, -2.95),
       );
     },
   };
 }
 
 /** Lengths and widths by their usual names, which are in hundredths of an inch. */
-const SIZES = { '0603': [1.6, 0.8], '0805': [2, 1.25], '1206': [3.1, 1.6], A: [3.6, 1.7] } as const;
+const SIZES = {
+  '0402': [1, 0.5],
+  '0603': [1.6, 0.8],
+  '0805': [2, 1.25],
+  '1206': [3.1, 1.6],
+  '1812': [4.5, 3.2],
+  A: [3.6, 1.7],
+} as const;
 type Size = keyof typeof SIZES;
 
 /** A part with a contact at each end, soldered down at both. */
@@ -205,22 +262,50 @@ function wedge(reach: number, height: number, width: number, side: number): THRE
   return side > 0 ? g : g.rotateY(Math.PI);
 }
 
+/** How long the metal at a resistor's ends is. */
+const CAPS: Readonly<Record<Size, number>> = {
+  '0402': 0.22,
+  '0603': 0.28,
+  '0805': 0.4,
+  '1206': 0.4,
+  '1812': 0.4,
+  A: 0.4,
+};
 export const resistor = (at: At, size: Size, mark: string, box?: Smd['box']): Smd =>
-  ends(at, size, { color: 0x1d1e21, top: '#1b1c1f', height: 0.5, cap: size === '0603' ? 0.28 : 0.4, mark, box });
+  ends(at, size, { color: 0x1d1e21, top: '#1b1c1f', height: size === '0402' ? 0.35 : 0.5, cap: CAPS[size], mark, box });
 export const capacitor = (at: At, size: Size, box?: Smd['box'], color = '#b48d5f'): Smd =>
   ends(at, size, {
     color: new THREE.Color(color).getHex(),
     top: color,
-    height: size === '0603' ? 0.8 : 1,
-    cap: size === '0603' ? 0.35 : 0.5,
+    height: size === '0402' ? 0.5 : size === '0603' ? 0.8 : 1,
+    cap: size === '0402' ? 0.24 : size === '0603' ? 0.35 : 0.5,
     box,
   });
 /** An unlit LED: a white body and the clear plastic over its middle. What lights is `lamp`. */
 export const led = (at: At, size: Size, box?: Smd['box']): Smd =>
-  ends(at, size, { color: 0xe9e6d6, top: '#efead2', height: 0.62, cap: 0.3, box });
+  // Duller than a lens in the light would be, so that one that's lit can be told from one that isn't.
+  ends(at, size, { color: 0xb9b4a0, top: '#beb8a0', height: 0.62, cap: 0.3, box });
 /** The moulded block of a tantalum capacitor, with a band at its + end. */
 export const tantalum = (at: At, mark: string): Smd =>
   ends(at, 'A', { color: 0x2a2a2c, top: '#29292b', height: 1.5, cap: 0.16, mark, ink: '#a7a9ad' });
+
+/** A ceramic resonator, which is a crystal and its two capacitors in one: a contact at each end and one across its middle. */
+export function resonator([x, z, turn]: At): Smd {
+  const [length, width, height] = [3.2, 1.3, 0.8];
+  return {
+    x,
+    z,
+    turn,
+    print(g) {
+      for (const i of row(3)) fill(g, PAD, i * 1.2, 0, 0.6, 1.9);
+      fill(g, '#cfc8b6', 0, 0, length, width);
+    },
+    build(put) {
+      put.body(0xcfc8b6, block(length, height, width, 0, height / 2, 0));
+      put.metal(...row(3).map((i) => block(0.4, height + 0.03, width + 0.03, i * 1.2, (height + 0.03) / 2, 0)));
+    },
+  };
+}
 
 /** Four resistors in one, with a contact at each end of each. */
 export function pack([x, z, turn]: At, mark: string, box?: Smd['box']): Smd {
@@ -344,7 +429,7 @@ const bodies = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0
 
 /** A board with what's on it. `print` draws first, so its tracks go under the parts' pads. */
 export function populated(spec: BoardSpec, parts: readonly Smd[]): Shape[] {
-  const { x0, x1, z0, z1, desk = SPACER } = spec;
+  const { x0, x1, z0, z1, desk = SPACER, thick = PCB } = spec;
   const shapes = board({
     ...spec,
     print(p) {
@@ -356,7 +441,7 @@ export function populated(spec: BoardSpec, parts: readonly Smd[]): Shape[] {
     const out: THREE.BufferGeometry[] = [];
     for (const part of parts) {
       const place = (g: THREE.BufferGeometry): void =>
-        void out.push(g.rotateY(-(part.turn ?? 0) * HALF_TURN).translate(part.x, desk + PCB, part.z));
+        void out.push(g.rotateY(-(part.turn ?? 0) * HALF_TURN).translate(part.x, desk + thick, part.z));
       part.build({
         body: (color, ...pieces) => which === 'body' && pieces.forEach((g) => place(tinted(g, color))),
         metal: (...pieces) => which === 'metal' && pieces.forEach(place),
@@ -375,7 +460,7 @@ export function populated(spec: BoardSpec, parts: readonly Smd[]): Shape[] {
   // What lies on the desk is shaded as things there are.
   const lies = spec.desk !== undefined;
   return [
-    ...shapes.map((s) => (s.name === 'pcb' ? { ...s, material: lies ? LYING.edge : EDGE } : s)),
+    ...shapes.map((s) => (s.name === 'pcb' && thick > 0.5 ? { ...s, material: lies ? LYING.edge : EDGE } : s)),
     { name: 'smd-bodies', material: lies ? LYING.bodies : bodies, geometry: () => collect('body') },
     { name: 'smd-metal', material: lies ? LYING.metal : tinMaterial, geometry: () => collect('metal') },
     { name: 'smd-faces', material: shapes.find((s) => s.name === 'print')!.material, geometry: () => collect('face') },

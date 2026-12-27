@@ -3,28 +3,44 @@
 
 import { logicLevel } from '../../engine/sim/chips';
 import * as THREE from 'three';
-import { BOARD_HEIGHT as H, describeHole, isRailStrip } from '../../engine/breadboard';
+import { BOARD_HEIGHT as H, describeHole, holeName, isRailStrip } from '../../engine/breadboard';
 import { holeKey, type Id, type PartDoc } from '../../engine/circuit';
 import { BUTTON_NAMES, MODE_NAMES } from '../../engine/meter';
 import {
   formatFarads,
+  formatHenries,
   formatOhms,
+  type ModuleDef,
+  type PartDef,
   PARTS,
   powerSideVolts,
   powerText,
   SEGMENT_NAMES,
   SEGMENT_PINS,
-  type ModuleDef,
-  type PartDef,
 } from '../../engine/parts';
 import { isRecorded, speedSays, waveSays, WAVE_NAMES } from '../../engine/generator';
-import { formatFrequency, formatTime, formatVolts } from '../../engine/scope';
+import {
+  channelOf,
+  channelsOf,
+  DEFAULT_TRIGGER,
+  formatFrequency,
+  formatTime,
+  formatVolts,
+  isScopeKnob,
+  knobChannel,
+  scopeName,
+  type ScopeChannel,
+} from '../../engine/scope';
+import { breadboardsOf, partOfBoard } from '../../engine/desk-boards';
 import { sketchOf } from '../../engine/sim/nano';
+import { UNO_CORNER } from '../../engine/uno';
 import type { ScreenTag } from '../../ui/tags';
 import { MODULE_VIEWS } from '../../view/modules';
 import type { HoleHit, ItemRef, SceneSync } from '../scene-sync';
 import type { Simulation, Switching } from '../simulation';
 import type { Store } from '../store';
+
+const LEG_NAMES: Readonly<Record<string, string>> = { E: 'emitter', B: 'base', C: 'collector' };
 
 /** What the descriptions read from. */
 export interface Describing {
@@ -69,6 +85,8 @@ export function describePin(part: PartDoc, pin: number): string {
       const leg = def.style === 'electrolytic' ? (pin === 0 ? ' + leg' : ' − leg') : '';
       return `${formatFarads(part.value ?? 1e-6)} capacitor${leg}`;
     }
+    case 'inductor':
+      return `${formatHenries(part.value ?? 10e-3)} inductor`;
     case 'diode':
       return `${def.title} ${pin === 0 ? 'anode' : 'cathode (band)'}`;
     case 'pot':
@@ -78,7 +96,7 @@ export function describePin(part: PartDoc, pin: number): string {
     case 'pushswitch':
       return `Push switch pin ${pin + 1}${pin === 1 || pin === 4 ? ' (common)' : ''}`;
     case 'transistor':
-      return `${def.title} ${['emitter', 'base', 'collector'][pin]}`;
+      return `${def.title} ${LEG_NAMES[def.legs[pin]]}`;
     case 'display': {
       const s = SEGMENT_PINS.indexOf(pin + 1);
       const what = s >= 0 ? `segment ${SEGMENT_NAMES[s]}` : def.common === 'cathode' ? 'common −' : 'common +';
@@ -95,6 +113,8 @@ export function describePin(part: PartDoc, pin: number): string {
       return `DIP switch ${(pin % def.positions) + 1}`;
     case 'nano':
       return `Nano pin ${pin + 1} (${def.pinNames[pin]})`;
+    case 'uno':
+      return `Uno ${def.pinNames[pin]}`;
     case 'bargraph':
       return pin < def.segments
         ? `Bar graph pin ${pin + 1} (bar ${pin + 1} +)`
@@ -126,12 +146,14 @@ export function describeHoleHit(d: Describing, h: HoleHit): string[] {
     const scope = sync.scope(h.ref.board);
     const generator = sync.generator(h.ref.board);
     const label = h.ref.hole === '-' ? '−' : h.ref.hole;
-    const name = meter ? 'Multimeter' : scope ? 'Oscilloscope' : generator ? 'Signal generator' : 'Bench supply';
+    const name = meter ? 'Multimeter' : scope ? scopeName(scope) : generator ? 'Signal generator' : 'Bench supply';
     const sw = live ? sim.switching(h.ref) : null;
     return [name, `${label} terminal`, ...(sw ? [describeSwitching(sw)] : v !== null ? [describeVolts(v)] : [])];
   }
   const fields = [describeHole(h.hole)];
-  if (store.doc.boards.length > 1) fields.unshift(`Board ${sync.boardNumber(h.board.id)}`);
+  const uno = partOfBoard(store.doc, h.ref.board);
+  if (uno) fields.unshift(PARTS[uno.def].title);
+  else if (breadboardsOf(store.doc).length > 1) fields.unshift(`Board ${sync.boardNumber(h.board.id)}`);
   fields.push(`${sync.connectivity.members(h.ref).length} connected`);
   const occ = sync.occupancy.get(holeKey(h.ref));
   if (occ) {
@@ -154,12 +176,14 @@ export function describeItem(d: Describing, item: ItemRef): string[] {
   switch (item.kind) {
     case 'wire': {
       const w = doc.wires.find((x) => x.id === item.id);
-      return w ? [`${w.color[0].toUpperCase()}${w.color.slice(1)} wire`, `${w.a.hole} → ${w.b.hole}`] : [];
+      return w
+        ? [`${w.color[0].toUpperCase()}${w.color.slice(1)} wire`, `${holeName(w.a.hole)} → ${holeName(w.b.hole)}`]
+        : [];
     }
     case 'board': {
       const type = doc.boards.find((b) => b.id === item.id)?.type ?? 'bb830';
       const name = isRailStrip(type) ? 'Power rail' : 'Breadboard';
-      return [doc.boards.length > 1 ? `${name} ${sync.boardNumber(item.id)}` : name];
+      return [breadboardsOf(doc).length > 1 ? `${name} ${sync.boardNumber(item.id)}` : name];
     }
     case 'supply': {
       const s = sync.supply(item.id);
@@ -205,50 +229,64 @@ export function describeItem(d: Describing, item: ItemRef): string[] {
 function describeScope(d: Describing, item: ItemRef): string[] {
   const s = d.sync.scope(item.id);
   if (!s) return [];
-  const v2 = s.voltsPerDiv2 ?? s.voltsPerDiv;
-  switch (item.control) {
-    case 'time':
-      return ['Time per division', formatTime(s.timebase / 10)];
-    case 'volts1':
-      return ['CH1 volts per division', formatVolts(s.voltsPerDiv)];
-    case 'volts2':
-      return ['CH2 volts per division', formatVolts(v2)];
-    case 'level':
-      return [
-        'Trigger level',
-        formatVolts(d.scopeLevel(item.id)),
-        s.trigger?.level === undefined ? 'Middle of the signal' : 'Set by hand',
-      ];
+  const { control } = item;
+  const { trigger = DEFAULT_TRIGGER, fft } = s;
+  if (control && isScopeKnob(control)) {
+    const name = knobChannel(s, control);
+    if (name && control.startsWith('volts'))
+      return [`${name} volts per division`, formatVolts(channelOf(s, name).voltsPerDiv)];
+    if (name) return [`${name} position`, `${channelOf(s, name).offset} div`];
+    if (control === 'time')
+      return fft ? ['Frequencies up to', formatFrequency(fft.top)] : ['Time per division', formatTime(s.timebase / 10)];
+    const set = trigger.level === undefined ? 'Middle of the signal' : 'Set by hand';
+    return ['Trigger level', formatVolts(d.scopeLevel(item.id)), set];
+  }
+  // A key for one channel says which in its name.
+  const [, what, n] = /^(channel|coupling|flip)(\d)$/.exec(control ?? '') ?? [];
+  if (what) {
+    const name = `CH${n}` as ScopeChannel;
+    const { on, ac, flipped } = channelOf(s, name);
+    if (what === 'channel') return [`Channel ${n}`, on ? 'On' : 'Off'];
+    if (what === 'coupling') return [`${name} coupling`, ac ? 'AC' : 'DC'];
+    return [`${name} upside down`, flipped ? 'Yes' : 'No'];
+  }
+  switch (control) {
     case 'run':
       return ['Run / stop', d.sync.scopes.runState(item.id) === 'stop' ? 'Stopped' : 'Running'];
     case 'single':
       return ['Single', 'Catch one trigger, then stop'];
     case 'auto':
       return ['Auto', 'Set up for what’s on the inputs'];
-    case 'position1':
-      return ['CH1 position', `${s.offset1 ?? 0} div`];
-    case 'position2':
-      return ['CH2 position', `${s.offset2 ?? 0} div`];
-    case 'channel1':
-      return ['Channel 1', s.off1 ? 'Off' : 'On'];
-    case 'channel2':
-      return ['Channel 2', s.off2 ? 'Off' : 'On'];
     case 'source':
-      return ['Trigger on', s.trigger?.source ?? 'CH1'];
+      return ['Trigger on', trigger.source];
     case 'slope':
-      return ['Slope', s.trigger?.edge === 'fall' ? 'Falling' : 'Rising'];
+      return ['Slope', trigger.edge === 'fall' ? 'Falling' : 'Rising'];
     case 'mode':
-      return ['Mode', s.trigger?.mode === 'normal' ? 'Normal: wait for a trigger' : 'Auto: keep drawing'];
-    case 'coupling1':
-      return ['CH1 coupling', s.ac1 ? 'AC' : 'DC'];
-    case 'coupling2':
-      return ['CH2 coupling', s.ac2 ? 'AC' : 'DC'];
+      return ['Mode', trigger.mode === 'normal' ? 'Normal: wait for a trigger' : 'Auto: keep drawing'];
+    case 'modeAuto':
+      return ['Auto', 'Keep drawing without a trigger', ...(trigger.mode === 'normal' ? [] : ['On'])];
+    case 'modeNormal':
+      return ['Normal', 'Wait for a trigger', ...(trigger.mode === 'normal' ? ['On'] : [])];
+    case 'hold':
+      return trigger.level === undefined
+        ? ['Trigger level', 'Middle of the signal', 'Press to hold it where it is']
+        : ['Trigger level', formatVolts(trigger.level), 'Press for the middle of the signal'];
+    case 'fft':
+      return ['Frequencies', fft ? 'On' : 'Off', 'What a signal is made of (FFT)'];
+    case 'fftSource':
+      return ['Signal from', fft?.source ?? trigger.source];
+    case 'fftAxis':
+      return ['Across', fft?.log ? 'Logarithmic' : 'Linear'];
+    case 'fftScale':
+      return ['Height', fft?.volts ? 'Volts RMS' : 'dBV: 20 less is a tenth as strong'];
   }
   return [
-    'Oscilloscope',
-    `${formatTime(s.timebase / 10)}/div`,
-    `CH1 ${formatVolts(s.voltsPerDiv)}/div`,
-    `CH2 ${formatVolts(v2)}/div`,
+    scopeName(s),
+    fft ? `Up to ${formatFrequency(fft.top)}` : `${formatTime(s.timebase / 10)}/div`,
+    ...channelsOf(s).flatMap((name) => {
+      const { on, voltsPerDiv } = channelOf(s, name);
+      return on ? [`${name} ${formatVolts(voltsPerDiv)}/div`] : [];
+    }),
   ];
 }
 
@@ -277,6 +315,14 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
         ...(v !== undefined ? [`${v.toFixed(2)} V`] : []),
       ];
     }
+    case 'inductor': {
+      const amps = live ? sim.result.inductors.get(p.id) : undefined;
+      return [
+        `${formatHenries(p.value ?? 10e-3)} inductor`,
+        `${p.pins[0].hole} → ${p.pins[1].hole}`,
+        ...(amps !== undefined ? [mA(Math.abs(amps))] : []),
+      ];
+    }
     case 'diode':
       return [def.title, def.subtitle, `Cathode ${p.pins[1].hole}`];
     case 'pot':
@@ -290,7 +336,7 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
       return [
         def.title,
         def.subtitle,
-        'E B C',
+        [...def.legs].join(' '),
         ...(reading ? [`Ic ${mA(reading.collector)}`, `Ib ${mA(reading.base, 2)}`] : []),
       ];
     }
@@ -303,7 +349,8 @@ function describePart(sim: Simulation, p: PartDoc): string[] {
     case 'dipswitch':
       return ['DIP switch', `${def.positions} positions`];
     case 'nano':
-      return ['Arduino Nano', p.firmware ? (p.firmwareName ?? 'Own sketch') : sketchOf(p).title];
+    case 'uno':
+      return [def.title, p.firmware ? (p.firmwareName ?? 'Own sketch') : sketchOf(p).title];
     case 'bargraph':
       return ['LED bar graph', `${def.segments} segments`];
     case 'network':
@@ -330,7 +377,7 @@ export const polarised = (def: PartDef): boolean =>
 /** Short names for each pin, where a part has them. */
 function pinNamesOf(def: PartDef): readonly string[] | null {
   if ('pinNames' in def) return def.pinNames;
-  if (def.kind === 'transistor') return ['E', 'B', 'C'];
+  if (def.kind === 'transistor') return [...def.legs];
   if (def.kind === 'display') {
     return Array.from({ length: 10 }, (_, i) => {
       const s = SEGMENT_PINS.indexOf(i + 1);
@@ -378,7 +425,7 @@ function clearOf(def: ModuleDef): number {
 }
 
 /**
- * A tag on every pin of a chip (or Nano, display, transistor, LCD), running out away from its body. `facing` as from
+ * A tag on every pin of a chip (or Nano, Uno, display, transistor, LCD), running out away from its body. `facing` as from
  * `facingOf`.
  */
 export function pinTags(def: PartDef, at: readonly THREE.Vector3[], facing?: number): ScreenTag[] {
@@ -387,11 +434,8 @@ export function pinTags(def: PartDef, at: readonly THREE.Vector3[], facing?: num
   const centre = at.reduce((c, w) => c.add(w), new THREE.Vector3()).divideScalar(at.length);
   // Two rows of pins (DIPs, the Nano, displays): out from the middle, across the rows. One row
   // (transistors): out to the near side of the desk.
-  const along = at[at.length > 3 ? Math.floor(at.length / 2) - 1 : at.length - 1]
-    .clone()
-    .sub(at[0])
-    .setY(0)
-    .normalize();
+  const last = def.kind === 'uno' ? UNO_CORNER : at.length > 3 ? Math.floor(at.length / 2) - 1 : at.length - 1;
+  const along = at[last].clone().sub(at[0]).setY(0).normalize();
   const across = new THREE.Vector3(-along.z, 0, along.x);
   const far = def.kind === 'module' && !def.across && facing === undefined ? clearOf(def) : 1.5;
   return at.map((w, i) => {
@@ -407,7 +451,7 @@ export function pinTags(def: PartDef, at: readonly THREE.Vector3[], facing?: num
       world: w
         .clone()
         .add(out)
-        .setY(H + 0.2),
+        .setY(w.y + 0.2),
       text: names[i] ?? `${i + 1}`,
       kind: 'pin' as const,
       out,

@@ -6,22 +6,23 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { BOARD_HEIGHT as H, PITCH } from '../engine/breadboard';
 import {
-  capacitorCode,
-  formatFarads,
-  NANO_PIN_NAMES,
-  PICO_PIN_NAMES,
-  ohmsCode,
   type BarGraphDef,
+  capacitorCode,
   type CapacitorDef,
   type DiodeDef,
   type DipDef,
+  formatFarads,
+  inductorCode,
   type LedColor,
   type LedDef,
   type NetworkDef,
+  ohmsCode,
   type PartDef,
+  powerJumper,
   type PowerSide,
   type TransistorDef,
-  powerJumper,
+  LEAD_BENDS,
+  type ResistorDef,
 } from '../engine/parts';
 import { piecesToGroup, type Piece } from './batcher';
 import { chipBody, chipLegGeometry, sheetLeg } from './chip-model';
@@ -34,15 +35,18 @@ import {
   diodeTexture,
   dipSwitchTexture,
   electrolyticTexture,
-  nanoTopTexture,
-  picoTopTexture,
+  inductorCodeTexture,
   networkTexture,
   powerTopTexture,
   resistorTexture,
   transistorTexture,
+  cementTexture,
 } from './textures';
 import type { BoardKind } from '../engine/boards';
-import { ESP32_LIGHTS, esp32Obstacles, esp32Pieces } from './esp32';
+import { NANO, NANO_LIGHTS, NANO_TOP, nanoObstacles, nanoPieces } from './nano';
+import { PICO, PICO_LED, PICO_TOP, picoObstacles, picoPieces } from './pico';
+import { ESP32_LIGHTS, ESP32_ROW, ESP32_TOP, esp32Obstacles, esp32Pieces } from './esp32';
+import { UNO_LIGHTS, unoObstacles, unoPieces, unoPinLights } from './uno';
 import { moduleAtRest, modulePieces, moduleObstacles } from './modules';
 import { boxObstacle, capsuleObstacle, discObstacle, LEG_REACH, type Obstacle } from './routing';
 import { block, cached, centroid, HOLE_DEPTH, mergeGeometries, midpoint, placement, turned } from './solids';
@@ -62,6 +66,38 @@ export function chipSize(def: DipDef): { length: number; width: number; span: nu
   return { length: (def.pins / 2) * PITCH + 0.8, width: def.wide ? 13.2 : 6.35, span: (def.wide ? 6 : 3) * PITCH };
 }
 
+/** How far out past its pins a board has room for a light, mm. */
+const PAST_PIN = 0.88;
+
+/**
+ * Where a small light for each pin of a chip goes: on top of it by the leg, clear of its marking, or on a
+ * microcontroller board out past the pin. None for any other part.
+ */
+export function pinLightSpots(def: PartDef, pins: readonly V[]): V[] {
+  if (def.kind === 'uno') return unoPinLights(pins);
+  const [out, top] =
+    def.kind === 'dip'
+      ? [chipSize(def).width / 2 - 0.75, CHIP_TOP]
+      : def.kind === 'nano'
+        ? [NANO.row + PAST_PIN, NANO_TOP]
+        : def.kind === 'pico'
+          ? [PICO.row + PAST_PIN, PICO_TOP]
+          : def.kind === 'esp32'
+            ? [ESP32_ROW + PAST_PIN, ESP32_TOP]
+            : [0, 0];
+  if (!out) return [];
+  const middle = centroid(pins);
+  const along = pins[pins.length / 2 - 1].clone().sub(pins[0]).normalize();
+  return pins.map((pin) => {
+    const across = pin.clone().sub(middle);
+    const far = across.dot(along);
+    across.addScaledVector(along, -far).setLength(out);
+    return across
+      .addScaledVector(along, far)
+      .add(middle)
+      .setY(H + top + 0.04);
+  });
+}
 const markings = new Map<string, THREE.Material[]>();
 /** A chip's black plastic, and the same plastic with its marking on for the top. */
 function chipMaterials(def: DipDef, label: { length: number; width: number }): THREE.Material[] {
@@ -308,11 +344,11 @@ function ledPieces(def: LedDef, pins: readonly V[], size: number): Piece[] {
 
 // ---- resistors ----
 
-const RES_AXIS = 1.5;
-const RES_LEN = 6.3;
+/** Height of a lying resistor's middle: its thickest part is just clear of the board. */
+const resistorAxis = (def: ResistorDef): number => def.radius + 0.25;
 
-/** Holes closer than this leave no room for an axial part to lie between them, so it stands up instead. */
-const STAND_SPAN = 3 * PITCH - 0.01;
+/** Holes closer than this leave no room for an axial part `half` mm half-long to lie between them, so it stands up instead. */
+const standSpan = (half: number): number => Math.max(3 * PITCH, 2 * half + LEAD_BENDS) - 0.03;
 /** Height of the bottom of a standing axial part's body. */
 const STAND_BASE = 1;
 /** Height of the hairpin bend over a standing body `half` mm half-long. */
@@ -361,8 +397,9 @@ function resistorRadius(t: number): number {
 }
 
 /** A resistor's body along y, centred on the origin. */
-function resistorLathe(): THREE.BufferGeometry {
-  return cached('resistor-lathe', () => {
+function resistorLathe({ length, radius }: ResistorDef): THREE.BufferGeometry {
+  return cached(`resistor-lathe-${length}`, () => {
+    const fat = radius / 1.25;
     // Points only where the outline changes, at the ends: the middle is a plain cylinder.
     const ends = [0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.2];
     const along = [
@@ -373,33 +410,57 @@ function resistorLathe(): THREE.BufferGeometry {
         .map((e) => 1 - e),
     ];
     const pts = [
-      new THREE.Vector2(0, -RES_LEN / 2),
-      ...along.map((t) => new THREE.Vector2(resistorRadius(t), (t - 0.5) * RES_LEN)),
-      new THREE.Vector2(0, RES_LEN / 2),
+      new THREE.Vector2(0, -length / 2),
+      ...along.map((t) => new THREE.Vector2(fat * resistorRadius(t), (t - 0.5) * length)),
+      new THREE.Vector2(0, length / 2),
     ];
     const body = new THREE.LatheGeometry(pts, 24);
     // The colour bands run along the body: map them by length, not by which outline point it is.
     const pos = body.attributes.position;
     const uv = body.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setY(i, pos.getY(i) / RES_LEN + 0.5);
+    for (let i = 0; i < uv.count; i++) uv.setY(i, pos.getY(i) / length + 0.5);
     return body;
   });
 }
 
-function resistorBody(): THREE.BufferGeometry {
-  return cached('resistor-body', () =>
-    resistorLathe()
-      .clone()
-      .rotateZ(-Math.PI / 2)
-      .translate(0, RES_AXIS, 0),
+/** A 5 W one's block of white cement, along y like the others, with room for its print on all four sides. */
+function cementBlock({ length, radius }: ResistorDef): THREE.BufferGeometry {
+  return cached('resistor-cement', () => new RoundedBoxGeometry(2 * radius, length, 2 * radius, 2, 0.5));
+}
+function cementPrint({ length, radius }: ResistorDef): THREE.BufferGeometry {
+  return cached('resistor-cement-print', () =>
+    mergeGeometries(
+      [0, 1, 2, 3].map((k) =>
+        new THREE.PlaneGeometry(length * 0.86, radius * 1.5)
+          .rotateZ(Math.PI / 2)
+          .translate(0, 0, radius + 0.01)
+          .rotateY((k * Math.PI) / 2),
+      ),
+    )!,
   );
+}
+const cementMaterial = new THREE.MeshStandardMaterial({ color: 0xe9e6dd, roughness: 0.85 });
+const cementPrints = new Map<number, THREE.Material>();
+function cementPrintMaterial(ohms: number): THREE.Material {
+  let m = cementPrints.get(ohms);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
+      map: cementTexture(ohms),
+      roughness: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    cementPrints.set(ohms, m);
+  }
+  return m;
 }
 
 /**
  * Both leads of an axial part, bent down into holes `span` mm apart, reaching `inner` mm either side
  * of the middle at height `axis`. Spans repeat (grid distances), so these cache well.
  */
-function axialLeads(span: number, inner = RES_LEN / 2 - 0.3, axis = RES_AXIS, radius = 0.27): THREE.BufferGeometry {
+function axialLeads(span: number, inner: number, axis: number, radius = 0.27): THREE.BufferGeometry {
   return cached(`axial-leads-${span.toFixed(2)}-${inner}-${axis}-${radius}`, () => {
     const lead = (sign: number) =>
       tube(
@@ -428,30 +489,53 @@ function resistorMaterial(ohms: number): THREE.Material {
   return m;
 }
 
-function resistorPieces(ohms: number, pins: readonly V[]): Piece[] {
+function resistorPieces(def: ResistorDef, ohms: number, pins: readonly V[]): Piece[] {
   const [a, b] = pins;
   const span = Math.hypot(b.x - a.x, b.z - a.z);
+  const half = def.length / 2;
+  const stands = span < standSpan(half);
+  const wire = def.watts > 1 ? 0.36 : def.watts > 0.5 ? 0.32 : 0.27;
   const matrix = placement(a, b, midpoint(a, b));
-  if (span < STAND_SPAN) {
-    const half = RES_LEN / 2;
-    const body = cached(`resistor-standing-${span.toFixed(2)}`, () =>
-      resistorLathe()
-        .clone()
-        .translate(-span / 2, STAND_BASE + half, 0),
-    );
-    return [
-      {
-        key: `resistor-standing-leads-${span.toFixed(2)}`,
-        geometry: standingLeads(span, half, 0.27),
-        material: tinMaterial,
-        matrix,
-      },
-      { key: `resistor-standing-${ohms}-${span.toFixed(2)}`, geometry: body, material: resistorMaterial(ohms), matrix },
-    ];
-  }
+  /** The body, made along y, where it goes: up on its first hole, or laid down between the two. */
+  const put = (of: string, made: () => THREE.BufferGeometry): THREE.BufferGeometry =>
+    cached(`${of}-${def.id}-${stands ? span.toFixed(2) : 'lying'}`, () => {
+      const g = made().clone();
+      if (stands) return g.translate(-span / 2, STAND_BASE + half, 0);
+      return g.rotateZ(-Math.PI / 2).translate(0, resistorAxis(def), 0);
+    });
+  const where = stands ? `standing-${span.toFixed(2)}` : 'body';
+  const body: Piece[] =
+    def.watts < 5
+      ? [
+          {
+            key: `${def.id}-${where}-${ohms}`,
+            geometry: put('resistor', () => resistorLathe(def)),
+            material: resistorMaterial(ohms),
+            matrix,
+          },
+        ]
+      : [
+          {
+            key: `${def.id}-${where}`,
+            geometry: put('cement', () => cementBlock(def)),
+            material: cementMaterial,
+            matrix,
+          },
+          {
+            key: `${def.id}-print-${where}-${ohms}`,
+            geometry: put('print', () => cementPrint(def)),
+            material: cementPrintMaterial(ohms),
+            matrix,
+          },
+        ];
   return [
-    { key: `axial-leads-${span.toFixed(2)}`, geometry: axialLeads(span), material: tinMaterial, matrix },
-    { key: `resistor-body-${ohms}`, geometry: resistorBody(), material: resistorMaterial(ohms), matrix },
+    {
+      key: `${def.id}-${stands ? 'standing-' : ''}leads-${span.toFixed(2)}`,
+      geometry: stands ? standingLeads(span, half, wire) : axialLeads(span, half - 0.3, resistorAxis(def), wire),
+      material: tinMaterial,
+      matrix,
+    },
+    ...body,
   ];
 }
 
@@ -474,7 +558,7 @@ function diodePieces(def: DiodeDef, pins: readonly V[]): Piece[] {
     diodeMaterials.set(def.glass, material);
   }
   const kind = def.glass ? 'glass' : 'epoxy';
-  if (span < STAND_SPAN) {
+  if (span < standSpan(size.half)) {
     const body = cached(`diode-standing-${kind}-${span.toFixed(2)}`, () =>
       new THREE.CylinderGeometry(size.radius, size.radius, size.half * 2, 28).translate(
         -span / 2,
@@ -554,6 +638,8 @@ const codeMaterials = new Map<string, THREE.Material>();
 
 /** Height and radius of an electrolytic's can for its value, roughly as sold. */
 function canSize(farads: number): { r: number; h: number } {
+  if (farads >= 3999e-6) return { r: 8, h: 26 };
+  if (farads >= 1999e-6) return { r: 6.3, h: 21 };
   if (farads >= 999e-6) return { r: 5, h: 16 };
   if (farads >= 469e-6) return { r: 5, h: 12.5 };
   if (farads >= 219e-6) return { r: 4, h: 11.5 };
@@ -695,6 +781,98 @@ function capacitorPieces(def: CapacitorDef, pins: readonly V[], farads: number):
       key: `cap-can-${label}`,
       geometry: canGeometry(r, h),
       material: materials,
+      matrix: raised,
+    },
+  ];
+}
+
+// ---- inductor ----
+// A drum of ferrite with copper wire wound round its waist, standing on its two legs, and its code on top.
+
+const ferriteMaterial = new THREE.MeshStandardMaterial({ color: 0x343335, roughness: 0.62 });
+const copperMaterial = new THREE.MeshStandardMaterial({ color: 0xb0653c, metalness: 0.45, roughness: 0.36 });
+const FLANGE = 1.1;
+const COIL_BASE = 0.5;
+
+/** Radius and height of a coil's drum for its value, roughly as sold: more turns take more room. */
+function coilSize(henries: number): { r: number; h: number } {
+  if (henries >= 9.9e-3) return { r: 4.4, h: 10.5 };
+  if (henries >= 0.99e-3) return { r: 3.9, h: 8.5 };
+  return { r: 3.2, h: 6.5 };
+}
+
+/** The turns of wire, one above the other, each bulging out by half its width. */
+function coilWinding(r: number, h: number): THREE.BufferGeometry {
+  return cached(`coil-winding-${r}`, () => {
+    const [from, to] = [COIL_BASE + FLANGE, COIL_BASE + h - FLANGE];
+    const turns = Math.round((to - from) / 0.6);
+    const half = (to - from) / turns / 2;
+    const pts: THREE.Vector2[] = [];
+    for (let n = 0; n < turns; n++)
+      for (let i = 0; i <= 4; i++) {
+        const a = (i / 4 - 0.5) * Math.PI;
+        if (n && !i) continue;
+        pts.push(new THREE.Vector2(r - 0.75 + half * Math.cos(a), from + (2 * n + 1) * half + half * Math.sin(a)));
+      }
+    return new THREE.LatheGeometry(pts, 32);
+  });
+}
+
+function coilCore(r: number, h: number): THREE.BufferGeometry {
+  return cached(`coil-core-${r}`, () => {
+    const bevel = 0.22;
+    const flange = (y: number): THREE.BufferGeometry =>
+      new THREE.LatheGeometry(
+        [
+          new THREE.Vector2(0, 0),
+          new THREE.Vector2(r - bevel, 0),
+          new THREE.Vector2(r, bevel),
+          new THREE.Vector2(r, FLANGE - bevel),
+          new THREE.Vector2(r - bevel, FLANGE),
+          new THREE.Vector2(0, FLANGE),
+        ],
+        36,
+      ).translate(0, y, 0);
+    return mergeGeometries([flange(COIL_BASE), flange(COIL_BASE + h - FLANGE)])!;
+  });
+}
+
+const coilLift = (span: number): number => (Math.abs(span - PITCH) < 0.01 ? 0 : 2.4);
+const coilCodes = new Map<string, THREE.Material>();
+
+function inductorPieces(pins: readonly V[], henries: number): Piece[] {
+  const matrix = placement(pins[0], pins[1], midpoint(pins[0], pins[1]));
+  const span = legSpan(pins);
+  const { r, h } = coilSize(henries);
+  const lift = coilLift(span);
+  const raised = lift ? matrix.clone().multiply(new THREE.Matrix4().makeTranslation(0, lift, 0)) : matrix;
+  const code = inductorCode(henries);
+  let print = coilCodes.get(code);
+  if (!print) {
+    print = new THREE.MeshStandardMaterial({
+      map: inductorCodeTexture(code),
+      roughness: 0.6,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    coilCodes.set(code, print);
+  }
+  return [
+    {
+      key: `coil-legs-${span.toFixed(2)}`,
+      geometry: bentLegs('coil-legs', span, 0.6 + lift, 0.3),
+      material: tinMaterial,
+      matrix,
+    },
+    { key: `coil-core-${r}`, geometry: coilCore(r, h), material: ferriteMaterial, matrix: raised },
+    { key: `coil-winding-${r}`, geometry: coilWinding(r, h), material: copperMaterial, matrix: raised },
+    {
+      key: `coil-code-${r}-${code}`,
+      geometry: cached(`coil-code-${r}`, () =>
+        new THREE.PlaneGeometry(r * 1.45, r * 0.785).rotateX(-Math.PI / 2).translate(0, COIL_BASE + h + 0.01, 0),
+      ),
+      material: print,
       matrix: raised,
     },
   ];
@@ -936,7 +1114,7 @@ function transistorPieces(def: TransistorDef, pins: readonly V[]): Piece[] {
   const matrix = placement(pins[0], pins[2], pins[1]);
   let material = transistorMaterials.get(def.id);
   if (!material) {
-    material = new THREE.MeshStandardMaterial({ map: transistorTexture(def.id), roughness: 0.55 });
+    material = new THREE.MeshStandardMaterial({ map: transistorTexture(def.marking ?? def.id), roughness: 0.55 });
     transistorMaterials.set(def.id, material);
   }
   const { flat, base, height } = TO92;
@@ -1646,157 +1824,41 @@ function switchPieces(n: number, pins: readonly V[], state: number): Piece[] {
   return pieces;
 }
 
-// ---- Arduino Nano ----
-// Local frame: x from the end with the ICSP header (pin 1, TX) towards the USB end (pin 15, D12), pins 1–15
-// at +z. The board rides on its header's plastic strips, which sit on the breadboard.
+// ---- the lights on microcontroller boards ----
 
-const NANO = { length: 43.2, width: 18, spacer: 2.5, pcb: 1.6, span: 6 * PITCH };
-const NANO_TOP = NANO.spacer + NANO.pcb;
-/** The four little LEDs by the reset button, in the Nano's frame. */
-export const NANO_LEDS = {
-  tx: new THREE.Vector3(-10, NANO_TOP + 0.3, 3.6),
-  rx: new THREE.Vector3(-10, NANO_TOP + 0.3, 1.2),
-  pwr: new THREE.Vector3(-10, NANO_TOP + 0.3, -1.2),
-  l: new THREE.Vector3(-10, NANO_TOP + 0.3, -3.6),
-} as const;
-export type NanoLed = keyof typeof NANO_LEDS;
-export const NANO_LED_COLORS: Record<NanoLed, LedColor> = { tx: 'yellow', rx: 'yellow', pwr: 'green', l: 'red' };
-
-/** Header pin positions in the Nano's frame, pin 1 first. */
-function nanoPins(): { x: number; z: number; name: string }[] {
-  return NANO_PIN_NAMES.map((name, i) =>
-    i < 15 ? { x: (i - 7) * PITCH, z: NANO.span / 2, name } : { x: (7 - (i - 15)) * PITCH, z: -NANO.span / 2, name },
-  );
-}
-
-const nanoPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1f5f9e, roughness: 0.34 });
-const nanoChromeMaterial = new THREE.MeshStandardMaterial({ color: 0xd2d5da, metalness: 1, roughness: 0.22 });
-const nanoButtonMaterial = new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.5 });
-let nanoDecal: THREE.Material | null = null;
-
-function nanoParts(): {
-  pcb: THREE.BufferGeometry;
-  top: THREE.BufferGeometry;
-  black: THREE.BufferGeometry;
-  metal: THREE.BufferGeometry;
-  chrome: THREE.BufferGeometry;
-  button: THREE.BufferGeometry;
-} {
-  const box = block;
-  const pins = nanoPins();
-  return {
-    pcb: cached('nano-pcb', () =>
-      new RoundedBoxGeometry(NANO.length, NANO.pcb, NANO.width, 2, 0.5).translate(0, NANO.spacer + NANO.pcb / 2, 0),
-    ),
-    top: cached('nano-top', () =>
-      new THREE.PlaneGeometry(NANO.length - 0.4, NANO.width - 0.4)
-        .rotateX(-Math.PI / 2)
-        .translate(0, NANO_TOP + 0.01, 0),
-    ),
-    black: cached('nano-black', () =>
-      mergeGeometries([
-        // header strips under the board
-        box(15 * PITCH, NANO.spacer, 2.5, 0, NANO.spacer / 2, NANO.span / 2),
-        box(15 * PITCH, NANO.spacer, 2.5, 0, NANO.spacer / 2, -NANO.span / 2),
-        // ATmega328P (the 5 mm QFN, turned 45°, clear of the pin names) and the ICSP header's plastic
-        new THREE.BoxGeometry(5, 1, 5).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.5, 0),
-        box(5, 2.5, 7.6, -18.5, NANO_TOP + 1.25, 0),
-        // reset button body (the voltage regulator is on the underside)
-        box(6, 1.6, 3.6, -3.5, NANO_TOP + 0.8, 0),
-        // the inside of the USB socket's mouth
-        new THREE.BoxGeometry(0.06, 2.9, 6.5).translate(NANO.length / 2 + 1.31, NANO_TOP + 2, 0),
-      ])!,
-    ),
-    metal: cached('nano-metal', () =>
-      mergeGeometries([
-        ...pins.flatMap((p) => [
-          box(0.64, NANO_TOP + HOLE_DEPTH + 0.8, 0.64, p.x, (NANO_TOP + 0.8 - HOLE_DEPTH) / 2, p.z),
-          // solder on top of each pad
-          new THREE.SphereGeometry(0.75, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
-            .scale(1, 0.6, 1)
-            .translate(p.x, NANO_TOP, p.z),
-        ]),
-        // ICSP pins and the QFN's pads
-        ...[-1, 0, 1].flatMap((k) =>
-          [-1, 1].map((side) => box(0.64, 6, 0.64, -18.5 + side * 1.27, NANO_TOP + 3, k * PITCH)),
-        ),
-        new THREE.BoxGeometry(5.8, 0.2, 5.8).rotateY(Math.PI / 4).translate(5, NANO_TOP + 0.1, 0),
-      ])!,
-    ),
-    chrome: cached('nano-chrome', () =>
-      mergeGeometries([
-        // mini USB socket, overhanging the end, and the 16 MHz crystal
-        new RoundedBoxGeometry(9.2, 4, 7.7, 2, 0.5).translate(NANO.length / 2 - 3.3, NANO_TOP + 2, 0),
-        new RoundedBoxGeometry(4.6, 1.3, 2.2, 2, 0.6).rotateY(Math.PI / 2).translate(11.3, NANO_TOP + 0.65, 0),
-      ])!,
-    ),
-    button: cached('nano-button', () =>
-      new THREE.CylinderGeometry(0.85, 0.85, 0.7, 16).translate(-3.5, NANO_TOP + 1.95, 0),
-    ),
-  };
-}
-
-function nanoPieces(pins: readonly V[]): Piece[] {
-  const g = nanoParts();
-  const matrix = placement(pins[0], pins[14], centroid(pins));
-  nanoDecal ??= new THREE.MeshStandardMaterial({
-    map: nanoTopTexture(NANO.length - 0.4, NANO.width - 0.4, nanoPins()),
-    roughness: 0.5,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  const pieces: Piece[] = [
-    { key: 'nano-pcb', geometry: g.pcb, material: nanoPcbMaterial, matrix },
-    { key: 'nano-top', geometry: g.top, material: nanoDecal, matrix },
-    { key: 'nano-black', geometry: g.black, material: epoxyMaterial, matrix },
-    { key: 'nano-metal', geometry: g.metal, material: tinMaterial, matrix },
-    { key: 'nano-chrome', geometry: g.chrome, material: nanoChromeMaterial, matrix },
-    { key: 'nano-button', geometry: g.button, material: nanoButtonMaterial, matrix },
-  ];
-  const led = cached('nano-led', () => new THREE.BoxGeometry(1.6, 0.6, 0.8));
-  for (const [name, at] of Object.entries(NANO_LEDS) as [NanoLed, V][]) {
-    const color = NANO_LED_COLORS[name];
-    pieces.push({
-      key: `nano-led-${color}`,
-      geometry: led,
-      material: lensMaterial(color),
-      matrix: matrix.clone().multiply(new THREE.Matrix4().makeTranslation(at.x, at.y, at.z)),
-    });
-  }
-  return pieces;
-}
+/** How much bigger the lights on an Uno, a Nano and an ESP32 are than a Pico's (0805 beside 0603). */
+const BIG_LIGHT = 1.7;
 
 /** The lights on a microcontroller board: where, what colour, and whether they're on while it runs so. */
 export function boardLights(
   kind: BoardKind,
-  mcu: { led: boolean; tx: boolean },
-): readonly { at: V; color: LedColor; on: boolean }[] {
+  mcu: { led: boolean; tx: boolean; rx: boolean },
+): readonly { at: V; color: LedColor; on: boolean; size?: number }[] {
   switch (kind) {
     case 'nano': {
-      const on: Record<NanoLed, boolean> = { pwr: true, l: mcu.led, tx: mcu.tx, rx: false };
-      return (Object.keys(on) as NanoLed[]).map((led) => ({
-        at: NANO_LEDS[led],
-        color: NANO_LED_COLORS[led],
-        on: on[led],
-      }));
+      const on = { pwr: true, l: mcu.led, tx: mcu.tx, rx: mcu.rx };
+      return (['pwr', 'l', 'tx', 'rx'] as const).map((led) => ({ ...NANO_LIGHTS[led], on: on[led], size: BIG_LIGHT }));
+    }
+    case 'uno': {
+      const on = { on: true, l: mcu.led, tx: mcu.tx, rx: mcu.rx };
+      return (['on', 'l', 'tx', 'rx'] as const).map((led) => ({ ...UNO_LIGHTS[led], on: on[led], size: BIG_LIGHT }));
     }
     case 'pico':
       return [{ at: PICO_LED, color: 'green', on: mcu.led }];
     case 'esp32':
       return [
-        { at: ESP32_LIGHTS.power, color: 'red', on: true },
-        { at: ESP32_LIGHTS.led, color: 'blue', on: mcu.led },
+        { at: ESP32_LIGHTS.power, color: 'red', on: true, size: BIG_LIGHT },
+        { at: ESP32_LIGHTS.led, color: 'blue', on: mcu.led, size: BIG_LIGHT },
       ];
   }
 }
 
 /** Where to draw a board's lit LED, `at` in its frame: the power module's LED shape, shrunk and moved there. */
-export function boardLedMatrix(part: THREE.Matrix4, at: V): THREE.Matrix4 {
+export function boardLedMatrix(part: THREE.Matrix4, at: V, size = 1): THREE.Matrix4 {
   return part
     .clone()
     .multiply(new THREE.Matrix4().makeTranslation(at.x, at.y - 0.3, at.z))
-    .multiply(new THREE.Matrix4().makeScale(0.55, 0.5, 0.4))
+    .multiply(new THREE.Matrix4().makeScale(0.55 * size, 0.5 * size, 0.4 * size))
     .multiply(new THREE.Matrix4().makeTranslation(-POWER_LED.x, -PCB_TOP, -POWER_LED.z));
 }
 
@@ -1806,96 +1868,6 @@ const lcdPieces = (pins: readonly V[]): Piece[] => {
   const matrix = placement(pins[0], pins[15], centroid(pins));
   return LCD_PARTS.map(({ key, geometry, material }) => ({ key, geometry: geometry(), material, matrix }));
 };
-
-// ---- Raspberry Pi Pico ----
-// Local frame: x from the USB end (pin 1) towards pin 20, pins 1–20 at +z. Its rows
-// are 0.7" apart, so it takes rows c and h and leaves two free holes each side.
-
-const PICO = { length: 51, width: 21, spacer: 2.5, pcb: 1, span: 7 * PITCH };
-const PICO_TOP = PICO.spacer + PICO.pcb;
-/** The green LED by the USB socket, in the Pico's frame. */
-export const PICO_LED = new THREE.Vector3(-PICO.length / 2 + 6.5, PICO_TOP + 0.3, -3.6);
-
-function picoPins(): { x: number; z: number; name: string }[] {
-  return PICO_PIN_NAMES.map((name, i) =>
-    i < 20
-      ? { x: (i - 9.5) * PITCH, z: PICO.span / 2, name }
-      : { x: (9.5 - (i - 20)) * PITCH, z: -PICO.span / 2, name },
-  );
-}
-
-const picoPcbMaterial = new THREE.MeshStandardMaterial({ color: 0x1d7c42, roughness: 0.34 });
-let picoDecal: THREE.Material | null = null;
-
-function picoParts(): Record<'pcb' | 'top' | 'black' | 'metal' | 'chrome' | 'button', THREE.BufferGeometry> {
-  const box = block;
-  const pins = picoPins();
-  return {
-    pcb: cached('pico-pcb', () =>
-      new RoundedBoxGeometry(PICO.length, PICO.pcb, PICO.width, 2, 0.4).translate(0, PICO.spacer + PICO.pcb / 2, 0),
-    ),
-    top: cached('pico-top', () =>
-      new THREE.PlaneGeometry(PICO.length - 0.4, PICO.width - 0.4)
-        .rotateX(-Math.PI / 2)
-        .translate(0, PICO_TOP + 0.01, 0),
-    ),
-    black: cached('pico-black', () =>
-      mergeGeometries([
-        box(20 * PITCH, PICO.spacer, 2.5, 0, PICO.spacer / 2, PICO.span / 2),
-        box(20 * PITCH, PICO.spacer, 2.5, 0, PICO.spacer / 2, -PICO.span / 2),
-        // RP2040 (QFN-56), the flash chip and the regulator, all between the two rows of pin names
-        box(7, 0.9, 7, 2, PICO_TOP + 0.45, 0),
-        box(5.3, 1.2, 5.3, -7.5, PICO_TOP + 0.6, 0),
-        box(3, 1, 3, 14, PICO_TOP + 0.5, 3),
-        // the inside of the USB socket's mouth
-        new THREE.BoxGeometry(0.06, 1.7, 6.6).translate(-PICO.length / 2 - 0.81, PICO_TOP + 1.3, 0),
-      ])!,
-    ),
-    metal: cached('pico-metal', () =>
-      mergeGeometries(
-        pins.flatMap((p) => [
-          box(0.64, PICO_TOP + HOLE_DEPTH + 0.8, 0.64, p.x, (PICO_TOP + 0.8 - HOLE_DEPTH) / 2, p.z),
-          new THREE.SphereGeometry(0.75, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
-            .scale(1, 0.6, 1)
-            .translate(p.x, PICO_TOP, p.z),
-        ]),
-      )!,
-    ),
-    chrome: cached('pico-chrome', () =>
-      mergeGeometries([
-        // micro USB socket over the end, and the 12 MHz crystal
-        new RoundedBoxGeometry(5.6, 2.6, 7.6, 2, 0.4).translate(-PICO.length / 2 + 2, PICO_TOP + 1.3, 0),
-        new RoundedBoxGeometry(3.2, 0.8, 2.5, 2, 0.3).translate(9, PICO_TOP + 0.4, -3.4),
-      ])!,
-    ),
-    button: cached('pico-button', () =>
-      mergeGeometries([
-        box(3.6, 1.6, 3.6, -14.5, PICO_TOP + 0.8, 2.6),
-        new THREE.CylinderGeometry(0.9, 0.9, 0.6, 16).translate(-14.5, PICO_TOP + 1.9, 2.6),
-      ])!,
-    ),
-  };
-}
-
-function picoPieces(pins: readonly V[]): Piece[] {
-  const g = picoParts();
-  const matrix = placement(pins[0], pins[19], centroid(pins));
-  picoDecal ??= new THREE.MeshStandardMaterial({
-    map: picoTopTexture(PICO.length - 0.4, PICO.width - 0.4, picoPins()),
-    roughness: 0.5,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  return [
-    { key: 'pico-pcb', geometry: g.pcb, material: picoPcbMaterial, matrix },
-    { key: 'pico-top', geometry: g.top, material: picoDecal, matrix },
-    { key: 'pico-black', geometry: g.black, material: epoxyMaterial, matrix },
-    { key: 'pico-metal', geometry: g.metal, material: tinMaterial, matrix },
-    { key: 'pico-chrome', geometry: g.chrome, material: nanoChromeMaterial, matrix },
-    { key: 'pico-button', geometry: g.button, material: nanoButtonMaterial, matrix },
-  ];
-}
 
 // ---- 1.8" TFT (ST7735, 160 × 128) ----
 // A blue board with its header on a short edge: pin 1 (GND) at the left, the pins along x and the board
@@ -2126,7 +2098,7 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
     case 'led':
       return ledPieces(def, pins, options.value ?? 5);
     case 'resistor':
-      return resistorPieces(options.value ?? 470, pins);
+      return resistorPieces(def, options.value ?? 470, pins);
     case 'power':
       return powerPieces(pins, options.facing ?? -1, options.state ?? 0);
     case 'button':
@@ -2135,6 +2107,8 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
       return switchPieces(def.positions, pins, options.state ?? 0);
     case 'capacitor':
       return capacitorPieces(def, pins, options.value ?? (def.style === 'ceramic' ? 100e-9 : 1e-6));
+    case 'inductor':
+      return inductorPieces(pins, options.value ?? 10e-3);
     case 'diode':
       return diodePieces(def, pins);
     case 'pot':
@@ -2153,6 +2127,8 @@ export function partPieces(def: PartDef, pins: readonly V[], options: PartOption
       return networkPieces(def, pins, options.value ?? 1000);
     case 'nano':
       return nanoPieces(pins);
+    case 'uno':
+      return unoPieces(pins);
     case 'lcd':
       return lcdPieces(pins);
     case 'pico':
@@ -2188,10 +2164,29 @@ function legObstacles(pins: readonly V[], top: number, radius: number): Obstacle
   });
 }
 
-/** An axial part lying on its legs: the legs run out to their holes at the height of its body. */
-function axialObstacles(pins: readonly V[], half: number, radius: number, axis: number): Obstacle[] {
-  if (legSpan(pins) < STAND_SPAN) return [capsuleObstacle(pins[0], pins[1], radius + 0.05, H + standTop(half) + 0.3)];
+/** An axial part lying on its legs: the legs run out to their holes at the height of its body, which may be a square block. */
+function axialObstacles(pins: readonly V[], half: number, radius: number, axis: number, square = false): Obstacle[] {
+  const [dx, dz] = [Math.abs(pins[1].x - pins[0].x), Math.abs(pins[1].z - pins[0].z)];
+  const straight = Math.min(dx, dz) < 0.01;
+  if (legSpan(pins) < standSpan(half)) {
+    const top = H + standTop(half) + 0.3;
+    if (radius < 1.5) return [capsuleObstacle(pins[0], pins[1], radius + 0.05, top)];
+    // A big one is much wider than the lead coming down beside it.
+    const { x, z } = pins[0];
+    const body =
+      square && straight
+        ? boxObstacle(x - radius, x + radius, z - radius, z + radius, top, H + STAND_BASE)
+        : discObstacle(pins[0], (square ? Math.SQRT2 : 1) * radius + 0.05, top, H + STAND_BASE);
+    return [capsuleObstacle(pins[0], pins[1], 0.4, top), body];
+  }
   const mid = midpoint(pins[0], pins[1]);
+  if (square && straight) {
+    const [w, d] = dx > dz ? [half, radius] : [radius, half];
+    return [
+      capsuleObstacle(pins[0], pins[1], 0.4, H + axis + 0.4),
+      boxObstacle(mid.x - w, mid.x + w, mid.z - d, mid.z + d, H + axis + radius),
+    ];
+  }
   const along = pins[1]
     .clone()
     .sub(pins[0])
@@ -2230,7 +2225,7 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
       ];
     }
     case 'resistor':
-      return axialObstacles(pins, RES_LEN / 2, 1.25, RES_AXIS);
+      return axialObstacles(pins, def.length / 2, def.radius, resistorAxis(def), def.watts >= 5);
     case 'power': {
       const x = pins[0].x;
       const f = options.facing ?? -1;
@@ -2290,6 +2285,11 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
       return [
         boxObstacle(c.x - length / 2, c.x + length / 2, c.z - width / 2, c.z + width / 2, H + 0.4 + SWITCH_H + 0.8),
       ];
+    }
+    case 'inductor': {
+      const { r, h } = coilSize(options.value ?? 10e-3);
+      const base = H + COIL_BASE + coilLift(legSpan(pins));
+      return [...legObstacles(pins, base + 0.1, 0.3), discObstacle(midpoint(pins[0], pins[1]), r, base + h, base)];
     }
     case 'capacitor': {
       const mid = midpoint(pins[0], pins[1]);
@@ -2455,56 +2455,12 @@ export function partObstacles(def: PartDef, pins: readonly V[], options: PartOpt
     }
     case 'esp32':
       return esp32Obstacles(pins);
-    case 'pico': {
-      const c = centroid(pins);
-      const half = PICO.length / 2 + 1;
-      const strips = [-1, 1].map((side) =>
-        boxObstacle(
-          c.x - 10 * PITCH,
-          c.x + 10 * PITCH,
-          c.z + (side * PICO.span) / 2 - 1.25,
-          c.z + (side * PICO.span) / 2 + 1.25,
-          H + PICO.spacer,
-        ),
-      );
-      return [
-        boxObstacle(
-          c.x - half,
-          c.x + half,
-          c.z - PICO.width / 2,
-          c.z + PICO.width / 2,
-          H + PICO_TOP + 2.8,
-          H + PICO.spacer,
-        ),
-        ...strips,
-      ];
-    }
-    case 'nano': {
-      // Flipped or not, its long side runs along the board. It rides on its header strips, so
-      // wires can pass under it between them.
-      const c = centroid(pins);
-      const half = NANO.length / 2 + 1.5;
-      const strips = [-1, 1].map((side) =>
-        boxObstacle(
-          c.x - 7.5 * PITCH,
-          c.x + 7.5 * PITCH,
-          c.z + (side * NANO.span) / 2 - 1.25,
-          c.z + (side * NANO.span) / 2 + 1.25,
-          H + NANO.spacer,
-        ),
-      );
-      return [
-        boxObstacle(
-          c.x - half,
-          c.x + half,
-          c.z - NANO.width / 2,
-          c.z + NANO.width / 2,
-          H + NANO_TOP + 4.2,
-          H + NANO.spacer,
-        ),
-        ...strips,
-      ];
-    }
+    case 'uno':
+      return unoObstacles(pins);
+    case 'pico':
+      return picoObstacles(pins);
+    case 'nano':
+      return nanoObstacles(pins);
   }
 }
 

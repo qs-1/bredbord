@@ -93,6 +93,17 @@ export function searchParts<T extends Searchable>(tiles: readonly T[], query: st
   return [];
 }
 
+/** Only what fits all of what's typed: of the parts on a desk, the nearest to it isn't what was asked for. */
+export function searchAll<T extends Searchable>(things: readonly T[], query: string): T[] {
+  const typed = wordsOf(query).filter((w) => !SKIP.has(w));
+  return searchParts(things, query).filter((t) => {
+    const text = `${t.name} ${t.sub} ${t.keywords}`;
+    if (text.toLowerCase().includes(query.trim().toLowerCase())) return true;
+    const words = wordsOf(text);
+    return typed.every((w) => fits(w, words, true));
+  });
+}
+
 const COLORS: readonly LedColor[] = ['red', 'green', 'yellow', 'blue', 'white'];
 
 /** The LED colour named in what's typed, if one is. */

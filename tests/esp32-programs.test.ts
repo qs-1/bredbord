@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkMicroPython } from '../src/engine/sim/pico/check';
 import { ESP32_PYTHON } from '../src/code/python';
 import { lcdText } from '../src/engine/sim/lcd';
+import { HELD } from '../src/engine/sim/modules/rc522';
 import type { PassiveBuzzer } from '../src/engine/sim/modules/buzzer';
 import type { Lcd1602I2c } from '../src/engine/sim/modules/lcd1602-i2c';
 import type { Motor } from '../src/engine/sim/modules/motor';
@@ -91,6 +92,14 @@ const PROGRAMS: Readonly<Record<string, Case>> = {
     parts: [{ def: 'pixels-ws2812-16', to: { GND: 'GND', DIN: 'P15', VCC: '5V', DOUT: '' } }],
     done: (rig) => (rig.module<Pixels>('pixels-ws2812-16')?.colors.filter((c) => c > 0).length ?? 0) > 9,
   },
+  'LED panel': {
+    parts: [{ def: 'pixels-ws2812-64', to: { GND: 'GND', DIN: 'P15', VCC: '5V', DOUT: '' } }],
+    done: (rig) => (rig.module<Pixels>('pixels-ws2812-64')?.colors.filter((c) => c > 0).length ?? 0) > 9,
+  },
+  'LED strip': {
+    parts: [{ def: 'pixels-ws2812-30', to: { GND: 'GND', DIN: 'P15', VCC: '5V', DOUT: '' } }],
+    done: (rig) => (rig.module<Pixels>('pixels-ws2812-30')?.colors.filter((c) => c > 0).length ?? 0) > 9,
+  },
   'LED stick': {
     parts: [{ def: 'pixels-ws2812-8', to: { GND: 'GND', DIN: 'P15', VCC: '5V', DOUT: '' } }],
     done: (rig) => (rig.module<Pixels>('pixels-ws2812-8')?.colors.filter((c) => c > 0).length ?? 0) > 9,
@@ -133,6 +142,100 @@ const PROGRAMS: Readonly<Record<string, Case>> = {
     parts: [{ def: 'sensor-tmp36', to: { '+VS': '3V3', VOUT: 'P34', GND: 'GND' }, around: { temperature: 25 } }],
     done: (rig) => printed(rig, ' C\r\n'),
     then: (rig) => near(numbers(rig)[0], 25, 3),
+  },
+  'Water level sensor': {
+    parts: [{ def: 'sensor-water', to: { S: 'P34', '+': '3V3', '−': 'GND' }, around: { water: 40 } }],
+    done: (rig) => printed(rig, ' V\r\n'),
+    then: (rig) => near(numbers(rig)[0], 1.48, 0.15),
+  },
+  'Soil sensor': {
+    parts: [{ def: 'sensor-soil', to: { GND: 'GND', VCC: '3V3', AOUT: 'P34' }, around: { moisture: 60 } }],
+    done: (rig) => printed(rig, ' %\r\n'),
+    then: (rig) => near(numbers(rig)[0], 60, 6),
+  },
+  'Sound sensor': {
+    parts: [{ def: 'sensor-sound', to: { DO: 'P16', AO: 'P34', '+': '3V3', G: 'GND' }, around: { trimmer: 6.7 } }],
+    done: (rig) => printed(rig, ' V\r\n'),
+    then: (rig) => near(numbers(rig)[0], 1.7, 0.15),
+  },
+  'RFID reader': {
+    parts: [
+      {
+        def: 'rfid-rc522',
+        to: { SDA: 'P22', SCK: 'P16', MOSI: 'P17', MISO: 'P21', RST: 'P25', IRQ: '', GND: 'GND', '3.3V': '3V3' },
+        around: { held: HELD.card },
+      },
+    ],
+    done: (rig) => printed(rig, 'Open'),
+    then: (rig) => expect(printed(rig, '5A 1C 9E 33 Open')).toBe(true),
+  },
+  '4-digit display': {
+    parts: [
+      {
+        def: 'digits-4-cc',
+        holes: [...[45, 46, 47, 48, 49, 50].map((c) => `h${c}`), ...[50, 49, 48, 47, 46, 45].map((c) => `d${c}`)],
+        to: {
+          ...{
+            e: '',
+            d: '',
+            dp: '',
+            c: '',
+            g: '',
+            DIG4: 'P23',
+            b: '',
+            DIG3: 'P18',
+            DIG2: 'P5',
+            f: '',
+            a: '',
+            DIG1: 'P4',
+          },
+        },
+      },
+      // Each segment through a resistor, four on each side of the channel.
+      ...(
+        [
+          ...[
+            ['P16', 'a46'],
+            ['P25', 'j45'],
+            ['P17', 'a50'],
+            ['P22', 'j46'],
+          ],
+          ...[
+            ['P26', 'a47'],
+            ['P33', 'j47'],
+            ['P21', 'j48'],
+            ['P32', 'j49'],
+          ],
+        ] as const
+      ).map(([pin, to], i): OnBoard => ({
+        id: `r${i}`,
+        def: 'resistor',
+        value: 1000,
+        holes: [22, 25].map((col) => `${i % 2 ? 'g' : 'd'}${col + (i >> 1) * 4}`),
+        to: { 1: pin, 2: to },
+      })),
+    ],
+    done: (rig) => rig.sim.time > 2.5,
+    then: (rig) => {
+      rig.sim.frame();
+      rig.run(0.05);
+      rig.sim.frame();
+      // Seconds, their point and tenths: the first two digits are dark.
+      const lit = rig.now.segments.get('digits-4-cc')!.map((s) => s.brightness > 0.05);
+      expect([0, 1].map((d) => lit.slice(d * 8, d * 8 + 8).includes(true))).toEqual([false, false]);
+      expect([2, 3].map((d) => lit.slice(d * 8, d * 8 + 7).filter(Boolean).length > 1)).toEqual([true, true]);
+      expect([lit[23], lit[31]]).toEqual([true, false]);
+    },
+  },
+  'Rotary encoder': {
+    parts: [
+      { def: 'encoder-ky040', to: { CLK: 'P16', DT: 'P17', SW: 'P21', '+': '3V3', GND: 'GND' }, around: { turn: 0 } },
+    ],
+    done: (rig) => printed(rig, '0\r\n'),
+  },
+  'Tilt switch': {
+    parts: [{ def: 'tilt-switch', holes: ['a40', 'a41'], to: { 1: 'P16', 2: 'GND' }, around: { lean: 60 } }],
+    done: (rig) => printed(rig, 'Tilted'),
   },
   Thermistor: {
     parts: [

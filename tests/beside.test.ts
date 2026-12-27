@@ -12,20 +12,67 @@ import { BOARD_HEIGHT as H, PITCH, specOf } from '../src/engine/breadboard';
 import { createDoc, type BoardDoc, type CircuitDoc, type HoleRef } from '../src/engine/circuit';
 import { PARTS, type ModuleDef } from '../src/engine/parts';
 import { Motor } from '../src/engine/sim/modules/motor';
+import { Pixels } from '../src/engine/sim/modules/pixels';
+import { HELD } from '../src/engine/sim/modules/rc522';
 import { Servo } from '../src/engine/sim/modules/servo';
 import { Stepper } from '../src/engine/sim/modules/stepper';
 import { partObstacles } from '../src/view/components';
 import { facingOf } from '../src/view/facing';
 import { disposeOwned } from '../src/view/geometry';
-import { lookOf, moduleAtRest, MODULE_VIEWS, moduleObstacles } from '../src/view/modules';
+import { controlSets, lookOf, moduleAtRest, moduleControlAt, MODULE_VIEWS, moduleObstacles } from '../src/view/modules';
 import type { Going, Live } from '../src/view/modules/kit';
 import { obstaclesMeet, type Obstacle } from '../src/view/routing';
 
 const TURNING = ['servo-sg90', 'motor-dc', 'stepper-28byj48', 'speaker-8ohm'];
-const IDS = [...TURNING, 'pixels-ws2812-8', 'pixels-ws2812-16', 'matrix-max7219'];
+const BATTERIES = ['battery-9v', 'battery-2aa', 'battery-4aa', 'battery-coin'];
+const PIXELS = ['pixels-ws2812-8', 'pixels-ws2812-16', 'pixels-ws2812-64', 'pixels-ws2812-30'];
+const IDS = [
+  ...TURNING,
+  ...BATTERIES,
+  ...PIXELS,
+  'matrix-max7219',
+  'sensor-water',
+  'sensor-soil',
+  'sensor-sound',
+  'rfid-rc522',
+  'encoder-ky040',
+];
 const def = (id: string): ModuleDef => PARTS[id] as ModuleDef;
 const SERVO = def('servo-sg90');
 const MOTOR = def('motor-dc');
+
+/** The middle line of each wire of a lead, by its colour, and how low they come before the board's edge, at `out`. */
+function middlesOf(g: THREE.BufferGeometry, out = 0): [THREE.Vector3[][], number] {
+  const [at, color] = [g.getAttribute('position'), g.getAttribute('color')];
+  const corners = new Map<string, THREE.Vector3[]>();
+  let low = Infinity;
+  for (let i = 0; i < at.count; i++) {
+    const key = [color.getX(i), color.getY(i), color.getZ(i)].join();
+    const p = new THREE.Vector3().fromBufferAttribute(at, i);
+    corners.set(key, [...(corners.get(key) ?? []), p]);
+    if (p.z < out - 0.01) low = Math.min(low, p.y);
+  }
+  // Seven corners round it at each step along it, and then its two ends.
+  const middles = [...corners.values()].map((list) =>
+    Array.from({ length: (list.length - 16) / 7 }, (_, k) =>
+      list
+        .slice(k * 7, k * 7 + 7)
+        .reduce((sum, p) => sum.add(p), new THREE.Vector3())
+        .divideScalar(7),
+    ),
+  );
+  return [middles, low];
+}
+/** How near two lines come to each other. */
+function apart(a: readonly THREE.Vector3[], b: readonly THREE.Vector3[]): number {
+  let near = Infinity;
+  const [on, point] = [new THREE.Line3(), new THREE.Vector3()];
+  for (let k = 1; k < b.length; k++) {
+    on.set(b[k - 1], b[k]);
+    for (const p of a) near = Math.min(near, on.closestPointToPoint(p, true, point).distanceTo(p));
+  }
+  return near;
+}
 
 const board = (more: Partial<BoardDoc> = {}): BoardDoc => ({ ...createDoc().boards[0], ...more });
 const WIDTH = specOf(board()).width;
@@ -119,6 +166,56 @@ describe('which way a part beside the board lies', () => {
     doc.meters = [{ id: 'm', x: world(doc.boards[0], ['j21'])[0].x, z: z + 60, dial: 'V' } as never];
     expect(put('j20')).toMatchObject({ valid: false, reason: 'The multimeter is in the way there' });
     expect(put('a20').valid).toBe(true);
+  });
+});
+
+describe('a battery on a power rail', () => {
+  const doc = createDoc();
+  const sync = { occupancy: new Map(), covered: new Map(), bodyClash: () => null } as unknown as SceneSync;
+  const fit = new Fit({ doc } as unknown as Store, sync);
+  const put = (hole: string, flipped = false): Placement => {
+    const hit = { ref: { board: 'b1', hole }, board: doc.boards[0], hole: specOf(doc.boards[0]).hole(hole)! };
+    return placementFor(fit, def('battery-9v'), hit as HoleHit, { flipped, direction: 0, spanFrom: null })!;
+  };
+
+  it('has its + in the + row and its − in the − row, whichever of them is pointed at', () => {
+    for (const [at, plus, minus] of [
+      ['T+10', 'T+10', 'T-10'],
+      ['T-12', 'T+12', 'T-12'],
+      ['B+7', 'B+7', 'B-7'],
+      ['B-50', 'B+50', 'B-50'],
+    ])
+      for (const flipped of [false, true]) {
+        const { pins, valid, facing } = put(at, flipped);
+        expect(valid).toBe(true);
+        expect(pins.map((p) => p.hole)).toEqual([plus, minus]);
+        expect(Math.sign(facing!)).toBe(at.startsWith('T') ? -1 : 1);
+      }
+    expect(put('c10').pins.map((p) => p.hole)).toEqual(['c10', 'c11']);
+  });
+
+  it('has a lead from each, over the board and clear of the other', () => {
+    for (const id of BATTERIES)
+      for (const far of [false, true])
+        for (const rail of [false, true])
+          for (const crossed of [false, true])
+            for (const out of [4, 7.6, 13.3, 41, 110]) {
+              const where = `${id}${far ? ' behind' : ''}${rail ? ' on a rail' : ''} ${out}${crossed ? ' crossed' : ''}`;
+              const look = (far && MODULE_VIEWS[id].far) || MODULE_VIEWS[id];
+              const g = look
+                .lead!.shapes({ out, crossed, rail })
+                .find((s) => s.name === 'leads-wires')!
+                .geometry();
+              const [middles, over] = middlesOf(g, out);
+              expect(over, `${where}: through the board`).toBeGreaterThan(0);
+              middles.forEach((path, i) => {
+                const pin = ((crossed ? 1 - i : i) - 0.5) * PITCH;
+                const [x, z] = rail ? [0, pin] : [pin, 0];
+                expect(Math.hypot(path[0].x - x, path[0].z - z), where).toBeLessThan(0.1);
+              });
+              // Touching at most: each is 1.3 mm thick.
+              expect(apart(middles[0], middles[1]), where).toBeGreaterThan(1.1);
+            }
   });
 });
 
@@ -266,7 +363,7 @@ describe('its lead', () => {
 });
 
 describe('what lights up, either side of the board', () => {
-  const LIGHTS = ['pixels-ws2812-8', 'pixels-ws2812-16', 'matrix-max7219'];
+  const LIGHTS = [...PIXELS, 'matrix-max7219'];
   /** What lights up on one as it lies: turned half round behind the board. */
   const lit = (id: string, behind: boolean): THREE.Mesh => {
     const live = lookOf(def(id), behind ? -13.3 : 13.3).live!();
@@ -291,7 +388,27 @@ describe('what lights up, either side of the board', () => {
     }
   });
 
-  it('a stick counts from your left, and a ring clockwise', () => {
+  it('throws its light on the desk from where it shines, not from the other end', () => {
+    for (const id of PIXELS)
+      for (const behind of [false, true]) {
+        const live = lookOf(def(id), behind ? -13.3 : 13.3).live!();
+        const frame = new THREE.Matrix4().makeRotationY(behind ? Math.PI : 0);
+        const first = lit(id, behind) as THREE.InstancedMesh;
+        const at = new THREE.Matrix4();
+        first.getMatrixAt(0, at);
+        const shines = new THREE.Vector3().setFromMatrixPosition(at.premultiply(first.matrixWorld));
+        const state = new Pixels(first.count);
+        state.colors[0] = 255;
+        state.seq++;
+        live.update({ state, around: {}, lights: [], pressed: new Set() });
+        const lights = live.lights!();
+        expect(lights).toHaveLength(1);
+        const from = lights[0].at.clone().applyMatrix4(frame);
+        expect(Math.hypot(from.x - shines.x, from.z - shines.z), `${id} ${behind}`).toBeLessThan(12);
+      }
+  });
+
+  it('a stick, a strip and the rows of a panel count from your left, and a ring clockwise', () => {
     const places = (id: string, behind: boolean): THREE.Vector3[] => {
       const mesh = lit(id, behind) as THREE.InstancedMesh;
       return Array.from({ length: mesh.count }, (_, i) => {
@@ -301,8 +418,15 @@ describe('what lights up, either side of the board', () => {
       });
     };
     for (const behind of [false, true]) {
-      const stick = places('pixels-ws2812-8', behind);
-      stick.slice(1).forEach((p, i) => expect(p.x).toBeGreaterThan(stick[i].x + 5));
+      for (const id of ['pixels-ws2812-8', 'pixels-ws2812-30']) {
+        const row = places(id, behind);
+        row.slice(1).forEach((p, i) => expect(p.x).toBeGreaterThan(row[i].x + 5));
+      }
+      const panel = places('pixels-ws2812-64', behind);
+      panel.slice(1).forEach((p, i) => {
+        if ((i + 1) % 8) expect(p.x).toBeGreaterThan(panel[i].x + 5);
+        else expect(p.z).toBeGreaterThan(panel[i].z + 5);
+      });
       const ring = places('pixels-ws2812-16', behind);
       const middle = ring.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(ring.length);
       ring.slice(1).forEach((p, i) => {
@@ -320,31 +444,8 @@ describe('what lights up, either side of the board', () => {
           const g = shapes({ out, crossed: behind })
             .find((s) => s.name === 'leads-wires')!
             .geometry();
-          const [at, color] = [g.getAttribute('position'), g.getAttribute('color')];
-          const corners = new Map<string, THREE.Vector3[]>();
-          for (let i = 0; i < at.count; i++) {
-            const key = [color.getX(i), color.getY(i), color.getZ(i)].join();
-            corners.set(key, [...(corners.get(key) ?? []), new THREE.Vector3().fromBufferAttribute(at, i)]);
-          }
-          // Seven corners round it at each step along it, and then its two ends.
-          const middles = [...corners.values()].map((list) =>
-            Array.from({ length: (list.length - 16) / 7 }, (_, k) =>
-              list
-                .slice(k * 7, k * 7 + 7)
-                .reduce((sum, p) => sum.add(p), new THREE.Vector3())
-                .divideScalar(7),
-            ),
-          );
-          let near = Infinity;
-          const [on, point] = [new THREE.Line3(), new THREE.Vector3()];
-          middles.forEach((a, i) =>
-            middles.slice(i + 1).forEach((b) => {
-              for (let k = 1; k < b.length; k++) {
-                on.set(b[k - 1], b[k]);
-                for (const p of a) near = Math.min(near, on.closestPointToPoint(p, true, point).distanceTo(p));
-              }
-            }),
-          );
+          const [middles] = middlesOf(g);
+          const near = Math.min(...middles.flatMap((a, i) => middles.slice(i + 1).map((b) => apart(a, b))));
           expect(near, `${id} ${behind ? 'behind' : 'in front'}, ${out}`).toBeGreaterThan(0.8);
         }
   });
@@ -441,4 +542,24 @@ describe('what turns on them', () => {
       live.dispose();
     }
   });
+});
+
+it('an RFID reader’s card and fob are held to it by clicking them, and taken away again', () => {
+  const reader = def('rfid-rc522');
+  for (const row of ['a', 'j']) {
+    const { at, facing } = lying(reader, row, 30, [board()]);
+    const [aerial, , , ...both] = moduleObstacles(reader, at, facing);
+    const clicked = (o: Obstacle, held: number): Record<string, number> | null => {
+      const over = new THREE.Vector3((o.minX + o.maxX) / 2, 200, (o.minZ + o.maxZ) / 2);
+      const name = moduleControlAt(reader, at, new THREE.Ray(over, new THREE.Vector3(0, -1, 0)), facing, { held });
+      return name === null ? null : controlSets(reader, name);
+    };
+    (['card', 'fob'] as const).forEach((name, i) => {
+      expect(clicked(both[i], HELD.nothing), `${row}: ${name}`).toEqual({ held: HELD[name] });
+      // Held to it, it's no longer where it lay.
+      expect(clicked(both[i], HELD[name]), `${row}: ${name}, held`).toBeNull();
+      expect(clicked(aerial, HELD[name]), `${row}: the aerial, ${name} held`).toEqual({ held: HELD.nothing });
+    });
+    expect(clicked(aerial, HELD.nothing), `${row}: the aerial`).toBeNull();
+  }
 });

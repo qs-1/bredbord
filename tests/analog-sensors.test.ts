@@ -1,4 +1,4 @@
-// The sensors an analog pin reads: a light sensor, a thermistor and a TMP36.
+// The sensors an analog pin reads: a light sensor, a thermistor, a TMP36 and an LM35.
 
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -123,6 +123,31 @@ describe('a TMP36', () => {
     ]);
     rig.run(0.01);
     expect(at(rig, 'c35')).toBeCloseTo(5, 1);
+  }, 60_000);
+});
+
+describe('an LM35', () => {
+  const wired = (supply: string, temperature: number): OnBoard[] => [
+    { def: 'sensor-lm35', to: { '+VS': supply, VOUT: 'A0', GND: 'GND' }, around: { temperature } },
+  ];
+  const DEGREES =
+    'void setup() { Serial.begin(9600); }\n' +
+    'void loop() { Serial.println(analogRead(A0) * 500.0 / 1023); delay(100); }';
+
+  it('gives 10 mV for each degree', async () => {
+    const rig = await onNano(DEGREES, wired('5V', 25));
+    rig.run(0.2);
+    expect(says(rig, 'sensor-lm35')).toBe('Giving 0.250 V');
+    for (const celsius of [0, 25, 100]) {
+      set(rig, 'sensor-lm35', 'temperature', celsius).run(0.25);
+      expect(Math.abs(last(rig) - celsius), `${celsius} °C`).toBeLessThan(0.6);
+    }
+  }, 60_000);
+
+  it('does nothing on 3.3 V, which is too little for it', async () => {
+    const rig = await onNano(DEGREES, wired('3V3', 25));
+    rig.run(0.2);
+    expect(rig.now.chips.get([...rig.doc.parts].find((p) => p.def === 'sensor-lm35')!.id)!.powered).toBe(false);
   }, 60_000);
 });
 

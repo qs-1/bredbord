@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { lcdText } from '../src/engine/sim/lcd';
-import type { Lcd1602I2c } from '../src/engine/sim/modules/lcd1602-i2c';
+import { LCD1602_I2C_MODEL, type Lcd1602I2c } from '../src/engine/sim/modules/lcd1602-i2c';
 import { h } from './helpers/bench';
 import { onNano, onPico, type Rig } from './helpers/rig';
 
@@ -112,3 +112,15 @@ print(i2c.scan(), 'done')
   expect(contrast).toBeGreaterThan(0.3);
   expect(contrast).toBeLessThan(0.5);
 }, 60_000);
+
+it('always asks to be woken later than it is, so time goes on', () => {
+  // Where a blink starts is worked out by dividing, and a hair short there it would ask for the very same moment again.
+  const module = { at() {}, around: { of: () => ({ contrast: 50 }) }, port: { step: () => false } };
+  const state = { module, wake: 0 };
+  let now = 0;
+  for (let blink = 0; blink < 1000; blink++) {
+    LCD1602_I2C_MODEL.eval({ now, vcc: 5, get: () => 1, set() {} } as never, state as never);
+    expect(state.wake).toBeGreaterThan(now);
+    now = state.wake;
+  }
+});

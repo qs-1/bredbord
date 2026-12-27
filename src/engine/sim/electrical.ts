@@ -21,18 +21,20 @@
 // A diode here is off or on, a transistor with it, and an amplifier is there at once. That's what they are to anything
 // that switches, but not to a signal: a cluster where what they really do shows is gone through in small steps instead,
 // with their real curves (stepped/stepped.ts). One a chip switches faster than that can keep up with comes back here.
+// One with a coil in it always goes that way, and never comes back: nothing here knows of coils.
 
 import type { Curve } from '../recording';
 import { eigen } from './eigen';
 import { Stepped, THERMAL, type Junction } from './stepped/stepped';
-import { type Wave } from './wave';
+import { waveAt, type Wave } from './wave';
 
 /** Conductance of a diode that's off. */
 const G_OFF = 1e-9;
 /** Ties every net very weakly to 0 V so no matrix is ever singular. */
 const G_LEAK = 1e-12;
-/** Conductances below this don't count as a connection when deciding what's floating. */
+/** What pulls a net less than this doesn't hold it, and what joins two less than this doesn't, for what's floating. */
 const G_ANCHOR = 1e-7;
+const G_JOINED = 5e-9;
 /** Series resistance of every capacitor, ohms. Also keeps loops of capacitors solvable. */
 const ESR = 0.01;
 const MAX_DIODE_PASSES = 40;
@@ -48,6 +50,7 @@ const SLOWEST_VISIBLE = 1e4;
 const BRANCH = 0;
 const DIODE = 1;
 const CAP = 2;
+const COIL = 3;
 
 interface Cluster {
   readonly nets: Int32Array;
@@ -57,6 +60,7 @@ interface Cluster {
   readonly amps: Int32Array;
   /** Capacitor groups: capacitors across the same two nets act as one. */
   readonly caps: Int32Array;
+  readonly coils: Int32Array;
   readonly slots: Int32Array;
   readonly drives: Int32Array;
   /** Elements touching each local net: entries adjStart[i] .. adjStart[i + 1]. */
@@ -97,9 +101,24 @@ interface Bent {
   /** Where each of the cluster's diodes is among its junctions, and how much of its charge has been counted. */
   readonly junction: Int32Array;
   readonly counted: Float64Array;
+  /** The same for the conductances in it whose charge is added up. */
+  readonly tallies: readonly { readonly tally: Tally; readonly index: number; counted: number }[];
   readonly since: number;
   /** Up to when `passing` has been told what it did. */
   told: number;
+}
+
+/** A conductance whose charge is added up. */
+interface Tally {
+  readonly k: number;
+  /** The cluster it's in, or -1. */
+  cluster: number;
+  /** Coulombs from its a to its b, up to when. */
+  charge: number;
+  at: number;
+  /** The least and the most amps seen in it since that was last asked. */
+  low: number;
+  high: number;
 }
 
 /**
@@ -221,6 +240,9 @@ export class Network {
   private readonly bB: number[] = [];
   private readonly bG: number[] = [];
   private readonly bV: number[] = [];
+  /** Those that are only a load, and those whose charge is added up. */
+  private readonly loads = new Set<number>();
+  private readonly tallies = new Map<number, Tally>();
   private readonly dA: number[] = [];
   private readonly dB: number[] = [];
   private readonly dVf: number[] = [];
@@ -268,9 +290,21 @@ export class Network {
   private gV = new Float64Array(0);
   private gCluster = new Int32Array(0);
   private gLocal = new Int32Array(0);
+  /** Coils: between which nets, henries, and the current each starts with, from the first to the second. */
+  private readonly lA: number[] = [];
+  private readonly lB: number[] = [];
+  private readonly lH: number[] = [];
+  private readonly lI: number[] = [];
+  /** The most volts there have been across each, and the most amps through it, since that was last asked. */
+  private readonly lVolts: number[] = [];
+  private readonly lAmps: number[] = [];
+  private lCluster = new Int32Array(0);
+  private lLocal = new Int32Array(0);
   private readonly sNet: number[] = [];
   private readonly sG: number[] = [];
   private readonly sV: number[] = [];
+  /** Those that keep a net from floating however little they pull. */
+  private readonly sTies: boolean[] = [];
   private sCluster = new Int32Array(0);
 
   /** Voltages that move by themselves, each reaching its net through a conductance. */
@@ -312,6 +346,11 @@ export class Network {
     return this.bV.push(v) - 1;
   }
 
+  /** A conductance that's a load on what's there, such as a meter's, but nothing for a floating net to be held by. */
+  addLoad(a: number, b: number, g: number): void {
+    this.loads.add(this.addBranch(a, b, g));
+  }
+
   /** Changes a conductance; what it's in is solved again on the next solveDirty. */
   setBranch(k: number, g: number, v = 0): void {
     if (this.bG[k] === g && (this.bV[k] === v || g === 0)) return;
@@ -321,6 +360,28 @@ export class Network {
       const c = this.clusterOf[n];
       if (c >= 0) this.markDirty(this.clusters[c]);
     }
+  }
+
+  /**
+   * Has the charge that goes through a conductance added up; before `compile`. What it carries at the moments anybody
+   * looks doesn't say: between two of them a coil's current goes up and down again.
+   */
+  tally(k: number): void {
+    this.tallies.set(k, { k, cluster: -1, charge: 0, at: 0, low: Infinity, high: -Infinity });
+  }
+
+  /** The charge that has gone through such a one, coulombs from its a to its b, up to the last `advanceTo`. */
+  chargeThrough(k: number): number {
+    return this.tallies.get(k)?.charge ?? 0;
+  }
+
+  /** The least and the most amps there have been in it since it was last told to start over, as `over` does. */
+  swing(k: number, over = false): { low: number; high: number } {
+    const tally = this.tallies.get(k);
+    if (!tally) return { low: Infinity, high: -Infinity };
+    const { low, high } = tally;
+    if (over) [tally.low, tally.high] = [Infinity, -Infinity];
+    return { low, high };
   }
 
   /** Current through a conductance right now, amps, from its a to its b. */
@@ -352,6 +413,21 @@ export class Network {
     const k = this.addDiode(a, b, Infinity, 0);
     this.dValve[k] = true;
     return k;
+  }
+
+  /** How many conductances there are so far, and diodes: the next of each gets that number. */
+  get counts(): { branches: number; diodes: number } {
+    return { branches: this.bA.length, diodes: this.dA.length };
+  }
+
+  /** The nets conductance `k` runs between, as it was added. */
+  branchEnds(k: number): readonly [number, number] {
+    return [this.bA[k], this.bB[k]];
+  }
+
+  /** A diode's anode and cathode. */
+  diodeEnds(k: number): readonly [number, number] {
+    return [this.dA[k], this.dB[k]];
   }
 
   /** Changes a valve: `g` times what there is over `vf` across it goes through it, or with `g` 0, nothing. */
@@ -432,6 +508,44 @@ export class Network {
     this.aRegion[k] = does;
   }
 
+  /** Whether amplifier `k`'s output is giving or taking all the current it can. */
+  ampAtLimit(k: number): boolean {
+    const does = this.ampDoes(k);
+    return does === Region.Source || does === Region.Sink;
+  }
+
+  /** Whether a coil is wired to net `n`, straight or by way of nets that nothing holds. */
+  leadsToCoil(n: number): boolean {
+    const pairs = [
+      [this.bA, this.bB],
+      [this.dA, this.dB],
+      [this.kA, this.kB],
+      [this.lA, this.lB],
+      [this.tP, this.tQ],
+      [this.aO, this.aP],
+      [this.aO, this.aM],
+    ];
+    const seen = new Set([n]);
+    for (let more = true; more;) {
+      more = false;
+      for (const [from, to] of pairs)
+        from.forEach((a, i) => {
+          const b = to[i];
+          if (seen.has(a) === seen.has(b)) return;
+          const next = seen.has(a) ? b : a;
+          if (!Number.isNaN(this.fixed[next])) return;
+          seen.add(next);
+          more = true;
+        });
+    }
+    return this.lA.some((a, k) => seen.has(a) || seen.has(this.lB[k]));
+  }
+
+  /** Has a net that was held be worked out like any other; before `compile`. */
+  letGo(n: number): void {
+    this.fixed[n] = NaN;
+  }
+
   /** A capacitor charged to `volts` (a minus b). */
   addCapacitor(a: number, b: number, farads: number, volts: number): number {
     this.kA.push(a);
@@ -441,9 +555,36 @@ export class Network {
     return this.kA.length - 1;
   }
 
+  /**
+   * A coil without any resistance, `amps` going through it from `a` to `b`. One of its ends has to be a net that
+   * nothing holds.
+   */
+  addCoil(a: number, b: number, henries: number, amps: number): number {
+    this.lA.push(a);
+    this.lB.push(b);
+    this.lH.push(henries);
+    this.lI.push(amps);
+    this.lVolts.push(0);
+    return this.lAmps.push(Math.abs(amps)) - 1;
+  }
+
+  /** What goes through coil `k`, amps from its first net to its second. */
+  coilAmps(k: number): number {
+    const c = this.clusters[this.lCluster[k]];
+    return c?.s ? c.s.run.coilAmps(this.lLocal[k], c.t!.evaluatedAt) : this.lI[k];
+  }
+
+  /** The most volts there have been across coil `k`, and amps through it, since this was last asked. */
+  coilPeak(k: number): { volts: number; amps: number } {
+    const peak = { volts: this.lVolts[k], amps: this.lAmps[k] };
+    [this.lVolts[k], this.lAmps[k]] = [0, Math.abs(this.coilAmps(k))];
+    return peak;
+  }
+
   /** Somewhere a chip can pull a net towards a voltage; switched with setSlot. */
-  addSlot(net: number): number {
+  addSlot(net: number, ties = false): number {
     this.sNet.push(net);
+    this.sTies.push(ties);
     this.sG.push(0);
     this.sV.push(0);
     return this.sNet.length - 1;
@@ -460,6 +601,11 @@ export class Network {
     this.vWave[k] = wave;
     const c = this.vCluster[k];
     if (c !== undefined && c >= 0) this.markDirty(this.clusters[c]);
+  }
+
+  /** What drive `k` puts into its net at time `t`, amps, the net's voltage having been read then. */
+  driveCurrent(k: number, t: number): number {
+    return this.vG[k] * (waveAt(this.vWave[k], t) - this.at(this.vNet[k]));
   }
 
   /** Works out the clusters and solves everything as of time `t`. */
@@ -529,6 +675,7 @@ export class Network {
     for (let k = 0; k < this.bA.length; k++) join(this.bA[k], this.bB[k]);
     for (let k = 0; k < nD; k++) join(this.dA[k], this.dB[k]);
     for (let g = 0; g < nG; g++) join(this.gA[g], this.gB[g]);
+    for (let k = 0; k < this.lA.length; k++) join(this.lA[k], this.lB[k]);
     const nA = this.aP.length;
     for (let k = 0; k < nA; k++) {
       join(this.aO[k], this.aP[k]);
@@ -560,6 +707,7 @@ export class Network {
     const transistors = nets.map((): number[] => []);
     const amps = nets.map((): number[] => []);
     const caps = nets.map((): number[] => []);
+    const coils = nets.map((): number[] => []);
     const slots = nets.map((): number[] => []);
     const drives = nets.map((): number[] => []);
     this.vCluster = Int32Array.from(this.vNet, (n) => this.clusterOf[n]);
@@ -568,6 +716,8 @@ export class Network {
     for (let k = 0; k < this.bA.length; k++) {
       const c = this.bA[k] === this.bB[k] ? -1 : home(this.bA[k], this.bB[k]);
       if (c >= 0) branches[c].push(k);
+      const tally = this.tallies.get(k);
+      if (tally) [tally.cluster, tally.at] = [c, t];
     }
     const railDiodes: number[] = (this.railDiodes = []);
     const railClusters = new Map<number, Set<number>>();
@@ -584,6 +734,12 @@ export class Network {
     for (let k = 0; k < nD; k++) touch(home(this.dA[k], this.dB[k]), this.dA[k], this.dB[k]);
     for (let t = 0; t < this.tP.length; t++) touch(home(this.tP[t], this.tQ[t]), this.tP[t], this.tQ[t]);
     for (let g = 0; g < nG; g++) touch(home(this.gA[g], this.gB[g]), this.gA[g], this.gB[g]);
+    this.lCluster = Int32Array.from(this.lA, (a, k) => home(a, this.lB[k]));
+    this.lLocal = this.lCluster.map((c, k) => {
+      if (c < 0) return -1;
+      touch(c, this.lA[k], this.lB[k]);
+      return coils[c].push(k) - 1;
+    });
     // One whose output is on a rail moves nothing.
     this.aCluster = Int32Array.from(this.aO, (o) => this.clusterOf[o]);
     this.aCluster.forEach((c, k) => {
@@ -630,6 +786,7 @@ export class Network {
         transistors[c],
         amps[c],
         caps[c],
+        coils[c],
         slots[c],
         drives[c],
       );
@@ -651,6 +808,7 @@ export class Network {
     transistors: number[],
     amps: number[],
     caps: number[],
+    coils: number[],
     slots: number[],
     drives: number[],
   ): Cluster {
@@ -661,6 +819,7 @@ export class Network {
     // little by little. An LED with a resistor on a chip's output is neither, and there can be hundreds of those. And a
     // sound that's played isn't a curve anybody has worked out.
     const bends =
+      coils.length > 0 ||
       transistors.length > 0 ||
       diodes.some((d) => this.dKnown[d]) ||
       (M > 0 && (diodes.some((d) => !this.dValve[d]) || amps.length > 0)) ||
@@ -676,6 +835,7 @@ export class Network {
       for (const k of branches) fn(BRANCH, k, this.bA[k], this.bB[k]);
       for (const k of diodes) fn(DIODE, k, this.dA[k], this.dB[k]);
       for (const g of caps) fn(CAP, g, this.gA[g], this.gB[g]);
+      for (const k of coils) fn(COIL, k, this.lA[k], this.lB[k]);
     };
     each((_kind, _k, a, b) => ends(a, b, (i) => start[i + 1]++));
     for (let i = 0; i < m; i++) start[i + 1] += start[i];
@@ -695,6 +855,7 @@ export class Network {
       transistors: Int32Array.from(transistors),
       amps: Int32Array.from(amps),
       caps: Int32Array.from(caps),
+      coils: Int32Array.from(coils),
       slots: Int32Array.from(slots),
       drives: Int32Array.from(drives),
       adjStart: start,
@@ -790,13 +951,47 @@ export class Network {
 
   /** Brings every capacitor cluster (and every light's running charge) up to time `t`. */
   advanceTo(t: number): void {
+    for (const tally of this.tallies.values()) this.addUp(tally, t);
     for (const c of this.timed) this.evaluate(c, t);
+    for (const tally of this.tallies.values()) this.noteAmps(tally);
     for (let d = 0; d < this.dA.length; d++) {
       const c = this.dCluster[d];
       if (c >= 0 && this.clusters[c].t) continue;
       this.dQ[d] += this.dI[d] * (t - this.dT[d]);
       this.dT[d] = t;
     }
+  }
+
+  /** Adds up what has gone through a conductance till time `t`, nothing having changed since it was last done. */
+  private addUp(tally: Tally, t: number): void {
+    const { k, cluster, at } = tally;
+    if (t <= at) return;
+    this.noteAmps(tally);
+    // One that's gone through in steps is added up as those are taken (`countBent`).
+    if (this.clusters[cluster]?.s) return;
+    const [a, b] = [this.bA[k], this.bB[k]];
+    const across = a === b ? 0 : this.areaUnder(a, at, t) - this.areaUnder(b, at, t);
+    tally.charge += this.bG[k] * (across - this.bV[k] * (t - at));
+    tally.at = t;
+  }
+
+  /** The area under net `n`'s curve between two times, volt-seconds, exactly; not for one gone through in steps. */
+  private areaUnder(n: number, from: number, to: number): number {
+    const c = this.clusterOf[n];
+    const cluster = c >= 0 ? this.clusters[c] : undefined;
+    const s = cluster?.t;
+    if (!cluster || !s?.configured || cluster.s) return this.at(n) * (to - from);
+    const i = this.localOf[n];
+    return cluster.floating[i] ? 0 : this.areaOf(s, i, to) - this.areaOf(s, i, from);
+  }
+
+  /** Notes what a conductance carries, `inside` saying what the nets of its cluster are at if that isn't what they are now. */
+  private noteAmps(tally: Tally, inside = (n: number): number => this.at(n)): void {
+    const { k } = tally;
+    const at = (n: number): number => (this.clusterOf[n] < 0 ? this.fixed[n] : inside(n));
+    const amps = this.bG[k] * (at(this.bA[k]) - at(this.bB[k]) - this.bV[k]);
+    if (amps < tally.low) tally.low = amps;
+    if (amps > tally.high) tally.high = amps;
   }
 
   /** The earliest predicted event. */
@@ -1023,6 +1218,29 @@ export class Network {
     return v;
   }
 
+  /** What goes into a capacitor at its first net and out at its second, amps, as last read: what's charging it. */
+  capacitorCurrent(k: number): number {
+    const g = this.kGroup[k];
+    const c = g < 0 ? -1 : this.gCluster[g];
+    const s = c < 0 ? null : this.clusters[c].t!;
+    if (!s?.configured) return 0;
+    const j = this.gLocal[g];
+    const { run } = this.clusters[c].s ?? {};
+    let rate = 0;
+    if (run) rate = run.capacitorRate(j, s.evaluatedAt);
+    else {
+      const { U, e, lambda, omega } = s;
+      const M = e.length;
+      this.modesAt(s, s.evaluatedAt);
+      for (let l = 0; l < M; l++) {
+        // Each of a ringing pair is turned into the other as it goes.
+        const other = omega[l] > 0 ? e[l + 1] : omega[l] < 0 ? e[l - 1] : 0;
+        rate += U[j * M + l] * (omega[l] * other - lambda[l] * e[l]);
+      }
+    }
+    return this.kSign[k] * this.kC[k] * rate;
+  }
+
   /**
    * Current flowing out of net `n` into everything wired to it (capacitors charging aside). `settled`:
    * what it will be once the capacitors have charged, from the voltages the nets are heading to.
@@ -1045,6 +1263,11 @@ export class Network {
     }
     for (let k = 0; k < this.sNet.length; k++) if (this.sNet[k] === n) i += this.sG[k] * (this.at(n, v) - this.sV[k]);
     for (let k = 0; k < this.aO.length; k++) if (this.aO[k] === n) i -= this.ampCurrent(k, v);
+    // What a coil passes doesn't hang on the voltages just now.
+    for (let k = 0; k < this.lA.length; k++) {
+      if (this.lA[k] === n) i += this.coilAmps(k);
+      if (this.lB[k] === n) i -= this.coilAmps(k);
+    }
     return i;
   }
 
@@ -1729,11 +1952,11 @@ export class Network {
   /**
    * Whether a cluster that's to be gone through in steps had better not be, now that it's disturbed at time `t`: a
    * transistor that dims a light at 30 kHz is a switch, and every edge of it takes as long to follow as a millisecond
-   * of music. Never one that a wave drives: that would sooner be slow than wrong.
+   * of music. Never one that a wave drives or that has a coil: that would sooner be slow than wrong.
    */
   private leaveAside(c: Cluster, t: number): boolean {
     const p = c.pace;
-    if (c.drives.length || !c.t!.configured) return p.aside;
+    if (c.drives.length || c.coils.length || !c.t!.configured) return p.aside;
     p.times++;
     const span = t - p.from;
     if (p.aside) {
@@ -1791,6 +2014,7 @@ export class Network {
       Array.from(list, (k) => [at(a[k]), at(b[k])]);
     const branches = pairs(c.branches, this.bA, this.bB);
     const caps = pairs(c.caps, this.gA, this.gB);
+    const coils = pairs(c.coils, this.lA, this.lB);
     const junctions = new Set(Array.from(c.transistors).flatMap((k) => [this.tF[k], this.tR[k]]));
     const alone = c.diodes.filter((d) => !junctions.has(d));
     const diodes = pairs(alone, this.dA, this.dB);
@@ -1806,6 +2030,9 @@ export class Network {
     c.branches.forEach((k, i) => run.conductance(...branches[i], this.bG[k], this.bV[k]));
     c.slots.forEach((k) => run.conductance(this.localOf[this.sNet[k]], m, this.sG[k], this.sV[k]));
     c.caps.forEach((g, i) => run.capacitor(...caps[i], this.gC[g], this.gV[g]));
+    c.coils.forEach((k, i) =>
+      run.coilsOn([{ a: coils[i][0], b: coils[i][1], henries: this.lH[k], ohms: 0, amps: this.lI[k] }]),
+    );
     c.drives.forEach((k) => run.source(this.localOf[this.vNet[k]], this.vG[k], this.vWave[k]));
     alone.forEach((d, i) => (this.dValve[d] ? run.valve(...diodes[i]) : run.diode(...diodes[i], this.dCurve[d])));
     c.transistors.forEach((k, i) =>
@@ -1827,7 +2054,11 @@ export class Network {
       const q = c.transistors.findIndex((k) => this.tF[k] === d || this.tR[k] === d);
       return run.junctionsOf(q) + (this.tR[c.transistors[q]] === d ? 1 : 0);
     });
-    return { run, rails, junction, counted: new Float64Array(c.diodes.length), since: t, told: t };
+    const tallies = Array.from(c.branches).flatMap((k, i) => {
+      const tally = this.tallies.get(k);
+      return tally ? [{ tally, index: run.meter(i), counted: 0 }] : [];
+    });
+    return { run, rails, junction, counted: new Float64Array(c.diodes.length), tallies, since: t, told: t };
   }
 
   /** Has a cluster that's gone through in steps go on from time `t` as everything round it is now. */
@@ -1835,7 +2066,7 @@ export class Network {
     const s = c.t!;
     if (s.configured) this.evaluate(c, t);
     // At the very start the chips round it are only just coming to say what they do: it hasn't begun till they have.
-    const fresh = !c.s || (c.s.since === t && s.h.length > 0);
+    const fresh = !c.s || (c.s.since === t && s.h.length + c.coils.length > 0);
     const bent = (c.s ??= this.bend(c, t));
     const { run, rails } = bent;
     const nB = c.branches.length;
@@ -1853,6 +2084,7 @@ export class Network {
     if (fresh) {
       run.begin(t);
       bent.counted.fill(0);
+      for (const own of bent.tallies) own.counted = 0;
     } else run.disturb(t);
     s.t0 = t;
     s.configured = s.predict = true;
@@ -1863,6 +2095,7 @@ export class Network {
     this.publish(c, run.volts, run.volts, changed);
     this.countBent(c, bent, t);
     s.evaluatedAt = t;
+    for (const k of c.coils) this.noteCoil(k, this.coilAmps(k), (n) => this.volts[n]);
   }
 
   /** Brings a cluster that's gone through in steps to time `t`, working out more of them if it has to. */
@@ -1872,6 +2105,9 @@ export class Network {
       if (this.passing)
         run.along(bent.told, t, (at, volts, from) => {
           for (let i = 0; i < c.nets.length; i++) if (!c.floating[i]) this.passing!(c.nets[i], volts[from + i], at);
+          const inside = (n: number): number => volts[from + this.localOf[n]];
+          for (const k of c.coils) this.noteCoil(k, run.coilAmps(this.lLocal[k], at), inside);
+          for (const { tally } of bent.tallies) this.noteAmps(tally, inside);
         });
       bent.told = Math.max(bent.told, Math.min(t, run.front));
     };
@@ -1888,8 +2124,14 @@ export class Network {
     c.t!.evaluatedAt = t;
   }
 
-  /** Notes the current through each of its diodes, and the charge since the last time. */
-  private countBent(c: Cluster, { run, junction, counted }: Bent, t: number): void {
+  /** Notes the current through each of its diodes, and the charge since the last time; and that of what's added up. */
+  private countBent(c: Cluster, { run, junction, counted, tallies }: Bent, t: number): void {
+    for (const own of tallies) {
+      const now = run.carried[own.index];
+      own.tally.charge += now - own.counted;
+      own.tally.at = t;
+      own.counted = now;
+    }
     c.diodes.forEach((d, i) => {
       const j = junction[i];
       this.dI[d] = run.current[j];
@@ -1942,7 +2184,7 @@ export class Network {
     let head = 0;
     let tail = 0;
     for (const s of c.slots) {
-      if (this.sG[s] <= G_ANCHOR) continue;
+      if (this.sG[s] <= G_ANCHOR && !this.sTies[s]) continue;
       const i = this.localOf[this.sNet[s]];
       if (fl[i]) {
         fl[i] = 0;
@@ -1989,14 +2231,33 @@ export class Network {
     }
   }
 
+  /** Notes what coil `k` is doing if it's the most yet, `inside` saying what the nets of its cluster are at. */
+  private noteCoil(k: number, amps: number, inside: (n: number) => number): void {
+    const [a, b] = [this.lA[k], this.lB[k]];
+    const at = (n: number): number => (this.clusterOf[n] < 0 ? this.fixed[n] : inside(n));
+    const across = Math.abs(at(a) - at(b));
+    if (across > this.lVolts[k]) this.lVolts[k] = across;
+    if (Math.abs(amps) > this.lAmps[k]) this.lAmps[k] = Math.abs(amps);
+  }
+
   private otherEnd(kind: number, k: number, n: number): number {
     const [a, b] =
-      kind === BRANCH ? [this.bA[k], this.bB[k]] : kind === DIODE ? [this.dA[k], this.dB[k]] : [this.gA[k], this.gB[k]];
+      kind === BRANCH
+        ? [this.bA[k], this.bB[k]]
+        : kind === DIODE
+          ? [this.dA[k], this.dB[k]]
+          : kind === CAP
+            ? [this.gA[k], this.gB[k]]
+            : [this.lA[k], this.lB[k]];
     return a === n ? b : a;
   }
 
   private strong(kind: number, k: number): boolean {
-    return kind === BRANCH ? this.bG[k] >= G_ANCHOR : kind === DIODE ? this.dOn[k] === 1 || this.isBent(k) : true;
+    return kind === BRANCH
+      ? this.bG[k] >= G_JOINED && !this.loads.has(k)
+      : kind === DIODE
+        ? this.dOn[k] === 1 || this.isBent(k)
+        : true;
   }
 
   private predictCluster(c: Cluster, t: number, thresholdsOf: ThresholdSource): void {

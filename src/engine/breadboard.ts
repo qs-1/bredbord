@@ -1,6 +1,9 @@
 // Physical layout and hidden wiring of an 830-point solderless breadboard (BB830 / MB102 style).
 // Lengths are millimetres. Board-local x runs along the columns (column 1 at -x), z runs across the
 // rows (top power rails at -z, then rows a..j, then the bottom rails). The origin is the board centre.
+// An Arduino Uno counts as a board as well: it lies on the desk with holes in it for wires.
+
+import { UNO, UNO_HEIGHT, UNO_LENGTH, UNO_SOCKETS } from './uno';
 
 export const PITCH = 2.54;
 
@@ -15,6 +18,7 @@ export type RailName = (typeof RAILS)[number];
  * board is 'core-bb830', a BB830's body, as left with its rails taken off. 'bb400' is the half-size board, 'mini' the 170-point one with no
  * rails. 'rail' is a power rail on its own, as snapped off a BB830 ('rail-v' the same, turned to
  * run up and down the desk); 'rail-20' or 'rail-v-20' is one cut to 20 holes a row. 'power-rail' and 'data-bus' are older one-offs kept for saved circuits.
+ * 'uno' is an Arduino Uno, its USB socket to the left, and 'uno-v' the same turned a quarter, that end at the back.
  */
 export type BoardType =
   | 'bb830'
@@ -27,6 +31,8 @@ export type BoardType =
   | `rail-v-${number}`
   | 'power-rail'
   | 'data-bus'
+  | 'uno'
+  | 'uno-v'
   | `core-${Railed}`
   | `strip-${Railed}-${'top' | 'bottom'}`;
 
@@ -54,9 +60,12 @@ export const pieceType = (parent: Railed, piece: PieceName): BoardType =>
 
 /** Every kind of board a saved circuit may hold. */
 export function isBoardType(type: string): type is BoardType {
-  const named = ['bb830', 'bb830-split', 'bb400', 'mini', 'power-rail', 'data-bus'];
+  const named = ['bb830', 'bb830-split', 'bb400', 'mini', 'power-rail', 'data-bus', 'uno', 'uno-v'];
   return named.includes(type) || !!railStrip(type as BoardType) || !!pieceOf(type as BoardType);
 }
+
+/** An Arduino Uno lying on the desk: only wires go in its sockets, and what runs on it is a part of the circuit (desk-boards.ts). */
+export const isUno = (type: BoardType): boolean => type === 'uno' || type === 'uno-v';
 
 /** A power rail on its own: a rail strip, or one of a breadboard's rails taken off it. */
 export const isRailStrip = (type: BoardType): boolean =>
@@ -253,22 +262,58 @@ function buildDataBus(): BoardSpec {
     hole: (name) => byName.get(name),
     holeAt: (col, row) => byGrid.get(gridKey(col, row)),
     nearestHole(x, z, maxDist = PITCH * 0.6) {
-      let best: Hole | undefined;
-      let distance = maxDist;
-      for (const hole of holes) {
-        const d = Math.hypot(hole.x - x, hole.z - z);
-        if (d <= distance) {
-          best = hole;
-          distance = d;
-        }
-      }
-      return best;
+      return nearest(holes, x, z, maxDist);
     },
     columns: 0,
     centerCol: 0,
     rails: [],
     vertical: true,
   };
+}
+
+/** `upright` has it turned a quarter clockwise, seen from above. Its joined sockets are one group, as if a clip joined them. */
+function buildUno(upright: boolean): BoardSpec {
+  const pins = [...new Set(UNO_SOCKETS.map((s) => s.same))];
+  const holes = UNO_SOCKETS.map(({ hole, x, z, same, side, place }, index): Hole => ({
+    index,
+    name: hole,
+    kind: 'terminal',
+    col: place,
+    row: side === 'digital' ? 0 : 1,
+    x: upright ? -z : x,
+    z: upright ? x : z,
+    group: pins.indexOf(same),
+  }));
+  const byName = new Map(holes.map((h) => [h.name, h]));
+  return {
+    type: upright ? 'uno-v' : 'uno',
+    length: upright ? UNO.width : UNO_LENGTH,
+    width: upright ? UNO_LENGTH : UNO.width,
+    height: UNO_HEIGHT,
+    splitRails: false,
+    columns: 0,
+    centerCol: 0,
+    rails: [],
+    vertical: upright,
+    holes,
+    groups: pins.map((_, group) => holes.filter((h) => h.group === group).map((h) => h.index)),
+    hole: (name) => byName.get(name),
+    holeAt: (col, row) => holes.find((h) => h.col === col && h.row === row),
+    nearestHole: (x, z, maxDist = PITCH * 0.6) => nearest(holes, x, z, maxDist),
+  };
+}
+
+function nearest(holes: readonly Hole[], x: number, z: number, maxDist: number): Hole | undefined {
+  let best: Hole | undefined;
+  let distance = maxDist;
+  for (const hole of holes) {
+    const d = Math.hypot(hole.x - x, hole.z - z);
+    if (d <= distance) {
+      best = hole;
+      distance = d;
+    }
+  }
+  return best;
 }
 
 const POWER_RAIL_ROWS = 7;
@@ -318,16 +363,7 @@ function buildPowerRail(): BoardSpec {
     hole: (name) => byName.get(name),
     holeAt: (col, row) => byGrid.get(gridKey(col, row)),
     nearestHole(x, z, maxDist = PITCH * 0.6) {
-      let best: Hole | undefined;
-      let distance = maxDist;
-      for (const hole of holes) {
-        const d = Math.hypot(hole.x - x, hole.z - z);
-        if (d <= distance) {
-          best = hole;
-          distance = d;
-        }
-      }
-      return best;
+      return nearest(holes, x, z, maxDist);
     },
   };
 }
@@ -350,6 +386,7 @@ function build(type: BoardType): BoardSpec {
   if (piece) return buildPiece(type, piece.parent, piece.piece);
   if (type === 'power-rail') return buildPowerRail();
   if (type === 'data-bus') return buildDataBus();
+  if (isUno(type)) return buildUno(type === 'uno-v');
   const strip = railStrip(type);
   // A rail on its own is as long as its holes, with the same margin at each end as a BB830's rails.
   const stripLength = strip ? ((strip.holes / RAIL_GROUP_SIZE) * (RAIL_GROUP_SIZE + 1) - 2) * PITCH + 17.78 : 0;
@@ -442,16 +479,7 @@ function build(type: BoardType): BoardSpec {
         if (h && Math.hypot(h.x - x, h.z - z) <= maxDist) return h;
         if (maxDist <= PITCH * 0.6) return undefined;
       }
-      let best: Hole | undefined;
-      let distance = maxDist;
-      for (const hole of holes) {
-        const d = Math.hypot(hole.x - x, hole.z - z);
-        if (d <= distance) {
-          best = hole;
-          distance = d;
-        }
-      }
-      return best;
+      return nearest(holes, x, z, maxDist);
     },
   };
 }
@@ -538,12 +566,41 @@ export function specOf(board: { readonly type: BoardType; readonly turned?: true
   return spec;
 }
 
+/** Rows a to j, counted from 0 with the channel between them. */
+const ROWS_ACROSS = TERMINAL_GRID_ROW.j;
+
+/**
+ * Where a hole of a board is on the desk, mm, and the row it's in as the board lies there, counted from the back:
+ * on a turned board, a is where j was.
+ */
+export function holeOnDesk(
+  board: { readonly type: BoardType; readonly turned?: true; readonly x: number; readonly z: number },
+  name: string,
+): { x: number; z: number; row: number } | undefined {
+  const hole = specOf(board).hole(name);
+  return hole && { x: board.x + hole.x, z: board.z + hole.z, row: board.turned ? ROWS_ACROSS - hole.row : hole.row };
+}
+
 /** Whether a board can be turned half way round: any but the old one-off buses, and rails that turn upright instead. */
 export const canTurn = (type: BoardType): boolean => !railStrip(type) && type !== 'power-rail' && type !== 'data-bus';
 
+/**
+ * A board turned a quarter clockwise, seen from above: a power rail on its own, which runs one way or the other, or an
+ * Uno, which goes on round. Null for all others.
+ */
+export function quarterTurn(b: { type: BoardType; turned?: true }): { type: BoardType; turned?: true } | null {
+  const strip = railStrip(b.type);
+  if (strip) return { type: railType(!strip.vertical, strip.holes) };
+  if (b.type === 'uno') return { type: 'uno-v', ...(b.turned ? { turned: true } : {}) };
+  return b.type === 'uno-v' ? { type: 'uno', ...(b.turned ? {} : { turned: true }) } : null;
+}
+
+/** A hole's name as it's printed: an Uno has three sockets marked GND. */
+export const holeName = (hole: string): string => hole.replace(/^GND\d$/, 'GND');
+
 /** Short human name for a hole: "c12", or "Top + rail". */
 export function describeHole(h: Hole): string {
-  if (h.kind === 'terminal') return h.name;
+  if (h.kind === 'terminal') return holeName(h.name);
   const rail = h.rail!;
   return `${rail[0] === 'T' ? 'Top' : 'Bottom'} ${rail[1] === '+' ? '+' : '−'} rail`;
 }

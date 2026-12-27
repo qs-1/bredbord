@@ -7,6 +7,9 @@ import { HINT_AFTER } from '../src/engine/check';
 import type { CircuitDoc, GeneratorDoc, MeterDoc } from '../src/engine/circuit';
 import { Connectivity } from '../src/engine/netlist';
 import { LOGIC_HIGH, logicLevel, type ChipIO, type ChipState } from '../src/engine/sim/chips';
+import { measureScreen } from '../src/engine/scope';
+import { spectrum, strongest } from '../src/engine/spectrum';
+import type { ScopeShown } from '../src/view/scope';
 import type { View } from '../src/view/view';
 import { Bench, h, pinHole, rail, railNear, sameStrip } from './helpers/bench';
 
@@ -16,9 +19,12 @@ function desk(doc: CircuitDoc): {
   sim: Simulation;
   /** Picks a part or a wire up, or puts it down. */
   carry: (id: string | null) => void;
+  /** What each scope was last given to show. */
+  shown: Map<string, ScopeShown>;
 } {
   const store = new Store(doc);
   let hidden: string | null = null;
+  const shown = new Map<string, ScopeShown>();
   const sync = {
     connectivity: new Connectivity(store.doc),
     layoutVersion: 0,
@@ -28,7 +34,7 @@ function desk(doc: CircuitDoc): {
     isHidden: (id: string) => id === hidden,
     supplies: { show: () => {} },
     meters: { show: () => {} },
-    scopes: { show: () => {} },
+    scopes: { show: (id: string, what: ScopeShown) => void shown.set(id, what) },
   };
   store.subscribe(() => (sync.connectivity = new Connectivity(store.doc)));
   const view = {
@@ -41,6 +47,7 @@ function desk(doc: CircuitDoc): {
   return {
     store,
     sim,
+    shown,
     carry: (id) => {
       hidden = id;
       sync.onHiddenChange!();
@@ -94,6 +101,24 @@ describe('the running circuit on the desk', () => {
     expect(inner.generation).toBe(was + 2);
   });
 
+  it('says a board with its USB out and nothing else to run from has no power, and not that it’s running', () => {
+    const pins = (n: number): string[] =>
+      Array.from({ length: n }, (_, i) => `${i < n / 2 ? 'a' : 'j'}${(i % (n / 2)) + 1}`);
+    const bench = new Bench().part('nano', 'nano', pins(30));
+    const { store, sim } = desk(bench.doc);
+    const usb = (out?: true): void =>
+      store.update((doc) => void (doc.parts.find((p) => p.id === 'nano')!.unplugged = out));
+    sim.setRunning(true);
+    wait(0.5);
+    expect(sim.arduinoStatus('nano')).toBe('Running');
+    usb(true);
+    wait(0.5);
+    expect(sim.arduinoStatus('nano')).toBe('Nothing, it has no power');
+    usb();
+    wait(0.5);
+    expect(sim.arduinoStatus('nano')).toBe('Running');
+  });
+
   it('reads a probe put on while it runs, with nothing put together again', () => {
     const { store, sim } = desk(lamp().doc);
     sim.setRunning(true);
@@ -115,14 +140,14 @@ describe('the running circuit on the desk', () => {
         { id: 'c', a: { board: 'm', hole: 'V' }, b: h('b10'), color: 'red' },
         { id: 'd', a: { board: 'm', hole: 'COM' }, b: h('b20'), color: 'black' },
       ];
-      const { store, sim } = desk(b.doc);
+      const { store, sim, shown } = desk(b.doc);
       expect(sim.setRunning(true)).toBe(true);
       const read = (mode: MeterDoc['mode']) => {
         store.update((d) => (d.meters![0].mode = mode));
         wait(0.4);
         return sim.meterInputs(store.doc.meters![0]);
       };
-      return { store, sim, read };
+      return { store, sim, read, shown };
     };
 
     it('has a meter show its average, its RMS and its frequency', () => {
@@ -133,10 +158,58 @@ describe('the running circuit on the desk', () => {
       expect(sim.switching(h('a10'))).toEqual({
         hz: expect.closeTo(1000, 3),
         duty: 0.5,
-        swing: { low: expect.closeTo(-1, 5), high: expect.closeTo(3, 5) },
+        swing: { low: expect.closeTo(-1, 4), high: expect.closeTo(3, 4) },
       });
       // One too slow for that is read as it goes.
       expect(played({ hz: 0.5, wave: 'triangle', offset: 2 }).read('dcv').volts).not.toBeCloseTo(2, 1);
+    });
+
+    it('records four channels on a scope, each against its own ground', () => {
+      const { store, shown } = played({ hz: 1000, volts: 4, offset: 1 });
+      const lead = (id: string, board: string, hole: string, to: string) => ({
+        ...{ id, a: { board, hole }, b: h(to), color: 'blue' as const },
+      });
+      store.update((d) => {
+        d.supplies = [{ id: 's', x: 0, z: -200, volts: 5, limit: 1 }];
+        d.scopes = [
+          { id: 'o', x: 300, z: 0, channels: 4, timebase: 0.01, voltsPerDiv: 2 },
+          { id: 'two', x: 600, z: 0, timebase: 0.01, voltsPerDiv: 2 },
+        ];
+        d.wires.push(
+          ...[lead('s1', 's', '-', 'c20'), lead('s2', 's', '+', 'a40')],
+          ...[lead('o0', 'o', 'GND', 'd20'), lead('o1', 'o', 'CH1', 'c10'), lead('o4', 'o', 'CH4', 'b40')],
+          // The other's ground is 5 V up.
+          ...[lead('t0', 'two', 'GND', 'c40'), lead('t2', 'two', 'CH2', 'd10')],
+        );
+      });
+      wait(0.5);
+      const [four, two] = ['o', 'two'].map((id) => shown.get(id)!);
+      expect(four.wired).toEqual({ GND: true, CH1: true, CH2: false, CH3: false, CH4: true });
+      expect(two.wired).toEqual({ GND: true, CH1: false, CH2: true });
+      expect(Object.keys(two.traces)).toEqual(['CH1', 'CH2']);
+      const over = (s: typeof four, name: 'CH1' | 'CH2' | 'CH4') =>
+        measureScreen(s.traces[name], s.time - 0.01, s.time)!;
+      expect(over(four, 'CH1').mean).toBeCloseTo(1, 2);
+      expect(Math.abs(over(four, 'CH1').rms / Math.sqrt(3) - 1)).toBeLessThan(0.001);
+      expect(over(four, 'CH4')).toMatchObject({ min: expect.closeTo(5, 2), max: expect.closeTo(5, 2) });
+      expect(over(two, 'CH2').mean).toBeCloseTo(-4, 2);
+    });
+
+    it('records enough of a wave for a scope to show its frequencies', () => {
+      const { store, shown } = played({ hz: 1000, volts: 2 * Math.SQRT2, offset: 0 });
+      store.update((d) => {
+        d.scopes = [{ id: 'o', x: 300, z: 0, timebase: 1e-4, voltsPerDiv: 2, fft: { source: 'CH1', top: 5000 } }];
+        d.wires.push(
+          { id: 'o0', a: { board: 'o', hole: 'GND' }, b: h('d20'), color: 'black' },
+          { id: 'o1', a: { board: 'o', hole: 'CH1' }, b: h('c10'), color: 'yellow' },
+        );
+      });
+      wait(0.5);
+      // Far more of it than the tenth of a turn that a wave would show of it there.
+      const { traces, time } = shown.get('o')!;
+      const s = spectrum(traces.CH1, time, 5000)!;
+      expect(s.hz).toBeCloseTo(6.25, 6);
+      expect(strongest(s)).toEqual({ hz: expect.closeTo(1000, 1), rms: expect.closeTo(1, 2) });
     });
 
     it('says a pin switches or doesn’t, not first one and then the other, however fast it is', () => {

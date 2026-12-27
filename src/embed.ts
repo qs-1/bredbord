@@ -6,28 +6,39 @@
 //   desk → app   ReactNativeWebView.postMessage(`pass`, then JSON of `FromDesk`)
 //
 // Opened in a browser on its own it loads an example, which is how it's tried out without the app.
-//
-// The website's circuit page (/c/<code>) plays a circuit in it too, as /embed/?play inside a frame:
-// run only (see Tools.playOnly), told what to show the same way, and answering its page in
-// postMessage.
+// In the phone version of the website it's in a frame instead, and answers its page in postMessage.
 import { logicLevel } from './engine/sim/chips';
 import './embed.css';
 import { EXAMPLES } from './app/example';
+import { copiedOutside } from './app/copied';
 import { SceneSync } from './app/scene-sync';
 import { isMuted, setMuted } from './app/pico/host';
+import { Seeing, type Pace } from './app/seeing';
 import { Simulation } from './app/simulation';
 import { Store } from './app/store';
 import { Tools } from './app/tools/tools';
 import type { BoardType } from './engine/breadboard';
-import { emptyDoc, WIRE_COLORS, type CircuitDoc, type WireColor } from './engine/circuit';
+import { emptyDoc, WIRE_COLORS, type CircuitDoc, type PartDoc, type WireColor } from './engine/circuit';
+import { plugJack, plugUsb } from './app/tools/edits';
 import { readDoc } from './engine/document';
-import { displayId, PARTS, type LedColor } from './engine/parts';
-import { LED_COLORS, optionsOf, pinsOf, subtitleOf, type DeskOption, type DeskPins } from './embed-options';
+import { scaleMarks } from './engine/electricity';
+import { defaultValue, displayId, PARTS, type LedColor } from './engine/parts';
+import { readValue, splitValue, VALUE_EXAMPLE } from './engine/values';
+import {
+  isEdit,
+  LED_COLORS,
+  optionsOf,
+  pinsOf,
+  played,
+  subtitleOf,
+  valueUnit,
+  type DeskOption,
+  type DeskPins,
+} from './embed-options';
 import { partRef, supplyRef, wireRef } from './ui/refs';
 import type { Problem } from './engine/sim/simulator';
 import { PROBE_COLORS } from './view/markers';
 import { applyBench, benchOf } from './embed-bench';
-import { sketchOf } from './engine/sim/nano';
 import { cpuOf, fill, memoryOf, type DeskCpu, type DeskMemory } from './embed-chips';
 import { programmable } from './code/programs';
 import type { CodeRequest, CodeState } from './code/protocol';
@@ -35,13 +46,18 @@ import { CodeSession } from './code/session';
 import { formatClock } from './app/clock-text';
 import { loadFonts } from './fonts';
 import { View } from './view/view';
+import { NOTHING_COLOR, VOLT_COLORS } from './view/wire-look';
 import { DeskDocs } from './embed-docs';
 import { GameScreen } from './embed-game';
 import { PageWindow, wifiSays } from './ui/page-window';
 import { snapPixels } from './ui/px';
 import { NoteLayer } from './ui/notes';
+import { markText, wireReads } from './ui/volt-key';
 import { aboutPart } from './ui/about';
 import { READING_MS } from './ui/card';
+import type { InstrumentTile } from './ui/catalogue';
+import { begin, hasCode } from './play/visit';
+import { deskLines, itemsOf, shownLines, type DeskLine } from './shared/on-desk';
 
 export type ToDesk =
   /**
@@ -50,15 +66,27 @@ export type ToDesk =
    * app has saved.
    */
   | { type: 'load'; doc: unknown; key?: number; after?: number }
+  /**
+   * What's put on the desk from now on is only played, as on the website (src/play): what a hand does at the bench works,
+   * and nothing changes the circuit or is sent to be kept. Said before there's a circuit. Its power comes on by itself.
+   */
+  | { type: 'visit' }
+  /** One of `notes` from the last 'visit' tapped: the notes show, with that one in the middle. */
+  | { type: 'toNote'; index: number }
   /** The app is about to leave the desk: anything not sent yet comes now, and then 'finished'. */
   | { type: 'finish' }
+  /**
+   * What was copied last on any desk, as it came in the last 'copied', or null: this page has no storage to keep it in.
+   * Said once, before there's a circuit. A desk that isn't told keeps what's copied to itself.
+   */
+  | { type: 'copied'; text: string | null }
   /** A circuit from a file, put on the desk beside this one (the website's Add from file). */
   | { type: 'add'; doc: unknown; name: string }
   /** One of the built-in examples, by its place in the list; the desk answers with its 'doc'. */
   | { type: 'example'; index: number }
   | { type: 'place'; part: string }
   | { type: 'board'; board: BoardType }
-  | { type: 'carry'; what: 'supply' | 'meter' | 'scope' | 'generator' }
+  | { type: 'carry'; what: InstrumentTile }
   | { type: 'probe' }
   /** Note mode: the next tap on a hole starts a note there. */
   | { type: 'note' }
@@ -67,6 +95,12 @@ export type ToDesk =
   | { type: 'wire' }
   | { type: 'color'; color: WireColor }
   | { type: 'rotate' | 'duplicate' | 'delete' | 'deselect' | 'cancel' | 'undo' | 'redo' | 'power' | 'fit' }
+  /** What's selected copied and taken off; and what was copied last, put on the finger to put down. */
+  | { type: 'cut' | 'paste' }
+  /** What's on the desk, listed: what fits `query`, or all of it for ''. Kept up to date with 'list' until null. */
+  | { type: 'list'; query: string | null }
+  /** One of `lines` from the last 'list' tapped: it's selected, and gone to if it's out of sight. */
+  | { type: 'pick'; index: number }
   /** Pause or carry on, run on to the next change while paused, and how fast circuit time runs (1 is real time). */
   | { type: 'pause' | 'step' }
   /** Select several: drags on the desk draw a box instead of moving the view. */
@@ -100,6 +134,11 @@ export type ToDesk =
   | { type: 'game'; on: boolean; bottom?: number }
   /** The web page the selected board serves, over the lower part of the desk; or closed. */
   | { type: 'page'; on: boolean }
+  /**
+   * How much of the desk the app has something over, from the bottom up and from the right, px. With `show`, because
+   * something has just been selected or copied, that's moved out from under it.
+   */
+  | { type: 'covered'; height: number; right?: number; show: boolean }
   | { type: 'top'; on: boolean }
   /** Only the view moves (framing the circuit's picture): taps pan and turn, nothing is picked up. */
   | { type: 'look'; on: boolean }
@@ -127,7 +166,66 @@ export type ToDesk =
       wires?: 'tidy' | 'classic';
       /** Nothing on the desk makes a sound. */
       muted?: boolean;
+      /** The electricity in the wires shows while the power is on, and how fast its marks go. */
+      electricity?: boolean;
+      marks?: Pace;
     };
+
+/** What a desk with a circuit that's only played still does: what a hand does at the bench, and looking round. */
+const PLAYED: Readonly<Record<ToDesk['type'], boolean>> = {
+  visit: true,
+  toNote: true,
+  load: true,
+  example: true,
+  finish: true,
+  power: true,
+  pause: true,
+  step: true,
+  speed: true,
+  option: true,
+  knob: true,
+  key: true,
+  game: true,
+  page: true,
+  codeOpen: true,
+  code: true,
+  memoryFrom: true,
+  pin: true,
+  traces: true,
+  listen: true,
+  problem: true,
+  list: true,
+  pick: true,
+  deselect: true,
+  cancel: true,
+  notes: true,
+  fit: true,
+  top: true,
+  covered: true,
+  hush: true,
+  settings: true,
+  // The rest are edits, or are there for them.
+  add: false,
+  place: false,
+  board: false,
+  carry: false,
+  probe: false,
+  note: false,
+  wire: false,
+  color: false,
+  rotate: false,
+  duplicate: false,
+  delete: false,
+  undo: false,
+  redo: false,
+  cut: false,
+  paste: false,
+  copied: false,
+  select: false,
+  fill: false,
+  look: false,
+  picture: false,
+};
 
 export type FromDesk =
   | { type: 'ready' }
@@ -178,6 +276,8 @@ export type FromDesk =
       problems: { text: string; owner: string }[];
       /** Select several is on. */
       selecting: boolean;
+      /** There's something to paste. */
+      canPaste: boolean;
       /**
        * Set when the one selected part is a Pico that draws on a screen, or that screen, so there's something
        * to show big (game): what its program is called, and the keys it says it takes, for `key`.
@@ -187,14 +287,27 @@ export type FromDesk =
       wifi: { text: string } | null;
       /** The page is open. */
       page: boolean;
+      /**
+       * While the electricity shows, the key to it: the colours from the lowest voltage to the highest, what to write
+       * along them, evenly spaced, and the grey of a wire on nothing.
+       */
+      volts: { colors: readonly string[]; marks: string[]; nothing: string } | null;
     }
   /**
    * A circuit was opened: its document as it now stands (how the app learns an example's parts). When
    * it's not `whole`, something in it couldn't be read here, and mustn't be lost by saving over it.
    */
   | { type: 'loaded'; doc: CircuitDoc; key?: number; whole: boolean }
+  /**
+   * After 'visit', for each circuit put on the desk, just before 'loaded': what there is to try in it, each with the
+   * names of what it's about ("S1, S2") and whether that's typed into, under Code; what its notes say; and whether
+   * there's any code to look at.
+   */
+  | { type: 'visit'; notes: string[]; code: boolean }
   /** The circuit with this key couldn't be opened at all, and why. The desk still has what it had. */
   | { type: 'unopened'; key: number; error: string }
+  /** Something was copied or cut: for the app to keep as it is, and hand to the next desk. */
+  | { type: 'copied'; text: string }
   /** The answer to 'finish'. */
   | { type: 'finished' }
   /** Circuit time since the power went on, as the website's clock shows it, a few times a second while it's on. */
@@ -219,19 +332,20 @@ export type FromDesk =
         heard: 'no' | 'yes' | 'slow' | 'muted';
       }[];
     }
+  /** What's on the desk, while the app asks for it: a line each, in the order they're shown. */
+  | { type: 'list'; lines: Pick<DeskLine, 'section' | 'ref' | 'name' | 'value' | 'problems'>[] }
   /** The circuit just changed by the user's hand; the app may give a light vibration. */
   | { type: 'bump' }
   /** The picture asked for, with which kind it is. */
   | { type: 'picture'; jpeg: string; view: 'top' | 'current' }
-  | { type: 'toast'; text: string }
+  /** Something to say in passing, for so long if it matters. */
+  | { type: 'toast'; text: string; ms?: number }
   /** This phone can't keep up with High graphics. Said once. */
   | { type: 'slow' }
   /** Esc pressed in a frame: the page around it may be showing it full window. */
   | { type: 'escape' };
 
 const host = (window as unknown as { ReactNativeWebView?: { postMessage(data: string): void } }).ReactNativeWebView;
-/** Played on a circuit's page, in a frame: run only, and the page is who it talks to. */
-const playing = new URLSearchParams(location.search).has('play');
 const framed = !host && window.parent !== window;
 /**
  * Said before every message to the app, which holds the page to the first one it hears: Android gives every frame in
@@ -256,6 +370,7 @@ async function start(): Promise<void> {
   const store = new Store(emptyDoc());
   const sync = new SceneSync(view, store);
   const sim = new Simulation(store, sync, view);
+  const seeing = new Seeing(store, sync, view, sim);
   const tools = new Tools(view, store, sync, sim, canvas);
   const game = new GameScreen(sim);
   const page = new PageWindow(document.body, sim, true, () => {
@@ -263,14 +378,15 @@ async function start(): Promise<void> {
     view.fit(sync.boardsBox());
     state();
   });
-  view.coveredBottom = () => page.height;
-  // In the app every press is a finger's, from the first one. Played on a page, it's whatever it is.
-  if (playing) tools.playOnly = true;
-  else tools.touching = true;
+  let card = { height: 0, right: 0 };
+  view.coveredBottom = () => Math.max(page.height, card.height);
+  view.coveredRight = () => card.right;
+  // In the app every press is a finger's, from the first one.
+  tools.touching = true;
   tools.toast = (text) => post({ type: 'toast', text });
   view.onSlow = () => post({ type: 'slow' });
-  // Notes on the board: read only in the circuit page's player; in the app, typed into on the desk.
-  const notes = new NoteLayer(document.body, view, store, sync, playing);
+  // Notes on the board are typed into on the desk.
+  const notes = new NoteLayer(document.body, view, store, sync);
   notes.toast = tools.toast;
   tools.onNoteAdded = (at) => notes.start(at);
   tools.onToggleNotes = () => notes.toggle();
@@ -291,6 +407,7 @@ async function start(): Promise<void> {
       const current = sim.result.leds.get(id)?.current ?? 0;
       return current > 1e-5 ? `${(current * 1000).toFixed(1)} mA` : 'Off';
     }
+    if (kind === 'inductor') return `${(Math.abs(sim.result.inductors.get(id) ?? 0) * 1000).toFixed(1)} mA`;
     if (kind === 'capacitor') return `${(sim.result.capacitors.get(id) ?? 0).toFixed(2)} V`;
     if (kind === 'pico' || kind === 'esp32') return sim.boardStatus(id) || 'Starting';
     if (kind === 'tft' || kind === 'amp') {
@@ -298,15 +415,7 @@ async function start(): Promise<void> {
       return sim.moduleFaults(id).join('. ') || (pico ? sim.boardStatus(pico) : 'On');
     }
     if (kind === 'module') return sim.moduleSays(id);
-    if (kind === 'nano') {
-      const mcu = sim.result.mcus.get(id);
-      const part = store.doc.parts.find((p) => p.id === id);
-      if (!mcu) return 'Starting';
-      if (mcu.progress === undefined) return 'Running';
-      if (mcu.progress >= 1) return 'Done';
-      const doing = part && sketchOf(part).usesImage ? 'Programming' : 'Reading';
-      return `${doing}, ${Math.floor(mcu.progress * 100)} %`;
-    }
+    if (kind === 'nano' || kind === 'uno') return sim.arduinoStatus(id);
     return '';
   };
 
@@ -337,7 +446,10 @@ async function start(): Promise<void> {
     hushed = on;
     view.hush(on || game.open);
     sim.setHeld(on);
-    if (!on) state();
+    if (on) return;
+    state();
+    // Asked for while the card moved, it hasn't been sent.
+    list();
   };
   // Numbers that change all the time (a reading, a chip's bytes, a CPU's registers) change a few times a
   // second while it runs, as on the site's card: sent with every state, they flicker too fast to read.
@@ -351,14 +463,20 @@ async function start(): Promise<void> {
     // A selected wire's own colour shows on the Colour tool, as on the site.
     const wire = many === 1 && sel?.kind === 'wire' ? store.doc.wires.find((w) => w.id === sel.id) : undefined;
     const other = many === 1 && sel && sel.kind !== 'part' ? benchOf(sel.kind, sel.id, bench) : null;
-    const readKey = `${many}|${sel?.kind}|${sel?.id}|${part ? (memFrom.get(part.id) ?? 0) : ''}|${sim.isOn}`;
+    const readKey = `${many}|${sel?.kind}|${sel?.id}|${part ? (memFrom.get(part.id) ?? 0) : ''}|${sim.isOn}|${seeing.isShown}`;
     const now = performance.now();
+    const inWire = wire ? seeing.reading(wire.id) : null;
     // Sent every 200 ms: a little under the gap, so it changes every other time rather than every third.
     if (!readings || readings.key !== readKey || !sim.isOn || sim.isPaused || now - readings.at >= READING_MS - 30)
       readings = {
         key: readKey,
         at: now,
-        reading: many === 1 && part ? readingOf(part.id, PARTS[part.def]?.kind) : (other?.reading ?? ''),
+        reading:
+          many === 1 && part
+            ? readingOf(part.id, PARTS[part.def]?.kind)
+            : inWire
+              ? wireReads(inWire)
+              : (other?.reading ?? ''),
         memory: many === 1 && part ? memoryOf(sim, part, memFrom.get(part.id) ?? 0) : null,
         cpu: many === 1 && part ? cpuOf(sim, part) : null,
       };
@@ -371,6 +489,8 @@ async function start(): Promise<void> {
           : sel
             ? sel.kind[0].toUpperCase() + sel.kind.slice(1)
             : '';
+    const options = many === 1 ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id))) : [];
+    const { memory } = readings;
     const message: FromDesk = {
       type: 'state',
       selection: many
@@ -380,6 +500,7 @@ async function start(): Promise<void> {
             rotate: tools.canRotate,
             ...(many === 1 && part ? { ref: partRef(store.doc, part.id), sub: subtitleOf(PARTS[part.def]) } : {}),
             ...(other ? { title: other.title, ref: other.ref || undefined, rotate: other.rotate } : {}),
+            ...(tools.isVisiting ? { rotate: false } : {}),
           }
         : null,
       task: tools.task.replace(/\bClick\b/g, 'Tap').replace(/\bclick\b/g, 'tap'),
@@ -397,12 +518,13 @@ async function start(): Promise<void> {
       notes: notes.count,
       notesShown: !notes.isHidden,
       note: tools.mode === 'note',
-      memory: readings.memory,
+      // Only played, a ROM isn't there to be filled or erased.
+      memory: memory && tools.isVisiting ? { ...memory, rom: false, presets: [] } : memory,
       cpu: readings.cpu,
       code: many === 1 && part ? (programmable(part)?.runs({ store, sim, part }) ?? null) : null,
       terminal: many === 1 && !!part && !!programmable(part)?.terminal,
       knob: many === 1 && part && PARTS[part.def]?.kind === 'pot' ? (part.state ?? 500) : null,
-      options: many === 1 ? (other?.options ?? optionsOf(part, !!part && sim.isHeld(part.id))) : [],
+      options: tools.isVisiting ? played(options) : options,
       pins: many === 1 && part ? pinsOf(PARTS[part.def]) : null,
       about: many === 1 && part && PARTS[part.def] ? aboutPart(PARTS[part.def]) : null,
       warning:
@@ -414,9 +536,13 @@ async function start(): Promise<void> {
           : '',
       problems: problems.map((p) => ({ text: p.message, owner: ownerOf(p) })),
       selecting: tools.selecting,
+      canPaste: tools.canPaste,
       play: many === 1 && part ? playOf(part.id) : null,
       wifi: many === 1 && part && PARTS[part.def]?.kind === 'esp32' ? { text: wifiSays(sim, part.id) } : null,
       page: page.isOpen,
+      volts: seeing.isShown
+        ? { colors: VOLT_COLORS, marks: scaleMarks(seeing.scale).map(markText), nothing: NOTHING_COLOR }
+        : null,
     };
     const json = JSON.stringify(message);
     if (json === last) return;
@@ -424,9 +550,25 @@ async function start(): Promise<void> {
     send(json);
   };
   tools.onChange(state);
+  // What's on the desk, for the app's list of it.
+  let listed: { query: string; lines: DeskLine[]; sent: string } | null = null;
+  const list = (): void => {
+    if (!listed || hushed) return;
+    listed.lines = shownLines(store.doc, deskLines(store.doc), listed.query, problemsNow());
+    const lines = listed.lines.map(({ section, ref, name, value, problems }) => ({
+      section,
+      ref,
+      name,
+      value,
+      problems,
+    }));
+    const json = JSON.stringify({ type: 'list', lines } satisfies FromDesk);
+    if (json !== listed.sent) send((listed.sent = json));
+  };
   const code = new CodeSession(store, sim, (shown) => post({ type: 'code', state: shown }));
   // Power, pause and the speed change in the simulation, not only through the tools.
   sim.onChange(state);
+  seeing.onChange(state);
   // Probe traces for the app's Probes panel, boiled down to a letter a column so they travel light.
   let tracesOn = false;
   let traceSpan = 1;
@@ -475,6 +617,7 @@ async function start(): Promise<void> {
   window.setInterval(() => {
     // Readings (a meter's, a supply's, an LED's current) and problems change as it runs; only a change is sent.
     if (tools.selection || sim.isOn) state();
+    if (sim.isOn) list();
     code.refresh();
     page.refresh();
   }, 200);
@@ -497,17 +640,32 @@ async function start(): Promise<void> {
     // midway would light Undo for a moment. load() sends the state once it's done.
     if (loading) return;
     state();
+    list();
     code.refresh();
     // Not for every word typed.
     if (!code.isOpen) post({ type: 'bump' });
-    docs.changed();
+    // What's only played isn't to be kept, whatever a hand did to it.
+    if (!tools.isVisiting) docs.changed();
   });
   document.addEventListener('visibilitychange', () => document.hidden && docs.sendNow());
 
-  /** In the app a circuit opens in 2D, the easiest to work in on a phone. Played on a page, in 3D. */
+  /** A circuit opens in 2D, the easiest to work in on a phone. */
   const look = (): void => {
-    view.set2D(!playing, false);
+    view.set2D(true, false);
     view.fit(sync.boardsBox(), false);
+  };
+
+  /** A circuit to be played is here: what there is to it is said, and it starts once it can be drawn. */
+  const play = (whole: boolean): void => {
+    const { doc, opened } = store;
+    post({
+      type: 'visit',
+      notes: (doc.notes ?? []).map((n) => n.text),
+      code: hasCode(doc),
+    });
+    void view.warmUp().then(() => {
+      if (store.opened === opened) begin(bench, whole, (text, ms) => post({ type: 'toast', text, ms }));
+    });
   };
 
   const load = (raw: unknown, key?: number, after?: number): void => {
@@ -529,17 +687,24 @@ async function start(): Promise<void> {
     loading = false;
     look();
     state();
+    if (tools.isVisiting) play(read.whole);
     post({ type: 'loaded', doc: store.doc, key, whole: read.whole });
   };
 
   /** A setting chosen in the app's card, for the one selected part. */
   const applyOption = (id: DeskOption['id'], value: string): void => {
+    if (tools.isVisiting && isEdit(id)) return;
     const sel = tools.selection;
     if (sel && sel.kind !== 'part') return applyBench(sel.kind, sel.id, id, value, bench);
     const part = sel?.kind === 'part' ? store.doc.parts.find((p) => p.id === sel.id) : undefined;
     const def = part && PARTS[part.def];
     if (!part || !def) return;
     const n = Number(value);
+    const change = (set: (p: PartDoc) => void): void =>
+      store.update((doc) => {
+        const p = doc.parts.find((x) => x.id === part.id);
+        if (p) set(p);
+      });
     if (id.startsWith('around:')) return sim.setAround(part.id, { [id.slice(7)]: n });
     switch (id) {
       case 'color': {
@@ -554,6 +719,14 @@ async function start(): Promise<void> {
       case 'value':
         if (Number.isFinite(n) && n > 0) tools.setValue(n);
         return;
+      case 'typed': {
+        const unit = valueUnit(def);
+        if (!unit) return;
+        const now = part.value ?? defaultValue(def) ?? 1;
+        const typed = readValue(value, unit, splitValue(now, unit).scale);
+        if (typed !== null) return tools.setValue(typed);
+        return post({ type: 'toast', text: `Couldn’t read that. Type it like ${VALUE_EXAMPLE[unit]}` });
+      }
       case 'held':
         if (value === '1') sim.hold(part.id);
         else sim.unhold(part.id);
@@ -568,31 +741,43 @@ async function start(): Promise<void> {
         return sim.setPowerJumper(part.id, id === 'jumper0' ? 0 : 1, n);
       case 'image':
         if (!Number.isInteger(n) || n < 0) return;
-        store.update((doc) => {
-          const p = doc.parts.find((x) => x.id === part.id);
-          if (p) p.value = n;
-        });
+        return change((p) => (p.value = n));
+      case 'usb':
+        return change((p) => plugUsb(p, n === 1));
+      case 'jack':
+        if (Number.isFinite(n)) change((p) => plugJack(p, n));
         return;
     }
   };
 
   const handle = (m: ToDesk): void => {
+    if (tools.isVisiting && !PLAYED[m.type]) return;
     switch (m.type) {
+      case 'visit':
+        tools.visit();
+        code.readOnly = true;
+        notes.visit();
+        // They'd cover a phone's desk. The app lists them, and has a button that brings them out.
+        notes.setHidden(true, false);
+        return state();
+      case 'toNote':
+        return notes.show(m.index);
       case 'load':
         return load(m.doc, m.key, m.after);
       case 'finish':
         if (code.isOpen) code.open();
         docs.sendNow();
         return post({ type: 'finished' });
+      case 'copied':
+        copiedOutside(typeof m.text === 'string' ? m.text : null, (text) => post({ type: 'copied', text }));
+        return state();
       case 'add': {
         const read = readDoc(m.doc);
         if ('error' in read) return post({ type: 'toast', text: read.error });
         tools.powerOff();
         tools.dropUnfinished();
-        const before = store.doc;
-        tools.addCircuit(read.doc, 'right');
-        // An empty file says so itself.
-        if (store.doc !== before) post({ type: 'toast', text: `Added ${m.name}. Drag it into place` });
+        // Where it can't be, that has been said.
+        if (tools.addCircuit(read.doc, 'right')) post({ type: 'toast', text: `Added ${m.name}. Drag it into place` });
         return;
       }
       case 'example': {
@@ -629,6 +814,18 @@ async function start(): Promise<void> {
         return tools.rotate();
       case 'duplicate':
         return tools.duplicate();
+      case 'cut':
+        return tools.cut();
+      case 'paste':
+        return tools.paste();
+      case 'list':
+        listed = m.query === null ? null : { query: m.query, lines: [], sent: '' };
+        return list();
+      case 'pick': {
+        const line = listed?.lines[m.index];
+        if (line) tools.pick(itemsOf(store.doc, line));
+        return;
+      }
       case 'delete':
         return tools.deleteSelection();
       case 'deselect':
@@ -667,6 +864,10 @@ async function start(): Promise<void> {
       case 'listen':
         sim.listen(m.id);
         if (tracesOn) sendTraces();
+        return;
+      case 'covered':
+        card = { height: Math.max(0, Number(m.height) || 0), right: Math.max(0, Number(m.right) || 0) };
+        if (m.show) tools.showSelected();
         return;
       case 'codeOpen':
         if (m.on) code.open(tools.selection?.kind === 'part' ? tools.selection.id : undefined);
@@ -720,7 +921,7 @@ async function start(): Promise<void> {
       case 'top':
         return view.set2D(m.on);
       case 'look':
-        tools.playOnly = m.on || playing;
+        tools.playOnly = m.on;
         if (m.on) tools.deselect();
         return state();
       case 'hush':
@@ -742,6 +943,8 @@ async function start(): Promise<void> {
           setMuted(!!m.muted);
           if (tracesOn) sendTraces();
         }
+        seeing.set(!!m.electricity);
+        if (m.marks) seeing.setPace(m.marks);
         view.setLow(m.graphics === 'low');
         view.invalidateShadows();
         return;
@@ -757,13 +960,14 @@ async function start(): Promise<void> {
       }
       case 'picture': {
         const from = m.view ?? 'top';
-        const jpeg = from === 'current' ? view.picture() : view.pictureAbove(() => sync.boardsBox());
+        const jpeg =
+          from === 'current' ? view.picture() : seeing.aside(() => view.pictureAbove(() => sync.boardsBox()));
         return post({ type: 'picture', jpeg, view: from });
       }
     }
   };
 
-  Object.assign(window, { bredbord: { send: handle }, bb: { view, store, sync, sim, tools } });
+  Object.assign(window, { bredbord: { send: handle }, bb: { view, store, sync, sim, seeing, tools } });
   // The page around a frame can send too, in postMessage.
   if (framed)
     window.addEventListener('message', (e) => {

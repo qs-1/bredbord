@@ -8,20 +8,15 @@ import { STICK } from '../../engine/sim/modules/joystick';
 import { WIRE_HEX } from '../materials';
 import { block, turned } from '../solids';
 import {
-  leadPath,
+  endLead,
   PCB,
   pinX,
   plain,
   PLUG,
-  plugRoom,
-  plugs,
   turnedLive,
   turnedRooms,
   turnedShapes,
-  wires,
-  type At,
   type BoardSpec,
-  type Lie,
   type Live,
   type ModuleModel,
   type Print,
@@ -160,38 +155,8 @@ const body: { shapes: Shape[]; rooms: Room[]; controls: { name: string; room: Ro
 /** Turned half round behind the breadboard, so that up and left stay up and left. */
 const TURNED = BOARD.z0 + BOARD.z1;
 
-/** The way each wire goes on from the breadboard's edge: down past the end of its plug, and round into it. */
-function ends(pin: number, far: boolean): readonly At[] {
-  const side = far ? 1 : -1;
-  const at = HEADER.z + pinX(pin, PINS.length);
-  const z = far ? TURNED - at : at;
-  const [x, y] = [side * (PLUG - JACK), TOP + HEADER.y];
-  return [
-    [x + side * 8, y + 9, z - 6],
-    [x + side * 9.4, y + 2.6, z - 1.3],
-    [x + side * 5, y, z],
-    [x - side * 0.4, y, z],
-  ];
-}
-
-const lead = (far: boolean): NonNullable<ModuleModel['lead']> => ({
-  rooms: [plugRoom(PINS.length)],
-  shapes: (lie: Lie): Shape[] => [
-    ...plugs(PINS.length, 1),
-    wires('leads-wires', () =>
-      WIRES.map((color, i) => ({
-        color,
-        radius: 0.6,
-        path: leadPath(
-          lie,
-          [pinX(lie.crossed ? 4 - i : i, PINS.length), PLUG, 0],
-          ends(i, far),
-          (far ? 4 - i : i) * 1.6,
-        ),
-      })),
-    ),
-  ],
-});
+const lead = (far: boolean): NonNullable<ModuleModel['lead']> =>
+  endLead({ colors: WIRES, x: JACK - PLUG, y: TOP + HEADER.y, z: HEADER.z, turned: TURNED }, far);
 
 function stick(): Live {
   const [outside, inside] = [cap(), lining()];

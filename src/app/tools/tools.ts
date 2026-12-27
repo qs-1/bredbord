@@ -12,9 +12,10 @@ import {
   BOARD_HEIGHT as H,
   boardSpec,
   canTurn,
+  holeOnDesk,
+  isUno,
   PITCH,
-  railStrip,
-  railType,
+  quarterTurn,
   SEAM_Z,
   specOf,
   type BoardType,
@@ -25,6 +26,7 @@ import {
   NOTES_MAX,
   sameHole,
   WIRE_COLORS,
+  type BoardDoc,
   type CircuitDoc,
   type DeskPoint,
   type HoleRef,
@@ -36,9 +38,11 @@ import {
   type WireColor,
   type WireDoc,
 } from '../../engine/circuit';
+import { boardOfPart, breadboardsOf, partOfBoard } from '../../engine/desk-boards';
 import { BLINK } from '../../engine/sim/nano';
 import { METER_SIZE, nextMode, RANGE_HOLD_MS, type MeterButton, type MeterMode } from '../../engine/meter';
 import {
+  aroundOf,
   defaultValue,
   dipFootprint,
   PARTS,
@@ -51,31 +55,44 @@ import {
 } from '../../engine/parts';
 import { clippedTo, detachable, detachRails, rejoinRails, unitOf, whyRailsStay } from '../../engine/rails';
 import {
-  autoLevel,
-  autoset,
+  autoSettings,
+  channelChange,
+  channelOf,
+  channelsOf,
   DEFAULT_TRIGGER,
+  isScopeKnob,
+  knobChannel,
+  SCOPE_DIV_Y,
+  SCOPE_LEVEL_MAX,
   SCOPE_SIZE,
+  SCOPE_SPANS,
   SCOPE_TIMEBASES,
   SCOPE_VOLTS_PER_DIV,
   stepSetting,
+  triggerOn,
+  type ScopeChange,
+  type ScopeChannel,
+  type ScopeControl,
+  type ScopeKnob,
 } from '../../engine/scope';
+import { UNO_HEIGHT, UNO_SOCKETS } from '../../engine/uno';
 import { GENERATOR_SIZE, wavesOf } from '../../engine/generator';
 import { SUPPLY_SIZE } from '../../engine/supply';
 import { writeFlag } from '../settings';
 import type { ScreenTag } from '../../ui/tags';
 import { buildPart, buttonCapAt, potKnobAt, powerJumperAt, pushKnobAt, slideLeverAt } from '../../view/components';
 import { facingOf } from '../../view/facing';
+import { KNOB } from '../../engine/sim/modules/encoder';
 import { STICK } from '../../engine/sim/modules/joystick';
-import { moduleControlAt } from '../../view/modules';
-import { owned, tube } from '../../view/geometry';
+import { controlSets, moduleControlAt } from '../../view/modules';
+import { owned } from '../../view/geometry';
 import { Markers, MAX_PROBES, ProbePins, type MarkerTone } from '../../view/markers';
 import { ghostify } from '../../view/materials';
 import { boxOf, roomBehind } from '../../view/pose';
-import type { ScopeControl, ScopeKnob } from '../../view/scope';
 import type { SupplyKnob } from '../../view/supply';
 import { isGeneratorKnob, type GeneratorControl } from '../../view/generator';
 import type { View } from '../../view/view';
-import { bendPoints, WIRE_RADIUS, type PendingWire } from '../../view/wires';
+import { bendPoints, type PendingWire } from '../../view/wires';
 import type { HoleHit, ItemRef, SceneSync } from '../scene-sync';
 import type { Simulation } from '../simulation';
 import type { Store } from '../store';
@@ -89,6 +106,7 @@ import {
   supplySpotBeside,
   type DeskKind,
   type DeskSpot,
+  type DeskTile,
   type RailSpan,
 } from './desk';
 import {
@@ -109,14 +127,14 @@ import {
   setScopeSettings,
   setSupplySettings,
   turnBoard,
+  turnQuarter,
   type RailResize,
   type GeneratorChange,
-  type ScopeChange,
 } from './edits';
 import { Fit, MISSES_BOARD } from './fit';
 import {
   applyShift,
-  clipGroup,
+  clipOf,
   groupAnchor,
   groupAsIs,
   pasteInto,
@@ -126,9 +144,12 @@ import {
   type GroupClip,
   type PasteTarget,
 } from './group';
+import { ghostOf } from './paste-ghost';
 import { Highlights } from './highlights';
-import { boardWithParts, mergeInto, type Merged } from '../../engine/merge';
-import { bendable, flips, placementFor, straddles, twoLegged, type Placement } from './placement';
+import { hasCopied, keepCopied, readCopied, type Copied } from '../copied';
+import { tooMany } from '../../engine/document';
+import { boardWithParts, mergeInto, partsAlone, whyNotMerge, withoutLostLeads, type Merged } from '../../engine/merge';
+import { bendable, flips, placementFor, straddles, turnedLeg, twoLegged, type Placement } from './placement';
 import { wheelPixels, WheelReader } from './wheel';
 
 export type ToolMode = 'select' | 'wire' | 'probe' | 'note' | 'place';
@@ -142,12 +163,15 @@ export type Hint = readonly [key: string, action: string];
  */
 interface DragIn {
   kind: DeskKind;
+  /** The tile it came from, where that says more than its kind does. */
+  tile?: DeskTile;
   at: DeskSpot | null;
   carried?: boolean;
   /** The board being moved, and where its middle is from the pointer. */
   board?: { id: Id; dx: number; dz: number };
-  /** Which kind of board it is. */
+  /** Which kind of board it is, and whether it's turned half way round: an Uno on its way in can be either. */
   boardType?: BoardType;
+  turned?: true;
   /** A carried bench supply: the hole its red (+) lead was clicked into, waiting for the black (−) one. */
   lead?: HoleHit;
   /** A board moving with rails clipped to it: the box round them all. */
@@ -158,14 +182,6 @@ interface DragIn {
 
 /** What a part comes with out of the box: a Nano blinks its L LED. */
 const newContents = (def: PartDef): PartContents => (def.kind === 'nano' ? { state: BLINK } : {});
-
-/** Copied part, for paste. */
-interface Clip {
-  def: PartDef;
-  value?: number;
-  contents: PartContents;
-  flipped: boolean;
-}
 
 /** Where a press started on the screen, in client pixels. */
 interface Pressed {
@@ -210,7 +226,7 @@ type Gesture =
       start: THREE.Vector3;
       lead: Id;
       from: {
-        boards: Array<{ id: Id; origX: number; origZ: number; type: BoardType; span?: RailSpan }>;
+        boards: Array<{ id: Id; origX: number; origZ: number; type: BoardType; turned?: true; span?: RailSpan }>;
         rails: Array<{ id: Id; parent: Id; origX: number; origZ: number }>;
         wires: Array<{ id: Id; points: Array<{ x: number; z: number }> }>;
         allBoardIds: Set<Id>;
@@ -246,15 +262,17 @@ type Gesture =
   /** A push button held down while the circuit runs. */
   | { kind: 'button'; id: Id }
   /**
-   * A joystick's stick, `control` as Simulation.press takes it. Dragged, it leans that way till it's let go; held still
-   * for a moment, or clicked, it's pushed down.
+   * A joystick's stick or an encoder's knob, `control` as Simulation.press takes it. Dragged, a stick leans that way
+   * till it's let go, and a knob turns on from the click it was at; held still for a moment, or clicked, it's pushed.
    */
   | (Pressed & {
       kind: 'stick';
       id: Id;
       control: string;
       down: ReturnType<typeof setTimeout>;
-      does: 'nothing' | 'leans' | 'pressed';
+      does: 'nothing' | 'moves' | 'pressed';
+      /** The click a knob was at. */
+      was?: number;
     })
   /** A multimeter's RANGE button held down: a short press steps the range, holding it goes back to auto. */
   | { kind: 'range'; id: Id; timer: ReturnType<typeof setTimeout>; fired: boolean }
@@ -267,6 +285,12 @@ type GestureOf<K extends Gesture['kind']> = Extract<Gesture, { kind: K }>;
 
 /** Radians two fingers have to twist before the view turns with them, so a pinch doesn't turn it by accident. */
 const TWIST_START = 0.25;
+/** How big a part is on the screen, px, when nobody has to go nearer to work it. */
+const EASILY_SEEN = 26;
+/** What's to be in sight round one that's smaller, mm. */
+const ROUND_IT = new THREE.Vector3(45, 0, 45);
+/** The room to have in sight round where something was copied, mm, to put the copy down in. */
+const PUT_ROOM = new THREE.Vector3(40, 1, 40);
 /** How far they have to go apart or together, px, before they zoom in 2D as well as pan. */
 const PINCH_START = 14;
 /** Pixels apart two fingers have to be for their twist to count. */
@@ -305,8 +329,11 @@ const LEG_REACH = 1.2;
 const PIN_REACH = 1.2;
 /** How far (mm) from the pointer a hole is picked when placing: enough to reach across the centre channel. */
 const PLACE_REACH = 4.5;
-const SCOPE_KNOB_SET: ReadonlySet<string> = new Set(['time', 'level', 'volts1', 'volts2', 'position1', 'position2']);
-const isScopeKnob = (control: ScopeControl): control is ScopeKnob => SCOPE_KNOB_SET.has(control);
+const NO_POWER = 'No power: add a battery, a power module or a bench supply';
+/** The same to somebody who can't add one. */
+const NO_POWER_HERE = 'Nothing in this circuit powers it';
+/** What colour a scope's leads come in: as near as a wire gets to its channel's own. */
+const SCOPE_LEAD: Record<ScopeChannel, WireColor> = { CH1: 'yellow', CH2: 'purple', CH3: 'blue', CH4: 'green' };
 /** How far (pixels, right or up) a scope knob is dragged for each step it turns. */
 const SCOPE_KNOB_PIXELS = 24;
 type Arrow = 'up' | 'down' | 'left' | 'right';
@@ -369,11 +396,15 @@ const NUMPAD_SIDES: Readonly<Record<string, THREE.Vector3>> = {
 };
 
 const PLAY_KEYS = new Set([' ', 'p', 'k', '.', 't', 'h', 'home', '+', '=', '-', ...Object.keys(ARROWS)]);
+/** And with a card to look at (see `visit`): folding it, going to what it's about, and putting it away. */
+const VISIT_KEYS = new Set(['c', 'f', 'escape']);
 
 /** How far a joystick's stick is dragged to lean all the way, px, and how long it's held still to be pushed down, ms. */
 const STICK_PIXELS = 55;
 const STICK_HOLD_MS = 220;
 const STICK_CLICK_MS = 120;
+/** How far an encoder's knob is dragged for each click, px. */
+const KNOB_CLICK_PIXELS = 12;
 
 /** How much nearer than a hole (mm) a thing has to be to be in front of it, not only plugged in beside it. */
 const IN_FRONT = 5;
@@ -411,7 +442,7 @@ const PIN_NAMES_DELAY_MS = 400;
 /** Turns a part end for end in its own holes (a power module stays as it is). */
 function turnInPlace(part: PartDoc): void {
   const def = PARTS[part.def];
-  if (!def || def.kind === 'power') return;
+  if (!def || def.kind === 'power' || def.kind === 'uno') return;
   // A DIP turned end for end keeps its footprint: pin i lands where pin i + n was.
   const pins = dipFootprint(def)?.pins ?? 0;
   if (pins) part.pins = part.pins.map((_, i) => part.pins[(i + pins / 2) % pins]);
@@ -506,6 +537,9 @@ export class Tools {
   polarityOnHover = true;
   /** Pins pointed at on the card's pin list, whose legs glow on the desk. */
   private cardPins: { id: Id; pins: readonly number[] } | null = null;
+  /** Holes and parts a lesson's hint is about. */
+  private shown: readonly HoleRef[] = [];
+  private shownParts: readonly Id[] = [];
   /** The pin of a chip the pointer is on, on the desk: lit the same way, with the hole's card and its row on the chip's card. */
   private deskPin: { id: Id; pin: number } | null = null;
   /** What's under way that a click finishes or Esc cancels, in a few words for the hint bar; '' when nothing is. */
@@ -552,8 +586,14 @@ export class Tools {
     if (def?.kind !== 'module' || !pins || !pins.every((p) => !!p)) return null;
     const at = pins as THREE.Vector3[];
     const facing = facingOf(def, this.fit.part(id)!.pins, at, this.store.doc.boards);
-    const name = moduleControlAt(def, at, this.view.rayFrom(this.ndc), facing);
+    const around = aroundOf(def, this.fit.part(id)!.around);
+    const name = moduleControlAt(def, at, this.view.rayFrom(this.ndc), facing, around);
     return name && `${id}:${name}`;
+  }
+
+  /** Whether the pointer is on the knob of an encoder. */
+  private onEncoder(id: Id): boolean {
+    return !!this.moduleControl(id)?.endsWith(`:${KNOB}`);
   }
 
   /** Whether the pointer is on potentiometer `id`'s knob, rather than its body. */
@@ -585,12 +625,12 @@ export class Tools {
   /** Scroll on a meter dial piled up toward the next position. */
   private wheelSum = 0;
   private readonly boxEl = document.createElement('div');
-  private clip: Clip | null = null;
-  private groupClip: GroupClip | null = null;
-  /** A board copied with everything on it (Ctrl+C with a board selected). */
-  private boardClip: CircuitDoc | null = null;
   /** A copied group following the pointer until a click puts it down. */
   private pasting: GroupClip | null = null;
+  /** Where what's on the pointer was copied, or null for a new part. */
+  private copiedAt: THREE.Vector3 | null = null;
+  /** Pointed at in the list of what's on the desk (ui/desk-list.ts): lit as if the pointer were on them. */
+  private pointed: readonly ItemRef[] = [];
   /** An Alt-drag is carrying a copy (in `pasting`), to be put down where the button comes up. */
   private copyDrag = false;
   /** A board or bench instrument on its way in from the parts panel, or a board being moved. */
@@ -655,10 +695,24 @@ export class Tools {
   /** Whether the last press was a finger rather than a mouse or pen. */
   touching = false;
   /**
-   * Run only: a circuit played on its own page. Power, buttons, switches, knobs and the view all work;
-   * nothing can be picked, moved, wired, deleted or added.
+   * Run only: looking at a circuit on the phone, or while the schematic covers the desk. Power, buttons, switches,
+   * knobs and the view all work; nothing can be picked, moved, wired, deleted or added.
    */
   playOnly = false;
+  /** Looking round a circuit that isn't to be changed (see `visit`). */
+  private visiting = false;
+
+  /**
+   * For a circuit played by whoever comes by (src/play): run only, and a click picks a thing, for a card that says what
+   * it is. The store is told too, so nothing pressed anywhere else can edit it either.
+   */
+  visit(): void {
+    this.playOnly = this.visiting = this.store.playedOnly = true;
+  }
+
+  get isVisiting(): boolean {
+    return this.visiting;
+  }
 
   constructor(
     private readonly view: View,
@@ -721,6 +775,7 @@ export class Tools {
     store.subscribe(() => {
       if (this.selection && !this.exists(this.selection)) this.selection = null;
       if (this.group.some((g) => !this.exists(g))) this.setGroup(this.group.filter((g) => this.exists(g)));
+      this.pointed = this.pointed.filter((g) => this.exists(g));
       this.refresh();
     });
     sim.onChange(() => this.refresh());
@@ -732,6 +787,7 @@ export class Tools {
   }
 
   setMode(mode: Exclude<ToolMode, 'place'>): void {
+    this.copiedAt = null;
     this.mode = mode;
     this.placing = null;
     this.pending = null;
@@ -759,6 +815,26 @@ export class Tools {
     return item?.kind === 'part' && this.fit.partDef(item.id)?.kind === 'button' ? item.id : null;
   }
 
+  /** What the desk's tools take hold of for something picked: the board that an Uno is, or the thing itself. */
+  private deskItem<T extends ItemRef>(item: T): T {
+    const part = item.kind === 'part' ? this.fit.part(item.id) : undefined;
+    const board = part && boardOfPart(this.store.doc, part);
+    return board ? { ...item, kind: 'board', id: board.id } : item;
+  }
+
+  /** What's selected when that's picked: the part that an Uno's board is, which has the card. */
+  private pickedAs<T extends ItemRef>(item: T): T {
+    const part = item.kind === 'board' ? partOfBoard(this.store.doc, item.id) : undefined;
+    return part ? { ...item, kind: 'part', id: part.id } : item;
+  }
+
+  /** Whether something, or the board that a rail is on, is selected, by itself or among others. */
+  private isSelected(item: ItemRef): boolean {
+    const { kind, id } = this.deskItem(item);
+    const unit = kind === 'board' ? unitOf(this.store.doc, id) : id;
+    return this.selected.some((s) => [id, unit].includes(this.deskItem(s).id));
+  }
+
   /** The gesture under way, if it's of this kind. */
   private gestureOf<K extends Gesture['kind']>(kind: K): GestureOf<K> | null {
     return this.gesture?.kind === kind ? (this.gesture as GestureOf<K>) : null;
@@ -775,12 +851,12 @@ export class Tools {
   // ---- dragging things in from the parts panel ----
 
   /** Starts dragging a part, a breadboard or a bench instrument in from the parts panel. */
-  beginDragIn(what: PartDef | DeskKind): void {
+  beginDragIn(what: PartDef | DeskTile): void {
     this.leaveEdge();
-    if (typeof what === 'string') {
+    if (typeof what === 'string' || what.kind === 'uno') {
       this.setMode('select');
       this.selection = null;
-      this.dragIn = { kind: what, at: null, ...(what === 'board' ? { boardType: this.boardType } : {}) };
+      this.dragIn = { ...this.fromTile(typeof what === 'string' ? what : 'uno'), at: null };
     } else {
       this.startPlacing(what);
       this.droppingPart = true;
@@ -788,16 +864,18 @@ export class Tools {
     this.refresh();
   }
 
+  private fromTile(tile: DeskTile): Pick<DragIn, 'kind' | 'tile' | 'boardType'> {
+    if (tile === 'scope4') return { kind: 'scope', tile };
+    if (tile === 'uno') return { kind: 'board', tile, boardType: 'uno' };
+    return { kind: tile, ...(tile === 'board' ? { boardType: this.boardType } : {}) };
+  }
+
   /** Clicked a board's or bench instrument's tile: it follows the pointer until a click drops it (Esc puts it back). */
-  carry(kind: DeskKind): void {
-    const again =
-      this.dragIn?.carried &&
-      this.dragIn.kind === kind &&
-      (kind !== 'board' || this.dragIn.boardType === this.boardType);
+  carry(tile: DeskTile): void {
+    const again = this.carrying === tile && (tile !== 'board' || this.dragIn?.boardType === this.boardType);
     this.setMode('select');
     this.selection = null;
-    if (!again)
-      this.dragIn = { kind, at: null, carried: true, ...(kind === 'board' ? { boardType: this.boardType } : {}) };
+    if (!again) this.dragIn = { ...this.fromTile(tile), at: null, carried: true };
     this.refresh();
   }
 
@@ -807,13 +885,13 @@ export class Tools {
   }
 
   /** What's being carried after a click on its tile. */
-  get carrying(): DeskKind | null {
-    return this.dragIn?.carried ? this.dragIn.kind : null;
+  get carrying(): DeskTile | null {
+    return this.dragIn?.carried ? (this.dragIn.tile ?? this.dragIn.kind) : null;
   }
 
-  /** The kind of board being carried, if one is. */
+  /** The kind of board being carried, if a breadboard's tile was clicked. */
   get carryingBoard(): BoardType | null {
-    return this.dragIn?.carried && this.dragIn.kind === 'board' ? (this.dragIn.boardType ?? 'bb830') : null;
+    return this.carrying === 'board' ? (this.dragIn?.boardType ?? 'bb830') : null;
   }
 
   /** The pointer moved while dragging in; `over` says whether it's over the 3D view. */
@@ -854,7 +932,7 @@ export class Tools {
     this.dragIn = null;
     if (d) {
       if (over && d.at && !d.at.valid) this.toast('No clear spot on the desk');
-      else if (over && d.at) this.dropDesk(d.kind, d.at, d.boardType);
+      else if (over && d.at) this.dropDesk(d);
       this.refresh();
       return;
     }
@@ -922,11 +1000,14 @@ export class Tools {
     return clearDeskSpot(doc, d.kind, point.x, point.z, { type: d.boardType, snapping: this.snapping });
   }
 
-  private dropDesk(kind: DeskKind, at: { x: number; z: number }, type: BoardType = 'bb830'): void {
+  /** Puts down what was brought to the desk, where it is. */
+  private dropDesk({ tile, kind, at, boardType, turned }: DragIn): void {
+    if (!at || (tile === 'uno' && this.overfull({ parts: [tile], wires: [] }))) return;
     let added: ItemRef | null = null;
     this.store.update((doc) => {
-      added = addDeskItem(doc, kind, at, type);
+      added = addDeskItem(doc, tile ?? kind, at, boardType, turned);
     });
+    if (tile === 'uno') this.onPlaced(PARTS.uno, undefined);
     if (added) this.select(added);
   }
 
@@ -935,7 +1016,7 @@ export class Tools {
     const id = d.board!.id;
     const at = d.at;
     this.dragIn = null;
-    this.selection = { kind: 'board', id };
+    this.selection = this.pickedAs({ kind: 'board', id });
     if (!at || !at.valid) {
       if (at) this.toast('No clear spot on the desk');
       return this.refresh();
@@ -948,13 +1029,16 @@ export class Tools {
       },
       { history: !d.quiet },
     );
-    this.selection = { kind: 'board', id: unit };
+    this.selection = this.pickedAs({ kind: 'board', id: unit });
     this.refresh();
   }
 
   // ---- placing, and the settings of what's selected ----
 
   startPlacing(def: PartDef, value?: number, contents: PartContents = newContents(def)): void {
+    // An Uno goes on the desk, not in a breadboard.
+    if (def.kind === 'uno') return this.carry('uno');
+    this.copiedAt = null;
     this.mode = 'place';
     this.placing = def;
     if (value !== undefined) this.values.set(def.id, value);
@@ -996,19 +1080,25 @@ export class Tools {
 
   /**
    * Swaps the part being placed, or the selected part, for another kind with the same legs: a 1N4007
-   * for a 1N4148, a 2N2222 for a 2N3904, one 14-pin chip for another.
+   * for a 1N4148, a 2N2222 for a 2N3904, one 14-pin chip for another. A transistor whose legs are the
+   * other way round is turned round, so that each stays where it was wired.
    */
   setDef(id: string): void {
     const def = PARTS[id];
     if (!def) return;
     if (this.placing) {
+      // Another size of resistor is still the same resistance.
+      const value = this.valueFor(this.placing);
+      if (def.kind === 'resistor' && value !== undefined) this.values.set(def.id, value);
       this.placing = def;
       this.refresh();
       return;
     }
     this.updateSelectedPart((part) => {
       const was = PARTS[part.def];
-      if (was && pinCount(was) === pinCount(def)) part.def = def.id;
+      if (!was || pinCount(was) !== pinCount(def)) return;
+      part.def = def.id;
+      if (was.kind === 'transistor' && def.kind === 'transistor' && was.legs !== def.legs) part.pins.reverse();
     });
   }
 
@@ -1027,7 +1117,7 @@ export class Tools {
 
   /** P: start or stop the simulation. */
   toggleRunning(): void {
-    if (!this.sim.setRunning(!this.sim.isOn)) this.toast('No power: add a power module, bench supply or Nano');
+    if (!this.sim.setRunning(!this.sim.isOn)) this.toast(this.playOnly ? NO_POWER_HERE : NO_POWER);
   }
 
   /** Turns the circuit off (before swapping in another circuit). */
@@ -1043,7 +1133,7 @@ export class Tools {
 
   /** Full stop: pauses and runs the circuit on to the next moment anything in it switches. Starts it first if it's off. */
   step(): void {
-    if (!this.sim.isOn && !this.sim.setRunning(true)) this.toast('No power: add a power module, bench supply or Nano');
+    if (!this.sim.isOn && !this.sim.setRunning(true)) this.toast(this.playOnly ? NO_POWER_HERE : NO_POWER);
     else this.sim.step();
   }
 
@@ -1069,31 +1159,19 @@ export class Tools {
 
   /** R: flip or turn the part being placed, flip the selected part in its own holes, or turn the selected board. */
   rotate(): void {
-    // A rail on its own turns between running across the desk and up and down it.
-    const turned = (t: BoardType | undefined): BoardType | null => {
-      const strip = t && railStrip(t);
-      return strip ? railType(!strip.vertical, strip.holes) : null;
-    };
-    const carried = this.dragIn?.kind === 'board' ? turned(this.dragIn.boardType) : null;
-    if (carried && this.dragIn) {
-      this.dragIn.boardType = carried;
-      if (this.dragIn.carried) this.boardType = carried;
+    const { dragIn } = this;
+    const { boardType: type } = dragIn ?? {};
+    // A rail on its own, or an Uno, turns a quarter at a time.
+    const carried = dragIn && type && !(dragIn.board && isUno(type)) ? quarterTurn({ ...dragIn, type }) : null;
+    if (carried && dragIn) {
+      dragIn.boardType = carried.type;
+      dragIn.turned = carried.turned;
+      if (this.carrying === 'board') this.boardType = carried.type;
       this.refresh();
       return;
     }
-    const selId = this.selection?.kind === 'board' ? this.selection.id : null;
-    const board = selId ? this.store.doc.boards.find((b) => b.id === selId) : undefined;
-    const to = turned(board?.type);
-    if (board && to) {
-      this.store.update((doc) => {
-        const b = doc.boards.find((x) => x.id === board.id);
-        if (!b) return;
-        b.type = to;
-        delete b.on;
-      });
-      this.refresh();
-      return;
-    }
+    const board = this.selectedBoard;
+    if (board && quarterTurn(board)) return this.turnBoardQuarter(board);
     if (board && canTurn(board.type)) return this.turnBoard(board.id);
     const placing = this.placing;
     if (placing && flips(placing)) this.flipped = !this.flipped;
@@ -1111,6 +1189,22 @@ export class Tools {
       });
       return;
     } else return;
+    this.refresh();
+  }
+
+  /** Turns a rail or an Uno a quarter where it stands. An Uno is longer than it's wide: it moves clear of what it would be on. */
+  private turnBoardQuarter({ id, x, z, type, turned }: BoardDoc): void {
+    const to = quarterTurn({ type, turned })!;
+    const spot = isUno(type)
+      ? clearDeskSpot(this.store.doc, 'board', x, z, { self: id, type: to.type, snapping: false })
+      : null;
+    if (spot && !spot.valid) return this.toast('No room to turn it');
+    // Turned while it's being moved, it's its ghost that goes on.
+    if (this.dragIn) Object.assign(this.dragIn, { boardType: to.type, turned: to.turned });
+    this.store.update((doc) => {
+      turnQuarter(doc, id);
+      if (spot) moveBoard(doc, id, spot);
+    });
     this.refresh();
   }
 
@@ -1133,7 +1227,7 @@ export class Tools {
 
   /**
    * Turns a placed resistor or diode a quarter turn about its first leg, as R does while placing it:
-   * across the board, then along it. Its legs stay as far apart as they were.
+   * across the board, then along it. Its legs stay as far apart as they were, or bend to the nearest hole.
    */
   private turnQuarter(id: Id): void {
     const part = this.fit.part(id);
@@ -1145,18 +1239,30 @@ export class Tools {
     const ha = spec?.hole(a.hole);
     const hb = b.board === a.board ? spec?.hole(b.hole) : undefined;
     if (!spec || !ha || !hb) return this.toast("It can't turn there");
-    const dc = hb.col - ha.col;
-    const dr = hb.row - ha.row;
-    const other = spec.holeAt(ha.col - dr, ha.row + dc);
-    if (!other) return this.toast('No hole for the other leg there');
-    const pins = [a, { board: a.board, hole: other.name }];
-    const world = pins.map((r) => this.sync.holeWorld(r)!);
-    const reason = this.fit.holesReason([pins[1]], id) ?? this.fit.bodyReason(def, world, id, part.value);
-    if (reason) return this.toast(reason);
-    this.store.update((doc) => {
-      const p = doc.parts.find((x) => x.id === id);
-      if (p) p.pins = pins;
-    });
+    // On to the next side where it fits; when none does, why the first one won't do.
+    let reason: string | undefined;
+    for (const quarters of [1, 2, 3]) {
+      const other = turnedLeg(spec, ha, hb, quarters);
+      const pins = other && [a, { board: a.board, hole: other.name }];
+      const no = pins
+        ? (this.fit.holesReason([pins[1]], id) ??
+          this.fit.bodyReason(
+            def,
+            pins.map((r) => this.sync.holeWorld(r)!),
+            id,
+            part.value,
+          ))
+        : 'No hole for the other leg there';
+      if (pins && !no) {
+        this.store.update((doc) => {
+          const p = doc.parts.find((x) => x.id === id);
+          if (p) p.pins = pins;
+        });
+        return;
+      }
+      reason ??= no;
+    }
+    this.toast(reason!);
   }
 
   // ---- selection ----
@@ -1164,7 +1270,7 @@ export class Tools {
   /** Selects a part or wire (from outside, e.g. a problem report). */
   select(item: { kind: ItemRef['kind']; id: string }, focus = false): void {
     if (this.mode !== 'select') this.setMode('select');
-    this.selection = { kind: item.kind, id: item.id };
+    this.selection = this.pickedAs({ kind: item.kind, id: item.id });
     this.group = [];
     this.refresh();
     if (focus) this.focus();
@@ -1173,10 +1279,10 @@ export class Tools {
   /** Selects these: one becomes the selection, several a group. */
   private setGroup(items: readonly ItemRef[]): void {
     const was = this.selection;
-    const unique = items
-      .filter((g, i) => items.findIndex((x) => x.id === g.id) === i)
-      .map((g) => ({ kind: g.kind, id: g.id }));
-    this.selection = unique.length === 1 ? unique[0] : null;
+    // Among others, an Uno is a board like the rest of them.
+    const all = items.map((g) => this.deskItem({ kind: g.kind, id: g.id }));
+    const unique = all.filter((g, i) => all.findIndex((x) => x.id === g.id) === i);
+    this.selection = unique.length === 1 ? this.pickedAs(unique[0]) : null;
     this.group = unique.length > 1 ? unique : [];
     if (was?.kind === 'board') this.rejoinLeft(was.id);
   }
@@ -1218,7 +1324,7 @@ export class Tools {
   }
 
   /** What's selected, one thing or several. */
-  private get selected(): ItemRef[] {
+  get selected(): readonly ItemRef[] {
     return this.group.length ? this.group : this.selection ? [this.selection] : [];
   }
 
@@ -1233,11 +1339,16 @@ export class Tools {
 
   /** Whether Rotate would do anything to what's selected: a part (not a power module) or a board. */
   get canRotate(): boolean {
-    const board =
-      this.selection?.kind === 'board' ? this.store.doc.boards.find((b) => b.id === this.selection!.id) : undefined;
-    if (board && (railStrip(board.type) || canTurn(board.type))) return true;
+    const board = this.selectedBoard;
+    if (board && (quarterTurn(board) || canTurn(board.type))) return true;
     const picked = this.group.length ? this.group : this.selection ? [this.selection] : [];
     return picked.some((g) => g.kind === 'part' && this.fit.partDef(g.id)?.kind !== 'power');
+  }
+
+  /** The one board that's selected, or the Uno. */
+  private get selectedBoard(): BoardDoc | undefined {
+    const at = this.selection && this.deskItem(this.selection);
+    return at?.kind === 'board' ? this.store.doc.boards.find((b) => b.id === at.id) : undefined;
   }
 
   /** Puts the selection away. */
@@ -1256,13 +1367,13 @@ export class Tools {
     );
   }
 
-  /** Selects every part and wire. */
+  /** Selects every part and wire; Unos stay where they are, as breadboards do. */
   private selectAll(): void {
     if (this.mode !== 'select') this.setMode('select');
     const doc = this.store.doc;
     this.setGroup(
       [
-        ...doc.parts.map((p) => ({ kind: 'part' as const, id: p.id })),
+        ...doc.parts.filter((p) => p.def !== 'uno').map((p) => ({ kind: 'part' as const, id: p.id })),
         ...doc.wires.map((w) => ({ kind: 'wire' as const, id: w.id })),
       ].filter((g) => this.groupable(g)),
     );
@@ -1349,87 +1460,160 @@ export class Tools {
     this.store.update((doc) => deleteItem(doc, sel));
   }
 
-  /** Remembers the selected part, value and all, or the selected group (Ctrl+C, which then pastes it). */
-  copy(): boolean {
-    if (!this.group.length && this.selection?.kind === 'board') {
-      const clip = boardWithParts(this.store.doc, this.selection.id);
-      if (!clip) return false;
-      this.boardClip = clip;
-      this.groupClip = null;
-      this.clip = null;
-      return true;
+  /**
+   * What's selected, to copy: boards with everything on them, or else the parts and wires. Null if none of it can be
+   * copied (a power module, an instrument).
+   */
+  private toCopy(): Omit<Copied, 'notes'> | null {
+    const { doc } = this.store;
+    const picked = this.selected.filter((g) => this.groupable(g)).map((g) => this.deskItem(g));
+    if (!picked.length) return null;
+    const ids = picked.map((g) => g.id);
+    const boards = picked.every((g) => g.kind === 'board') ? boardWithParts(doc, ...ids) : null;
+    if (boards) return { what: 'boards', doc: boards };
+    const parts = partsAlone(doc, new Set(ids));
+    return clipOf(parts) && { what: 'parts', doc: parts };
+  }
+
+  /** Remembers what's selected, values and all (Ctrl+C, which then pastes it). What was copied, or null for nothing. */
+  copy(): Copied['what'] | null {
+    const copied = this.toCopy();
+    if (copied) {
+      keepCopied(copied.what, copied.doc);
     }
-    if (this.group.length) {
-      const clip = clipGroup(this.fit, new Set(this.group.map((g) => g.id)));
-      if (!clip) return false;
-      this.groupClip = clip;
-      this.clip = null;
-      this.boardClip = null;
-      return true;
+    return copied && copied.what;
+  }
+
+  /** Ctrl+X: copies what's selected and takes it off the desk, to paste somewhere else. One undo step. */
+  cut(): void {
+    if (!this.hasSelection) return;
+    const copied = this.toCopy();
+    if (!copied) return this.toast('It can’t be copied, so it can’t be cut. Delete takes it off the desk');
+    const kept = keepCopied(copied.what, copied.doc);
+    // Only what's in the copy goes.
+    const { boards, parts, wires } = copied.doc;
+    const named = (kind: ItemRef['kind'], all: readonly { id: Id }[]): ItemRef[] => all.map(({ id }) => ({ kind, id }));
+    const gone = copied.what === 'boards' ? named('board', boards) : [...named('part', parts), ...named('wire', wires)];
+    const count = (): number => this.store.doc.parts.length + this.store.doc.wires.length;
+    const before = count();
+    // Boards picked along with parts of other boards, say, as a box drawn round them all does.
+    const stay = copied.what === 'parts' ? this.selected.filter((g) => g.kind === 'board').length : 0;
+    this.selection = null;
+    this.group = [];
+    this.store.update((doc) => gone.forEach((item) => deleteItem(doc, item)));
+    const n = parts.length + wires.length;
+    const paste = this.touching ? 'Paste, in the menu,' : 'Ctrl+V';
+    // It's nowhere else any more, so it's said when it won't be here either.
+    const till = kept ? '' : '. It’s kept only until Bredbord is closed';
+    if (copied.what === 'parts') {
+      const but = stay ? `, but not the ${stay > 1 ? 'boards' : 'board'}` : '';
+      const what = n > 1 ? `Cut ${n} things` : 'Cut';
+      return this.toast(`${what}${but}. ${paste} puts ${n > 1 ? 'them' : 'it'} down${till}`);
     }
-    const part = this.selectedPart();
-    const def = part && PARTS[part.def];
-    if (!part || !def || def.kind === 'power') return false;
-    // A part on two legs can be turned any way and have its legs bent or stretched: it's copied
-    // exactly as it is, as a group of one, rather than as a fresh part to place.
-    if (twoLegged(def) || bendable(def)) {
-      const clip = clipGroup(this.fit, new Set([part.id]));
-      if (!clip) return false;
-      this.groupClip = clip;
-      this.clip = null;
-      this.boardClip = null;
-      return true;
-    }
-    // Whether it sits flipped: DIPs by where pin 1 is, rows of legs by which way they run.
-    const a = this.sync.holeWorld(part.pins[0]);
-    const b = this.sync.holeWorld(part.pins[part.pins.length - 1]);
-    const flipped = !!a && !!b && (dipFootprint(def) ? a.z < b.z : a.x > b.x);
-    const { id: _id, def: _def, pins: _pins, value, ...contents } = part;
-    this.groupClip = null;
-    this.boardClip = null;
-    this.clip = { def, value, contents: structuredClone(contents), flipped };
-    return true;
+    // Leads to instruments and wires to other boards go with a board, and lead nowhere from the copy.
+    const lost = before - count() > n;
+    const what = boards.every((b) => isUno(b.type))
+      ? `Cut${lost ? ', without its wires' : ''}`
+      : `Board cut, with everything on it${lost ? ', but not what reached off it' : ''}`;
+    this.toast(`${what}. ${paste} puts it down${till}`);
+  }
+
+  /** Whether there's something to paste, copied here, in another tab or before the page was reloaded. */
+  get canPaste(): boolean {
+    return hasCopied();
   }
 
   /** Ctrl+V: places copies of the copied part, or carries a copy of the copied group to put down. */
   paste(): void {
-    if (this.boardClip) {
-      this.addCircuit(this.boardClip, 'below');
-      return;
-    }
-    if (this.groupClip) {
-      this.setMode('select');
-      this.setGroup([]);
-      this.pasting = this.groupClip;
-      this.refresh();
-      return;
-    }
-    const clip = this.clip;
-    if (!clip) {
+    if (this.playOnly) return;
+    const copied = readCopied();
+    if (!copied) {
       this.toast('Nothing copied');
       return;
     }
-    this.flipped = clip.flipped;
-    this.startPlacing(clip.def, clip.value, clip.contents);
+    this.takeUp(copied);
+  }
+
+  /** Puts a copy on the pointer to put down; one of whole boards goes straight on the desk. */
+  private takeUp(copied: Copied): void {
+    // Copied by a newer version, say: what this one doesn't know is left out.
+    const leftOut = [...copied.notes];
+    if (copied.what === 'boards' && copied.doc.boards.length) {
+      if (this.addCircuit(copied.doc, 'below') && leftOut.length) this.toast(leftOut.join('. '));
+      return;
+    }
+    if (!breadboardsOf(this.store.doc).length) {
+      this.toast('Put down a breadboard for it first');
+      return;
+    }
+    const { doc, notes } = this.withoutLeads(copied.doc);
+    leftOut.push(...notes);
+    const clip = clipOf(doc);
+    if (!clip) {
+      this.toast(['Nothing to paste', ...leftOut].join('. '));
+      return;
+    }
+    if (leftOut.length) this.toast(leftOut.join('. '));
+    const [only] = clip.parts;
+    const alone = clip.parts.length === 1 && !clip.wires.length;
+    // A part on two legs can be turned any way and have its legs bent or stretched: it's pasted
+    // exactly as it was, as a group of one, rather than as a fresh part to place.
+    if (alone && !twoLegged(only.def) && !bendable(only.def)) {
+      const { def: _def, value, ...contents } = only.doc;
+      // Whether it sits flipped: DIPs by where pin 1 is, rows of legs by which way they run.
+      const [a, b] = [only.at[0], only.at[only.at.length - 1]];
+      this.flipped = dipFootprint(only.def) ? a.z < b.z : a.x > b.x;
+      this.startPlacing(only.def, value, contents);
+      this.copiedAt = clip.anchor;
+    } else {
+      this.setMode('select');
+      this.setGroup([]);
+      this.pasting = clip;
+      this.copiedAt = clip.anchor;
+    }
+    this.refresh();
+  }
+
+  /** What's been copied without the wires that have nowhere to go on this desk, and words for those. */
+  private withoutLeads(copied: CircuitDoc): { doc: CircuitDoc; notes: string[] } {
+    const { doc, lost, taken } = withoutLostLeads(copied, this.store.doc);
+    const without = (n: number): string => `Without ${n === 1 ? 'a wire' : `${n} wires`}`;
+    const notes = [
+      ...(lost ? [`${without(lost)} to something that isn’t on this desk`] : []),
+      ...(taken ? [`${without(taken)} to the Uno, as a socket takes only one`] : []),
+    ];
+    return { doc, notes };
+  }
+
+  /** Whether these would be more than a circuit can hold, which is then said. */
+  private overfull(what: { parts: readonly unknown[]; wires: readonly unknown[] }): boolean {
+    const why = tooMany(this.store.doc, what);
+    if (why) this.toast(why);
+    return !!why;
   }
 
   /**
    * Puts a copy of another circuit on the desk, clear of everything already there: to the right of
    * it (a file added in), or below it (a copied board). Selects the first board it brought, to drag
-   * where it's wanted. One undo step.
+   * where it's wanted. One undo step. False if it can't go there, and why has been said.
    */
-  addCircuit(from: CircuitDoc, where: 'right' | 'below'): void {
+  addCircuit(from: CircuitDoc, where: 'right' | 'below'): boolean {
     const here = deskBounds(this.store.doc);
     const there = deskBounds(from);
     if (!there) {
       this.toast('There’s nothing on the desk in that file');
-      return;
+      return false;
     }
     let dx = 0;
     let dz = 0;
     if (here) {
       dx = where === 'right' ? here.maxX + 3 * DESK_GAP - there.minX : 0;
       dz = where === 'right' ? here.minZ - there.minZ : here.maxZ + 3 * DESK_GAP - there.minZ;
+    }
+    const why = whyNotMerge(this.store.doc, from, dx, dz);
+    if (why) {
+      this.toast(why);
+      return false;
     }
     let merged: Merged | null = null;
     this.store.update((doc) => {
@@ -1442,6 +1626,7 @@ export class Tools {
     this.setGroup(units.map((id) => ({ kind: 'board', id })));
     this.view.fit(this.sync.boardsBox());
     this.refresh();
+    return true;
   }
 
   /**
@@ -1479,6 +1664,7 @@ export class Tools {
 
   /** Changes a bench supply's settings. Turning its knobs isn't an edit, so it stays out of the undo history. */
   setSupply(id: Id, change: Partial<Pick<SupplyDoc, 'volts' | 'limit' | 'off'>>, history = false): void {
+    history &&= !this.playOnly;
     this.store.update(
       (doc) => {
         const s = doc.supplies?.find((x) => x.id === id);
@@ -1552,6 +1738,7 @@ export class Tools {
 
   /** Changes a signal generator's settings. Turning its knobs isn't an edit to undo either. */
   setGenerator(id: Id, change: GeneratorChange, history = false): void {
+    history &&= !this.playOnly;
     this.store.update(
       (doc) => {
         const g = doc.generators?.find((x) => x.id === id);
@@ -1577,53 +1764,60 @@ export class Tools {
    * A soft key steps the setting shown over it.
    */
   pressScope(id: Id, control: ScopeControl, back = false): void {
+    const s = this.sync.scope(id);
     if (control === 'run') this.sync.scopes.toggleRun(id);
     else if (control === 'single') this.sync.scopes.single(id);
     else if (control === 'auto') this.autosetScope(id);
     else if (control === 'level') this.setScope(id, { trigger: { level: undefined } });
-    else if (control === 'position1') this.setScope(id, { offset1: undefined });
-    else if (control === 'position2') this.setScope(id, { offset2: undefined });
-    else if (!isScopeKnob(control)) this.setScope(id, scopeKeyChange(this.sync.scope(id), control));
+    else if (!s) return;
+    else if (!isScopeKnob(control)) this.setScope(id, scopeKeyChange(s, control, this.scopeLevel(id)));
+    else if (control.startsWith('position')) this.setScope(id, channelChange(knobChannel(s, control)!, { offset: 0 }));
     else this.turnScope(id, control, back ? -1 : 1);
     this.refresh();
   }
 
   /**
    * Turns a scope knob `clicks` steps clockwise (negative: anticlockwise). Clockwise is finer, as on
-   * real scopes: less time and fewer volts a division, so the picture grows.
+   * real scopes: less time and fewer volts a division, so the picture grows. While the screen shows
+   * frequencies the time knob turns how far they go, as real ones have it.
    */
   private turnScope(id: Id, knob: ScopeKnob, clicks: number, coarse = false): void {
     const s = this.sync.scope(id);
     if (!s) return;
-    if (knob === 'time') this.setScope(id, { timebase: stepSetting(SCOPE_TIMEBASES, s.timebase, -clicks) });
-    else if (knob === 'volts1')
-      this.setScope(id, { voltsPerDiv: stepSetting(SCOPE_VOLTS_PER_DIV, s.voltsPerDiv, -clicks) });
-    else if (knob === 'volts2')
-      this.setScope(id, { voltsPerDiv2: stepSetting(SCOPE_VOLTS_PER_DIV, s.voltsPerDiv2 ?? s.voltsPerDiv, -clicks) });
-    else if (knob === 'position1' || knob === 'position2') {
-      // A fifth of a division a click (a whole one with Shift), clockwise up.
-      const was = (knob === 'position1' ? s.offset1 : s.offset2) ?? 0;
-      const to = Math.max(-4, Math.min(4, Math.round((was + clicks * (coarse ? 1 : 0.2)) * 10) / 10));
-      this.setScope(id, knob === 'position1' ? { offset1: to } : { offset2: to });
-    } else {
-      // A fifth of a division of the trigger source a click (a whole one with Shift).
-      const trigger = s.trigger ?? DEFAULT_TRIGGER;
-      const perDiv = trigger.source === 'CH1' ? s.voltsPerDiv : (s.voltsPerDiv2 ?? s.voltsPerDiv);
-      const level = this.scopeLevel(id);
-      this.setScope(id, {
-        trigger: { level: Math.round((level + clicks * perDiv * (coarse ? 1 : 0.2)) * 1000) / 1000 },
-      });
+    if (knob === 'time') {
+      if (s.fft) this.setScope(id, { fft: { top: stepSetting(SCOPE_SPANS, s.fft.top, -clicks) } });
+      else this.setScope(id, { timebase: stepSetting(SCOPE_TIMEBASES, s.timebase, -clicks) });
+      return;
     }
+    // A fifth of a division a click for what's moved up and down (a whole one with Shift).
+    const divisions = clicks * (coarse ? 1 : 0.2);
+    const name = knobChannel(s, knob);
+    if (!name) {
+      const { voltsPerDiv } = channelOf(s, (s.trigger ?? DEFAULT_TRIGGER).source);
+      const level = this.scopeLevel(id) + divisions * voltsPerDiv;
+      const most = SCOPE_LEVEL_MAX;
+      this.setScope(id, { trigger: { level: Math.round(Math.max(-most, Math.min(most, level)) * 1000) / 1000 } });
+      return;
+    }
+    const { voltsPerDiv, offset } = channelOf(s, name);
+    const most = SCOPE_DIV_Y / 2;
+    this.setScope(
+      id,
+      channelChange(
+        name,
+        knob.startsWith('volts')
+          ? { voltsPerDiv: stepSetting(SCOPE_VOLTS_PER_DIV, voltsPerDiv, -clicks) }
+          : { offset: Math.max(-most, Math.min(most, Math.round((offset + divisions) * 10) / 10)) },
+      ),
+    );
   }
 
-  /** The trigger level a scope is using now: its own setting, or the middle of the signal. */
+  /** The trigger level a scope is using now, as its screen has it: its own setting, or the middle of the signal. */
   scopeLevel(id: Id): number {
     const s = this.sync.scope(id);
-    const trigger = s?.trigger ?? DEFAULT_TRIGGER;
-    if (trigger.level !== undefined) return trigger.level;
-    const traces = this.sim.scopeTraces.get(id);
-    const trace = trigger.source === 'CH1' ? traces?.ch1 : traces?.ch2;
-    return trace && s ? autoLevel(trace, this.sim.time, s.timebase) : 0;
+    if (!s) return 0;
+    const { source } = s.trigger ?? DEFAULT_TRIGGER;
+    return triggerOn(s, this.sim.scopeTraces.get(id)?.[source], this.sim.time).level;
   }
 
   /** AUTO: picks a time base, volts per division and trigger level that show what's on the inputs. */
@@ -1634,28 +1828,13 @@ export class Tools {
       this.toast('Turn the power on first');
       return;
     }
-    const traces = this.sim.scopeTraces.get(id);
-    const now = this.sim.time;
-    const a1 = autoset(traces?.ch1, now);
-    const a2 = autoset(traces?.ch2, now);
-    const trigger = s.trigger ?? DEFAULT_TRIGGER;
-    const lead = trigger.source === 'CH1' ? (a1 ?? a2) : (a2 ?? a1);
-    if (!lead) {
-      this.toast('No signal on CH1 or CH2');
+    const change = autoSettings(s, this.sim.scopeTraces.get(id) ?? {}, this.sim.time);
+    if (!change) {
+      const names = channelsOf(s);
+      this.toast(`No signal on ${names.length > 2 ? 'any channel' : names.join(' or ')}`);
       return;
     }
-    this.setScope(id, {
-      timebase: lead.timebase,
-      voltsPerDiv: a1?.voltsPerDiv ?? s.voltsPerDiv,
-      voltsPerDiv2: a2?.voltsPerDiv ?? s.voltsPerDiv2,
-      offset1: undefined,
-      offset2: undefined,
-      trigger: {
-        level: undefined,
-        source: a1 || !a2 ? trigger.source : 'CH2',
-        mode: trigger.mode === 'single' ? 'auto' : trigger.mode,
-      },
-    });
+    this.setScope(id, change);
     if (this.sync.scopes.runState(id) !== 'run') this.sync.scopes.toggleRun(id);
   }
 
@@ -1673,11 +1852,6 @@ export class Tools {
       const part = doc.parts.find((p) => p.id === sel.id);
       if (part) change(part);
     });
-  }
-
-  private selectedPart(): PartDoc | undefined {
-    const sel = this.selection;
-    return sel?.kind === 'part' ? this.fit.part(sel.id) : undefined;
   }
 
   private exists(item: ItemRef): boolean {
@@ -1848,8 +2022,8 @@ export class Tools {
       if (before < edge) return -(Math.min(1, (edge - before) / edge) ** 2);
       return after < edge ? Math.min(1, (edge - after) / edge) ** 2 : 0;
     };
-    const x = push(e.clientX, r.left, r.right - this.view.coveredRight());
-    const y = push(e.clientY, r.top, r.bottom - this.view.coveredBottom());
+    const x = push(e.clientX, r.left + this.view.coveredLeft(), r.right - this.view.coveredRight());
+    const y = push(e.clientY, r.top + this.view.coveredTop(), r.bottom - this.view.coveredBottom());
     return x || y ? { x, y } : null;
   }
 
@@ -2002,7 +2176,7 @@ export class Tools {
         this.moveInstrument(g);
         return;
       case 'stick':
-        return this.leanStick(g, e);
+        return this.moveStick(g, e);
       case 'knob':
         this.sim.setKnob(g.id, g.was + (e.clientX - g.x - (e.clientY - g.y)) * KNOB_PER_PIXEL);
         return;
@@ -2072,13 +2246,13 @@ export class Tools {
         return capture({ kind: 'pan', ...at, last: at, active: false });
       }
     }
-    if (this.mode === 'place' && bendable(this.placing)) {
+    // A finger aims a resistor or a diode by sliding it, so there only the leaded parts that stand up are dragged out.
+    if (this.mode === 'place' && (bendable(this.placing) || (twoLegged(this.placing) && e.pointerType !== 'touch'))) {
       this.track(e);
       this.refresh();
-      if (this.hover) capture({ kind: 'span', from: this.hover, active: false });
-      return;
+      if (this.hover) return capture({ kind: 'span', from: this.hover, active: false });
     }
-    if (this.mode === 'place' && !bendable(this.placing) && e.pointerType !== 'touch') {
+    if (this.mode === 'place' && e.pointerType !== 'touch') {
       // A drag moves the view while holding a part; a click still places it.
       const at = { x: e.clientX, y: e.clientY };
       return capture({ kind: 'pan', ...at, last: at, active: false });
@@ -2108,9 +2282,7 @@ export class Tools {
     const item = this.hoverItem;
     // A board moves once it's selected; until then a drag on it moves the view, like on the desk.
     // With Shift held, a drag draws a box to select what's inside it.
-    const selectedBoard =
-      item?.kind === 'board' && this.selected.some((s) => s.id === item.id || s.id === unitOf(this.store.doc, item.id));
-    const unselectedBoard = item?.kind === 'board' && !selectedBoard;
+    const unselectedBoard = item?.kind === 'board' && !this.isSelected(item);
     // Shift, or Ctrl (Cmd), adds to what's selected: a click toggles one thing in or out, a drag boxes more.
     const adding = e.shiftKey || e.ctrlKey || e.metaKey || this.multiSelect;
     if (!item || (item.kind === 'board' && (adding || unselectedBoard || this.playOnly))) {
@@ -2120,7 +2292,7 @@ export class Tools {
     // A finger only moves what's already selected, and so does a mouse with Lock on:
     // on anything else a drag moves the view and a click or tap selects it, so nothing gets shifted by
     // a press that was only looking around. Knobs, buttons and switches still work straight away.
-    const looking = (e.pointerType === 'touch' || this.selectFirst) && !this.selected.some((s) => s.id === item.id);
+    const looking = (e.pointerType === 'touch' || this.selectFirst) && !this.isSelected(item);
     if (isInstrument(item.kind)) {
       const control = !!this.benchTerminal() || onControl(item);
       if ((looking || this.playOnly) && !control) return capture({ kind: 'pan', ...at, last: at, active: false });
@@ -2139,10 +2311,16 @@ export class Tools {
       return;
     }
     const control = def?.kind === 'module' ? this.moduleControl(item.id) : null;
+    const sets = control && def?.kind === 'module' && controlSets(def, control.slice(item.id.length + 1));
+    if (sets) {
+      this.sim.setAround(item.id, sets);
+      return capture({ kind: 'control' });
+    }
     if (control) {
       if (this.sim.isHeld(control)) this.sim.unhold(control);
       else if (e.shiftKey) this.sim.hold(control);
-      else if (control.endsWith(`:${STICK}`)) this.takeStick(item.id, control, at, capture);
+      else if (control.endsWith(`:${STICK}`) || control.endsWith(`:${KNOB}`))
+        this.takeStick(item.id, control, at, capture);
       else {
         this.gesture = { kind: 'button', id: control };
         this.sim.press(control);
@@ -2157,9 +2335,9 @@ export class Tools {
     capture({
       kind: 'press',
       ...at,
-      item: { kind: item.kind, id: item.id },
+      item: { kind: item.kind, id: item.id, point: item.point },
       start: this.surfacePoint(),
-      copy: e.altKey && this.groupable(item) && item.kind !== 'board',
+      copy: e.altKey && this.groupable(item) && this.deskItem(item).kind !== 'board',
     });
   }
 
@@ -2191,8 +2369,8 @@ export class Tools {
     }
     if (item.kind === 'scope') {
       if (!item.control) return slide(this.sync.scope(item.id));
-      if (SCOPE_KNOB_SET.has(item.control)) {
-        const knob = item.control as ScopeKnob;
+      if (isScopeKnob(item.control)) {
+        const knob = item.control;
         return capture({ kind: 'scope-knob', ...at, id: item.id, knob, side: item.side ?? 1, turned: 0, moved: false });
       }
       this.pressScope(item.id, item.control);
@@ -2221,6 +2399,7 @@ export class Tools {
       ...at,
       id,
       control,
+      ...(control.endsWith(`:${KNOB}`) && { was: this.clicksOf(id) }),
       does: 'nothing',
       down: setTimeout(() => {
         g.does = 'pressed';
@@ -2230,11 +2409,24 @@ export class Tools {
     capture(g);
   }
 
-  /** Leans a joystick's stick the way the pointer has gone on the screen, whichever side the desk is seen from. */
-  private leanStick(g: GestureOf<'stick'>, e: PointerEvent): void {
+  /** The click encoder `id` is turned to. */
+  private clicksOf(id: Id): number {
+    return this.fit.part(id)?.around?.turn ?? 0;
+  }
+
+  /**
+   * Leans a joystick's stick the way the pointer has gone on the screen, whichever side the desk is seen from, or turns
+   * a knob: right and up are clockwise, as on every other.
+   */
+  private moveStick(g: GestureOf<'stick'>, e: PointerEvent): void {
     if (g.does === 'pressed' || (g.does === 'nothing' && !movedFrom(g, e))) return;
     clearTimeout(g.down);
-    g.does = 'leans';
+    g.does = 'moves';
+    if (g.was !== undefined) {
+      const clicks = g.was + Math.round((e.clientX - g.x - (e.clientY - g.y)) / KNOB_CLICK_PIXELS);
+      if (clicks !== this.clicksOf(g.id)) this.sim.setAround(g.id, { turn: clicks });
+      return;
+    }
     const across = new THREE.Vector3().setFromMatrixColumn(this.view.camera.matrixWorld, 0).setY(0).normalize();
     const [dx, dy] = [(e.clientX - g.x) / STICK_PIXELS, (e.clientY - g.y) / STICK_PIXELS];
     const far = Math.max(1, Math.hypot(dx, dy));
@@ -2249,8 +2441,9 @@ export class Tools {
     if (!g) return false;
     this.gesture = null;
     clearTimeout(g.down);
-    if (g.does === 'leans') this.sim.setAround(g.id, { x: 0, y: 0 });
-    else if (g.does === 'pressed') this.sim.release(g.control);
+    if (g.does === 'moves') {
+      if (g.was === undefined) this.sim.setAround(g.id, { x: 0, y: 0 });
+    } else if (g.does === 'pressed') this.sim.release(g.control);
     else {
       // A click: down for long enough to be noticed.
       this.sim.press(g.control);
@@ -2346,8 +2539,12 @@ export class Tools {
     this.refresh();
     if (e.pointerType === 'touch' && this.doubleTap(e)) return;
     // So are the leads of a bench supply being put down, a hole at a time.
+    // And an Uno's sockets, which start a wire.
     const picking =
-      aimed || (e.pointerType === 'touch' && this.dragIn?.kind === 'supply' && this.dragIn.carried && !!this.hover);
+      aimed ||
+      (e.pointerType === 'touch' &&
+        ((this.dragIn?.kind === 'supply' && this.dragIn.carried && !!this.hover) ||
+          (!this.playOnly && !!this.benchTerminal())));
     if (picking && !this.hover?.terminal && e.timeStamp - down.at < TAP_MS && this.zoomToTell(e)) return;
     if (e.button === 0 && !this.spaceHeld) {
       this.bendHere = held;
@@ -2455,6 +2652,17 @@ export class Tools {
   }
 
   /** Frames what's selected, or everything when nothing is. */
+  /**
+   * Selects a part and goes no nearer than it takes to see it, with what's round it: what working it does is to be seen
+   * as well.
+   */
+  show(part: { kind: ItemRef['kind']; id: string }): void {
+    this.select(part);
+    const on = this.selectionOnScreen();
+    if (on && Math.max(on.right - on.left, on.bottom - on.top) >= EASILY_SEEN) return this.showSelected();
+    this.view.fit(this.selectedBox().expandByVector(ROUND_IT));
+  }
+
   private focus(): void {
     // One bench instrument on its own: straight at its front, so its screen and knobs read. In 2D it faces up already.
     const only = this.selected.length === 1 && !this.view.is2D ? this.selected[0] : null;
@@ -2496,8 +2704,11 @@ export class Tools {
 
   /** Where what's selected is on the screen, in client pixels; null when nothing is, or it's off screen. */
   selectionOnScreen(): { left: number; top: number; right: number; bottom: number } | null {
-    if (!this.selection && !this.group.length) return null;
-    const box = this.selectedBox();
+    return this.selection || this.group.length ? this.onScreen(this.selectedBox()) : null;
+  }
+
+  /** Where a box on the desk is on the screen, px; null if it's empty or behind the camera. */
+  private onScreen(box: THREE.Box3): { left: number; top: number; right: number; bottom: number } | null {
     if (box.isEmpty()) return null;
     const rect = this.canvas.getBoundingClientRect();
     const out = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
@@ -2516,9 +2727,104 @@ export class Tools {
     return out;
   }
 
-  /** Ctrl+D: a copy of what's selected, to put down somewhere. */
+  /** Ctrl+D: a copy of what's selected, to put down somewhere. What was copied or cut before is still there to paste. */
   duplicate(): void {
-    if (this.copy()) this.paste();
+    const copy = this.playOnly ? null : this.toCopy();
+    if (!copy) return;
+    this.takeUp({ ...copy, notes: [] });
+  }
+
+  /** Shows what's named in the list of what's on the desk: lit, as with the pointer on them. None turns it off. */
+  point(items: readonly ItemRef[]): void {
+    if (!items.length && !this.pointed.length) return;
+    this.pointed = items;
+    this.updateHighlights();
+    this.view.invalidate();
+  }
+
+  /**
+   * Selects what's picked in that list, one thing or several, and goes to it if it's out of sight. With `add`, it's
+   * added to what's selected already, or taken out of it, as Shift-click does on the desk.
+   */
+  pick(items: readonly ItemRef[], add = false): void {
+    if (this.playOnly && !this.visiting) return;
+    const now = this.mode === 'select' && !this.pasting ? this.selected : [];
+    this.setMode('select');
+    if (!add || !items.every((item) => this.groupable(item))) this.setGroup(items);
+    else {
+      const group = now.filter((g) => this.groupable(g));
+      const [there, these] = [group, items].map((all) => new Set(all.map((g) => g.id)));
+      const more = items.filter((item) => !there.has(item.id));
+      this.setGroup(more.length ? [...group, ...more] : group.filter((g) => !these.has(g.id)));
+    }
+    this.refresh();
+    this.showSelected();
+  }
+
+  /** Goes to what's selected if it's out of sight, or to where what's on the pointer was copied. */
+  showSelected(): void {
+    const from = this.copyDrag ? null : this.copiedAt;
+    const box = from ? new THREE.Box3().setFromCenterAndSize(from, PUT_ROOM) : this.selectedBox();
+    if ((from || this.hasSelection) && !this.inSight(box)) this.view.centreOn(box.getCenter(new THREE.Vector3()));
+  }
+
+  /** Whether the middle of `box` is on the part of the desk that no panel covers, and nothing covers its foot. */
+  private inSight(box: THREE.Box3): boolean {
+    const on = this.onScreen(box);
+    if (!on) return false;
+    const desk = this.canvas.getBoundingClientRect();
+    const floor = desk.bottom - this.view.coveredBottom();
+    return (
+      this.uncovered((on.left + on.right) / 2, (on.top + on.bottom) / 2) &&
+      // Something too tall for the room there is can't be all in sight.
+      (on.bottom <= floor || on.bottom - on.top > floor - desk.top - this.view.coveredTop())
+    );
+  }
+
+  /** Whether a spot on the screen is on the part of the desk that no panel covers. */
+  private uncovered(x: number, y: number): boolean {
+    const desk = this.canvas.getBoundingClientRect();
+    const { view } = this;
+    return (
+      x > desk.left + view.coveredLeft() &&
+      x < desk.right - view.coveredRight() &&
+      y > desk.top + view.coveredTop() &&
+      y < desk.bottom - view.coveredBottom()
+    );
+  }
+
+  /**
+   * Lights up the holes and the parts a lesson's hint is about, and with `go`, moves the view to them if any is out
+   * of sight or too small to tap. None turns it off.
+   */
+  showWhere(holes: readonly HoleRef[], parts: readonly Id[], go = false): void {
+    this.shown = holes;
+    this.shownParts = parts;
+    this.updateHighlights();
+    this.view.invalidate();
+    if (!go) return;
+    const box = new THREE.Box3();
+    for (const p of this.shownPoints()) box.expandByPoint(p);
+    for (const id of parts) {
+      const bounds = this.sync.partBounds(id);
+      if (bounds) box.union(bounds);
+    }
+    if (box.isEmpty()) return;
+    // On a phone with the whole board in view, no finger could tell one hole from the next: closer, with some around.
+    if (holes.length && this.holesApart() < HOLES_APART_TO_TAP)
+      return this.view.fit(box.expandByVector(new THREE.Vector3(5 * PITCH, 0, 5 * PITCH)));
+    const rect = this.canvas.getBoundingClientRect();
+    const seen = [box.min, box.max].every((corner) => {
+      const p = corner.clone().project(this.view.camera);
+      return (
+        p.z <= 1 && this.uncovered(rect.left + ((p.x + 1) / 2) * rect.width, rect.top + ((1 - p.y) / 2) * rect.height)
+      );
+    });
+    if (!seen) this.view.centreOn(box.getCenter(new THREE.Vector3()));
+  }
+
+  private shownPoints(): THREE.Vector3[] {
+    return this.shown.flatMap((ref) => this.sync.holeWorld(ref) ?? []);
   }
 
   /** The Select button (for fingers): a drag on the desk draws a box, and a tap adds to what's selected. */
@@ -2654,7 +2960,7 @@ export class Tools {
     if (supply) return supply.hole === '-' ? 'black' : 'red';
     if (ends.some((r) => s.meter(r.board))) return 'red';
     const scope = ends.find((r) => s.scope(r.board));
-    if (scope) return scope.hole === 'CH1' ? 'yellow' : 'purple';
+    if (scope) return SCOPE_LEAD[scope.hole as ScopeChannel] ?? null;
     return null;
   }
 
@@ -2714,10 +3020,18 @@ export class Tools {
       this.setGenerator(item.id, { [knob]: generatorNotched(knob, g?.[knob] ?? 1, by, e.shiftKey) });
       return;
     }
-    if (item?.kind === 'scope' && item.control && SCOPE_KNOB_SET.has(item.control)) {
+    if (item?.kind === 'scope' && item.control && isScopeKnob(item.control)) {
       e.preventDefault();
-      this.turnScope(item.id, item.control as ScopeKnob, -Math.sign(dy), e.shiftKey);
+      this.turnScope(item.id, item.control, -Math.sign(dy), e.shiftKey);
       this.refresh();
+      return;
+    }
+    if (item?.kind === 'part' && this.onEncoder(item.id)) {
+      e.preventDefault();
+      this.wheelSum += dy;
+      if (Math.abs(this.wheelSum) < 40 && Math.abs(dy) < 40) return;
+      this.sim.setAround(item.id, { turn: this.clicksOf(item.id) - Math.sign(this.wheelSum) });
+      this.wheelSum = 0;
       return;
     }
     if (item?.kind !== 'part' || this.fit.partDef(item.id)?.kind !== 'pot') return;
@@ -2735,7 +3049,9 @@ export class Tools {
       (target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT' ||
-        target.isContentEditable);
+        target.isContentEditable ||
+        // Code that's only read isn't editable, but its keys are its own all the same.
+        !!target.closest?.('.cm-editor'));
     if (typing) return;
     // A selected Pico, or the screen it drives, takes the keyboard while it runs.
     if (this.selection?.kind === 'part' && this.sim.picoKey(this.selection.id, e.code, true)) {
@@ -2744,7 +3060,7 @@ export class Tools {
     }
     const key = e.key.toLowerCase();
     // Played: power, pause, step, and the view's keys only.
-    if (this.playOnly && (e.ctrlKey || e.metaKey || e.altKey || !PLAY_KEYS.has(key))) return;
+    if (this.playOnly && (e.ctrlKey || e.metaKey || e.altKey || !this.playsKey(key, e))) return;
     if (e.ctrlKey || e.metaKey) {
       if (this.onShortcut(key, e.shiftKey)) e.preventDefault();
       return;
@@ -2762,7 +3078,7 @@ export class Tools {
     if (arrow) {
       // In the parts list, say, they're for scrolling it.
       const elsewhere = target && target !== document.body && target !== this.canvas;
-      if (this.nudge(arrow)) e.preventDefault();
+      if (!this.playOnly && this.nudge(arrow)) e.preventDefault();
       else if (!elsewhere) {
         this.view.panBy(...ARROW_PANS[arrow]);
         e.preventDefault();
@@ -2777,6 +3093,12 @@ export class Tools {
     if (this.onKey(key)) e.preventDefault();
   }
 
+  /** Whether a key does something where the circuit is only played. */
+  private playsKey(key: string, e: KeyboardEvent): boolean {
+    if (PLAY_KEYS.has(key)) return true;
+    return this.visiting && (VISIT_KEYS.has(key) || !!NUMPAD_SIDES[e.code] || (key === 'n' && e.shiftKey));
+  }
+
   /** Ctrl (or Cmd) and a key. True if it did something. */
   private onShortcut(key: string, shift: boolean): boolean {
     switch (key) {
@@ -2789,10 +3111,19 @@ export class Tools {
         return true;
       case 'c':
         // Copied, it's straight away on the pointer to put down, so it's plain what was copied. Esc puts it away.
-        if (!this.copy()) return false;
-        // A board isn't carried on the pointer: its copy waits for Ctrl+V.
-        if (this.boardClip) this.toast('Board copied, with everything on it. Ctrl+V puts the copy below');
-        else this.paste();
+        switch (this.copy()) {
+          case null:
+            return false;
+          case 'boards':
+            // A board isn't carried on the pointer: its copy waits for Ctrl+V.
+            this.toast('Board copied, with everything on it. Ctrl+V puts the copy below');
+            return true;
+        }
+        this.paste();
+        return true;
+      case 'x':
+        if (!this.hasSelection) return false;
+        this.cut();
         return true;
       case 'v':
         this.paste();
@@ -2943,7 +3274,7 @@ export class Tools {
       if (!carried.at.valid) this.toast('No clear spot on the desk');
       else {
         this.dragIn = null;
-        this.dropDesk(carried.kind, carried.at, carried.boardType);
+        this.dropDesk(carried);
       }
       this.refresh();
       return;
@@ -2972,8 +3303,8 @@ export class Tools {
   }
 
   private clickSelect(shift: boolean): void {
-    // A bench instrument's terminal is there to be wired: clicking it picks up the wire tool with
-    // the wire already started from it.
+    // A bench instrument's terminal, or an Uno's socket, is there to be wired: clicking it picks up the wire tool
+    // with the wire already started from it.
     const terminal = this.playOnly ? null : this.benchTerminal();
     if (terminal) {
       this.setMode('wire');
@@ -3005,11 +3336,18 @@ export class Tools {
       this.sim.toggleSwitch(item.id, 0);
       return;
     }
-    if (this.playOnly) return;
+    if (this.playOnly) {
+      if (!this.visiting) return;
+      // The whole board: a rail doesn't come off it for being looked at.
+      const whole = item?.kind === 'board' ? { ...item, id: unitOf(this.store.doc, item.id) } : item;
+      this.setGroup(whole ? [whole] : []);
+      return this.refresh();
+    }
     if (shift && this.groupable(item)) {
       const target: ItemRef = item.kind === 'board' ? { kind: 'board', id: this.boardClick(item) } : item;
-      const now = this.selected.filter((g) => this.groupable(g));
-      this.setGroup(now.some((g) => g.id === target.id) ? now.filter((g) => g.id !== target.id) : [...now, target]);
+      const now = this.selected.filter((g) => this.groupable(g)).map((g) => this.deskItem(g));
+      const { id } = this.deskItem(target);
+      this.setGroup(now.some((g) => g.id === id) ? now.filter((g) => g.id !== id) : [...now, target]);
     } else this.setGroup(item ? [item.kind === 'board' ? { kind: 'board', id: this.boardClick(item) } : item] : []);
     this.refresh();
   }
@@ -3077,6 +3415,18 @@ export class Tools {
     return h;
   }
 
+  /** The wire under the pointer, likewise. */
+  get pointedWire(): Id | null {
+    if (!this.pointerInside || this.gesture || this.dragIn || this.pasting || this.mode === 'place') return null;
+    return this.hoverItem?.kind === 'wire' ? this.hoverItem.id : null;
+  }
+
+  /** The part, wire or instrument under the pointer, with nothing being moved. */
+  get pointedThing(): ItemRef | null {
+    const item = this.pointerInside && !this.gesture ? this.hoverItem : null;
+    return item && item.kind !== 'board' ? item : null;
+  }
+
   /** The chip pin the pointer is on, if any (see `deskPin`). */
   get pointedPin(): { id: Id; pin: number } | null {
     return this.deskPin;
@@ -3085,18 +3435,28 @@ export class Tools {
   /** The hole that pin `p` of a part is in, as a hover would give it. */
   private pinHit(p: { id: Id; pin: number }): HoleHit | null {
     const ref = this.store.doc.parts.find((x) => x.id === p.id)?.pins[p.pin];
-    const board = ref && this.store.doc.boards.find((b) => b.id === ref.board);
-    const world = ref && this.sync.holeWorld(ref);
-    const hole = board && ref && specOf(board).hole(ref.hole);
-    return ref && board && world && hole ? { ref, hole, board, world } : null;
+    return ref ? this.hitAt(ref) : null;
   }
 
-  /** In the select tool, the pin of a DIP chip that the pointer is on: nearest to where it meets the part, within reach. */
+  /** A hole in a board, as a hover would give it. */
+  private hitAt(ref: HoleRef): HoleHit | null {
+    const board = this.store.doc.boards.find((b) => b.id === ref.board);
+    const world = this.sync.holeWorld(ref);
+    const hole = board && specOf(board).hole(ref.hole);
+    return board && world && hole ? { ref, hole, board, world } : null;
+  }
+
+  /** In the select tool, the pin of a DIP chip that the pointer is on: nearest to where it meets the part, within reach. On an Uno, the socket. */
   private pinUnderPointer(): { id: Id; pin: number } | null {
     const item = this.hoverItem;
     if (item?.kind !== 'part' || !item.point || this.drag || this.groupMove) return null;
     const part = this.store.doc.parts.find((p) => p.id === item.id);
     const def = part && PARTS[part.def];
+    if (def?.kind === 'uno') {
+      const { hover } = this;
+      const pin = hover ? part!.pins.findIndex((r) => sameHole(r, hover.ref)) : -1;
+      return pin < 0 ? null : { id: part!.id, pin };
+    }
     if (!part || !def || !dipFootprint(def)) return null;
     let best = -1;
     let nearest = PIN_REACH;
@@ -3113,9 +3473,8 @@ export class Tools {
   }
 
   /**
-   * Puts the part being placed into the board with the cursor over `h`, if it fits. Then, as in
-   * Tinkercad, the tool goes back to selecting with the new part selected: its leg handles and
-   * settings are right there to adjust.
+   * Puts the part being placed into the board with the cursor over `h`, if it fits. Then the tool goes
+   * back to selecting with the new part selected: its leg handles and settings are right there to adjust.
    */
   private placeAt(h: HoleHit): void {
     const def = this.placing;
@@ -3125,6 +3484,7 @@ export class Tools {
       this.toast(placement.reason ?? "That doesn't fit there");
       return;
     }
+    if (this.overfull({ parts: [def], wires: [] })) return;
     const value = this.valueFor(def);
     this.pending = null;
     let id = '';
@@ -3194,11 +3554,8 @@ export class Tools {
   private startDrag(g: GestureOf<'press'>, start: THREE.Vector3): void {
     this.gesture = null;
     if (g.copy) return this.startCopyDrag(g.item, start);
-    if (
-      this.group.some(
-        (x) => x.id === g.item.id || (g.item.kind === 'board' && x.id === unitOf(this.store.doc, g.item.id)),
-      )
-    ) {
+    const item = this.deskItem(g.item);
+    if (this.group.length && this.isSelected(item)) {
       const hasBoard = this.group.some((x) => x.kind === 'board');
       const hasOther = this.group.some((x) => x.kind !== 'board');
       if (hasBoard && hasOther) {
@@ -3207,7 +3564,7 @@ export class Tools {
       }
       if (hasBoard) {
         const doc = this.store.doc;
-        const boards: Array<{ id: Id; origX: number; origZ: number; type: BoardType; span?: RailSpan }> = [];
+        const boards: GestureOf<'board-group'>['from']['boards'] = [];
         const rails: Array<{ id: Id; parent: Id; origX: number; origZ: number }> = [];
         const allBoardIds = new Set<Id>();
         for (const item of this.group) {
@@ -3219,6 +3576,7 @@ export class Tools {
             origX: b.x,
             origZ: b.z,
             type: b.type,
+            turned: b.turned,
             span: railSpan(doc, b.id),
           });
           allBoardIds.add(b.id);
@@ -3234,7 +3592,7 @@ export class Tools {
             wires.push({ id: w.id, points: w.points.map((p) => ({ ...p })) });
           }
         }
-        const leadId = this.group.find((x) => x.id === g.item.id || x.id === unitOf(doc, g.item.id))?.id ?? g.item.id;
+        const leadId = this.group.find((x) => x.id === item.id || x.id === unitOf(doc, item.id))?.id ?? item.id;
         this.gesture = {
           kind: 'board-group',
           start,
@@ -3248,7 +3606,7 @@ export class Tools {
       this.gesture = { kind: 'group', start, from, key: '0,0', moved: false };
       return;
     }
-    if (g.item.kind === 'board') return this.startBoardDrag(g.item.id, start);
+    if (item.kind === 'board') return this.startBoardDrag(item.id, start);
     const end = g.leg ?? this.endGrabbed(g.item, start);
     if (end === undefined) return;
     this.gesture = { kind: 'drag', item: g.item, end, start, target: null };
@@ -3262,13 +3620,15 @@ export class Tools {
    * lead that sticks out from its body moves that leg, bending as needed.
    */
   private endGrabbed(item: ItemRef, start: THREE.Vector3): 0 | 1 | null | undefined {
-    const near = (ends: THREE.Vector3[]): number[] => ends.map((w) => Math.hypot(w.x - start.x, w.z - start.z));
+    const near = (ends: THREE.Vector3[], to = start): number[] => ends.map((w) => Math.hypot(w.x - to.x, w.z - to.z));
     if (item.kind === 'wire') {
       const w = this.store.doc.wires.find((x) => x.id === item.id);
       const a = w && this.sync.holeWorld(w.a);
       const b = w && this.sync.holeWorld(w.b);
       if (!a || !b) return undefined;
-      const [da, db] = near([a, b]);
+      // Where the wire itself was taken hold of: seen from the side, one that ends higher than a board, as at an Uno's
+      // socket or an instrument's post, isn't over what's behind it.
+      const [da, db] = near([a, b], item.point);
       return Math.min(da, db) < 1.6 * PITCH ? (da <= db ? 0 : 1) : null;
     }
     const part = this.fit.part(item.id);
@@ -3304,12 +3664,13 @@ export class Tools {
       if (!b) return;
       quiet = true;
     }
-    this.selection = { kind: 'board', id: b.id };
+    this.selection = this.pickedAs({ kind: 'board', id: b.id });
     this.dragIn = {
       kind: 'board',
       at: null,
       board: { id: b.id, dx: b.x - start.x, dz: b.z - start.z },
       boardType: b.type,
+      turned: b.turned,
       quiet,
       span: railSpan(this.store.doc, b.id),
     };
@@ -3490,7 +3851,7 @@ export class Tools {
    * Each nudge is its own undo step. Returns whether there was anything to nudge.
    */
   private nudge(arrow: Arrow): boolean {
-    const items = this.selected;
+    const items = this.selected.map((g) => this.deskItem(g));
     // Only played, nothing's moved: the arrows are the view's.
     if (this.playOnly || this.mode !== 'select' || !items.length || this.gesture || this.dragIn || this.pasting)
       return false;
@@ -3565,7 +3926,9 @@ export class Tools {
     const ids = this.group.some((g) => g.id === item.id)
       ? this.group.filter((g) => this.groupable(g)).map((g) => g.id)
       : [item.id];
-    const clip = clipGroup(this.fit, new Set(ids));
+    const { doc, notes } = this.withoutLeads(partsAlone(this.store.doc, new Set(ids)));
+    if (notes.length) this.toast(notes.join('. '));
+    const clip = clipOf(doc);
     if (!clip) return;
     // It moves by as many holes as the pointer has from the hole it pressed on.
     const near = this.sync.holeNear(start.x, start.z, PITCH);
@@ -3606,6 +3969,7 @@ export class Tools {
       this.toast(t.reason);
       return;
     }
+    if (this.overfull(clip)) return;
     let items: ItemRef[] = [];
     this.store.update((doc) => {
       items = pasteInto(doc, clip, t);
@@ -3617,22 +3981,7 @@ export class Tools {
 
   /** The pasted group's ghost: its parts, and its wires laid flat on the board. */
   private pasteGhost(clip: GroupClip, t: PasteTarget): THREE.Object3D {
-    const group = new THREE.Group();
-    const d = new THREE.Vector3(t.dx, 0, t.dz);
-    for (const p of clip.parts) {
-      const at = p.at.map((v) => v.clone().add(d));
-      const pins = at.flatMap((v) => this.sync.holeNear(v.x, v.z) ?? []);
-      const facing = facingOf(p.def, pins, at, this.store.doc.boards);
-      group.add(buildPart(p.def, at, { value: p.doc.value, state: p.doc.state, facing }, true));
-    }
-    const lift = H + 0.94;
-    for (const w of clip.wires) {
-      const [a, b] = w.ends.map((e) => (e instanceof THREE.Vector3 ? e.clone().add(d) : this.sync.holeWorld(e)));
-      if (!a || !b) continue;
-      const bends = (w.points ?? []).map((p) => new THREE.Vector3(p.x + t.dx, H, p.z + t.dz));
-      const path = [a, ...bends, b].map((v) => v.clone().setY(lift));
-      group.add(new THREE.Mesh(owned(tube(path, WIRE_RADIUS, 8)), owned(new THREE.MeshStandardMaterial())));
-    }
+    const group = ghostOf(this.fit, clip, t);
     ghostify(group, !t.reason);
     return group;
   }
@@ -3669,7 +4018,7 @@ export class Tools {
       const world = worldOf(pins);
       const reason = sameHole(pins[0], pins[1])
         ? 'Both legs would be in the same hole'
-        : (fit.holesReason([h.ref], id) ?? fit.bodyReason(def, world, id, part.value));
+        : (fit.holesReason([h.ref], id) ?? fit.bodyReason(def, world, id, part.value, pins));
       return { pins, world, valid: !reason, reason };
     }
     if (def.kind === 'power')
@@ -3736,6 +4085,7 @@ export class Tools {
   // ---- feedback ----
 
   refresh(): void {
+    if (!this.pasting && this.mode !== 'place') this.copiedAt = null;
     // A bend let go of, however that came about: its wire settles in among the others.
     if (this.gesture?.kind !== 'bend') this.sync.wires.hold(null);
     const ray = this.pointerInside ? this.view.rayFrom(this.ndc) : null;
@@ -3778,7 +4128,8 @@ export class Tools {
     // Under a part there's no hole to see: it's covered.
     if (this.sync.covered.has(holeKey(h.ref))) return null;
     const item = this.sync.pickItem(ray);
-    if (!item?.point || item.kind === 'board') return null;
+    // What stands on an Uno itself would be seen through it all the same.
+    if (!item?.point || item.kind === 'board' || this.deskItem(item).id === h.ref.board) return null;
     return ray.origin.distanceTo(item.point) < ray.origin.distanceTo(h.world) - IN_FRONT ? h.world : null;
   }
 
@@ -3787,26 +4138,26 @@ export class Tools {
     const item = this.hoverItem;
     switch (item?.kind) {
       case 'part':
-        return this.fit.partDef(item.id)?.kind === 'pot';
+        return this.fit.partDef(item.id)?.kind === 'pot' || this.onEncoder(item.id);
       case 'supply':
         return !!item.knob;
       case 'meter':
         return !!item.dial;
       case 'scope':
-        return !!item.control && SCOPE_KNOB_SET.has(item.control);
+        return !!item.control && isScopeKnob(item.control);
       case 'generator':
         return !!item.setting && isGeneratorKnob(item.setting);
     }
     return false;
   }
 
-  /** In the select tool, the bench instrument's terminal under the pointer, if any (not a knob or dial on it). */
+  /** In the select tool, the bench instrument's terminal (not a knob or dial on it) or an Uno's free socket under the pointer, if any. */
   private benchTerminal(): HoleHit | null {
     const h = this.hover;
     const item = this.hoverItem;
-    if (this.mode !== 'select' || !h?.terminal || !item || item.id !== h.ref.board) return null;
-    if (onControl(item)) return null;
-    return h;
+    if (this.mode !== 'select' || !h || !item || this.deskItem(item).id !== h.ref.board) return null;
+    if (h.terminal) return onControl(item) ? null : h;
+    return item.kind === 'part' && !this.sync.occupancy.has(holeKey(h.ref)) ? h : null;
   }
 
   private cursor(): string {
@@ -3821,12 +4172,12 @@ export class Tools {
       g?.kind === 'board-group';
     if (grabbing || this.dragIn?.board) return 'grabbing';
     if (g?.kind === 'box' || this.pasting) return 'crosshair';
-    if (this.handleUnderPointer() || this.legUnderPointer()) return 'move';
+    if (!this.playOnly && (this.handleUnderPointer() || this.legUnderPointer())) return 'move';
     if (this.mode !== 'select') return 'crosshair';
     const item = this.hoverItem;
     if (!item) return '';
-    if (this.benchTerminal()) return 'crosshair';
-    if (isInstrument(item.kind)) return onControl(item) ? 'pointer' : 'grab';
+    if (this.benchTerminal() && !this.playOnly) return 'crosshair';
+    if (isInstrument(item.kind)) return onControl(item) ? 'pointer' : this.restCursor();
     if (this.jumperAt(item)) return 'pointer';
     const kind = item.kind === 'part' ? this.fit.partDef(item.id)?.kind : undefined;
     if (kind === 'button' && this.onButtonCap(item.id)) return 'pointer';
@@ -3837,10 +4188,13 @@ export class Tools {
     if (kind === 'dipswitch' && item.point && this.switchAt(item.id, item.point).distance < DIP_SLOT_REACH)
       return 'pointer';
     // A board only moves once it's selected; until then a drag on it moves the view.
-    const doc = this.store.doc;
-    if (item.kind === 'board' && !this.selected.some((s) => s.id === item.id || s.id === unitOf(doc, item.id)))
-      return '';
-    return 'grab';
+    if (item.kind === 'board' && !this.isSelected(item)) return '';
+    return this.restCursor();
+  }
+
+  /** Over a thing, but none of what's on it to press or turn: it can be moved, or, where it can't, picked. */
+  private restCursor(): string {
+    return this.visiting ? 'pointer' : 'grab';
   }
 
   /** The hole under the pointer and everything joined to it, the wire's first end, and the probes. */
@@ -3937,7 +4291,7 @@ export class Tools {
           const group = new THREE.Group();
           for (const b of from.boards) {
             const at = { x: b.origX + by.x, z: b.origZ + by.z, valid: true };
-            group.add(this.deskGhost('board', at, b.type, b.span));
+            group.add(this.deskGhost('board', at, b.type, b.span, b.turned));
           }
           return group;
         },
@@ -3954,12 +4308,12 @@ export class Tools {
       };
     }
     if (this.dragIn?.at) {
-      const { kind, at, boardType, span } = this.dragIn;
+      const { kind, at, boardType, span, turned } = this.dragIn;
       return {
         notice,
         wire: this.supplyLeadGhost(this.dragIn),
-        key: `drag-in|${kind}|${boardType ?? ''}|${at.x},${at.z}|${at.valid}|${span ? 'span' : ''}`,
-        make: () => this.deskGhost(kind, at, boardType, span),
+        key: `drag-in|${kind}|${boardType ?? ''}|${turned}|${at.x},${at.z}|${at.valid}|${span ? 'span' : ''}`,
+        make: () => this.deskGhost(kind, at, boardType, span, turned),
       };
     }
     if (this.mode === 'wire' && this.pending) return { notice, wire: this.ghostWire() };
@@ -3986,13 +4340,29 @@ export class Tools {
     return { notice };
   }
 
-  /** A box the size of a board or instrument on its way in, where it would land. */
-  private deskGhost(kind: DeskKind, at: DeskSpot, boardType: BoardType | undefined, span: RailSpan | undefined) {
+  /** A box the size of a board or instrument on its way in, where it would land. An Uno's shows which way round it is. */
+  private deskGhost(
+    kind: DeskKind,
+    at: DeskSpot,
+    boardType: BoardType | undefined,
+    span: RailSpan | undefined,
+    turned?: true,
+  ): THREE.Object3D {
+    if (boardType && isUno(boardType)) {
+      const here = { id: '', type: boardType, x: at.x, z: at.z, turned };
+      const world = UNO_SOCKETS.map(({ hole }) => {
+        const { x, z } = holeOnDesk(here, hole)!;
+        return new THREE.Vector3(x, UNO_HEIGHT, z);
+      });
+      const uno = buildPart(PARTS.uno, world, {}, true);
+      ghostify(uno, at.valid);
+      return uno;
+    }
     const board = kind === 'board' ? boardSpec(boardType ?? 'bb830') : null;
     const size = span
       ? new THREE.Vector3(span.x, H, span.z)
       : board
-        ? new THREE.Vector3(board.length, H, board.width)
+        ? new THREE.Vector3(board.length, board.height, board.width)
         : kind === 'meter'
           ? new THREE.Vector3(METER_SIZE.x, METER_SIZE.y, METER_SIZE.z)
           : kind === 'scope'
@@ -4068,29 +4438,39 @@ export class Tools {
     const group = dragging ? [] : this.group;
     // Handles on the selected wire's bends (double-click one to take it out), and midway along the run
     // the pointer is beside (drag it to pull a bend out); or on a two-legged part's legs.
-    const handles =
-      sel?.kind === 'wire'
+    const handles = this.playOnly
+      ? []
+      : sel?.kind === 'wire'
         ? this.sync.wires.bendHandles(sel.id)
         : sel?.kind === 'part'
           ? (this.legHandles()?.at ?? [])
           : [];
-    const mid = sel ? this.runUnderPointer() : null;
+    const mid = sel && !this.playOnly ? this.runUnderPointer() : null;
     this.highlights.setHandles(handles, sel?.kind === 'part', mid ? [mid] : []);
-    this.highlights.setPins(this.cardPinPoints());
+    this.highlights.setPins([...this.cardPinPoints(), ...this.shownPoints()]);
+    this.highlights.setShown(this.shownParts);
     this.highlights.setTaken(this.deskTaken());
     // A board isn't boxed just for being under the pointer: it nearly always is.
-    const item = this.hoverItem;
-    const hov =
-      item && item.kind !== 'board' && item.id !== sel?.id && !group.some((g) => g.id === item.id) ? item : null;
+    const [listed] = this.pointed;
+    const item = listed ?? (this.hoverItem?.kind === 'board' ? null : this.hoverItem);
+    const several = this.pointed.length > 1;
+    const boxed = item && ((group.length && this.isSelected(item)) || (several && item.kind !== 'wire'));
+    const hov = item && item.id !== sel?.id && !boxed ? item : null;
     this.sync.wires.setSelected([
       ...(sel?.kind === 'wire' ? [sel.id] : []),
       ...group.filter((g) => g.kind === 'wire').map((g) => g.id),
+      // All the wires pointed at together, in the list.
+      ...(several ? this.pointed.map((g) => g.id) : []),
     ]);
     this.sync.wires.setHover(hov?.kind === 'wire' ? hov.id : null);
     this.highlights.setBoxes(
       sel && sel.kind !== 'wire' ? sel.id : '',
       hov && hov.kind !== 'wire' ? hov.id : '',
-      group.filter((g) => g.kind === 'part' || g.kind === 'board').map((g) => g.id),
+      // Or everything pointed at together, for a moment, to show what there is to press.
+      [
+        ...group.filter((g) => g.kind === 'part' || g.kind === 'board'),
+        ...(several ? this.pointed.filter((g) => g.kind !== 'wire') : []),
+      ].map((g) => g.id),
     );
   }
 
@@ -4169,13 +4549,16 @@ export class Tools {
     if (this.drag || this.dragIn || this.pasting || this.groupMove) return null;
     if (this.hoverItem) return this.hoverItem.kind === 'part' ? this.hoverItem.id : null;
     if (this.mode === 'select' || !this.hover) return null;
+    const uno = partOfBoard(this.store.doc, this.hover.ref.board);
+    if (uno) return uno.id;
     const occ = this.sync.occupancy.get(holeKey(this.hover.ref));
     return occ?.kind === 'part' ? occ.id : null;
   }
 
   private describeHover(): string[] {
     if (this.drag) return [];
-    if (this.hoverItem) return describeItem(this.describing, this.hoverItem);
+    const socket = this.deskPin && this.hover && this.fit.onUno(this.hover.ref);
+    if (this.hoverItem && !socket) return describeItem(this.describing, this.hoverItem);
     return this.hover ? describeHoleHit(this.describing, this.hover) : [];
   }
 
@@ -4185,7 +4568,7 @@ export class Tools {
     if (this.pasting) return 'Click where the copy goes';
     if (d?.carried && d.kind === 'supply')
       return d.lead ? 'Click a hole for the black (−) lead' : 'Click a hole for the red (+) lead, or the desk for none';
-    if (d?.carried) return `Click the desk to put down the ${DESK_NAMES[d.kind]}`;
+    if (d?.carried) return `Click the desk to put down the ${d.tile === 'uno' ? PARTS.uno.title : DESK_NAMES[d.kind]}`;
     if (d && !d.board) return 'Drop it on the desk';
     if (this.droppingPart) return 'Drop it on a breadboard';
     switch (this.mode) {
@@ -4209,6 +4592,7 @@ export class Tools {
       return d.lead
         ? [['Click a hole', 'Black lead (−)'], esc('Cancel')]
         : [['Click a hole', 'Red lead (+)'], ['Click the desk', 'No leads'], esc('Cancel')];
+    if (d?.tile === 'uno') return [['R', 'Turn'], esc('Cancel')];
     if (this.drag || this.groupMove || this.dragIn || this.pasting) return [esc('Cancel')];
     switch (this.mode) {
       case 'select':
@@ -4236,12 +4620,22 @@ export class Tools {
 
   private selectHint(): Hint[] {
     const item = this.hoverItem;
-    if (this.benchTerminal()) return [['Click', 'Start a wire']];
+    if (this.benchTerminal() && !this.playOnly) return [['Click', 'Start a wire']];
     if (item?.kind === 'part' && this.moduleControl(item.id)?.endsWith(`:${STICK}`))
       return [
         ['Drag', 'Lean it'],
         ['Click', 'Press it'],
       ];
+    if (item?.kind === 'part' && this.onEncoder(item.id))
+      return [
+        ['Drag', 'Turn'],
+        ['Scroll', 'Turn'],
+        ['Click', 'Press it'],
+      ];
+    const def = item?.kind === 'part' ? this.fit.partDef(item.id) : null;
+    const control = item && def?.kind === 'module' && def.does ? this.moduleControl(item.id) : null;
+    const does = control && def?.kind === 'module' && def.does?.find(([name]) => control.endsWith(`:${name}`));
+    if (does) return [['Click', does[1]]];
     if (item?.kind === 'meter' && item.dial)
       return [
         ['Click', 'Turn'],
@@ -4266,13 +4660,13 @@ export class Tools {
         ['Click', 'Middle of the signal'],
         ['Drag or scroll', 'Move the level'],
       ];
-    if (item?.kind === 'scope' && (item.control === 'position1' || item.control === 'position2'))
+    if (item?.kind === 'scope' && item.control?.startsWith('position'))
       return [
         ['Click', 'Middle of the screen'],
         ['Drag or scroll', 'Move the trace'],
       ];
-    if (item?.kind === 'scope' && item.control && !SCOPE_KNOB_SET.has(item.control)) return [['Click', 'Press']];
-    if (item?.kind === 'scope' && item.control && SCOPE_KNOB_SET.has(item.control))
+    if (item?.kind === 'scope' && item.control && !isScopeKnob(item.control)) return [['Click', 'Press']];
+    if (item?.kind === 'scope' && item.control)
       return [
         ['Drag or scroll', 'Turn'],
         ['Click right half', 'Finer'],

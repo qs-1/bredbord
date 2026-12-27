@@ -3,10 +3,31 @@
 
 import { parser } from '@lezer/cpp';
 import type { SyntaxNode } from '@lezer/common';
+import type { Toolchain } from './toolchain';
 
 /** What the compiler is told the sketch and the declarations added to it are called. */
 export const SKETCH = 'sketch.ino';
 export const ADDED = 'added';
+
+/** The boards sketches are compiled for, as Arduino's own tools call them. */
+export type SketchBoard = 'NANO' | 'UNO';
+
+/**
+ * The compiler as it's told of a board. What it comes with is for a Nano (native/avr/pack.mjs); to a sketch or a library
+ * that asks, an Uno has a name of its own and six analog inputs.
+ */
+export const forBoard = (chain: Toolchain, board: SketchBoard): Toolchain =>
+  board === 'NANO'
+    ? chain
+    : {
+        ...chain,
+        commands: {
+          ...chain.commands,
+          cc1plus: chain.commands.cc1plus.map((flag) =>
+            flag.replace('ARDUINO_AVR_NANO', `ARDUINO_AVR_${board}`).replace('/eightanaloginputs', '/standard'),
+          ),
+        },
+      };
 
 /** The declarator inside `*` and `&`, if it's a plain function's: `T::f`, operators and `ISR(…)` don't count. */
 function functionIn(definition: SyntaxNode): SyntaxNode | null {

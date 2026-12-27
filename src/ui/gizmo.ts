@@ -17,7 +17,7 @@ const TURN = 0.012;
 
 const [ACROSS, UP, DEEP] = ['#ad5147', '#54784a', '#4a6f9c'];
 const SIDES = [
-  { from: new THREE.Vector3(0, 1, 0), letter: 'T', name: 'From above, in 2D', color: UP, key: 'T' },
+  { from: new THREE.Vector3(0, 1, 0), letter: 'T', name: 'From above', color: UP },
   { from: new THREE.Vector3(0, 0, 1), letter: 'F', name: 'From the front', color: DEEP },
   { from: new THREE.Vector3(1, 0, 0), letter: 'R', name: 'From the right', color: ACROSS },
   { from: new THREE.Vector3(0, 0, -1), letter: 'B', name: 'From behind', color: DEEP },
@@ -25,43 +25,51 @@ const SIDES = [
 ] as const;
 
 export class Gizmo {
+  /** The room there is for it beside the card (styles.css), with the ball at its right end. */
   readonly root = el('div', 'gizmo');
+  private readonly ball = el('div', 'ball');
   private readonly canvas = el('canvas');
   private readonly sides: { from: THREE.Vector3; color: string; button: HTMLButtonElement }[] = [];
   private readonly turned = new THREE.Quaternion();
   private readonly v = new THREE.Vector3();
 
   constructor(private readonly view: View) {
-    this.root.setAttribute('role', 'group');
-    this.root.setAttribute('aria-label', 'Look from');
-    this.root.dataset.tipBeside = '';
-    this.root.append(this.canvas);
+    const { root, ball } = this;
+    ball.setAttribute('role', 'group');
+    ball.setAttribute('aria-label', 'Look from');
+    ball.dataset.tipBeside = '';
+    ball.append(this.canvas);
+    root.append(ball);
     for (const side of SIDES) {
       // Filled one way and only outlined the other.
       const button = el('button', side.from.x + side.from.y + side.from.z < 0 ? 'back' : '', side.letter);
       button.style.setProperty('--way', side.color);
       button.dataset.tip = side.name;
-      if ('key' in side) button.dataset.key = side.key;
       button.setAttribute('aria-label', side.name);
       // From the keyboard; the mouse's are in `press`.
       button.addEventListener('click', (e) => e.detail === 0 && view.lookFromSide(side.from));
-      this.root.append(button);
+      ball.append(button);
       this.sides.push({ from: side.from, color: side.color, button });
     }
-    this.root.addEventListener('pointerdown', (e) => this.press(e));
+    ball.addEventListener('pointerdown', (e) => this.press(e));
+    ball.addEventListener('contextmenu', (e) => e.preventDefault());
     view.onCameraChange(() => this.draw());
     // In 2D there's no turning the desk.
-    const show = (is2D: boolean): void => void (this.root.inert = is2D);
+    const show = (is2D: boolean): void => void (root.inert = is2D);
     view.onMode(show);
     show(view.is2D);
     this.draw();
   }
 
-  /** A press on a side looks from it; one that's dragged turns the desk instead, wherever it began. */
+  /**
+   * A press on a side looks from it; one that's dragged turns the desk instead, wherever it began. The right button
+   * turns it too, as it does on the desk.
+   */
   private press(e: PointerEvent): void {
-    if (e.button !== 0) return;
+    if (e.button !== 0 && e.button !== 2) return;
     e.preventDefault();
-    const side = this.sides.find((s) => s.button === e.target);
+    const { ball } = this;
+    const side = e.button === 0 && this.sides.find((s) => s.button === e.target);
     let [x, y] = [e.clientX, e.clientY];
     let far = 0;
     const move = (m: PointerEvent): void => {
@@ -70,16 +78,21 @@ export class Gizmo {
       far += Math.abs(dx) + Math.abs(dy);
       if (far > 3) this.view.turn(-dx * TURN, -dy * TURN);
     };
+    const listening = new AbortController();
+    const { signal } = listening;
+    const end = (): void => {
+      listening.abort();
+      ball.classList.remove('turning');
+    };
     const up = (): void => {
-      this.root.removeEventListener('pointermove', move);
-      this.root.classList.remove('turning');
+      end();
       if (side && far <= 3) this.view.lookFromSide(side.from);
     };
-    this.root.setPointerCapture(e.pointerId);
-    this.root.classList.add('turning');
-    this.root.addEventListener('pointermove', move);
-    this.root.addEventListener('pointerup', up, { once: true });
-    this.root.addEventListener('pointercancel', up, { once: true });
+    ball.setPointerCapture(e.pointerId);
+    ball.classList.add('turning');
+    ball.addEventListener('pointermove', move, { signal });
+    ball.addEventListener('pointerup', up, { signal });
+    ball.addEventListener('pointercancel', end, { signal });
   }
 
   private draw(): void {

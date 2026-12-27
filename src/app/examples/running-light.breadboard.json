@@ -1,0 +1,892 @@
+{
+  "version": 1,
+  "name": "Example: Running light",
+  "boards": [
+    {
+      "id": "b1",
+      "type": "bb830",
+      "x": 0,
+      "z": 0
+    }
+  ],
+  "wires": [
+    {
+      "id": "w28",
+      "a": {
+        "board": "b1",
+        "hole": "d25"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "g59"
+      },
+      "color": "white",
+      "points": [
+        {
+          "x": 66.04,
+          "z": -6.35
+        },
+        {
+          "x": 66.04,
+          "z": 6.35
+        }
+      ]
+    },
+    {
+      "id": "w29",
+      "a": {
+        "board": "b1",
+        "hole": "c27"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "g56"
+      },
+      "color": "orange",
+      "points": [
+        {
+          "x": 58.42,
+          "z": -8.89
+        },
+        {
+          "x": 58.42,
+          "z": 6.35
+        }
+      ]
+    },
+    {
+      "id": "w30",
+      "a": {
+        "board": "b1",
+        "hole": "g25"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "g53"
+      },
+      "color": "blue"
+    },
+    {
+      "id": "w31",
+      "a": {
+        "board": "b1",
+        "hole": "i20"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i47"
+      },
+      "color": "yellow"
+    },
+    {
+      "id": "w32",
+      "a": {
+        "board": "b1",
+        "hole": "h24"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "h50"
+      },
+      "color": "green"
+    },
+    {
+      "id": "w33",
+      "a": {
+        "board": "b1",
+        "hole": "b26"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "g44"
+      },
+      "color": "white",
+      "points": [
+        {
+          "x": 30.48,
+          "z": -11.43
+        }
+      ]
+    },
+    {
+      "id": "w34",
+      "a": {
+        "board": "b1",
+        "hole": "h7"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "d22"
+      },
+      "color": "purple",
+      "points": [
+        {
+          "x": -33.02,
+          "z": 8.89
+        },
+        {
+          "x": -33.02,
+          "z": -6.35
+        }
+      ]
+    },
+    {
+      "id": "w35",
+      "a": {
+        "board": "b1",
+        "hole": "T+50"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+50"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w36",
+      "a": {
+        "board": "b1",
+        "hole": "T-50"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-50"
+      },
+      "color": "black",
+      "points": [
+        {
+          "x": 76.2,
+          "z": -21.59
+        },
+        {
+          "x": 76.2,
+          "z": 24.13
+        }
+      ]
+    },
+    {
+      "id": "w37",
+      "a": {
+        "board": "b1",
+        "hole": "j23"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j38"
+      },
+      "color": "blue",
+      "points": [
+        {
+          "x": -22.86,
+          "z": 16.51
+        },
+        {
+          "x": 15.24,
+          "z": 16.51
+        }
+      ]
+    },
+    {
+      "id": "w38",
+      "a": {
+        "board": "b1",
+        "hole": "j26"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j41"
+      },
+      "color": "orange",
+      "points": [
+        {
+          "x": -15.24,
+          "z": 26.67
+        },
+        {
+          "x": 22.86,
+          "z": 26.67
+        }
+      ]
+    },
+    {
+      "id": "w39",
+      "a": {
+        "board": "b1",
+        "hole": "j21"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j35"
+      },
+      "color": "green",
+      "points": [
+        {
+          "x": -27.94,
+          "z": 19.05
+        },
+        {
+          "x": 7.62,
+          "z": 19.05
+        }
+      ]
+    },
+    {
+      "id": "w40",
+      "a": {
+        "board": "b1",
+        "hole": "b17"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "b7"
+      },
+      "color": "white"
+    },
+    {
+      "id": "w41",
+      "a": {
+        "board": "b1",
+        "hole": "j22"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "j32"
+      },
+      "color": "yellow"
+    },
+    {
+      "id": "w42",
+      "a": {
+        "board": "b1",
+        "hole": "i6"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "i15"
+      },
+      "color": "white"
+    },
+    {
+      "id": "w43",
+      "a": {
+        "board": "b1",
+        "hole": "d7"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "g6"
+      },
+      "color": "white",
+      "points": [
+        {
+          "x": -71.12,
+          "z": -6.35
+        },
+        {
+          "x": -71.12,
+          "z": 6.35
+        }
+      ]
+    },
+    {
+      "id": "w44",
+      "a": {
+        "board": "b1",
+        "hole": "a6"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "a11"
+      },
+      "color": "white"
+    },
+    {
+      "id": "w45",
+      "a": {
+        "board": "b1",
+        "hole": "a20"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+15"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": -30.48,
+          "z": -24.13
+        }
+      ]
+    },
+    {
+      "id": "w46",
+      "a": {
+        "board": "b1",
+        "hole": "a5"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T+3"
+      },
+      "color": "red"
+    },
+    {
+      "id": "w47",
+      "a": {
+        "board": "b1",
+        "hole": "j8"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B+5"
+      },
+      "color": "red",
+      "points": [
+        {
+          "x": -60.96,
+          "z": 21.59
+        }
+      ]
+    },
+    {
+      "id": "w48",
+      "a": {
+        "board": "b1",
+        "hole": "j5"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-3"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w49",
+      "a": {
+        "board": "b1",
+        "hole": "j16"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-12"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w50",
+      "a": {
+        "board": "b1",
+        "hole": "j27"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "B-21"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w51",
+      "a": {
+        "board": "b1",
+        "hole": "a23"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-18"
+      },
+      "color": "black"
+    },
+    {
+      "id": "w52",
+      "a": {
+        "board": "b1",
+        "hole": "a21"
+      },
+      "b": {
+        "board": "b1",
+        "hole": "T-16"
+      },
+      "color": "black"
+    }
+  ],
+  "parts": [
+    {
+      "id": "p1",
+      "def": "battery-9v",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "T+2"
+        },
+        {
+          "board": "b1",
+          "hole": "T-2"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "def": "NE555",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f5"
+        },
+        {
+          "board": "b1",
+          "hole": "f6"
+        },
+        {
+          "board": "b1",
+          "hole": "f7"
+        },
+        {
+          "board": "b1",
+          "hole": "f8"
+        },
+        {
+          "board": "b1",
+          "hole": "e8"
+        },
+        {
+          "board": "b1",
+          "hole": "e7"
+        },
+        {
+          "board": "b1",
+          "hole": "e6"
+        },
+        {
+          "board": "b1",
+          "hole": "e5"
+        }
+      ]
+    },
+    {
+      "id": "p3",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "b6"
+        },
+        {
+          "board": "b1",
+          "hole": "T+8"
+        }
+      ],
+      "value": 1000
+    },
+    {
+      "id": "p4",
+      "def": "pot",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "c11"
+        },
+        {
+          "board": "b1",
+          "hole": "c12"
+        },
+        {
+          "board": "b1",
+          "hole": "c13"
+        }
+      ],
+      "value": 100000,
+      "state": 500
+    },
+    {
+      "id": "p5",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "a12"
+        },
+        {
+          "board": "b1",
+          "hole": "a17"
+        }
+      ],
+      "value": 4700
+    },
+    {
+      "id": "p6",
+      "def": "cap-electrolytic",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "g15"
+        },
+        {
+          "board": "b1",
+          "hole": "g16"
+        }
+      ],
+      "value": 0.000001
+    },
+    {
+      "id": "p7",
+      "def": "CD4017",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f20"
+        },
+        {
+          "board": "b1",
+          "hole": "f21"
+        },
+        {
+          "board": "b1",
+          "hole": "f22"
+        },
+        {
+          "board": "b1",
+          "hole": "f23"
+        },
+        {
+          "board": "b1",
+          "hole": "f24"
+        },
+        {
+          "board": "b1",
+          "hole": "f25"
+        },
+        {
+          "board": "b1",
+          "hole": "f26"
+        },
+        {
+          "board": "b1",
+          "hole": "f27"
+        },
+        {
+          "board": "b1",
+          "hole": "e27"
+        },
+        {
+          "board": "b1",
+          "hole": "e26"
+        },
+        {
+          "board": "b1",
+          "hole": "e25"
+        },
+        {
+          "board": "b1",
+          "hole": "e24"
+        },
+        {
+          "board": "b1",
+          "hole": "e23"
+        },
+        {
+          "board": "b1",
+          "hole": "e22"
+        },
+        {
+          "board": "b1",
+          "hole": "e21"
+        },
+        {
+          "board": "b1",
+          "hole": "e20"
+        }
+      ]
+    },
+    {
+      "id": "p8",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f32"
+        },
+        {
+          "board": "b1",
+          "hole": "f33"
+        }
+      ]
+    },
+    {
+      "id": "p9",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j33"
+        },
+        {
+          "board": "b1",
+          "hole": "B-26"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p10",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f35"
+        },
+        {
+          "board": "b1",
+          "hole": "f36"
+        }
+      ]
+    },
+    {
+      "id": "p11",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j36"
+        },
+        {
+          "board": "b1",
+          "hole": "B-29"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p12",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f38"
+        },
+        {
+          "board": "b1",
+          "hole": "f39"
+        }
+      ]
+    },
+    {
+      "id": "p13",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j39"
+        },
+        {
+          "board": "b1",
+          "hole": "B-31"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p14",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f41"
+        },
+        {
+          "board": "b1",
+          "hole": "f42"
+        }
+      ]
+    },
+    {
+      "id": "p15",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j42"
+        },
+        {
+          "board": "b1",
+          "hole": "B-34"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p16",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f44"
+        },
+        {
+          "board": "b1",
+          "hole": "f45"
+        }
+      ]
+    },
+    {
+      "id": "p17",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j45"
+        },
+        {
+          "board": "b1",
+          "hole": "B-36"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p18",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f47"
+        },
+        {
+          "board": "b1",
+          "hole": "f48"
+        }
+      ]
+    },
+    {
+      "id": "p19",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j48"
+        },
+        {
+          "board": "b1",
+          "hole": "B-39"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p20",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f50"
+        },
+        {
+          "board": "b1",
+          "hole": "f51"
+        }
+      ]
+    },
+    {
+      "id": "p21",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j51"
+        },
+        {
+          "board": "b1",
+          "hole": "B-41"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p22",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f53"
+        },
+        {
+          "board": "b1",
+          "hole": "f54"
+        }
+      ]
+    },
+    {
+      "id": "p23",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j54"
+        },
+        {
+          "board": "b1",
+          "hole": "B-44"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p24",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f56"
+        },
+        {
+          "board": "b1",
+          "hole": "f57"
+        }
+      ]
+    },
+    {
+      "id": "p25",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j57"
+        },
+        {
+          "board": "b1",
+          "hole": "B-46"
+        }
+      ],
+      "value": 470
+    },
+    {
+      "id": "p26",
+      "def": "led-red",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "f59"
+        },
+        {
+          "board": "b1",
+          "hole": "f60"
+        }
+      ]
+    },
+    {
+      "id": "p27",
+      "def": "resistor",
+      "pins": [
+        {
+          "board": "b1",
+          "hole": "j60"
+        },
+        {
+          "board": "b1",
+          "hole": "B-49"
+        }
+      ],
+      "value": 470
+    }
+  ],
+  "nextId": 53
+}

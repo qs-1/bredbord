@@ -2,7 +2,7 @@
 // they're moved. Placing, dragging, pasting and nudging all ask the same questions.
 
 import * as THREE from 'three';
-import { PITCH, specOf, TERMINAL_GRID_ROW } from '../../engine/breadboard';
+import { isUno, PITCH, specOf, TERMINAL_GRID_ROW } from '../../engine/breadboard';
 import { holeKey, type HoleRef, type Id, type PartDoc } from '../../engine/circuit';
 import { PARTS, type PartDef } from '../../engine/parts';
 import { partObstacles } from '../../view/components';
@@ -14,6 +14,9 @@ import { footprint, type DeskKind } from './desk';
 
 /** Why a move or paste can't go where it was put. */
 export const MISSES_BOARD = 'Part of it would miss the board there';
+
+/** Why a part can't go in an Uno's sockets. */
+export const ONLY_WIRES = 'Only wires go in an Uno’s sockets';
 
 /** Parts and wires to leave out of a check: one id, or several. */
 export type Ignore = Id | ReadonlySet<Id> | undefined;
@@ -65,6 +68,7 @@ export class Fit {
     value?: number,
     pins: readonly HoleRef[] = [],
   ): string | undefined {
+    if (pins.some((r) => this.onUno(r))) return ONLY_WIRES;
     const facing = facingOf(def, pins, world, this.store.doc.boards);
     const skip = typeof ignore === 'string' ? new Set([ignore]) : (ignore ?? new Set<Id>());
     const other = this.sync.bodyClash(def, world, { value, facing }, skip);
@@ -99,6 +103,11 @@ export class Fit {
     const ref = this.sync.holeNear(world.x + dx, world.z + dz);
     if (!ref) return { ref, reason: MISSES_BOARD };
     return { ref, reason: this.holesReason([ref], ignore) };
+  }
+
+  /** Whether a hole is one of an Uno's sockets. */
+  onUno({ board: id }: HoleRef): boolean {
+    return this.store.doc.boards.some((b) => b.id === id && isUno(b.type));
   }
 
   /** Whether a wire end is on a bench instrument rather than in a board. */

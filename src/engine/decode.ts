@@ -345,13 +345,14 @@ const NAMES: readonly [RegExp, RegExp, Role][] = [
   [/^tft/, /^SCL$/, 'sck'],
   [/^tft/, /^SDA$/, 'mosi'],
   [/ws2812|neopixel/, /^(DIN|DI|DOUT|DO|IN)$/, 'pixels'],
-  [/./, /^SDA$/, 'sda'],
-  [/./, /^SCL$/, 'scl'],
+  // An Uno's are only its A4 and A5 again, which may be anything.
+  [/^(?!uno$)/, /^SDA$/, 'sda'],
+  [/^(?!uno$)/, /^SCL$/, 'scl'],
   [/./, /^(SCK|SCLK|CLK|SRCLK|SHCP)$/, 'sck'],
   [/./, /^(MOSI|DIN|SDI|SER|DS|COPI)$/, 'mosi'],
   [/./, /^(MISO|SDO|CIPO)$/, 'miso'],
   [/./, /^(CS|SS|CSN|NSS|CE|LOAD)$/, 'cs'],
-  [/^nano$/, /^D[01]\/(TX|RX)$/, 'serial'],
+  [/^(nano|uno)$/, /^D[01]\/(TX|RX)$/, 'serial'],
 ];
 
 /** What the wire at a hole is for, going by the pins on it; null where they don't say. */

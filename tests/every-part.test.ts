@@ -10,7 +10,8 @@ import { Fit } from '../src/app/tools/fit';
 import { placementFor } from '../src/app/tools/placement';
 import { optionsOf, pinsOf } from '../src/embed-options';
 import { BOARD_HEIGHT, specOf } from '../src/engine/breadboard';
-import { createDoc, type PartDoc } from '../src/engine/circuit';
+import { createDoc, type CircuitDoc, type PartDoc } from '../src/engine/circuit';
+import { unoPins } from '../src/engine/desk-boards';
 import { readDoc } from '../src/engine/document';
 import { Connectivity } from '../src/engine/netlist';
 import { aroundOf, defaultValue, PART_LIST, pinCount, type PartDef } from '../src/engine/parts';
@@ -26,10 +27,18 @@ import { partRef } from '../src/ui/refs';
 import { MODULE_VIEWS, moduleObstacles } from '../src/view/modules';
 
 /** Parts that share the tile of another, which a choice on their card turns it into. */
-const SAME_TILE = /^(led-|7seg-|1N4007$|1N4733A$|2N2222$|dip-switch-4$)/;
+const SAME_TILE = /^(led-|7seg-|resistor-(half|\dw)$|1N4007$|1N4733A$|2N2222$|BC5[45]7$|S8050$|dip-switch-4$)/;
+
+/** A desk to have it on. An Uno lies on it by itself. */
+function deskFor(def: PartDef): CircuitDoc {
+  const doc = createDoc();
+  if (def.kind === 'uno') doc.boards.push({ id: 'u1', type: 'uno', x: 0, z: 100 });
+  return doc;
+}
 
 /** Puts a part on a board as a person does, the first place it fits along it. */
 function put(def: PartDef): PartDoc | null {
+  if (def.kind === 'uno') return { id: 'p1', def: def.id, pins: unoPins('u1') };
   const doc = createDoc();
   const [board] = doc.boards;
   const spec = specOf(board);
@@ -76,15 +85,17 @@ describe.each(PART_LIST.map((def) => [def.id, def] as const))('%s', (id, def) =>
     if (def.kind === 'dip' || def.kind === 'module') {
       expect(model, 'no model').toBeTruthy();
       const power = model!.passive ? [] : [model!.vcc, model!.gnd];
-      for (const pin of [...power, ...model!.inputs, ...model!.outputs, ...(model!.joins ?? []).flat()])
+      for (const pin of [...power, ...model!.inputs, ...model!.outputs])
         expect(pin >= 1 && pin <= pinCount(def)).toBe(true);
+      for (const at of (model!.joins ?? []).flat())
+        expect(at >= 1 && at <= pinCount(def) + (model!.within ?? 0)).toBe(true);
     }
     const around = aroundOf(def);
-    const saved = { ...createDoc(), parts: [{ ...part, ...(Object.keys(around).length ? { around } : {}) }] };
+    const saved = { ...deskFor(def), parts: [{ ...part, ...(Object.keys(around).length ? { around } : {}) }] };
     const read = readDoc(JSON.parse(JSON.stringify(saved)));
     expect('doc' in read && read.whole && read.doc.parts[0]).toEqual(JSON.parse(JSON.stringify(saved.parts[0])));
     // On a live board with nothing wired to it, it does no harm.
-    const doc = { ...createDoc(), parts: [part] };
+    const doc = { ...deskFor(def), parts: [part] };
     if (def.kind !== 'power')
       doc.parts.push({
         id: 'pwr',

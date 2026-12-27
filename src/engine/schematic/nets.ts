@@ -9,12 +9,13 @@ import { BOARDS } from '../boards';
 import { buttonPairs, PARTS, SEGMENT_NAMES, SEGMENT_PINS, type PartDef } from '../parts';
 import { CHIP_MODELS } from '../sim/chips';
 import { NANO_POWER } from '../sim/nano';
-import { levelsOf, sourcesOf } from '../sources';
+import { levelsOf, onPaper, sourcesOf } from '../sources';
+import { isPinAgain } from '../uno';
 import { splitBars } from './text';
 
 export interface SchNet {
   id: number;
-  /** What the net is called on the sheet: a note's words, a supply ("+5V", "GND"), or a pin ("U2_1Q"). */
+  /** What the net is called on the sheet: a note's words, a supply ("+5V", "GND", "GND_2"), or a pin ("U2_1Q"). */
   name: string;
   /** Set for a supply net: its voltage (0 for ground). */
   volts: number | null;
@@ -34,6 +35,7 @@ export function pinNames(def: PartDef): string[] {
   switch (def.kind) {
     case 'dip':
     case 'nano':
+    case 'uno':
     case 'lcd':
     case 'pico':
     case 'esp32':
@@ -56,7 +58,7 @@ export function pinNames(def: PartDef): string[] {
     case 'diode':
       return ['A', 'K'];
     case 'transistor':
-      return ['E', 'B', 'C'];
+      return [...def.legs];
     case 'capacitor':
       return def.style === 'electrolytic' ? ['+', '-'] : ['1', '2'];
     case 'slide':
@@ -72,6 +74,7 @@ export function pinNames(def: PartDef): string[] {
     case 'button':
       return ['1', '2', '3', '4'];
     case 'resistor':
+    case 'inductor':
       return ['1', '2'];
   }
 }
@@ -154,12 +157,27 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
     const r = find(n);
     if (!volts.has(r)) volts.set(r, v);
   };
-  const levels = levelsOf(
-    sourcesOf(doc, conn, () => true),
-    doc,
-    conn,
-  );
-  for (const [root, v] of levels.volts) fix(node(root), v);
+  const paper = onPaper(doc);
+  const sources = sourcesOf(paper, conn, () => true);
+  for (const [root, v] of levelsOf(sources, paper, conn).near) fix(node(root), v);
+  // Nets that one source has at the same voltage, as a power module has its two sides, are one supply. Those of two
+  // batteries aren't, till they're wired together.
+  const lots = new Map<number, number>();
+  const lotOf = (n: number): number => {
+    let lot = find(n);
+    for (let up = lots.get(lot); up !== undefined; up = lots.get(lot)) lot = up;
+    return lot;
+  };
+  for (const { holds } of sources) {
+    const first = new Map<number, number>();
+    for (const { at, volts } of holds) {
+      const root = conn.netOf(at);
+      if (root < 0) continue;
+      const [lot, one] = [lotOf(node(root)), first.get(volts)];
+      if (one === undefined) first.set(volts, lot);
+      else if (lot !== lotOf(one)) lots.set(lot, lotOf(one));
+    }
+  }
   // Bench supplies and signal generators: their terminals are holes, so a net reaches them through wires.
   const sourceNodes: { id: string; ends: (number | undefined)[] }[] = [];
   for (const [all, holes] of [
@@ -175,7 +193,7 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
   const nets: SchNet[] = [];
   const netByRoot = new Map<number, SchNet>();
   const netOfKey = new Map<string, number>();
-  const take = (n: number, part: string, pin: number): void => {
+  const take = (n: number, part: string, pin: number, again = false): void => {
     const r = find(n);
     let net = netByRoot.get(r);
     if (!net) {
@@ -184,14 +202,14 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
       nets.push(net);
       netByRoot.set(r, net);
     }
-    net.pins.push({ part, pin });
+    if (!again) net.pins.push({ part, pin });
     netOfKey.set(key(part, pin), net.id);
   };
   for (const p of doc.parts) {
     if (!PARTS[p.def]) continue;
     p.pins.forEach((_, i) => {
       const n = pinNode.get(key(p.id, i));
-      if (n !== undefined) take(n, p.id, i);
+      if (n !== undefined) take(n, p.id, i, isPinAgain(p.def, i));
     });
   }
   // Their terminals are pins of their symbols: pin 0 is + or OUT, pin 1 is − or GND.
@@ -208,9 +226,20 @@ export function buildNets(doc: CircuitDoc, refOf: (id: string) => string): SchNe
     }
   }
   const used = new Set<string>();
-  for (const net of nets) {
-    if (net.volts !== null) net.name = supplyName(net.volts);
-    else if (!net.noted) net.name = pinNetName(doc, net, refOf);
+  /** How many pins are on each supply, by its name and then its lot: the one with the most is the plain one. */
+  const supplies = new Map<string, Map<number, number>>();
+  for (const [root, { volts, pins }] of netByRoot) {
+    if (volts === null) continue;
+    const theirs = supplies.get(supplyName(volts)) ?? new Map<number, number>();
+    supplies.set(supplyName(volts), theirs.set(lotOf(root), (theirs.get(lotOf(root)) ?? 0) + pins.length));
+  }
+  for (const [root, net] of netByRoot) {
+    if (net.volts !== null) {
+      const name = supplyName(net.volts);
+      const [...theirs] = supplies.get(name)!;
+      const k = theirs.sort((a, b) => b[1] - a[1]).findIndex(([lot]) => lot === lotOf(root));
+      net.name = k ? `${name}_${k + 1}` : name;
+    } else if (!net.noted) net.name = pinNetName(doc, net, refOf);
     // Two nets mustn't share a name: they'd read as joined.
     if (net.volts === null) {
       let name = net.name;

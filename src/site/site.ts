@@ -1,8 +1,8 @@
-// What every page of the website shares (Community, a circuit, a person, Account, Privacy): the top
+// What every page of the website shares (Lessons, Community, a circuit, a person, Account, Privacy): the top
 // bar, and the links along the bottom; the page's own menus, dropdowns and tooltips; short messages; cards for circuits; and a plain
 // dialog. The simulator isn't loaded on these pages, only at /app/.
 //
-// The top bar: the logo, then Community and My circuits as plain links (the page you're on
+// The top bar: the logo, then Lessons, Community and My circuits as plain links (the page you're on
 // underlined), and on the right search (an icon that grows into a field over the links, searching
 // Community; / opens it too), + New (New circuit, Open simulator, the examples) and you: your picture,
 // or Sign in when signed out. On a phone the links go under ☰ and + New is just the plus.
@@ -83,6 +83,7 @@ function aheadOnHover(): void {
 }
 
 const PAGES: [label: string, href: string][] = [
+  ['Lessons', '/lessons'],
   ['Community', '/community'],
   ['My circuits', '/mine'],
 ];
@@ -145,10 +146,11 @@ function buildBar(bar: HTMLElement): void {
     'pages',
     burger,
     [
+      linkItem('book', 'Lessons', '/lessons'),
       linkItem('globe', 'Community', '/community'),
       linkItem('list', 'My circuits', '/mine'),
       h('div', { className: 'msep' }),
-      linkItem('book', 'Privacy', '/privacy'),
+      linkItem('lock', 'Privacy', '/privacy'),
       linkItem('code', 'Source on GitHub', 'https://github.com/qs-1/bredbord'),
     ],
     false,

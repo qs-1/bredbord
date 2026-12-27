@@ -2,7 +2,7 @@
 // run time: tests/projects.test.ts writes the files when run with MAKE_EXAMPLES=1, and checks they work.
 
 import type { CircuitDoc, PartDoc, WireColor } from '../../../engine/circuit';
-import { Builder } from './builder';
+import { Builder, railHole } from './builder';
 
 /** What's on a board: what the Code panel shows, and what the board runs. */
 export type Program = Pick<PartDoc, 'source' | 'firmware' | 'data' | 'firmwareName'>;
@@ -98,6 +98,41 @@ export const wifiLamp = (program: Program): CircuitDoc =>
     .join('j34', 'P13', 'green')
     .join('j35', 'B+', 'red')
     .finish();
+
+/** A light that runs along ten LEDs with no program: a 555 for a clock, as fast as the knob says, and a CD4017 to count. */
+export function runningLight(): CircuitDoc {
+  const [first, step] = [32, 3];
+  const colors: readonly WireColor[] = ['yellow', 'green', 'blue', 'orange', 'white'];
+  const b = new Builder('Running light')
+    .part('battery-9v', 'T+2 T-2')
+    .rails()
+    .chip('NE555', 5)
+    .join('NE555.VCC', 'T+', 'red')
+    .join('NE555.RESET', 'B+', 'red')
+    .join('NE555.GND', 'B-', 'black')
+    // 1 kΩ, and the knob and 4.7 kΩ more to and from the capacitor: 7 to 130 steps a second.
+    .part('resistor', 'b6 T+8', { value: 1000 })
+    .part('pot', 'c11 c12 c13', { value: 100_000, state: 500 })
+    .join('NE555.DIS', 'c11', 'white')
+    .part('resistor', 'a12 a17', { value: 4700 })
+    .join('e17', 'NE555.THR', 'white')
+    .join('NE555.THR', 'NE555.TRIG', 'white')
+    .part('cap-electrolytic', 'g15 g16', { value: 1e-6 })
+    .join('NE555.TRIG', 'g15', 'white')
+    .join('g16', 'B-', 'black')
+    .chip('CD4017', 20)
+    .join('NE555.OUT', 'CD4017.CLK', 'purple')
+    .join('CD4017.VDD', 'T+', 'red')
+    .join('CD4017.VSS', 'B-', 'black')
+    .join('CD4017.INH', 'T-', 'black')
+    .join('CD4017.RST', 'T-', 'black');
+  for (let n = 0; n < 10; n++) {
+    const col = first + n * step;
+    b.part('led-red', `f${col} f${col + 1}`).part('resistor', `j${col + 1} ${railHole('B-', col + 1)}`, { value: 470 });
+    b.join(`CD4017.Q${n}`, `f${col}`, colors[n % 5]);
+  }
+  return b.finish();
+}
 
 /**
  * A fuzz pedal, as guitars have been put through since 1966: two transistors, the second holding the first where it

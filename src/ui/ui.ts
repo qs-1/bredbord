@@ -3,7 +3,6 @@
 // Code panel, the problems button, hover info and the Hold buttons have modules of their own; this
 // wires them up and refreshes them all when anything changes.
 
-import { formatClock } from '../app/clock-text';
 import { EXAMPLES } from '../app/example';
 import {
   currentOwner,
@@ -39,14 +38,17 @@ import {
   whenOwnerChanges,
   whenSyncFails,
 } from '../community/sync';
+import { whenCopiedDropped } from '../app/copied';
 import { DeskKeeper } from '../app/desk-keeper';
 import { Settle } from '../app/settle';
+import { backShuts } from './back';
 import { SaveNote } from './save-note';
 import { CircuitsUI } from './circuits-ui';
 import type { SceneSync } from '../app/scene-sync';
+import type { Seeing } from '../app/seeing';
 import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
-import { ZOOM_STEP, type Tools } from '../app/tools/tools';
+import type { Tools } from '../app/tools/tools';
 import type { WheelSetting } from '../app/tools/wheel';
 import { emptyDoc, WIRE_COLORS, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
@@ -73,16 +75,23 @@ import { PageWindow } from './page-window';
 import { SchematicView } from './schematic-view';
 import { Dock } from './dock';
 import { whileBusy } from '../loading';
-import { $, capitalise, download, el, safeFileName, setText } from './dom';
-import { Gizmo } from './gizmo';
+import { $, capitalise, download, el, forFingers, safeFileName, setText } from './dom';
 import { HoldChips } from './hold-chips';
 import { HoverCard } from './hover';
 import { Inspector, WIRE_CSS } from './inspector';
 import { Issues } from './issues';
+import { Lessons } from './lessons';
+import { lessonInfo, LESSONS } from '../lessons/list';
+import { loadLesson } from '../lessons/load';
+import { keepProgress, leaveCircuit, lessonIn, readProgress } from '../lessons/progress';
 import type { Library } from './library';
 import { anyMenuOpen, closeMenus, installMenus, openSub } from './menus';
-import { icon, logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
+import { logoSVG, paintIcons, pxSVG, snapPixels, wireIcon, type PixelIcon } from './px';
+import { RunBar, stripRoom } from './run-bar';
 import { SelectionBar } from './selection-bar';
+import { cardSheet, panelSheet } from './sheets';
+import { toast } from './toast';
+import { ViewButtons } from './view-buttons';
 import { readFlag, readSetting, writeFlag, writeSetting } from '../app/settings';
 import { TagLayer } from './tags';
 import { NoteLayer } from './notes';
@@ -94,9 +103,6 @@ const PHONE = document.documentElement.classList.contains('phone');
 const MAX_FILE_BYTES = 20e6;
 const PANEL_WIDTH = 296;
 const CODE_WIDTH = 480;
-
-/** A speed the circuit really runs at, in two figures: 0.42, 0.081, 0.0035. */
-const formatSpeed = (x: number): string => (x >= 0.1 ? x.toFixed(2) : String(Number(x.toPrecision(2))));
 
 export class UI {
   private readonly library: Library;
@@ -111,7 +117,9 @@ export class UI {
   private readonly code: CodePanel;
   private readonly page: PageWindow;
   private readonly schematic: SchematicView;
-  private toastTimer = 0;
+  private readonly views: ViewButtons;
+  private readonly run: RunBar;
+  private readonly lessons: Lessons;
   private wiresHidden = false;
   /** What to do once the "save first?" popup is answered. */
   private asked: (() => void) | null = null;
@@ -124,6 +132,7 @@ export class UI {
     private readonly view: View,
     private readonly sync: SceneSync,
     private readonly sim: Simulation,
+    private readonly seeing: Seeing,
   ) {
     snapPixels();
     installMenus();
@@ -138,7 +147,7 @@ export class UI {
     this.tagLayer = new TagLayer($('#tags'), view);
     this.notes = new NoteLayer($('#tags').parentElement!, view, store, sync);
     this.library = earlyLibrary();
-    this.library.attach(tools);
+    this.library.attach(tools, store, sim);
     this.code = new CodePanel(
       store,
       sim,
@@ -160,9 +169,11 @@ export class UI {
           wasPlayOnly = this.tools.playOnly;
           this.tools.playOnly = true;
         } else this.tools.playOnly = wasPlayOnly;
-        this.syncViewButtons();
+        this.views?.refresh();
       },
     );
+    this.views = new ViewButtons(view, sync, this.schematic);
+    this.run = new RunBar(tools, sim);
     this.inspector = new Inspector(
       {
         store,
@@ -173,13 +184,22 @@ export class UI {
         openCode: (id) => this.code.open(id),
         openPage: (id) => this.page.open(id),
         showBus: () => this.dock.show('bus'),
+        // The board is what a lesson is about: the card leaves it in sight.
+        brief: () => !!this.lessons?.up,
       },
       (color) => (this.library.ledColor = color),
     );
-    this.issues = new Issues(store, tools, sim);
+    this.issues = new Issues(store, tools, sim, () => !!this.lessons?.going);
     this.holdChips = new HoldChips(tools, sim, sync, view);
-    this.hover = new HoverCard(store, tools, sync, sim);
+    this.hover = new HoverCard(store, tools, sync, sim, seeing);
     this.selectionBar = new SelectionBar(tools, view);
+
+    this.lessons = new Lessons({
+      ...{ store, tools, sync, sim, library: this.library, phone: PHONE },
+      toast: (m) => this.toast(m),
+      open: (id) => void this.openLesson(id),
+      fit: () => view.fit(sync.boardsBox()),
+    });
 
     this.bindBar1();
     this.bindMenu();
@@ -202,7 +222,7 @@ export class UI {
       },
       frame: (id, done) => this.frame(id, done),
     });
-    // The logo goes to My circuits, as Tinkercad's goes to your designs, offering to save first when
+    // The logo goes to My circuits, offering to save first when
     // the circuit is only in this browser. Opening it in a new tab leaves this one as it is, so that
     // needs no asking.
     $('#home').addEventListener('click', (e) => {
@@ -231,10 +251,12 @@ export class UI {
     store.subscribe(() => this.refresh());
     sim.onChange(() => this.refresh());
     sim.live?.onChange(() => this.inspector.refresh());
-    sim.onFrame(() => this.refreshClock());
-    view.onCameraChange(() => this.syncViewButtons());
+    sim.onFrame(() => {
+      this.run.refreshClock();
+      this.lessons.look();
+    });
     this.refresh();
-    this.syncViewButtons();
+    this.views.refresh();
 
     // Autosave problems are worth reading, so these stay up longer than the usual note.
     store.onSaveFailed = () => this.sayNotSaved();
@@ -286,6 +308,8 @@ export class UI {
       url.searchParams.delete('example');
       history.replaceState(null, '', url);
     }
+    // A lesson, from the page of them or a link somebody was sent. It stays in the address while it's up.
+    const askedLesson = params.get('lesson');
     this.opened = code
       ? Promise.race([this.openShared(code).catch(() => undefined), new Promise<void>((r) => setTimeout(r, 15000))])
       : askedExample
@@ -293,7 +317,10 @@ export class UI {
           this.openExample(askedExample).then(() => {
             if (this.example && !this.sim.isOn) this.tools.toggleRunning();
           })
-        : here;
+        : askedLesson
+          ? this.openLesson(askedLesson)
+          : here;
+    void this.opened.then(() => this.followLesson());
   }
 
   // ---- My circuits: the desk's circuit is one of a list, kept in the account when signed in ----
@@ -307,6 +334,8 @@ export class UI {
    * switches or looking around doesn't count.
    */
   private example = false;
+  /** The lesson that begins with the circuit there, which isn't one of My circuits till it's changed either. */
+  private exampleLesson: string | null = null;
   /** It was changed and there's no room for it. */
   private exampleUnkept = false;
   /**
@@ -385,6 +414,9 @@ export class UI {
     });
     whenSyncFails((text) => this.toast(text, 9000));
     whenKeptAsCopy((name) => this.toast(`Also changed on another device. That version is kept as “${name}”`, 9000));
+    whenCopiedDropped(() =>
+      this.toast('The browser is full, so what you copied is kept only until Bredbord is closed', 9000),
+    );
     const note = document.getElementById('saved');
     if (note)
       this.saveNote = new SaveNote(
@@ -543,6 +575,9 @@ export class UI {
     }
     this.example = false;
     this.exampleUnkept = false;
+    leaveCircuit(id);
+    if (this.exampleLesson) keepProgress(this.exampleLesson, { circuit: id });
+    this.exampleLesson = null;
     setCurrent(id);
     this.keeper.took(id, doc);
     this.store.hold(false, true);
@@ -560,6 +595,7 @@ export class UI {
   /** Back from looking at an example: autosave goes on, as whatever is put on the desk next is kept. */
   private leaveExample(): void {
     this.example = false;
+    this.exampleLesson = null;
     this.exampleUnkept = false;
     this.store.hold(false);
   }
@@ -589,7 +625,7 @@ export class UI {
     if (c.picture && c.picture >= c.changed) return;
     void setLocalPicture(
       id,
-      this.view.pictureAbove(() => this.sync.boardsBox()),
+      this.seeing.aside(() => this.view.pictureAbove(() => this.sync.boardsBox())),
     );
   }
 
@@ -626,6 +662,7 @@ export class UI {
           this.toast('Couldn’t keep it in this browser: its storage is full or blocked');
           return false;
         }
+        leaveCircuit(cur);
         if (Object.keys(extra).length) changeCircuit(cur, extra);
       } else {
         const info = addCircuit(doc, extra);
@@ -663,16 +700,6 @@ export class UI {
       name.value = this.store.doc.name ?? 'Untitled circuit';
       fit();
     });
-
-    $('#power').addEventListener('click', () => this.tools.toggleRunning());
-    $('#pause').addEventListener('click', () => this.tools.togglePause());
-    $('#step').addEventListener('click', () => this.tools.step());
-    document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) =>
-      b.addEventListener('click', () => {
-        this.sim.timeScale = Number(b.dataset.speed);
-        this.refresh();
-      }),
-    );
   }
 
   private bindMenu(): void {
@@ -688,6 +715,18 @@ export class UI {
         list.append(b);
       }
     }
+    const lessons = $('#menu-lessons');
+    lessons.prepend(
+      ...LESSONS.map(({ id, title }) => {
+        const b = el('button', 'mi', title);
+        b.setAttribute('role', 'menuitem');
+        b.addEventListener('click', () => {
+          closeMenus();
+          void this.openLesson(id);
+        });
+        return b;
+      }),
+    );
     document.querySelectorAll<HTMLElement>('[data-file]').forEach((b) =>
       b.addEventListener('click', () => {
         closeMenus();
@@ -791,6 +830,7 @@ export class UI {
     $('#t-note').addEventListener('click', () => this.tools.toggleNoteTool());
     $('#hide-notes').addEventListener('click', () => this.notes.toggle());
     $('#t-select').addEventListener('click', () => (this.tools.selecting = !this.tools.selecting));
+    $('#t-paste').addEventListener('click', () => this.tools.paste());
     $('#snap').addEventListener('click', () => {
       this.tools.snapping = !this.tools.snapping;
       writeFlag('snapping', this.tools.snapping);
@@ -803,20 +843,6 @@ export class UI {
   // ---- the desk ----
 
   private bindDesk(): void {
-    // Fit and zoom act on the schematic while it's open.
-    const sch = this.schematic;
-    $('#fit').addEventListener('click', () => (sch.isOpen ? sch.fit() : this.view.fit(this.sync.boardsBox())));
-    $('#desk').append(new Gizmo(this.view).root);
-    this.view.onMode((is2D) => writeSetting('view', is2D ? '2d' : '3d'));
-    $('#zoom-in').addEventListener('click', () => (sch.isOpen ? sch.zoom(0.7) : this.view.zoom(ZOOM_STEP)));
-    $('#zoom-out').addEventListener('click', () => (sch.isOpen ? sch.zoom(1 / 0.7) : this.view.zoom(1 / ZOOM_STEP)));
-    document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) =>
-      b.addEventListener('click', () => {
-        sch.close();
-        this.view.set2D(b.dataset.view === '2d');
-      }),
-    );
-    $('#schematic').addEventListener('click', () => sch.toggle());
     $('#hint-x').addEventListener('click', (e) => {
       e.stopPropagation();
       this.tools.cancel();
@@ -848,10 +874,13 @@ export class UI {
 
     // The parts or Code panel lies over the right of the view: framing (F, Home) centres in what's
     // left of it.
-    this.view.coveredBottom = () => parseFloat(getComputedStyle(work).getPropertyValue('--dh')) || 0;
+    this.view.coveredBottom = () =>
+      (parseFloat(getComputedStyle(work).getPropertyValue('--dh')) || 0) + stripRoom(this.sim.isOn);
     // Only the side panel counts; the selection card is ignored (owner).
     this.view.coveredRight = () =>
       PHONE ? 0 : this.code.isOpen ? CODE_WIDTH : work.classList.contains('collapsed') ? 0 : PANEL_WIDTH;
+    this.view.coveredLeft = () => this.lessons.left;
+    this.view.coveredTop = () => this.lessons.top;
   }
 
   /** The phone layout: the parts list and the card as sheets from the bottom, and the More menu. */
@@ -859,7 +888,6 @@ export class UI {
     // As in the phone app: while the circuit runs, Pause, Step, the time and the speed in a strip over
     // the foot of the desk, just above the card.
     $('#desk').append($('.bar1 .grp.run'));
-    const parts = $('#parts');
     const setOpen = (open: boolean): void => {
       work.classList.toggle('collapsed', !open);
       $('#t-parts').classList.toggle('on', open);
@@ -870,112 +898,28 @@ export class UI {
       setOpen(work.classList.contains('collapsed'));
     });
     this.library.onPick = () => setOpen(false);
-    // The handle: dragged, it sets the sheet's height; tapped, it closes the sheet.
-    const fold = $('#fold');
-    fold.addEventListener('pointerdown', (e) => {
-      const top = work.getBoundingClientRect();
-      let moved = false;
-      fold.setPointerCapture(e.pointerId);
-      const move = (ev: PointerEvent): void => {
-        if (!moved && Math.abs(ev.clientY - e.clientY) < 6) return;
-        moved = true;
-        const share = (top.bottom - ev.clientY) / top.height;
-        parts.style.setProperty('--sheet', `${Math.round(Math.min(0.95, Math.max(0.25, share)) * 100)}%`);
-      };
-      const up = (): void => {
-        fold.removeEventListener('pointermove', move);
-        fold.removeEventListener('pointerup', up);
-        fold.removeEventListener('pointercancel', up);
-        if (!moved) setOpen(false);
-      };
-      fold.addEventListener('pointermove', move);
-      fold.addEventListener('pointerup', up);
-      fold.addEventListener('pointercancel', up);
-    });
-    // The card starts open, showing what can be set, as in the phone app. Its header is the handle:
-    // dragged up it shows as much as it's pulled to, dragged down it shuts to its header, and from shut
-    // a drag down puts the selection away. A tap opens or shuts it. The state stays as parts are picked
-    // one after another.
-    const card = $('#card');
-    work.dataset.card = 'open';
-    card.addEventListener('pointerdown', (e) => {
-      const hd = (e.target as Element).closest<HTMLElement>('.hd');
-      if (!hd || (e.target as Element).closest('button, input, select, a')) return;
-      const area = work.getBoundingClientRect();
-      const peek = hd.offsetHeight;
-      const from = card.offsetHeight;
-      let moved = false;
-      card.setPointerCapture(e.pointerId);
-      const move = (ev: PointerEvent): void => {
-        if (!moved && Math.abs(ev.clientY - e.clientY) < 6) return;
-        moved = true;
-        const h = Math.min(area.height * 0.85, Math.max(peek, from + e.clientY - ev.clientY));
-        work.dataset.card = 'open';
-        work.style.setProperty('--card-max', `${Math.round(h)}px`);
-      };
-      const up = (ev: PointerEvent): void => {
-        card.removeEventListener('pointermove', move);
-        card.removeEventListener('pointerup', up);
-        card.removeEventListener('pointercancel', up);
-        if (!moved) {
-          work.style.removeProperty('--card-max');
-          work.dataset.card = work.dataset.card === 'peek' ? 'open' : 'peek';
-        } else if (from <= peek + 2 && ev.clientY - e.clientY > 24) {
-          work.dataset.card = 'peek';
-          this.tools.deselect();
-        } else if (card.offsetHeight < peek + 32) work.dataset.card = 'peek';
-      };
-      card.addEventListener('pointermove', move);
-      card.addEventListener('pointerup', up);
-      card.addEventListener('pointercancel', up);
-    });
-    // How much of the desk's foot the card covers, so the hint and the problems button sit above it.
-    const cover = (): void =>
-      work.style.setProperty('--ch', `${card.classList.contains('open') ? card.offsetHeight : 0}px`);
-    new ResizeObserver(cover).observe(card);
-    new MutationObserver(cover).observe(card, { attributes: true, attributeFilter: ['class'] });
+    panelSheet(work, () => setOpen(false));
+    cardSheet(work, () => this.tools.deselect());
 
-    // Back (the phone's button or swipe) shuts what's open, one thing at a time, before it leaves.
-    // One extra step is kept in the history only while something is open, for Back to use up.
-    let guarded = false;
-    let ours = false;
-    const shut = (): boolean => {
-      if (anyMenuOpen()) closeMenus();
-      else if (this.code.isOpen) this.code.close();
-      else if (this.tools.task) this.tools.cancel();
-      else if (!work.classList.contains('collapsed')) setOpen(false);
-      else if (this.tools.hasSelection) this.tools.deselect();
-      else return false;
-      return true;
-    };
-    const somethingOpen = (): boolean =>
-      anyMenuOpen() ||
-      this.code.isOpen ||
-      !!this.tools.task ||
-      !work.classList.contains('collapsed') ||
-      this.tools.hasSelection;
-    const guard = (): void => {
-      const need = somethingOpen();
-      if (need && !guarded) {
-        guarded = true;
-        history.pushState({ bredbord: 'open' }, '');
-      } else if (!need && guarded) {
-        guarded = false;
-        ours = true;
-        history.back();
-      }
-    };
-    window.addEventListener('popstate', () => {
-      if (ours) {
-        ours = false;
-        return;
-      }
-      guarded = false;
-      shut();
-      guard();
-    });
-    this.tools.onChange(() => guard());
-    document.addEventListener('click', () => window.setTimeout(guard), true);
+    // Back (the phone's button or swipe) shuts what's open.
+    const look = backShuts(
+      () =>
+        anyMenuOpen() ||
+        this.code.isOpen ||
+        !!this.tools.task ||
+        !work.classList.contains('collapsed') ||
+        this.tools.hasSelection,
+      () => {
+        if (anyMenuOpen()) closeMenus();
+        else if (this.code.isOpen) this.code.close();
+        else if (this.tools.task) this.tools.cancel();
+        else if (!work.classList.contains('collapsed')) setOpen(false);
+        else if (this.tools.hasSelection) this.tools.deselect();
+      },
+    );
+    // Once it's all done: putting a part down lets go of it, then picks it.
+    this.tools.onChange(() => queueMicrotask(look));
+    document.addEventListener('click', () => window.setTimeout(look), true);
     $('#menu-more').addEventListener('click', (e) => {
       const item = (e.target as Element).closest<HTMLElement>('[data-more]');
       if (!item) return;
@@ -1002,10 +946,15 @@ export class UI {
         else $<HTMLInputElement>('#import-file').click();
         return;
       }
-      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      // A program that takes the keyboard (Tools.onKeyDown) has S and D for itself.
+      if (typing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       if (k === 's' && !e.shiftKey) {
         e.preventDefault();
         this.schematic.toggle();
+        return;
+      }
+      if (this.lessons.key(k, e.shiftKey)) {
+        e.preventDefault();
         return;
       }
       if (e.key === '/') {
@@ -1013,6 +962,12 @@ export class UI {
         if (this.code.isOpen) this.code.close();
         $('#work').classList.remove('collapsed');
         this.library.focusSearch();
+      } else if (k === 'd' && !e.shiftKey) {
+        // Shut away or under Code, it comes out with the list; there already, it goes from one list to the other.
+        const hidden = this.code.isOpen || $('#work').classList.contains('collapsed');
+        if (this.code.isOpen) this.code.close();
+        $('#work').classList.remove('collapsed');
+        this.library.toggleDesk(hidden || undefined);
       } else if (e.key === '?') {
         closeMenus();
         $('#menu-main').classList.add('open');
@@ -1291,6 +1246,7 @@ export class UI {
     this.tools.powerOff();
     this.tools.dropUnfinished();
     this.swapping++;
+    this.lessons.wait(true);
     this.swap = whileBusy($('#desk'), 'Opening the circuit', () => {
       try {
         swapping?.();
@@ -1300,7 +1256,10 @@ export class UI {
       }
       // A phone starts from straight above, as the app does.
       this.view.fit(this.sync.boardsBox(), false);
-    }).then(() => this.pictureSoon(2500));
+    }).then(() => {
+      this.pictureSoon(2500);
+      return this.followLesson();
+    });
     return this.swap;
   }
   /** Settles once the last circuit on its way is on the desk. */
@@ -1313,19 +1272,59 @@ export class UI {
   private openExample(example: (typeof EXAMPLES)[number]): Promise<void> {
     return Promise.resolve(example.make()).then(
       (doc) =>
-        this.leaveDesk(async () => {
-          this.takePicture();
-          await this.swapIn(doc, () => {
-            this.example = true;
-            this.store.hold(true);
-          });
+        this.showExample(doc).then((there) => {
           // One that's there to be typed into opens with its terminal.
-          const terminal = !PHONE && doc.parts.find((p) => programmable(p)?.terminal);
+          const terminal = there && !PHONE && doc.parts.find((p) => programmable(p)?.terminal);
           if (terminal) this.code.open(terminal.id);
-          return true;
-        }).then(() => undefined),
+        }),
       () => this.toast('Couldn’t load that example. Check the connection and try again'),
     );
+  }
+
+  /** Whether it got there: not if there was something to ask about the circuit that was on the desk. */
+  private showExample(doc: CircuitDoc, lesson: string | null = null): Promise<boolean> {
+    return this.leaveDesk(async () => {
+      this.takePicture();
+      await this.swapIn(doc, () => {
+        this.example = true;
+        this.exampleLesson = lesson;
+        // From the first step, with a circuit of its own once there's something in it to keep.
+        if (lesson) {
+          keepProgress(lesson, { done: 0, circuit: undefined, shut: undefined });
+          // Its panel too, if it's this one that's up.
+          void this.lessons.show(null);
+        }
+        this.store.hold(true);
+      });
+      return true;
+    });
+  }
+
+  // ---- lessons: a circuit to start from, as an example is, with a panel that says what to do ----
+
+  /** Goes on with a lesson in the circuit it was being built in, or begins it with one of its own. */
+  private async openLesson(id: string): Promise<void> {
+    const info = lessonInfo(id);
+    if (!info) return this.toast('There’s no lesson at that link. The menu has them all');
+    const lesson = await loadLesson(id).catch(() => null);
+    if (!lesson) return this.toast('Couldn’t load that lesson. Check the connection and try again');
+    const kept = readProgress()[id];
+    let begun = 0;
+    if (kept?.circuit && kept.done < lesson.steps.length && this.ours(kept.circuit)) {
+      begun = kept.done;
+      keepProgress(id, { shut: undefined });
+      if (this.example || kept.circuit !== currentId()) await this.switchTo(kept.circuit);
+      else await this.followLesson();
+    } else await this.showExample({ ...lesson.start, name: `Lesson: ${info.title}` }, id);
+    // What there is to see is seen with the power on, except where turning it on is the first thing to do.
+    if (this.lessons.up === id && !this.sim.isOn && (!lesson.off || begun)) this.tools.toggleRunning();
+  }
+
+  /** Puts up the panel of the lesson that's being done in the desk's circuit, or takes it away. */
+  private followLesson(): Promise<void> {
+    if (!this.example) return this.lessons.show(lessonIn(currentId() ?? ''));
+    const id = this.exampleLesson;
+    return this.lessons.show(id && !readProgress()[id]?.shut ? id : null);
   }
 
   // ---- shared links: Edit (your own) and Remix (someone else's) from a circuit's page ----
@@ -1368,11 +1367,15 @@ export class UI {
     }
     const title = c.title.trim() || 'Untitled circuit';
     const by = c.maker?.username ?? '';
-    // "Copy of …", as Tinkercad does, so it's plainly yours and not the original.
+    // "Copy of …", so it's plainly yours and not the original.
     const doc = { ...read.doc, name: `Copy of ${title}` };
     const go = (): Promise<void> =>
       this.placeNew(doc, { remixOf: c.id }).then((there) => {
-        if (there) this.toast(`Remixed “${title}”${by ? ` by ${by}` : ''}. It’s in My circuits`);
+        if (there)
+          this.toast(
+            `Your copy of “${title}” is in My circuits. ${by ? `${by}’s` : 'The original'} stays as it is`,
+            7000,
+          );
       });
     if (read.notes.length) this.confirmPartial(title, read.notes, () => void go());
     else await go();
@@ -1438,8 +1441,7 @@ export class UI {
         }
         const go = (): void => {
           if (add) {
-            this.tools.addCircuit(read.doc, 'right');
-            this.toast(`Added ${file.name}. Drag it into place`);
+            if (this.tools.addCircuit(read.doc, 'right')) this.toast(`Added ${file.name}. Drag it into place`);
           } else
             void this.placeNew(read.doc).then((there) => {
               if (there) this.toast(`Opened ${file.name}`);
@@ -1458,7 +1460,7 @@ export class UI {
     this.tagLayer.update(this.tools.tags);
     this.library.refresh();
     this.refreshTools();
-    this.refreshRun();
+    this.run.refresh();
     this.issues.refresh();
     this.hover.refresh();
     this.code.refresh();
@@ -1475,6 +1477,7 @@ export class UI {
     this.refreshHint();
     this.inspector.refresh();
     this.selectionBar.refresh();
+    this.lessons.look();
   }
 
   private refreshTools(): void {
@@ -1496,11 +1499,13 @@ export class UI {
       (part && PARTS[part.def]?.kind !== 'power') ||
       (board && t.canRotate) ||
       (placing && placing !== 'power') ||
-      t.carryingBoard?.startsWith('strip')
+      t.carryingBoard?.startsWith('strip') ||
+      t.carrying === 'uno'
     );
     const selectBtn = $('#t-select');
     selectBtn.classList.toggle('on', t.selecting);
     selectBtn.setAttribute('aria-pressed', String(t.selecting));
+    for (const b of ['#t-paste', '[data-more="t-paste"]']) $<HTMLButtonElement>(b).disabled = !t.canPaste;
     if (PHONE) $('[data-more="snap"]').setAttribute('aria-checked', String(t.snapping));
     const wireBtn = $('#t-wire');
     wireBtn.classList.toggle('on', t.mode === 'wire');
@@ -1525,56 +1530,10 @@ export class UI {
     document.querySelectorAll<HTMLElement>('.swb').forEach((b) => b.classList.toggle('on', b.dataset.color === color));
   }
 
-  /** Power, Pause, Step, and the clock with its speed. */
-  private refreshRun(): void {
-    const sim = this.sim;
-    const on = sim.isOn;
-    $('#app').classList.toggle('running', on);
-    const power = $('#power');
-    setText($('#power-l'), on ? 'Power off' : 'Power on');
-    power.dataset.tip = on ? 'Turn the circuit off' : 'Turn the circuit on';
-    const paused = on && sim.isPaused;
-    const pause = $<HTMLButtonElement>('#pause');
-    pause.disabled = !on;
-    pause.classList.toggle('on', paused && !PHONE);
-    pause.dataset.tip = paused ? 'Carry on' : 'Pause';
-    // On a phone the strip says what a tap does, as the app's does.
-    if (PHONE && pause.dataset.paused !== String(paused)) {
-      pause.dataset.paused = String(paused);
-      pause.replaceChildren(icon(paused ? 'play' : 'pause'), paused ? 'Carry on' : 'Pause');
-    }
-    $<HTMLButtonElement>('#step').disabled = !paused;
-    const scale = sim.timeScale;
-    const clock = $('#clock');
-    const slow = sim.behind;
-    clock.classList.toggle('slow', scale !== 1 && !slow);
-    clock.classList.toggle('behind', slow);
-    let short = '';
-    document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => {
-      const cur = Number(b.dataset.speed) === scale;
-      b.setAttribute('aria-checked', String(cur));
-      if (cur) short = b.dataset.short ?? '';
-    });
-    const real = scale * sim.speed;
-    setText($('#speed-l'), slow ? `${formatSpeed(real)}×` : short);
-    const behind = $('#behind');
-    behind.hidden = !slow;
-    if (slow)
-      setText(behind, `The circuit is too busy to keep up. It runs at about ${Math.round(sim.speed * 100)} % of this.`);
-    clock.dataset.tip = slow ? 'Running slower than asked' : 'Circuit time and speed';
-    this.refreshClock();
-  }
-
-  private refreshClock(): void {
-    setText($('#time'), formatClock(this.sim.isOn ? this.sim.sincePowerOn : 0));
-  }
-
   /** The hint bar while something is under way, with Cancel; why a spot won't do takes its place. */
   private refreshHint(): void {
     const t = this.tools;
-    let text = t.notice || t.task;
-    // Fingers tap; they don't click.
-    if (matchMedia('(pointer: coarse)').matches) text = text.replace(/\bClick\b/g, 'Tap').replace(/\bclick\b/g, 'tap');
+    const text = forFingers(t.notice || t.task);
     const hint = $('#hint');
     hint.classList.toggle('show', !!text);
     // On a phone the card steps aside while something is being put down, so the hint and its Cancel show.
@@ -1582,24 +1541,8 @@ export class UI {
     if (text) setText($('#hint-t'), text);
   }
 
-  private syncViewButtons(): void {
-    const sch = this.schematic?.isOpen ?? false;
-    const s = $('#schematic');
-    s.classList.toggle('on', sch);
-    s.setAttribute('aria-pressed', String(sch));
-    document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => {
-      const on = !sch && (b.dataset.view === '2d') === this.view.is2D;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
-  }
-
-  toast(message: string, ms = 2400): void {
-    const node = $('#toast');
-    node.textContent = message;
-    node.classList.add('show');
-    window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => node.classList.remove('show'), ms);
+  toast(message: string, ms?: number): void {
+    toast(message, ms);
   }
 
   /** Frame rate, draw calls and triangles in a corner, with #debug on the address. */

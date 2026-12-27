@@ -1,12 +1,14 @@
 // The Arduino compiler as the rest of the app sees it. It runs in one worker, a sketch at a time: while it's
 // busy only the newest waits, as the ones typed in between don't matter any more.
 
+import type { SketchBoard } from './sketch';
 import type { Compiled } from './toolchain';
 import type { Answer, Ask } from './worker';
 import CompilerWorker from './worker?worker&inline';
 
 interface Job {
   sketch: string;
+  board: SketchBoard;
   progress(got: number): void;
   done(result: Compiled | null): void;
   failed(err: Error): void;
@@ -43,13 +45,17 @@ function next(): void {
     job.failed(new Error(e.message));
     next();
   };
-  worker.postMessage({ id: ++id, sketch: job.sketch, base: base() } satisfies Ask);
+  worker.postMessage({ id: ++id, sketch: job.sketch, board: job.board, base: base() } satisfies Ask);
 }
 
 /** Compiles a sketch. Null if another was asked for before this one's turn came. */
-export const compileSketch = (sketch: string, progress: (got: number) => void): Promise<Compiled | null> =>
+export const compileSketch = (
+  sketch: string,
+  board: SketchBoard,
+  progress: (got: number) => void,
+): Promise<Compiled | null> =>
   new Promise((done, failed) => {
     waiting?.done(null);
-    waiting = { sketch, progress, done, failed };
+    waiting = { sketch, board, progress, done, failed };
     if (!running) next();
   });

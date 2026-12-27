@@ -228,3 +228,5 @@ function wired(io: ChipIO, p: Pixels): void {
 
 export const PIXEL_STICK_MODEL = model(8);
 export const PIXEL_RING_MODEL = model(16);
+export const PIXEL_PANEL_MODEL = model(64);
+export const PIXEL_STRIP_MODEL = model(30);

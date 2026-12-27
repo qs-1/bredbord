@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import kit from '../../src/code/arduino/kit/kit.json';
 import { libraryFiles } from '../../src/code/arduino/libraries';
-import { toCpp } from '../../src/code/arduino/sketch';
+import { forBoard, toCpp, type SketchBoard } from '../../src/code/arduino/sketch';
 import { compile, type Compiled, type Tool, type Toolchain } from '../../src/code/arduino/toolchain';
 import { encodeBytes } from '../../src/engine/sim/simulator';
 
@@ -14,7 +14,7 @@ const unpacked = (name: string): Uint8Array<ArrayBuffer> =>
 
 let chain: Toolchain | null = null;
 
-export function compileSketch(sketch: string): Promise<Compiled> {
+export function compileSketch(sketch: string, board: SketchBoard = 'NANO'): Promise<Compiled> {
   if (!chain) {
     const packed = unpacked('files.bin');
     const wasm = Object.fromEntries(Object.keys(kit.commands).map((t) => [t, unpacked(`${t}.wasm`)]));
@@ -32,7 +32,7 @@ export function compileSketch(sketch: string): Promise<Compiled> {
       },
     };
   }
-  return compile(chain, toCpp(sketch));
+  return compile(forBoard(chain, board), toCpp(sketch));
 }
 
 /**

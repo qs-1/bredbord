@@ -61,10 +61,9 @@ export class InstanceBatcher {
       mesh.receiveShadow = !transparent;
       // Boards go after the parts and wires on them, so the depth test skips what those cover
       // instead of shading it twice; the desk goes after the boards.
-      if (list[0].key.startsWith('board-')) {
-        mesh.renderOrder = 0.5;
-        mesh.layers.enable(BOARD_LAYER);
-      }
+      if (list[0].key.startsWith('board-')) mesh.renderOrder = 0.5;
+      // An Uno has holes to aim at too.
+      if (/^(board|uno)-/.test(list[0].key)) mesh.layers.enable(BOARD_LAYER);
       // A contact shadow is laid over the board once it's drawn, as it writes no depth of its own.
       if (!mesh.castShadow) mesh.renderOrder = 1;
       this.group.add(mesh);

@@ -4,8 +4,8 @@
 // it as it was). Each note is a dot in its hole and a label: the label sits just above the dot, or
 // wherever it's dragged to on the desk, with a faint line back. Dragging the dot pins it to another
 // hole. Clicking a label types into it again, and its × deletes it. Labels don't cover each other: one
-// that would is nudged clear. Shift+N hides or shows them all. In the circuit page's player they're
-// read only. A note joins the circuit only once it has text, so each change is one step to undo.
+// that would is nudged clear. Shift+N hides or shows them all. Where a circuit is only played
+// (src/play) they're read only. A note joins the circuit only once it has text, so each change is one step to undo.
 
 import './notes.css';
 import * as THREE from 'three';
@@ -21,13 +21,14 @@ const DRAG_START = 4;
 const GAP = 14;
 /** A label dragged this close (px) to its usual place goes back to it. */
 const HOME_SNAP = 14;
-/** Room kept between two labels (px). */
+/** Room kept between two labels (px), and between a label and the edge where it's only read. */
 const APART = 4;
+const EDGE = 6;
 const SVG = 'http://www.w3.org/2000/svg';
 
 type Off = [number, number] | undefined;
 
-interface Box {
+export interface Box {
   x: number;
   y: number;
   w: number;
@@ -97,6 +98,31 @@ function clear(r: Box, dotY: number, laid: readonly Box[]): Box {
   return out;
 }
 
+/**
+ * As `clear`, and wholly in view while its dot is: `room` is how wide and high that is. A label with no room left on
+ * its own side of the others goes to the other side of them.
+ */
+export function settle(
+  r: Box,
+  dot: readonly [number, number],
+  room: { w: number; h: number },
+  laid: readonly Box[],
+): Box {
+  if (dot[0] < 0 || dot[1] < 0 || dot[0] > room.w || dot[1] > room.h) return clear(r, dot[1], laid);
+  const hold = (b: Box): Box => ({
+    ...b,
+    x: clamp(b.x, EDGE, Math.max(EDGE, room.w - b.w - EDGE)),
+    y: clamp(b.y, EDGE, Math.max(EDGE, room.h - b.h - EDGE)),
+  });
+  const fits = (b: Box): boolean => hold(b).y === b.y && !laid.some((o) => overlaps(b, o));
+  const start = hold(r);
+  const at = clear(start, dot[1], laid);
+  if (fits(at)) return at;
+  const down = start.y + start.h / 2 <= dot[1];
+  const other = clear(start, down ? -Infinity : Infinity, laid);
+  return hold(fits(other) ? other : at);
+}
+
 export class NoteLayer {
   private readonly box: HTMLDivElement;
   private readonly lines: SVGSVGElement;
@@ -114,6 +140,7 @@ export class NoteLayer {
   /** A note being dragged: its label to another spot, or its dot to another hole. */
   private moving: { id: Id; at: HoleRef; off: Off } | null = null;
   private hidden: boolean;
+  private readOnly = false;
   private readonly v = new THREE.Vector3();
   private readonly w = new THREE.Vector3();
 
@@ -127,22 +154,33 @@ export class NoteLayer {
     private readonly view: View,
     private readonly store: Store,
     private readonly sync: SceneSync,
-    /** Read only: shown, but not typed into, moved or deleted (the circuit page's player). */
-    private readonly readOnly = false,
   ) {
     this.box = document.createElement('div');
-    this.box.className = `notes${readOnly ? ' read' : ''}`;
+    this.box.className = 'notes';
     this.box.setAttribute('aria-label', 'Notes');
     this.lines = document.createElementNS(SVG, 'svg');
     this.lines.setAttribute('class', 'note-lines');
     this.lines.setAttribute('aria-hidden', 'true');
     this.box.append(this.lines);
     parent.append(this.box);
-    this.hidden = !readOnly && remembered() === '1';
+    this.hidden = remembered() === '1';
     this.box.classList.toggle('off', this.hidden);
     store.subscribe(() => this.redraw());
     this.redraw();
     requestAnimationFrame(this.frame);
+  }
+
+  /**
+   * From here on they're only read: shown, all of each in view, but not typed into, moved or deleted (a circuit that's
+   * played, see Tools.visit).
+   */
+  visit(): void {
+    this.readOnly = true;
+    this.box.classList.add('read');
+    this.setHidden(false, false);
+    // Any that are there already are made again, with nothing on them to press.
+    for (const id of [...this.shown.keys()]) this.drop(id);
+    this.redraw();
   }
 
   get count(): number {
@@ -164,8 +202,18 @@ export class NoteLayer {
   }
 
   toggle(): void {
-    if (!this.count && !this.editing) return this.toast('No notes yet. N on a hole adds one');
+    if (!this.count && !this.editing)
+      return this.toast(this.readOnly ? 'This circuit has no notes' : 'No notes yet. N on a hole adds one');
     this.setHidden(!this.hidden);
+  }
+
+  /** Goes to one of them, by its place in the list of them (src/play/about.ts). */
+  show(i: number): void {
+    const note = this.store.doc.notes?.[i];
+    const at = note && this.sync.holeWorld(note.at);
+    if (!at) return;
+    this.setHidden(false, false);
+    this.view.centreOn(at);
   }
 
   /** Opens a new note on a hole to type into. */
@@ -193,14 +241,7 @@ export class NoteLayer {
     if (e?.id && !this.store.doc.notes?.some((n) => n.id === e.id)) this.editing = null; // undone meanwhile
     const list = this.notes();
     const keep = new Set(list.map((n) => n.id));
-    for (const [id, s] of this.shown)
-      if (!keep.has(id)) {
-        this.sizes.unobserve(s.el);
-        s.el.remove();
-        s.dot.remove();
-        s.line.remove();
-        this.shown.delete(id);
-      }
+    for (const id of [...this.shown.keys()]) if (!keep.has(id)) this.drop(id);
     for (const n of list) {
       const s = this.shown.get(n.id) ?? this.make(n.id);
       const typing = this.editing?.id === n.id;
@@ -212,6 +253,15 @@ export class NoteLayer {
       s.w = 0;
     }
     this.place();
+  }
+
+  private drop(id: Id): void {
+    const s = this.shown.get(id)!;
+    this.sizes.unobserve(s.el);
+    s.el.remove();
+    s.dot.remove();
+    s.line.remove();
+    this.shown.delete(id);
   }
 
   private make(id: Id): Shown {
@@ -260,6 +310,11 @@ export class NoteLayer {
   private place(): void {
     const canvas = this.view.renderer.domElement.getBoundingClientRect();
     const stage = this.box.getBoundingClientRect();
+    // What a panel or the dock lies over isn't in view.
+    const room = this.readOnly && {
+      w: stage.width - this.view.coveredRight(),
+      h: stage.height - this.view.coveredBottom(),
+    };
     const laid: Box[] = [];
     // The label being dragged goes down first: the others make room round it.
     const list = this.notes();
@@ -289,7 +344,8 @@ export class NoteLayer {
       const spot = off ? this.screen(this.w.set(hole.x + off[0], hole.y, hole.z + off[1]), canvas, stage) : null;
       const [cx, cy] = spot ?? [dot[0], dot[1] - GAP - s.h / 2];
       let r: Box = { x: cx - s.w / 2, y: cy - s.h / 2, w: s.w, h: s.h };
-      if (!m) r = clear(r, dot[1], laid);
+      if (room) r = settle(r, dot, room, laid);
+      else if (!m) r = clear(r, dot[1], laid);
       laid.push(r);
       s.at = dot;
       s.box = r;

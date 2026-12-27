@@ -6,9 +6,11 @@
 import type { CircuitDoc, GeneratorDoc, HoleRef, Id, PartDoc, SupplyDoc } from '../circuit';
 import { GENERATOR_OHMS, isSound, waveOf } from '../generator';
 import type { Connectivity } from '../netlist';
-import { SHUNT_A, SHUNT_MA } from '../meter';
+import { METER_OHMS, SHUNT_A, SHUNT_MA } from '../meter';
 import {
   buttonPairs,
+  ebc,
+  formatWatts,
   LED_VF,
   PARTS,
   powerSideVolts,
@@ -17,10 +19,11 @@ import {
   TFT_PINS,
   type PartDef,
   type TransistorDef,
+  windingOhms,
 } from '../parts';
 import { decodeBytes, encodeBytes } from '../roms';
 import { soundKey } from '../sounds';
-import { levelsOf, sourcesOf, type Source } from '../sources';
+import { levelsOf, offUsb, sourcesOf, type Source } from '../sources';
 import type { Cpu65 } from './cpu65';
 import {
   CHIP_MODELS,
@@ -41,17 +44,19 @@ import {
   type Family,
   type FamilyTraits,
   type I2cBus,
+  type Together,
 } from './chips';
 import { Ear, EAR_WIDTH } from './ear';
 import { Network, type NetCurve } from './electrical';
 import { Computer, readLog, type Fitted } from './machine';
 import { OSCILLATOR_MODEL, OSCILLATOR_OUT, type Oscillator } from './oscillator';
 import { AMP_MODEL, type AmpState } from './amp';
-import { boardOf, BOARDS, isBoard, pinOf } from '../boards';
-import { BOARD_REGULATORS } from './board-power';
+import { boardOf, BOARDS, isAtmega, isBoard, pinAt, pinOf } from '../boards';
+import { BOARD_REGULATORS, JACK_AMPS, JACK_DIODE, tooMuchFrom } from './board-power';
+import { isPinAgain } from '../uno';
 import { ESP32_MODEL, Esp32Run } from './esp32/chip';
 import type { BoardWeb } from './esp32/web';
-import { NANO_LED_HEADER, NANO_MODEL } from './nano';
+import { NANO_MODEL, UNO_MODEL } from './nano';
 import { PICO_MODEL } from './pico/chip';
 import { TFT_MODEL, type TftState } from './tft';
 import { MODULE_MODELS, type ModuleState } from './modules';
@@ -78,7 +83,7 @@ const middleOf = (chip: ChipRun): number => (chip.model.schmitt ? NaN : chip.fam
 /** Volts above the chip's ground at which an input reading `chip.levels[pin]` flips; `middle` as `middleOf` has it. */
 function switchPoint(chip: ChipRun, pin: number, middle: number): number {
   const { schmitt } = chip.model;
-  if (schmitt) return chip.levels[pin] ? schmitt.fall : schmitt.rise;
+  if (schmitt) return (chip.levels[pin] ? schmitt.fall : schmitt.rise) * (schmitt.ofSupply ? chip.vcc : 1);
   return middle + (chip.levels[pin] ? -HYSTERESIS : HYSTERESIS);
 }
 /** How far a net has to move, volts, to count as having gone high or low (see `noteLevel`). */
@@ -111,9 +116,10 @@ function chatterTimes(id: Id, at: number, down: boolean): number[] {
   return edges;
 }
 
-/** Adds a transistor (legs emitter, base, collector); returns its index in the network. */
+/** Adds a transistor; returns its index in the network. */
 function addTransistor(net: Network, def: TransistorDef, nets: readonly number[]): number {
-  return net.addTransistor(nets[2], nets[1], nets[0], {
+  const [emitter, base, collector] = ebc(def, nets);
+  return net.addTransistor(collector, base, emitter, {
     ...TRANSISTOR_JUNCTIONS,
     pnp: def.pnp,
     betaF: def.beta,
@@ -138,6 +144,10 @@ function addPassive(
   switch (def.kind) {
     case 'resistor':
       net.addBranch(nets[0], nets[1], 1 / (part.value ?? 470));
+      return true;
+    case 'inductor':
+      // Only for a meter, which sees the wire it's wound of.
+      net.addBranch(nets[0], nets[1], 1 / windingOhms(part.value ?? 10e-3));
       return true;
     case 'led':
       light(net.addDiode(nets[0], nets[1], LED_VF[def.color], G_LED), -1);
@@ -200,7 +210,7 @@ function addPassive(
     case 'module': {
       // Only for a meter measuring with the power off: what a part with no supply of its own is between its pins.
       const model = MODULE_MODELS[def.id];
-      if (!model?.passive) return false;
+      if (!model?.passive || model.powers) return false;
       for (const { anode, cathode, vf, ohms } of [...(model.leds ?? []), ...(model.diodes ?? [])])
         net.addDiode(nets[anode - 1], nets[cathode - 1], vf, 1 / ohms);
       const oneWay = new Set(model.oneWay);
@@ -286,6 +296,10 @@ export function ohmmeterVolts(
   });
   for (const meter of doc.meters ?? []) {
     const c = netOf({ board: meter.id, hole: 'COM' });
+    const across = netOf({ board: meter.id, hole: 'V' });
+    // Another meter there is one more thing to measure.
+    if (meter.id !== meterId && c >= 0 && across >= 0 && across !== c && c < src && across < src)
+      net.addLoad(across, c, 1 / METER_OHMS);
     for (const [hole, ohms] of [
       ['mA', SHUNT_MA],
       ['A', SHUNT_A],
@@ -302,12 +316,30 @@ export function ohmmeterVolts(
 /** A potentiometer's track never quite reaches zero ohms at its ends. */
 const POT_END = 0.002;
 /**
- * What a ¼ W resistor burns out at, watts. It stands twice what it's sold for well enough that people rarely notice,
- * so it isn't said before that.
+ * How many times what it's sold for a resistor burns out at. It stands twice that well enough that people rarely
+ * notice, so it isn't said before.
  */
-const RESISTOR_WATTS = 0.5;
+const RESISTOR_STANDS = 2;
+/** What a small coil's wire stands, watts. */
+const COIL_WATTS = 0.5;
+/**
+ * What there is across a coil besides: the little its turns and its core leak, as one resistance. It's all that's in
+ * the way of the current when a switch opens, so it says how high the voltage goes. A real one is held back about as
+ * much by the capacitance between its turns, some 20 pF.
+ */
+const looseOhms = (henries: number): number => Math.sqrt(henries / 20e-12);
+/** More than this from a coil whose current is cut off hurts what's round it, volts. */
+const KICK_VOLTS = 60;
+const kick = (volts: number): string => Number(volts.toPrecision(2)).toLocaleString('en-US');
 /** The most a USB port and a power module give out, amps. */
 const RAIL_AMPS = { usb: 0.5, module: 0.7 };
+/**
+ * What ties a battery's circuit to the 0 V of another that it only shares a wire with, or that an open switch parts
+ * it from: next to nothing, so that it has voltages of its own and no current comes round this way.
+ */
+const G_LOOSE = 1e-9;
+/** Something that's due later than this, seconds, doesn't keep the desk busy till then: a battery running down. */
+const SOON = 1;
 /** A motor starting or a capacitor filling takes more for a moment: it counts once it has lasted this long, seconds. */
 const OVERLOAD_AFTER = 0.3;
 /** A Zener diode's resistance once it gives way, ohms. */
@@ -326,12 +358,15 @@ const MAX_VCC: Record<Family, number> = {
   C02: 7,
   RP2040: 3.63,
   ESP32: 3.6,
+  CD4000: 20,
+  CD4511: 20,
   ANALOG: 32,
 };
 /**
  * Current one output pin can take before it's damaged (absolute maximum ratings). 74LS, the memories and
  * the 65C02 give no figure, so they get 100 mA, the top of a 74LS's short-circuit current: an LED straight
- * on one of their outputs is fine, as people often wire them.
+ * on one of their outputs is fine, as people often wire them. A CD4000's hold their own current, but past this it's
+ * from 10 V or more, and far more heat than the 100 mW it says they stand.
  */
 const MAX_OUT_AMPS: Record<Family, number> = {
   LS: 0.1,
@@ -342,6 +377,8 @@ const MAX_OUT_AMPS: Record<Family, number> = {
   C02: 0.1,
   RP2040: 0.05,
   ESP32: 0.04,
+  CD4000: 0.025,
+  CD4511: 0.025,
   // They hold their current themselves.
   ANALOG: Infinity,
 };
@@ -355,16 +392,41 @@ const IDLE_AMPS: Record<Family, number> = {
   C02: 0.004,
   RP2040: 0.025,
   ESP32: 0.05,
+  CD4000: 1e-6,
+  CD4511: 1e-6,
   ANALOG: 0.001,
 };
+const idleAmps = (model: ChipModel): number => model.idle ?? IDLE_AMPS[model.family];
 /** More events than this within a microsecond of circuit time means it's switching too fast to follow. */
 const ZENO_EVENTS = 20000;
 const noop = (): void => {};
+const NOTHING = new Float64Array(0);
 /** How close (as a fraction of the limit) a bench supply holds its current before it counts as at the limit. */
 const CC_TOLERANCE = 0.002;
+/**
+ * A bench supply that has a coil on it: its own resistance, what it takes back without its voltage rising, and the diode
+ * across it that a real one has, which a coil's current goes round by when the supply won't give as much.
+ */
+const [SUPPLY_OHMS, SUPPLY_TAKES] = [1e-3, 1000];
+const SUPPLY_DIODE = { vf: 0.7, ohms: 0.02 } as const;
 /** While a supply holds its current, how soon it looks again (seconds), and the longest it waits once steady. */
 const CC_RECHECK = 1e-4;
 const CC_RECHECK_MAX = 0.05;
+
+/**
+ * What goes on at some legs just now: puts the amps each gives the holes it's in on to `into`, or takes off what it
+ * draws from them, by the number of the place it's in.
+ */
+export type Legs = (into: Float64Array) => void;
+
+/** `amps` drawn at one place and given back at another; a place that's -1 isn't counted. */
+const flows =
+  (from: number, to: number, amps: () => number): Legs =>
+  (into) => {
+    const i = amps();
+    if (from >= 0) into[from] -= i;
+    if (to >= 0) into[to] += i;
+  };
 
 export interface LedReading {
   current: number;
@@ -392,6 +454,10 @@ export interface Problem {
   wireId?: Id;
 }
 
+/** Whether a problem is one that harms a part or holds the whole supply down, rather than something left to do. */
+export const harms = (p: Problem, live: boolean): boolean =>
+  !p.hint && (p.keep !== undefined || (!live && p.partId !== undefined));
+
 export interface SupplyReading {
   volts: number;
   amps: number;
@@ -406,6 +472,8 @@ interface SupplyRun {
   volts: number;
   /** Which of its terminals nothing else holds, so it can move to keep to the current limit; null for neither. */
   free: 'plus' | 'minus' | null;
+  /** With a coil on it, what gives its voltage in the network (see `giveFreely`); -1 for one that's simply held at it. */
+  amp: number;
   shorted: boolean;
 }
 
@@ -434,9 +502,10 @@ export interface McuReading {
   serial: string;
   /** How far its sketch is through its job, 0–1, if it has one. */
   progress?: number;
-  /** The L LED (pin 13) and the TX LED; a Pico's LED (GP25). */
+  /** The L LED (pin 13), and the TX and RX ones; a Pico's LED (GP25). */
   led: boolean;
   tx: boolean;
+  rx: boolean;
   /** The last error its program reported, at a line of its code. */
   error?: { line: number; text: string } | null;
   /** Why it isn't running, or ''. */
@@ -462,6 +531,8 @@ export interface SimResult {
   chips: Map<Id, ChipReading>;
   /** Voltage across each capacitor, first leg minus second (+ minus − on an electrolytic). */
   capacitors: Map<Id, number>;
+  /** Current through each inductor, amps from its first leg to its second. */
+  inductors: Map<Id, number>;
   transistors: Map<Id, TransistorReading>;
   /** Bench supplies with something wired to them. */
   supplies: Map<Id, SupplyReading>;
@@ -546,11 +617,15 @@ class ChipRun implements ChipIO {
           ? network.addValve(nets[a], nets[b])
           : network.addBranch(nets[a], nets[b], 0),
     );
+    for (const k of model.counts ?? []) if (this.joins[k] >= 0) network.tally(this.joins[k]);
     const spec = model.amplifiers;
-    this.amplifiers = (spec?.units ?? []).map(({ plus, minus, out }) => ({
-      index: network.addAmp(nets[plus], nets[minus], nets[out], spec!.gain, 1 / spec!.ohms, spec!),
-      bias: [nets[plus], nets[minus]].map((n) => network.addSlot(n)),
-    }));
+    this.amplifiers = (spec?.units ?? []).map((unit) => {
+      const { plus, minus, out, gain, ohms, bandwidth, slew } = { ...spec!, ...unit };
+      return {
+        index: network.addAmp(nets[plus], nets[minus], nets[out], gain, 1 / ohms, { bandwidth, slew }),
+        bias: [nets[plus], nets[minus]].map((n) => network.addSlot(n)),
+      };
+    });
     const size = nets.length;
     this.drives = new Int8Array(size).fill(-1);
     this.levels = new Uint8Array(size);
@@ -640,6 +715,14 @@ class ChipRun implements ChipIO {
     return this.oneWay.has(k) ? this.network.diodeCurrent(this.joins[k]) : this.network.branchCurrent(this.joins[k]);
   }
 
+  carried(k: number): number {
+    return this.network.chargeThrough(this.joins[k]);
+  }
+
+  swing(k: number, over?: boolean): { low: number; high: number } {
+    return this.network.swing(this.joins[k], over);
+  }
+
   gives(k: number): number {
     return this.network.ampCurrent(this.amplifiers[k].index, this.network.steady);
   }
@@ -649,8 +732,8 @@ class ChipRun implements ChipIO {
     const spec = this.model.amplifiers;
     if (!spec) return;
     const { gnd, vcc } = this;
-    const { high, low, mid, source, sink } = spec.limits(vcc);
-    for (const { index, bias } of this.amplifiers) {
+    for (const [k, { index, bias }] of this.amplifiers.entries()) {
+      const { high, low, mid, source, sink } = (spec.units[k].limits ?? spec.limits)(vcc);
       this.network.setAmp(index, on ? { high: gnd + high, low: gnd + low, mid: gnd + mid, source, sink } : null);
       for (const slot of bias) this.network.setSlot(slot, on ? spec.bias / vcc : 0, gnd + vcc);
     }
@@ -673,6 +756,43 @@ class ChipRun implements ChipIO {
 
   pressed(control: string): boolean {
     return this.held(control);
+  }
+
+  /** Its first diode in the network, the ones its model lists following on from there. */
+  firstDiode = 0;
+
+  /**
+   * What its pins give and draw, `at` saying where each is (-1 for none). What its outputs give comes in at its supply
+   * and what they take goes out at its ground, with what it uses itself. `draw`: the branch that stands for all it
+   * takes, where it's on a supply that nothing holds.
+   */
+  *legs(at: (pin: number) => number, draw: number): Generator<Legs> {
+    const { model, network: net } = this;
+    for (const [k, [a, b]] of (model.joins ?? []).entries()) yield flows(at(a), at(b), () => this.amps(k));
+    for (const [k, { anode, cathode }] of [...(model.diodes ?? []), ...(model.leds ?? [])].entries())
+      yield flows(at(anode), at(cathode), () => net.diodeCurrent(this.firstDiode + k));
+    if (model.passive) return;
+    const slots = [...this.slots].flatMap((slot, pin) => (slot < 0 ? [] : [{ slot, to: at(pin) }]));
+    const outs = this.amplifiers.map(({ index }, k) => ({ index, to: at(model.amplifiers!.units[k].out) }));
+    for (const [k, { bias }] of this.amplifiers.entries()) {
+      const { plus, minus } = model.amplifiers!.units[k];
+      slots.push({ slot: bias[0], to: at(plus) }, { slot: bias[1], to: at(minus) });
+    }
+    const [vcc, gnd] = [at(model.vcc), at(model.gnd)];
+    yield (into) => {
+      if (!this.powered) return;
+      let [given, taken] = [0, 0];
+      const goes = (i: number, to: number): void => {
+        if (to >= 0) into[to] += i;
+        if (i > 0) given += i;
+        else taken -= i;
+      };
+      for (const { slot, to } of slots) goes(net.slotCurrent(slot), to);
+      for (const { index, to } of outs) goes(net.ampCurrent(index), to);
+      const own = draw < 0 ? idleAmps(model) : Math.max(0, net.branchCurrent(draw) - given);
+      if (vcc >= 0) into[vcc] -= given + own;
+      if (gnd >= 0) into[gnd] += taken + own;
+    };
   }
 
   wrote(): void {
@@ -701,10 +821,11 @@ interface Light {
 }
 
 /** Where a part keeps what its memory holds with the power off. */
-/** How a part that's a chip behaves: a DIP's, or a Nano's, which is a board with a chip on it. */
+/** How a part that's a chip behaves: a DIP's, or an Arduino's, which is a board with a chip on it. */
 /** Boards and modules with a chip on them, by kind. */
 const BOARD_MODELS: Partial<Record<PartDef['kind'], ChipModel>> = {
   nano: NANO_MODEL,
+  uno: UNO_MODEL,
   pico: PICO_MODEL,
   esp32: ESP32_MODEL,
   tft: TFT_MODEL,
@@ -731,7 +852,7 @@ export function electricalKey(doc: CircuitDoc): string {
     ),
     (doc.supplies ?? []).map((s) => [s.id, s.volts, s.limit, !!s.off]),
     (doc.meters ?? []).map((m) => m.id),
-    (doc.scopes ?? []).map((s) => s.id),
+    (doc.scopes ?? []).map((s) => [s.id, s.channels]),
     (doc.generators ?? []).map((g) => [
       ...[g.id, g.wave, g.hz, g.volts, g.offset, !!g.off],
       ...(isSound(g.wave) ? [g.speed, g.wave === 'file' && soundKey(g.sound)] : []),
@@ -747,6 +868,8 @@ export class Simulator {
   private conn: Connectivity | null = null;
   private netIndex = new Map<number, number>();
   private fixed = new Map<number, number>();
+  /** Those nets, and the ones batteries feed, with about what they're at: what counts as a supply to the parts on it. */
+  private rails = new Map<number, number>();
   private live = false;
   private chips: ChipRun[] = [];
   /** Chips that do things by themselves over time (microcontrollers). */
@@ -777,12 +900,16 @@ export class Simulator {
   /** Buttons that bounce: whether each is down, and when its contacts have yet to change before they stay so. */
   private contacts = new Map<Id, { down: boolean; edges: number[]; branch: number }>();
   private caps: { id: Id; index: number; polarised: boolean }[] = [];
+  /** Inductors: `ohms` in the wire, and `loose` in what else there is across it. */
+  private coils: { id: Id; index: number; ohms: number; loose: number }[] = [];
   private transistors: { id: Id; def: TransistorDef; index: number }[] = [];
   private staticProblems: Problem[] = [];
-  private resistors: { id: Id; a: number; b: number; ohms: number }[] = [];
+  private resistors: { id: Id; a: number; b: number; ohms: number; watts: number }[] = [];
   private crystals: { a: number; b: number; hz: number }[] = [];
   /** Whether everything is to go by on its wires, for looking at it a moment at a time. */
   private close = false;
+  /** Unos that run from VIN though their USB is in: here they're as good as unplugged. */
+  private byVin: ReadonlySet<Id> = new Set();
   /** Power pins of boards that give only so much, and since when each has given more. */
   private feeds: { partId: Id; net: number; name: string; amps: number }[] = [];
   private overSince = new Map<number, number>();
@@ -796,6 +923,12 @@ export class Simulator {
    * `shorted`: its leads are joined.
    */
   private supplies: SupplyRun[] = [];
+  /** What gives it power, while it's on. */
+  private sources: readonly Source[] = [];
+  /** For each part, where the conductances and diodes it's made of start in the network. */
+  private starts: (Network['counts'] | undefined)[] = [];
+  /** The jacks of meters that let current through to COM, and the branch each does it by. */
+  private jacks: { id: Id; hole: string; branch: number }[] = [];
   /** Signal generators in use: where each puts its wave, what its GND is at, and until when the wave goes on as it is. */
   private generators: { doc: GeneratorDoc; drive: number; ground: number; until: number }[] = [];
   /** When a supply holding its current looks again, and how long it waits between looks. */
@@ -807,6 +940,8 @@ export class Simulator {
   /** Chip state carried across edits while the power stays on, like a live breadboard. */
   private memory = new Map<Id, Remembered>();
   private capVolts = new Map<Id, number>();
+  /** What each inductor passes, kept while the circuit is put together again: that can't stop at once. */
+  private coilAmps = new Map<Id, number>();
   /** EEPROM contents, kept through power cycles, and the document text they were last in step with. */
   private nvram = new Map<Id, { bytes: Uint8Array; source: string | undefined }>();
   private written = new Set<Id>();
@@ -819,6 +954,8 @@ export class Simulator {
   private edgeLevel = new Int8Array(0);
   /** Nets that a chip says the edges of itself: see `noteTold`. */
   private told = new Uint8Array(0);
+  /** And those whose edges are added so many at a time, what's on them having been handed over. */
+  private tallied = new Uint8Array(0);
   /** The lowest it has been since it last went low, or the highest since it last went high. */
   private edgePeak = new Float64Array(0);
   private rises = new Float64Array(0);
@@ -848,7 +985,8 @@ export class Simulator {
     for (const board of boards) if (!this.chips.some((c) => c.state?.board === board)) board.close();
   }
 
-  private build(doc: CircuitDoc, conn: Connectivity, pressed: ReadonlySet<Id>, on?: boolean): void {
+  private build(given: CircuitDoc, conn: Connectivity, pressed: ReadonlySet<Id>, on?: boolean): void {
+    let doc = given;
     this.keepState();
     this.pressed = pressed;
     this.kept.clear();
@@ -863,7 +1001,11 @@ export class Simulator {
     };
     const partNets = doc.parts.map((p) => p.pins.map(netOf));
     const users = (this.users = new Int32Array(netIndex.size + 1));
-    for (const nets of partNets) for (const n of nets) if (n >= 0) users[n]++;
+    doc.parts.forEach(({ def }, k) => {
+      partNets[k].forEach((n, i) => {
+        if (n >= 0 && !isPinAgain(def, i)) users[n]++;
+      });
+    });
     // A supply's, a meter's or a generator's lead counts too.
     for (const id of [...(doc.supplies ?? []), ...(doc.meters ?? []), ...(doc.generators ?? [])].map((x) => x.id))
       for (const hole of ['+', '-', 'COM', 'V', 'mA', 'A', 'OUT', 'GND']) {
@@ -874,15 +1016,24 @@ export class Simulator {
     const problems: Problem[] = [];
     const runs = (part: PartDoc): boolean =>
       PARTS[part.def]?.kind === 'power' ? !!(on ?? (part.state ?? 0) & 1) : on !== false;
-    // A Nano and a Pico are powered over USB whenever the simulation runs, and their pins power the board.
-    const sources = sourcesOf(doc, conn, runs).filter(
-      (s) => (s.kind !== 'supply' && s.kind !== 'generator') || on !== false,
-    );
+    // A microcontroller's board is powered over USB whenever the simulation runs, and its pins power the rest.
+    const powered = (): Source[] =>
+      sourcesOf(doc, conn, runs).filter((s) => (s.kind !== 'supply' && s.kind !== 'generator') || on !== false);
+    let sources = powered();
+    const byVin = (this.byVin = offUsb(doc, conn, sources));
+    if (byVin.size) {
+      doc = { ...doc, parts: doc.parts.map((p) => (byVin.has(p.id) ? { ...p, unplugged: true } : p)) };
+      sources = powered();
+    }
     const levels = levelsOf(sources, doc, conn);
     const fixed = new Map([...levels.volts].map(([root, volts]) => [netIndex.get(root)!, volts]));
+    this.rails = new Map([...levels.near].map(([root, volts]) => [netIndex.get(root)!, volts]));
     const before = this.supplies;
     this.supplies = [];
     this.generators = [];
+    this.starts = [];
+    this.jacks = [];
+    this.sources = levels.clash ? [] : sources;
     if (levels.clash) {
       problems.push({ partId: levels.clash.id, message: shortOf(levels.clash, doc) });
       fixed.clear();
@@ -890,7 +1041,8 @@ export class Simulator {
       // How many sources' terminals are on each net: one by itself is free to move.
       const ends = new Map<number, number>();
       for (const s of sources)
-        for (const n of new Set(s.holds.map(({ at }) => netOf(at)))) ends.set(n, (ends.get(n) ?? 0) + 1);
+        if (s.kind !== 'battery')
+          for (const n of new Set(s.holds.map(({ at }) => netOf(at)))) ends.set(n, (ends.get(n) ?? 0) + 1);
       for (const supply of doc.supplies ?? []) {
         const source = sources.find((s) => s.id === supply.id);
         if (!source) continue;
@@ -902,6 +1054,7 @@ export class Simulator {
           minus,
           volts: joined ? 0 : supply.volts,
           free: joined ? null : ends.get(plus) === 1 ? 'plus' : ends.get(minus) === 1 ? 'minus' : null,
+          amp: -1,
           shorted: joined,
         });
       }
@@ -917,6 +1070,7 @@ export class Simulator {
     this.speakers = [];
     this.lights = [];
     this.caps = [];
+    this.coils = [];
     this.transistors = [];
     this.resistors = [];
     this.crystals = [];
@@ -932,12 +1086,29 @@ export class Simulator {
       this.net = null;
       this.memory.clear();
       this.capVolts.clear();
+      this.coilAmps.clear();
       this.resetWindow();
       this.resetEdges(0);
       return;
     }
 
-    const net = (this.net = new Network(netIndex.size, fixed));
+    let inside = netIndex.size;
+    // What's in an Uno's barrel jack is a net of its own, behind the diode there.
+    const jacks = new Map<Id, number>();
+    doc.parts.forEach((part, k) => {
+      if (!part.jack || !sources.some((s) => s.id === part.id)) return;
+      const ground = fixed.get(partNets[k][UNO_MODEL.gnd - 1]) ?? 0;
+      jacks.set(part.id, inside);
+      fixed.set(inside++, ground + part.jack);
+    });
+    // Each inductor has one inside it, between its winding and that wire's resistance, and a few chips have some.
+    const insides = (model: ChipModel): number[] => Array.from({ length: model.within ?? 0 }, () => inside++);
+    const count = doc.parts.reduce(
+      (sum, p) => sum + (PARTS[p.def]?.kind === 'inductor' ? 1 : (modelOf(p)?.within ?? 0)),
+      inside,
+    );
+    const net = (this.net = new Network(count, fixed));
+    for (const root of levels.loose) net.setSlot(net.addSlot(netIndex.get(root)!, true), G_LOOSE, 0);
     for (const g of doc.generators ?? []) {
       const at = netOf({ board: g.id, hole: 'OUT' });
       // On something that's held where it is, it can't move it.
@@ -953,7 +1124,6 @@ export class Simulator {
       if (!s.free || !(was < s.volts)) continue;
       this.giveVolts(s, was);
     }
-    const count = netIndex.size;
     const contacts: typeof this.contacts = new Map();
     this.resetEdges(count);
     this.readers = Array.from({ length: count }, () => []);
@@ -962,11 +1132,12 @@ export class Simulator {
       const def = PARTS[part.def];
       const nets = partNets[k];
       if (!def || nets.some((n) => n < 0)) return;
+      this.starts[k] = net.counts;
       const feed = (pin: number, name: string, amps: number): void =>
         void this.feeds.push({ partId: part.id, net: nets[pin - 1], name, amps });
       switch (def.kind) {
         case 'resistor':
-          this.resistors.push({ id: part.id, a: nets[0], b: nets[1], ohms: part.value ?? 470 });
+          this.resistors.push({ id: part.id, a: nets[0], b: nets[1], ohms: part.value ?? 470, watts: def.watts });
           addPassive(net, part, def, nets, pressed);
           break;
         case 'power':
@@ -983,6 +1154,16 @@ export class Simulator {
             polarised: def.style === 'electrolytic',
           });
           break;
+        case 'inductor': {
+          const henries = part.value ?? 10e-3;
+          const [a, b, within] = [nets[0], nets[1], inside++];
+          const ohms = windingOhms(henries);
+          const index = net.addCoil(a, within, henries, this.coilAmps.get(part.id) ?? 0);
+          net.addBranch(within, b, 1 / ohms);
+          net.addBranch(a, within, 1 / looseOhms(henries));
+          this.coils.push({ id: part.id, index, ohms, loose: looseOhms(henries) });
+          break;
+        }
         case 'button': {
           addPassive(net, part, def, nets, pressed);
           if (!bounces(part)) break;
@@ -1000,10 +1181,11 @@ export class Simulator {
         }
         case 'dip': {
           const model = CHIP_MODELS[def.id];
-          if (model) this.addChip(part, model, nets);
+          if (model) this.addChip(part, model, [...nets, ...insides(model)]);
           break;
         }
         case 'nano':
+        case 'uno':
         case 'pico':
         case 'esp32': {
           const board = BOARDS[def.kind];
@@ -1011,6 +1193,14 @@ export class Simulator {
           else {
             feed(board.v5, `the ${board.name}’s ${pinOf(board, board.v5)} pin`, RAIL_AMPS.usb);
             feed(board.v3, `the ${board.name}’s ${pinOf(board, board.v3)} pin`, board.amps3);
+          }
+          const jack = jacks.get(part.id);
+          if (jack !== undefined) {
+            const vin = nets[board.feed.pin - 1];
+            net.addDiode(jack, vin, JACK_DIODE.vf, 1 / JACK_DIODE.ohms);
+            // On USB, its regulators do nothing but take a little.
+            if (!part.unplugged) net.addBranch(vin, nets[board.gnd[0] - 1], 1 / JACK_DIODE.idle);
+            this.feeds.push({ partId: part.id, net: jack, name: `the ${board.name}’s barrel jack`, amps: JACK_AMPS });
           }
           this.addChip(part, BOARD_MODELS[def.kind]!, nets);
           break;
@@ -1022,7 +1212,7 @@ export class Simulator {
           const model = MODULE_MODELS[def.id];
           if (def.id === 'crystal') this.crystals.push({ a: nets[0], b: nets[1], hz: speedOf(part) });
           if (def.id === 'usb-serial') feed(USB_SERIAL_PIN.vcc, 'the serial adapter’s VCC pin', RAIL_AMPS.usb);
-          if (model) this.addChip(part, model, nets);
+          if (model) this.addChip(part, model, [...nets, ...insides(model)]);
           break;
         }
         case 'lcd': {
@@ -1054,18 +1244,28 @@ export class Simulator {
     });
     this.contacts = contacts;
     this.chatter();
-    // Each meter's current jacks are joined to COM through its shunts, whatever its dial says.
+    // Each meter's current jacks are joined to COM through its shunts, whatever its dial says, and its V jack lets a
+    // little through.
     for (const meter of doc.meters ?? []) {
       const com = netOf({ board: meter.id, hole: 'COM' });
+      const volts = netOf({ board: meter.id, hole: 'V' });
+      const jack = (hole: string): void => void this.jacks.push({ id: meter.id, hole, branch: net.counts.branches });
+      if (com >= 0 && volts >= 0 && volts !== com) {
+        jack('V');
+        net.addLoad(volts, com, 1 / METER_OHMS);
+      }
       for (const [hole, ohms] of [
         ['mA', SHUNT_MA],
         ['A', SHUNT_A],
       ] as const) {
         const n = netOf({ board: meter.id, hole });
-        if (com >= 0 && n >= 0 && n !== com) net.addBranch(n, com, 1 / ohms);
+        if (com < 0 || n < 0 || n === com) continue;
+        jack(hole);
+        net.addBranch(n, com, 1 / ohms);
       }
     }
 
+    this.giveFreely();
     this.partNets = partNets;
     this.doc = doc;
     this.linkBuses();
@@ -1080,6 +1280,135 @@ export class Simulator {
     net.predict(this.time, this.thresholdsOf);
     this.resetWindow();
     this.watcher?.();
+  }
+
+  /** What the circuit is made of that `legs` goes by, or null with no power. */
+  get wired(): { doc: CircuitDoc; conn: Connectivity; sources: readonly Source[]; rails: Iterable<number> } | null {
+    if (!this.net || !this.doc || !this.conn) return null;
+    // One with its leads joined gives what it's set to, which is known; the rest give whatever they're asked for.
+    const shorted = new Set(this.supplies.flatMap((s) => (s.shorted ? [s.doc.id] : [])));
+    const sources = this.sources.filter(
+      ({ id, kind }) => kind !== 'battery' && kind !== 'generator' && !shorted.has(id),
+    );
+    return { doc: this.doc, conn: this.conn, sources, rails: this.rails.values() };
+  }
+
+  /**
+   * What every leg in the circuit gives and draws, to be asked at any moment till it's rebuilt. `at` gives the place
+   * each is in, for a hole and what's plugged in to it, or -1 for one that needn't be counted. All of it but what
+   * `wired.sources` give, which is whatever's left over.
+   */
+  legs(at: (hole: HoleRef, of: Id) => number): Legs[] {
+    const { net, doc } = this;
+    if (!net || !doc) return [];
+    const out: Legs[] = [];
+    const chips = new Map<Id, ChipRun[]>();
+    for (const chip of this.chips) {
+      const id = this.boardOf.get(chip.part.id) ?? chip.part.id;
+      chips.set(id, [...(chips.get(id) ?? []), chip]);
+    }
+    const drawn = new Map(this.draws.map(({ chip, branch }) => [chip, branch]));
+    const byId = <T extends { id: Id }>(list: readonly T[]): Map<Id, T> => new Map(list.map((x) => [x.id, x]));
+    const [transistors, caps, lights] = [byId(this.transistors), byId(this.caps), byId(this.lights)] as const;
+    doc.parts.forEach((part, k) => {
+      const def = PARTS[part.def];
+      const start = this.starts[k];
+      if (!def || !start) return;
+      const pin = (n: number): number => (n > 0 && n <= part.pins.length ? at(part.pins[n - 1], part.id) : -1);
+      const branch = (a: number, b: number, i: number): void =>
+        void out.push(flows(pin(a), pin(b), () => net.branchCurrent(i)));
+      for (const chip of chips.get(part.id) ?? []) out.push(...chip.legs(pin, drawn.get(chip) ?? -1));
+      switch (def.kind) {
+        case 'transistor': {
+          const { index } = transistors.get(part.id)!;
+          const [emitter, base, collector] = ebc(def, [1, 2, 3]).map(pin);
+          out.push((into) => {
+            const i = net.transistorCurrents(index);
+            const way = def.pnp ? -1 : 1;
+            if (base >= 0) into[base] -= way * i.base;
+            if (collector >= 0) into[collector] -= way * i.collector;
+            if (emitter >= 0) into[emitter] += way * (i.base + i.collector);
+          });
+          break;
+        }
+        case 'capacitor': {
+          const { index } = caps.get(part.id)!;
+          out.push(flows(pin(1), pin(2), () => net.capacitorCurrent(index)));
+          break;
+        }
+        case 'inductor':
+          // All of it goes through the wire it's wound of, the first branch of its two.
+          branch(1, 2, start.branches);
+          break;
+        case 'nano':
+        case 'pico':
+        case 'esp32':
+          // Without its USB, its grounds are joined on the board.
+          if (part.unplugged) {
+            const [first, ...rest] = BOARDS[def.kind].gnd;
+            rest.forEach((n, i) => branch(first, n, start.branches + i));
+          }
+          break;
+        case 'lcd':
+        case 'tft': {
+          const { anode, cathode } =
+            def.kind === 'lcd' ? LCD_BACKLIGHT : { anode: TFT_PINS.led, cathode: TFT_PINS.gnd };
+          const { diode } = lights.get(part.id)!;
+          out.push(flows(pin(anode), pin(cathode), () => net.diodeCurrent(diode)));
+          break;
+        }
+        case 'dip':
+        case 'module':
+        case 'amp':
+        case 'power':
+          break;
+        default: {
+          // Made again on nothing but its own pins, to see which of them each thing in it runs between.
+          const own = new Network(part.pins.length, new Map());
+          const nets = part.pins.map((_, i) => i);
+          addPassive(own, part, def, nets, this.pressed);
+          const { branches, diodes } = own.counts;
+          for (let i = 0; i < branches; i++) {
+            const [a, b] = own.branchEnds(i);
+            branch(a + 1, b + 1, start.branches + i);
+          }
+          for (let i = 0; i < diodes; i++) {
+            const [a, b] = own.diodeEnds(i);
+            out.push(flows(pin(a + 1), pin(b + 1), () => net.diodeCurrent(start.diodes + i)));
+          }
+          const contact = this.contacts.get(part.id);
+          if (contact) {
+            const [[a], [c]] = buttonPairs(part.pins);
+            branch(a + 1, c + 1, contact.branch);
+          }
+        }
+      }
+    });
+    for (const { id, hole, branch } of this.jacks)
+      out.push(flows(at({ board: id, hole }, id), at({ board: id, hole: 'COM' }, id), () => net.branchCurrent(branch)));
+    for (const { doc: g, drive } of this.generators)
+      out.push(
+        flows(at({ board: g.id, hole: 'GND' }, g.id), at({ board: g.id, hole: 'OUT' }, g.id), () =>
+          net.driveCurrent(drive, this.readAt),
+        ),
+      );
+    for (const s of this.supplies) {
+      const { id, limit } = s.doc;
+      if (s.shorted) out.push(flows(at({ board: id, hole: '-' }, id), at({ board: id, hole: '+' }, id), () => limit));
+    }
+    return out;
+  }
+
+  private readAt = 0;
+
+  /**
+   * Every net's voltage at time `t`, now or, from `between`, before what's next to switch does: the list itself, which
+   * goes on changing. What `legs` say is as of then too.
+   */
+  readAll(t = this.time): Float64Array {
+    this.readAt = t;
+    this.net?.advanceTo(t);
+    return this.net?.volts ?? NOTHING;
   }
 
   /** Holes someone is watching (a probe, a scope's leads): the nets they're on show every edge. */
@@ -1254,7 +1583,7 @@ export class Simulator {
   /** Whether anything changes as time goes by: something charging, or something about to switch. */
   get active(): boolean {
     const net = this.net;
-    return !!net && (net.nextEvent() < Infinity || this.nextWake() < Infinity || net.settleTime() > this.time);
+    return !!net && (net.nextEvent() < Infinity || this.nextWake() < this.time + SOON || net.settleTime() > this.time);
   }
 
   /** When the next thing is due to happen on its own (Infinity if nothing is). */
@@ -1337,6 +1666,11 @@ export class Simulator {
     return board instanceof Esp32Run ? board.web : null;
   }
 
+  /** Whether a chip or a board is getting power. */
+  isPowered(id: Id): boolean {
+    return !!this.net && !!this.chips.find((c) => c.part.id === id)?.powered;
+  }
+
   /** Ends a frame: lights show how bright they were on average since the last one. */
   frame(): void {
     const net = this.net;
@@ -1364,6 +1698,7 @@ export class Simulator {
     const segments = new Map<Id, LedReading[]>();
     const chips = new Map<Id, ChipReading>();
     const capacitors = new Map<Id, number>();
+    const inductors = new Map<Id, number>();
     const transistors = new Map<Id, TransistorReading>();
     const supplies = new Map<Id, SupplyReading>();
     const mcus = new Map<Id, McuReading>();
@@ -1424,10 +1759,10 @@ export class Simulator {
       }
       for (const r of this.resistors) {
         const watts = (net.steady[r.a] - net.steady[r.b]) ** 2 / r.ohms;
-        if (this.staysHot(r.id, watts > RESISTOR_WATTS))
+        if (this.staysHot(r.id, watts > RESISTOR_STANDS * r.watts))
           problems.push({
             partId: r.id,
-            message: `Too hot: ${watts.toFixed(1)} W in a resistor made for ¼ W.`,
+            message: `Too hot: ${watts.toFixed(1)} W in a resistor made for ${formatWatts(r.watts)}.`,
             keep: watts,
           });
       }
@@ -1438,6 +1773,22 @@ export class Simulator {
         if (c.polarised && v < -REVERSE_LIMIT) {
           problems.push({ partId: c.id, message: `Reversed: − is ${(-v).toFixed(1)} V above +.`, keep: -v });
         }
+      }
+      for (const { id, index, ohms, loose } of this.coils) {
+        const amps = net.coilAmps(index);
+        inductors.set(id, amps);
+        const watts = amps ** 2 * ohms;
+        if (this.staysHot(id, watts > COIL_WATTS))
+          problems.push({ partId: id, message: `Too hot: ${watts.toFixed(1)} W in its thin wire.`, keep: watts });
+        // With nowhere else to go its current makes whatever voltage it takes. A coil that rings with a capacitor
+        // has high ones too, but far less for the current in it.
+        const peak = net.coilPeak(index);
+        if (peak.volts > KICK_VOLTS && peak.volts > 0.3 * loose * peak.amps)
+          problems.push({
+            partId: id,
+            message: `Its current was cut off: that made ${kick(peak.volts)} V. Put a diode across it, stripe to +.`,
+            keep: peak.volts,
+          });
       }
       for (const chip of this.chips)
         if (!this.boardOf.has(chip.part.id)) chips.set(chip.part.id, { powered: chip.powered, problems: [] });
@@ -1455,7 +1806,7 @@ export class Simulator {
       // Some boards' pins aren't 5 V tolerant. Only a real voltage counts: a pin joined to nothing has none.
       for (const chip of this.chips) {
         const board = boardOf(PARTS[chip.part.def]);
-        if (!chip.powered || !board?.most || chip.model === NANO_MODEL) continue;
+        if (!chip.powered || !board?.most) continue;
         let worst = { pin: 0, volts: board.most };
         for (const [i, name] of board.pins.entries()) {
           if (!board.io.test(name) && !board.reset?.test(name)) continue;
@@ -1471,33 +1822,41 @@ export class Simulator {
           });
       }
       for (const s of this.supplies) {
+        const held = s.amp >= 0 && net.ampAtLimit(s.amp);
+        const volts = held ? Math.max(0, net.volts[s.plus] - net.volts[s.minus]) : s.volts;
         const reading = {
-          volts: s.volts,
+          volts,
           amps: s.shorted ? s.doc.limit : this.givenBy(s),
-          cc: s.shorted || s.volts < s.doc.volts - 1e-3,
+          cc: s.shorted || held || volts < s.doc.volts - 1e-3,
         };
         supplies.set(s.doc.id, reading);
         // Not harm, but it's why the circuit gets less than the supply is set to. Not while a big capacitor
-        // charging is all that holds it there: that's over in a moment.
-        if (s.shorted || (reading.cc && this.givenBy(s, true) >= s.doc.limit * (1 - CC_TOLERANCE)))
+        // charging is all that holds it there: that's over in a moment. With a coil about there's no telling
+        // where it's heading, so while anything moves it has to have lasted.
+        const full = reading.cc && this.givenBy(s, true) >= s.doc.limit * (1 - CC_TOLERANCE);
+        const moves = held && net.rateAt(s.free === 'minus' ? s.minus : s.plus, this.time) > 0;
+        const lasts = this.staysHot(s.doc.id, full && moves);
+        if (s.shorted || (full && (lasts || !moves)))
           problems.push({
             partId: s.doc.id,
             message: s.shorted
               ? 'At its current limit: + and − are joined.'
-              : `At its current limit: giving ${s.volts.toFixed(1)} V of the ${s.doc.volts} V set.`,
-            keep: s.doc.volts - s.volts,
+              : `At its current limit: giving ${volts.toFixed(1)} V of the ${s.doc.volts} V set.`,
+            keep: s.doc.volts - volts,
           });
       }
       for (const chip of this.clocked) {
         const { board } = chip.state ?? {};
         const run = chip.state?.run ?? chip.state?.avr;
         if (!chip.powered || !(run || board)) continue;
+        const cable = !chip.part.unplugged || this.byVin.has(chip.part.id);
         const reading: McuReading = board
           ? {
               serial: board.serial,
               progress: board.progress,
               led: board.led,
               tx: false,
+              rx: false,
               error: board.error,
               fault: board.fault,
               unheld: board.unheld,
@@ -1506,13 +1865,15 @@ export class Simulator {
           : {
               serial: run!.serial,
               progress: run!.progress,
-              led: chip.volts(NANO_LED_HEADER) > 2.5,
-              tx: run!.txUntil > this.time,
+              led: chip.volts(chip.model.lamp!) > 2.5,
+              // Its USB chip lights these for what goes to the computer and what comes from it.
+              tx: cable && run!.txUntil > this.time,
+              rx: cable && (run!.rxUntil ?? 0) > this.time,
               unheld: run!.open.pins,
               pulled: chip.model.outputs.filter((pin) => chip.pullups[pin] && chip.drives[pin] < 0),
             };
         mcus.set(chip.part.id, reading);
-        this.mcuLast.set(chip.part.id, { ...reading, led: false, tx: false });
+        this.mcuLast.set(chip.part.id, { ...reading, led: false, tx: false, rx: false });
       }
       for (const chip of this.chips) {
         if (!chip.powered) continue;
@@ -1523,8 +1884,9 @@ export class Simulator {
         const board = this.boardOf.get(chip.part.id);
         if (!board) modules.set(chip.part.id, module);
         const { heat, ...trouble } = module.trouble?.() ?? { message: '' };
-        if (trouble.message && (this.staysHot(chip.part.id, !!heat) || !heat))
-          problems.push({ partId: board ?? chip.part.id, ...trouble });
+        // Asked every time, so that what has gone away starts again from nothing when it comes back.
+        const lasts = this.staysHot(chip.part.id, !!heat);
+        if (trouble.message && (lasts || !heat)) problems.push({ partId: board ?? chip.part.id, ...trouble });
       }
       for (const chip of this.chips) {
         const lcd = chip.model === LCD_MODEL && chip.powered ? chip.state?.lcd : undefined;
@@ -1544,12 +1906,23 @@ export class Simulator {
         if (!chip.powered) continue;
         const worst = this.outputAmps(chip, clashes);
         const limit = MAX_OUT_AMPS[chip.model.family];
-        if (worst.amps > limit)
-          problems.push({
-            partId: chip.part.id,
-            message: `Too much output current: ${(worst.amps * 1000).toFixed(0)} mA on pin ${worst.pin}, limit ${limit * 1000} mA.`,
-            keep: worst.amps,
-          });
+        if (!(worst.amps > limit)) {
+          const all = this.amounts(chip, clashes);
+          if (all)
+            problems.push({
+              partId: chip.part.id,
+              message: `Too much current through its pins together: ${(all.amps * 1000).toFixed(0)} mA ${all.of.level ? 'from' : 'into'} ${all.of.called}, limit ${all.of.amps * 1000} mA.`,
+              keep: all.amps,
+            });
+          continue;
+        }
+        const board = boardOf(PARTS[chip.part.def]);
+        const pin = board?.named ? pinOf(board, worst.pin) : `pin ${worst.pin}`;
+        problems.push({
+          partId: chip.part.id,
+          message: `Too much output current: ${(worst.amps * 1000).toFixed(0)} mA on ${pin}, limit ${limit * 1000} mA.`,
+          keep: worst.amps,
+        });
       }
       if (this.tooFast) problems.push({ message: 'Switching too fast to simulate.' });
       else if (this.oscillating) problems.push({ message: 'Doesn’t settle: a logic loop keeps flipping.' });
@@ -1570,6 +1943,7 @@ export class Simulator {
       segments,
       chips,
       capacitors,
+      inductors,
       transistors,
       supplies,
       mcus: net ? mcus : new Map(this.mcuLast),
@@ -1584,6 +1958,38 @@ export class Simulator {
   }
 
   /**
+   * What `regulate` does goes by how much less a circuit draws at a lower voltage. A coil draws the same whatever the
+   * voltage, and gets where that takes it by and by. So a supply with a coil on it isn't held at its voltage and moved:
+   * it's an amplifier that gives that much and no more than its limit of current, worked out with all that's on it.
+   */
+  private giveFreely(): void {
+    const net = this.net!;
+    for (let found = true; found;) {
+      found = false;
+      for (const s of this.supplies) {
+        const [at, other, way] = s.free === 'minus' ? [s.minus, s.plus, -1] : [s.plus, s.minus, 1];
+        if (!s.free || s.amp >= 0 || !net.leadsToCoil(at)) continue;
+        const level = net.volts[other] + way * s.doc.volts;
+        const [source, sink] = way > 0 ? [s.doc.limit, SUPPLY_TAKES] : [SUPPLY_TAKES, s.doc.limit];
+        s.volts = s.doc.volts;
+        s.amp = net.addAmp(other, other, at, 1, 1 / SUPPLY_OHMS);
+        net.setAmp(s.amp, { high: level, low: level, mid: level, source, sink });
+        net.addDiode(s.minus, s.plus, SUPPLY_DIODE.vf, 1 / SUPPLY_DIODE.ohms);
+        net.letGo(at);
+        this.fixed.delete(at);
+        for (const chip of this.chips) {
+          const [plus, minus] = [chip.nets[chip.model.vcc], chip.nets[chip.model.gnd]];
+          if (chip.model.passive || plus === minus || (plus !== at && minus !== at)) continue;
+          if (!this.draws.some((d) => d.chip === chip))
+            this.draws.push({ chip, branch: net.addBranch(plus, minus, 0), amps: 0 });
+        }
+        // Another that this one leads to has the coil on it as well now.
+        found = true;
+      }
+    }
+  }
+
+  /**
    * Each bench supply over its current limit lowers its voltage until the circuit draws just the limit,
    * and one holding its current raises it back towards the set voltage as the load allows. Tries are
    * solved without the chips reacting (a try far too low mustn't reset them); the chips then settle at
@@ -1595,7 +2001,7 @@ export class Simulator {
     let holding = false;
     let moved = false;
     for (const s of this.supplies) {
-      if (!s.free) continue;
+      if (!s.free || s.amp >= 0) continue;
       const set = s.doc.volts;
       const limit = s.doc.limit;
       const high = limit * (1 + CC_TOLERANCE);
@@ -1648,12 +2054,13 @@ export class Simulator {
 
   /** What a supply gives: what goes out of its +, or comes back to its − if its + has another source on it. */
   private givenBy(s: SupplyRun, settled = false): number {
-    if (s.free !== 'minus') return this.supplyCurrent(s.plus, settled);
     const net = this.net!;
+    if (s.amp >= 0) return Math.max(0, (s.free === 'minus' ? -1 : 1) * net.ampCurrent(s.amp));
+    if (s.free !== 'minus') return this.supplyCurrent(s.plus, settled);
     let amps = -net.outflow(s.minus, settled);
     for (const chip of this.chips) {
       if (!chip.powered || chip.model.passive || chip.nets[chip.model.gnd] !== s.minus) continue;
-      amps += IDLE_AMPS[chip.model.family];
+      amps += idleAmps(chip.model);
       for (const slot of chip.slots) if (slot >= 0) amps += Math.max(0, -net.slotCurrent(slot, settled));
       amps += chip.given(settled, -1);
     }
@@ -1665,15 +2072,30 @@ export class Simulator {
    * output charges takes a surge that does a chip no harm.
    */
   private outputAmps(chip: ChipRun, skip: ReadonlySet<number>): { pin: number; amps: number } {
-    const steady = this.net!.steady;
-    const { fam } = chip;
     let worst = { pin: 0, amps: 0 };
     for (let pin = 1; pin < chip.slots.length; pin++) {
-      const d = chip.drives[pin];
-      if (chip.slots[pin] < 0 || d < 0 || skip.has(chip.nets[pin])) continue;
-      const v = steady[chip.nets[pin]];
-      const amps = d ? (chip.gnd + fam.voh(chip.vcc) - v) / fam.roh : (v - chip.gnd - fam.vol) / fam.rol;
+      const amps = this.pinAmps(chip, pin, skip);
       if (amps > worst.amps) worst = { pin, amps };
+    }
+    return worst;
+  }
+
+  /** The current an output gives when it's high, or takes when it's low: less than nothing if it's pushed the other way. */
+  private pinAmps(chip: ChipRun, pin: number, skip: ReadonlySet<number>): number {
+    const { fam } = chip;
+    const d = chip.drives[pin];
+    if (chip.slots[pin] < 0 || d < 0 || skip.has(chip.nets[pin])) return 0;
+    const v = this.net!.steady[chip.nets[pin]];
+    return d ? (chip.gnd + fam.voh(chip.vcc) - v) / fam.roh(chip.vcc) : (v - chip.gnd - fam.vol) / fam.rol(chip.vcc);
+  }
+
+  /** Those of its outputs that give or take the most over what they may together, if any do. */
+  private amounts(chip: ChipRun, skip: ReadonlySet<number>): { of: Together; amps: number } | null {
+    let worst: { of: Together; amps: number } | null = null;
+    for (const of of chip.model.together ?? []) {
+      let amps = 0;
+      for (const pin of of.pins) if (chip.drives[pin] === of.level) amps += Math.max(0, this.pinAmps(chip, pin, skip));
+      if (amps > of.amps * Math.max(1, worst ? worst.amps / worst.of.amps : 0)) worst = { of, amps };
     }
     return worst;
   }
@@ -1711,12 +2133,7 @@ export class Simulator {
       const since = this.overSince.get(net) ?? this.time;
       this.overSince.set(net, since);
       if (!this.lasted(since)) continue;
-      const shown = now < 1 ? `${(now * 1000).toFixed(0)} mA` : `${now.toFixed(1)} A`;
-      problems.push({
-        partId,
-        message: `Too much current from ${name}: ${shown}, limit ${amps * 1000} mA.`,
-        keep: now,
-      });
+      problems.push({ partId, message: tooMuchFrom(name, now, amps), keep: now });
     }
   }
 
@@ -1729,7 +2146,7 @@ export class Simulator {
     let amps = net.outflow(plus, settled);
     for (const chip of this.chips) {
       if (!chip.powered || chip.model.passive || chip.nets[chip.model.vcc] !== plus) continue;
-      amps += IDLE_AMPS[chip.model.family];
+      amps += idleAmps(chip.model);
       for (const slot of chip.slots) if (slot >= 0) amps += Math.max(0, net.slotCurrent(slot, settled));
       amps += chip.given(settled);
     }
@@ -1803,6 +2220,7 @@ export class Simulator {
       (control) => pressed.has(`${part.id}:${control}`),
       (pin, other) => this.clockAt(chip.nets[pin], other === undefined ? -1 : chip.nets[other]),
     );
+    chip.firstDiode = net.counts.diodes;
     for (const { anode, cathode, vf, ohms } of model.diodes ?? [])
       if (chip.nets[anode] >= 0 && chip.nets[cathode] >= 0)
         net.addDiode(chip.nets[anode], chip.nets[cathode], vf, 1 / ohms);
@@ -1887,11 +2305,12 @@ export class Simulator {
         const r = wire && this.users[n] === 2 ? this.resistors.find(({ a, b }) => a === n || b === n) : undefined;
         return r ? (r.a === n ? r.b : r.a) : n;
       };
-      const other = (pin: number): { chip: ChipRun; pin: number } | null => {
+      const other = (pin: number, way: 'in' | 'out' = 'out'): { chip: ChipRun; pin: number } | null => {
         const n = net(pin);
         if (n < 0 || this.users[n] !== 2) return null;
         const there = at.get(n)?.find((m) => m.chip !== reader);
-        return there?.chip.model.taps && there.chip.model.outputs.includes(there.pin) ? there : null;
+        const has = there && (way === 'in' ? there.chip.model.inputs : there.chip.model.outputs).includes(there.pin);
+        return has && there.chip.model.taps ? there : null;
       };
       const clock = other(reads.clock);
       const data = other(reads.data);
@@ -1899,11 +2318,14 @@ export class Simulator {
       if (!clock || !data || data.chip !== clock.chip) continue;
       const mcu = clock.chip;
       if (reads.mode === 'i2s' && select?.chip !== mcu) continue;
+      const answer = reads.answer ? other(reads.answer, 'in') : null;
+      if (reads.answer && (!mcu.model.waits || answer?.chip !== mcu || select?.chip !== mcu)) continue;
       // A chip can follow four buses; a wire read by its pulses takes none of those places, and comes after them.
       const taps = mcu.links.filter((l) => l.mode !== 'wire').length;
       if (!wire && taps >= 4) continue;
       // A Pico's go too fast to follow at all; a Nano's can be, for someone who wants to see them, and any such wire.
-      const ends = [reader.nets[reads.clock], reader.nets[reads.data], net(reads.data)];
+      const ends = [reads.clock, reads.data, ...(reads.answer ? [reads.answer] : [])].map((pin) => reader.nets[pin]);
+      if (wire) ends.push(net(reads.data));
       if ((!mcu.model.rushes || wire) && ends.some((n) => watched.has(n))) continue;
       // What's high for one is only high for the other if they stand on the same ground.
       const [here, there] = [reader, mcu].map(({ nets, model }) => this.fixed.get(nets[model.gnd]));
@@ -1916,8 +2338,9 @@ export class Simulator {
         select: select?.chip === mcu ? select.pin : 0,
         deliver: (value, channel, bits, at) => {
           if (wire) for (const n of ends) this.noteTold(n, value, at);
-          if (reader.powered && reader.state) reader.model.word!(reader, reader.state, value, channel, bits, at);
+          if (reader.powered && reader.state) return reader.model.word!(reader, reader.state, value, channel, bits, at);
         },
+        ...(answer && { answer: answer.pin }),
         screen: this.screenOn(reader, mcu, reads, select?.chip === mcu ? other : null),
       });
     }
@@ -1933,6 +2356,7 @@ export class Simulator {
     // The circuit counts those itself till it's told again.
     const { told } = this;
     this.told = new Uint8Array(this.users.length);
+    this.tallied = new Uint8Array(this.users.length);
     told.forEach((was, n) => {
       if (!was || n >= this.edgeLevel.length) return;
       if (this.edgeLevel[n] === 1) this.highTotal[n] += this.time - this.highFrom[n];
@@ -1962,7 +2386,7 @@ export class Simulator {
       tally: (n: number, rises: number, high: number, span: number) => {
         if (n < 0) return;
         this.rises[n] += rises;
-        if (rises) this.lastRise[n] = this.time;
+        if (rises) [this.lastRise[n], this.tallied[n]] = [this.time, 1];
         // As it stands, the circuit counts it as high the whole time or not at all.
         this.highTotal[n] += high - (this.edgeLevel[n] === 1 ? span : 0);
       },
@@ -2009,7 +2433,7 @@ export class Simulator {
         [a, b],
         [b, a],
       ])
-        if ((this.fixed.get(to) ?? 0) > LOGIC_HIGH) pulls.set(n, (pulls.get(n) ?? 0) + 1);
+        if ((this.rails.get(to) ?? 0) > LOGIC_HIGH) pulls.set(n, (pulls.get(n) ?? 0) + 1);
     });
     const found = new Set<string>();
     for (const first of this.chips) {
@@ -2040,7 +2464,7 @@ export class Simulator {
             [sda, onSda],
             [scl, onScl],
           ] as const) {
-            if (rises) this.lastRise[n] = this.time;
+            if (rises) [this.lastRise[n], this.tallied[n]] = [this.time, 1];
             this.rises[n] += rises;
             this.highTotal[n] -= low;
           }
@@ -2082,17 +2506,17 @@ export class Simulator {
     for (const chip of this.chips)
       for (const [a, b] of chip.model.joins ?? []) {
         const [x, y] = [chip.nets[a], chip.nets[b]];
-        if (x >= 0 && y >= 0 && !this.fixed.has(x) && !this.fixed.has(y)) group[root(x)] = root(y);
+        if (x >= 0 && y >= 0 && !this.rails.has(x) && !this.rails.has(y)) group[root(x)] = root(y);
       }
     // What an op-amp's inputs do comes out of it.
     for (const chip of this.chips)
       for (const { plus, minus, out } of chip.model.amplifiers?.units ?? []) {
-        const nets = [plus, minus, out].map((pin) => chip.nets[pin]).filter((n) => !this.fixed.has(n));
+        const nets = [plus, minus, out].map((pin) => chip.nets[pin]).filter((n) => !this.rails.has(n));
         for (let i = 1; i < nets.length; i++) group[root(nets[i])] = root(nets[0]);
       }
     doc.parts.forEach((part, k) => {
       if (chipIds.has(part.id)) return;
-      const nets = partNets[k].filter((n) => n >= 0 && !this.fixed.has(n));
+      const nets = partNets[k].filter((n) => n >= 0 && !this.rails.has(n));
       for (let i = 1; i < nets.length; i++) group[root(nets[i])] = root(nets[0]);
     });
     for (let n = 0; n < group.length; n++) group[n] = root(n);
@@ -2101,7 +2525,7 @@ export class Simulator {
     for (const chip of this.chips)
       for (const pin of chip.model.inputs) {
         const n = chip.nets[pin];
-        if (n < 0 || this.fixed.has(n)) continue;
+        if (n < 0 || this.rails.has(n)) continue;
         let list = inputs.get(group[n]);
         if (!list) inputs.set(group[n], (list = []));
         list.push({ chip, pin });
@@ -2118,7 +2542,7 @@ export class Simulator {
       while (reach[n] !== n) n = reach[n] = reach[reach[n]];
       return n;
     };
-    const netsOf = (chip: ChipRun): number[] => [...chip.nets].filter((n, pin) => pin && n >= 0 && !this.fixed.has(n));
+    const netsOf = (chip: ChipRun): number[] => [...chip.nets].filter((n, pin) => pin && n >= 0 && !this.rails.has(n));
     for (const chip of this.chips) {
       if (chip.model.ahead) continue;
       const [first, ...rest] = netsOf(chip);
@@ -2134,7 +2558,7 @@ export class Simulator {
 
   private answers(chip: ChipRun, pin: number): boolean {
     const n = chip.nets[pin];
-    if (n < 0 || this.fixed.has(n)) return false;
+    if (n < 0 || this.rails.has(n)) return false;
     // Another input of its own, or a chip that could drive something in answer: a screen that only reads can't.
     return !!this.groupInputs
       .get(this.group[n])
@@ -2160,6 +2584,8 @@ export class Simulator {
     net.advanceTo(this.time);
     this.capVolts.clear();
     for (const c of this.caps) this.capVolts.set(c.id, net.capacitorVolts(c.index));
+    this.coilAmps.clear();
+    for (const c of this.coils) this.coilAmps.set(c.id, net.coilAmps(c.index));
     this.memory.clear();
     for (const chip of this.chips) {
       if (chip.powered && chip.state) {
@@ -2242,6 +2668,14 @@ export class Simulator {
   edges(n: number): { rises: number; lastRise: number; high: number } {
     const high = this.highTotal[n] + (this.edgeLevel[n] === 1 ? this.time - this.highFrom[n] : 0);
     return { rises: this.rises[n], lastRise: this.lastRise[n], high };
+  }
+
+  /**
+   * Whether net `n` has edges that are only counted: the circuit isn't gone through them, so whatever voltage it's at
+   * between two of them says nothing.
+   */
+  onlyCounted(n: number): boolean {
+    return !!(this.told[n] || this.tallied[n]);
   }
 
   /** Lets the chips react, a gate delay at a time, until nothing changes. False if it never stops. */
@@ -2354,7 +2788,7 @@ export class Simulator {
       const { chip, branch } = d;
       let amps = 0;
       if (chip.powered) {
-        amps = IDLE_AMPS[chip.model.family] + chip.given(false);
+        amps = idleAmps(chip.model) + chip.given(false);
         for (const slot of chip.slots) if (slot >= 0) amps += Math.max(0, this.net!.slotCurrent(slot));
       }
       if (Math.abs(amps - d.amps) <= Math.max(1e-4, 0.02 * d.amps) && amps > 0 === d.amps > 0) continue;
@@ -2384,12 +2818,16 @@ export class Simulator {
       const d = chip.drives[pin];
       const bias = chip.bias[pin];
       if (!on) net.setSlot(s, 0, 0);
-      else if (d === 1) net.setSlot(s, 1 / fam.roh, gnd + fam.voh(vcc));
-      else if (d === 0) net.setSlot(s, 1 / fam.rol, gnd + fam.vol);
+      else if (d === 1) net.setSlot(s, 1 / fam.roh(vcc), gnd + fam.voh(vcc));
+      else if (d === 0) net.setSlot(s, 1 / fam.rol(vcc), gnd + fam.vol);
       else if (chip.pullups[pin] || chip.pulldowns[pin]) {
         // Both at once hold the pin where it is.
         const up = chip.pulldowns[pin] ? chip.pullups[pin] && chip.levels[pin] : 1;
-        net.setSlot(s, 1 / fam.pull, up ? gnd + fam.voh(vcc) : gnd);
+        const own = 1 / fam.pull;
+        const volts = up ? fam.voh(vcc) : 0;
+        if (!bias) net.setSlot(s, own, gnd + volts);
+        // What else holds it pulls beside its own.
+        else net.setSlot(s, own + bias.g, gnd + (own * volts + bias.g * bias.volts(vcc)) / (own + bias.g));
       } else if (chip.isInput[pin] && fam.input) {
         const knee = gnd + fam.input.volts;
         net.setSlot(s, chip.volts(pin) > knee ? fam.input.leak : fam.input.g, knee);
@@ -2459,18 +2897,34 @@ export class Simulator {
       if (!chip.powered && chip.part.unplugged && board) {
         // What's wrong with what it's given has been said.
         if (problems.some((p) => p.partId === chip.part.id)) continue;
-        const { pin, volts } = board.feed;
-        const msg = `No power: its USB is unplugged. Plug it in, or wire ${volts} to ${pinOf(board, pin)} (pin ${pin}).`;
+        // What's wired to it takes more than VIN has to give.
+        if (this.byVin.has(chip.part.id)) {
+          const got = volts[chip.nets[chip.model.vcc]] - volts[chip.nets[chip.model.gnd]] || 0;
+          const msg = `Supply too low: its ${pinOf(board, board.v5)} pin is at ${got.toFixed(1)} V.`;
+          reading.problems.push(msg);
+          problems.push({ partId: chip.part.id, message: msg });
+          continue;
+        }
+        const { feed, jack, v5 } = board;
+        const { gnd } = chip.model;
+        const above = (pin: number): number => volts[chip.nets[pin]] - volts[chip.nets[gnd]];
+        const wrong = [feed.pin, v5].find((pin) => above(pin) <= -NO_SUPPLY);
+        const msg = wrong
+          ? `Supply backwards: ${pinAt(board, wrong)} is on − and ${pinAt(board, gnd)} is on +.`
+          : `No power: its USB is unplugged. Plug it in, ${jack ? 'use its barrel jack, ' : ''}or wire ${feed.volts} to ${pinAt(board, feed.pin)}.`;
         reading.problems.push(msg);
-        problems.push({ partId: chip.part.id, message: msg });
+        // The wrong way round harms it, so that one stays listed.
+        problems.push({ partId: chip.part.id, message: msg, ...(wrong ? { keep: -above(wrong) } : {}) });
         continue;
       }
-      if (def?.kind !== 'dip' && def?.kind !== 'nano' && def?.kind !== 'lcd' && def?.kind !== 'module') continue;
+      if (def?.kind !== 'dip' && !isAtmega(def) && def?.kind !== 'lcd' && def?.kind !== 'module') continue;
       if (!chip.powered) {
         const { vcc: plus, gnd: minus } = chip.model;
         const [plusName, minusName] = [plus, minus].map((pin) => def.pinNames[pin - 1]);
         const across = volts[chip.nets[plus]] - volts[chip.nets[minus]];
         const backwards = across <= -NO_SUPPLY;
+        // One that a program feeds from a pin is off because the program has it off.
+        if (Math.abs(across) < NO_SUPPLY && this.heldLow(chip.nets[plus])) continue;
         const msg = backwards
           ? `Supply backwards: ${plusName} (pin ${plus}) is on − and ${minusName} (pin ${minus}) is on +.`
           : across >= NO_SUPPLY
@@ -2506,9 +2960,12 @@ export class Simulator {
         else drivers.set(n, [{ chip, pin, value }]);
       }
     }
-    const name = (d: { chip: ChipRun; pin: number }): string => `${d.chip.part.def} pin ${d.pin}`;
+    const name = ({ chip, pin }: { chip: ChipRun; pin: number }): string => {
+      const board = boardOf(PARTS[chip.part.def]);
+      return board?.named ? `${board.name} ${pinOf(board, pin)}` : `${chip.part.def} pin ${pin}`;
+    };
     for (const [n, list] of drivers) {
-      const supply = this.fixed.get(n);
+      const supply = this.rails.get(n);
       if (supply !== undefined) {
         // An output wired straight to a rail fights the power supply whenever it disagrees.
         for (const d of list) {
@@ -2530,5 +2987,13 @@ export class Simulator {
       clashes.add(n);
     }
     return clashes;
+  }
+
+  /** Whether a microcontroller's pin is what keeps net `n` low. */
+  private heldLow(n: number): boolean {
+    return this.chips.some(
+      ({ part, model, nets, drives, powered }) =>
+        powered && !!boardOf(PARTS[part.def]) && model.outputs.some((pin) => nets[pin] === n && drives[pin] === 0),
+    );
   }
 }

@@ -91,6 +91,10 @@ const HEADERS = list(`
   FastLED.h: The same LEDs, with colour tools
   EEPROM.h: Memory kept without power
   Keypad.h: Keys in rows and columns
+  Encoder.h: Knobs that turn without end
+  RotaryEncoder.h: The same, a click at a time
+  SevSeg.h: Digits of seven segments, straight from pins
+  MFRC522.h: RFID cards, with an RC522 reader
   IRremote.h: Infrared remote controls
   LedControl.h: 8 × 8 LED matrices and digits, on a MAX7219
   MD_Parola.h: Text that scrolls across LED matrices
@@ -422,6 +426,44 @@ const MEMBERS: Readonly<Record<string, readonly Suggestion[]>> = {
     setHoldTime: How long till it counts as held, in ms
     addEventListener: A function to call with each key
     isPressed: Whether this key has just been pressed
+  `),
+  Encoder: list(`
+    read: Where it is, 4 for each click
+    readAndReset: The same, then back to 0
+    write: Call where it is this
+  `),
+  RotaryEncoder: list(`
+    tick: Look at its pins; call it often
+    getPosition: Which click it is at
+    setPosition: Call this click so
+    getDirection: Which way it turned since the last time
+    getRPM: How fast it is turning
+  `),
+  SevSeg: list(`
+    begin: COMMON_CATHODE or COMMON_ANODE, how many digits, their pins, the segments' pins, true for resistors on those
+    refreshDisplay: Light the next digit; call it as often as you can
+    setNumber: A number, then how many places after the point
+    setNumberF: The same, for a number with a fraction
+    setChars: Letters and digits
+    setSegments: The bars themselves, a byte for each digit
+    setBrightness: 0 to 100
+    blank: Nothing showing
+  `),
+  MFRC522: list(`
+    PCD_Init: Start the reader
+    PCD_DumpVersionToSerial: Its version, printed
+    PICC_IsNewCardPresent: Whether a card has come
+    PICC_ReadCardSerial: Read its number, into uid
+    uid: The card: uidByte, size, sak
+    PICC_HaltA: Done with this card
+    PICC_DumpToSerial: All of a card, printed; give it &rfid.uid
+    PCD_Authenticate: Open a sector: PICC_CMD_MF_AUTH_KEY_A, a block, &key, &rfid.uid
+    PCD_StopCrypto1: Done with its sectors
+    MIFARE_Read: A block, a buffer of 18 bytes, and its size
+    MIFARE_Write: A block, 16 bytes, 16
+    MIFARE_GetValue: A block kept as a number
+    MIFARE_SetValue: Make a block a number
+    GetStatusCodeName: What a result means, in words
   `),
   IRrecv: list(`
     begin: The pin of the receiver

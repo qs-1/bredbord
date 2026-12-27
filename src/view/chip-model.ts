@@ -172,26 +172,29 @@ export interface SheetLeg {
   pin: number;
   /** How far down the hole it goes. */
   depth: number;
+  /** How many flats its bend is made of. */
+  flats?: number;
 }
 
 /** A leg stamped from sheet: out of the body towards +z, over a bend, and down, narrowing to a pin at the board. */
-export function sheetLeg({ half, down, out, wide, pin, depth }: SheetLeg): THREE.BufferGeometry {
+export function sheetLeg({ half, down, out, wide, pin, depth, flats = 5 }: SheetLeg): THREE.BufferGeometry {
   const bend = Math.min(0.55, down - half + 0.1);
   const stations: Station[] = [{ z: half - 0.35, y: out, turn: 0, width: wide }];
-  for (let i = 0; i <= 5; i++) {
-    const a = (i / 5) * (Math.PI / 2);
+  for (let i = 0; i <= flats; i++) {
+    const a = (i / flats) * (Math.PI / 2);
     stations.push({ z: down - bend + bend * Math.sin(a), y: out - bend + bend * Math.cos(a), turn: a, width: wide });
   }
   const step = Math.min(0.62, out - bend - 0.05);
-  stations.push(
-    { z: down, y: step, turn: Math.PI / 2, width: wide },
-    { z: down, y: step - 0.32, turn: Math.PI / 2, width: pin },
-    { z: down, y: -depth, turn: Math.PI / 2, width: pin },
-  );
+  if (pin < wide)
+    stations.push(
+      { z: down, y: step, turn: Math.PI / 2, width: wide },
+      { z: down, y: step - 0.32, turn: Math.PI / 2, width: pin },
+    );
+  stations.push({ z: down, y: -depth, turn: Math.PI / 2, width: pin });
   return leg(stations, 0.25);
 }
 
-/** Both rows of a DIP's legs, `count` a side and `span` apart. */
+/** Both rows of a DIP's legs, `count` a side and `span` apart. In a socket there's less of them to see. */
 export function chipLegGeometry(
   count: number,
   pitch: number,
@@ -199,8 +202,10 @@ export function chipLegGeometry(
   span: number,
   out: number,
   depth: number,
+  socketed = false,
 ): THREE.BufferGeometry {
-  const one = sheetLeg({ half, down: span / 2, out, wide: 1.42, pin: 0.48, depth });
+  const shown = socketed ? { pin: 1.42, flats: 2 } : { pin: 0.48 };
+  const one = sheetLeg({ half, down: span / 2, out, wide: 1.42, depth, ...shown });
   const all: THREE.BufferGeometry[] = [];
   for (let i = 0; i < count; i++) {
     const x = (i - (count - 1) / 2) * pitch;

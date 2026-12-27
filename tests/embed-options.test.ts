@@ -11,15 +11,22 @@ describe('optionsOf', () => {
     expect(o[0].current).toBe('red');
     expect(o[1].current).toBe('5');
   });
-  it('gives a resistor its value, adding one that is not on the list', () => {
+  it('gives a resistor its value, adding one that is not on the list, and its size', () => {
     const o = optionsOf(part('resistor', 330.5));
-    expect(o).toHaveLength(1);
+    expect(o.map((x) => x.id)).toEqual(['value', 'def']);
+    expect(o[1].current).toBe('resistor');
+    expect(o[1].choices.map((c) => c.label)).toEqual(['¼ W', '½ W', '1 W', '2 W', '5 W']);
     expect(o[0].current).toBe('330.5');
     expect(o[0].choices[0].value).toBe('330.5');
     expect(o[0].choices.some((c) => c.value === '470')).toBe(true);
   });
   it('gives a capacitor its value', () => {
     expect(optionsOf(part('cap-ceramic'))[0].current).toBe(String(100e-9));
+  });
+  it('takes any other value, in the unit of the one it has', () => {
+    expect(optionsOf(part('cap-ceramic', 22e-9))[0].other).toEqual({ now: '22', unit: 'nF', example: '22n' });
+    expect(optionsOf(part('resistor', 4700))[0].other).toEqual({ now: '4.7', unit: 'kΩ', example: '4k7' });
+    expect(optionsOf(part('led-red'))[0].other).toBeUndefined();
   });
   it('gives nothing for other parts or no part', () => {
     expect(optionsOf(undefined)).toEqual([]);

@@ -7,21 +7,17 @@ import type { Tm1637 } from '../../engine/sim/modules/tm1637';
 import { flatHaloMaterial } from '../glow';
 import type { SpillLight } from '../grounding';
 import { LED_HEX, WIRE_HEX } from '../materials';
-import { block, mergeGeometries } from '../solids';
+import { block } from '../solids';
+import { digitBars, litLamps, roundLamp, type Outline } from './digits';
 import {
-  leadPath,
+  endLead,
   PCB,
   pinX,
   PLUG,
-  plugRoom,
-  plugs,
   turnedLive,
   turnedRooms,
   turnedShapes,
-  wires,
-  type At,
   type BoardSpec,
-  type Lie,
   type Live,
   type ModuleModel,
   type Print,
@@ -45,59 +41,17 @@ const WIRES = [WIRE_HEX.yellow, WIRE_HEX.green, WIRE_HEX.red, WIRE_HEX.black];
 
 // ---- its bars ----
 
-/** A digit: how far apart they are, its width between the middles of its bars and its height, and how it leans. */
-const DIGIT = { pitch: 7.55, width: 3.6, height: 8.2, bar: 1, gap: 0.14, lean: 0.14 };
-
-/** The bars A to G of a digit about its middle, x to the right and z down the face. */
-function bars(): THREE.Vector2[][] {
-  const { width, height, bar, gap, lean } = DIGIT;
-  const [x, z, t] = [width / 2, height / 2, bar / 2];
-  const between = (x0: number, z0: number, x1: number, z1: number): THREE.Vector2[] => {
-    const length = Math.hypot(x1 - x0, z1 - z0);
-    const [dx, dz] = [(x1 - x0) / length, (z1 - z0) / length];
-    return [
-      [gap, 0],
-      [gap + t, t],
-      [length - gap - t, t],
-      [length - gap, 0],
-      [length - gap - t, -t],
-      [gap + t, -t],
-    ].map(([along, off]) => {
-      const at = z0 + dz * along + dx * off;
-      return new THREE.Vector2(x0 + dx * along - dz * off - lean * at, at);
-    });
-  };
-  return [
-    between(-x, -z, x, -z),
-    between(x, -z, x, 0),
-    between(x, 0, x, z),
-    between(-x, z, x, z),
-    between(-x, 0, -x, z),
-    between(-x, -z, -x, 0),
-    between(-x, 0, x, 0),
-  ];
-}
-const digitX = (i: number): number => (i - 1.5) * DIGIT.pitch;
+/** How far apart its digits are, and one of them. */
+const PITCHES = 7.55;
+const DIGIT = { width: 3.6, height: 8.2, bar: 1, gap: 0.14, lean: 0.14 };
+const digitX = (i: number): number => (i - 1.5) * PITCHES;
 
 /** Everything that can light, about the middle of the face, and which bit of which digit lights it. */
-function lamps(): { digit: number; bit: number; outline: THREE.Vector2[] }[] {
-  const dot = (z: number): THREE.Vector2[] =>
-    Array.from({ length: 16 }, (_, i) => {
-      const a = (i / 16) * Math.PI * 2;
-      return new THREE.Vector2(0.68 * Math.cos(a) - DIGIT.lean * z, z + 0.68 * Math.sin(a));
-    });
-  return [
-    ...[0, 1, 2, 3].flatMap((digit) =>
-      bars().map((outline, bit) => ({
-        digit,
-        bit,
-        outline: outline.map(({ x, y }) => new THREE.Vector2(x + digitX(digit), y)),
-      })),
-    ),
-    // The colon is the second digit's point.
-    ...[-2.4, 2.4].map((z) => ({ digit: 1, bit: 7, outline: dot(z) })),
-  ];
-}
+const lamps = (): { digit: number; bit: number; outline: Outline }[] => [
+  ...[0, 1, 2, 3].flatMap((digit) => digitBars(DIGIT, digitX(digit)).map((outline, bit) => ({ digit, bit, outline }))),
+  // The colon is the second digit's point.
+  ...[-2.4, 2.4].map((z) => ({ digit: 1, bit: 7, outline: roundLamp(-DIGIT.lean * z, z, 0.68) })),
+];
 
 const display: Smd = {
   x: FACE.x,
@@ -207,38 +161,8 @@ const body: { shapes: Shape[]; rooms: Room[] } = {
 /** Turned half round behind the breadboard, so that it still reads the right way up. */
 const TURNED = BOARD.z0 + BOARD.z1;
 
-/** The way each wire goes on from the breadboard's edge: down past the end of its plug, and round into it. */
-function ends(pin: number, far: boolean): readonly At[] {
-  const side = far ? -1 : 1;
-  const z = MIDDLE + side * pinX(pin, PINS.length);
-  const [x, y] = [side * (JACK + PLUG), TOP + HEADER.y];
-  return [
-    [x + side * 8, y + 9, z - 6],
-    [x + side * 9.4, y + 2.6, z - 1.3],
-    [x + side * 5, y, z],
-    [x - side * 0.4, y, z],
-  ];
-}
-
-const lead = (far: boolean): NonNullable<ModuleModel['lead']> => ({
-  rooms: [plugRoom(PINS.length)],
-  shapes: (lie: Lie): Shape[] => [
-    ...plugs(PINS.length, 1),
-    wires('leads-wires', () =>
-      WIRES.map((color, i) => ({
-        color,
-        radius: 0.6,
-        // Those that go further go higher, over the others.
-        path: leadPath(
-          lie,
-          [pinX(lie.crossed ? 3 - i : i, PINS.length), PLUG, 0],
-          ends(i, far),
-          (far ? 3 - i : i) * 1.7,
-        ),
-      })),
-    ),
-  ],
-});
+const lead = (far: boolean): NonNullable<ModuleModel['lead']> =>
+  endLead({ colors: WIRES, x: JACK + PLUG, y: TOP + HEADER.y, z: MIDDLE, turned: TURNED }, far);
 
 // ---- lit ----
 
@@ -246,23 +170,10 @@ const WHITE = new THREE.Color(0xffffff);
 
 function lit(): Live {
   const all = lamps();
-  const geometry = mergeGeometries(
-    all.map(({ outline }) =>
-      new THREE.ShapeGeometry(new THREE.Shape(outline.map(({ x, y }) => new THREE.Vector2(x, -y)))).rotateX(
-        -Math.PI / 2,
-      ),
-    ),
-  )!.translate(FACE.x, SHINES, MIDDLE);
-  const sizes = all.map(({ outline }) => outline.length);
-  const colors = new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 4), 4);
-  geometry.setAttribute('color', colors);
-  const material = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    toneMapped: false,
-    depthWrite: false,
-  });
-  const lens = new THREE.Mesh(geometry, material);
+  const shine = litLamps(
+    all.map(({ outline }) => outline),
+    new THREE.Vector3(FACE.x, SHINES, MIDDLE),
+  );
   const plane = new THREE.PlaneGeometry(1, 1);
   const halo = new THREE.InstancedMesh(plane, flatHaloMaterial, 4);
   const place = new THREE.Matrix4();
@@ -273,8 +184,8 @@ function lit(): Live {
     halo.setColorAt(i, tint);
   }
   halo.frustumCulled = false;
-  [lens.renderOrder, halo.renderOrder] = [6, 7];
-  const object = new THREE.Group().add(lens, halo);
+  halo.renderOrder = 7;
+  const object = new THREE.Group().add(shine.mesh, halo);
   object.visible = false;
   /** How much light each digit gives, 0 to 1. */
   const gives = [0, 0, 0, 0];
@@ -292,13 +203,12 @@ function lit(): Live {
         .multiplyScalar(0.55 + 0.6 * level)
         .lerp(WHITE, 0.07 * level);
       gives.fill(0);
-      let at = 0;
       all.forEach(({ digit, bit }, k) => {
-        const on = m ? (m.shown[digit] >> bit) & 1 : 0;
+        const on = !!m && (m.shown[digit] >> bit) % 2 > 0;
         if (on) gives[digit] += level / 8;
-        for (let i = 0; i < sizes[k]; i++) colors.setXYZW(at++, tint.r, tint.g, tint.b, on);
+        shine.set(k, on ? tint : null);
       });
-      colors.needsUpdate = true;
+      shine.changed();
       gives.forEach((much, i) => halo.setColorAt(i, tint.copy(red).multiplyScalar(0.4 * much)));
       halo.instanceColor!.needsUpdate = true;
       object.visible = gives.some((much) => much > 0);
@@ -318,8 +228,7 @@ function lit(): Live {
           : [],
       ),
     dispose() {
-      geometry.dispose();
-      material.dispose();
+      shine.dispose();
       plane.dispose();
       halo.dispose();
     },

@@ -9,7 +9,7 @@ import { onPico } from './helpers/rig';
 import { firmware } from './helpers/sketch';
 
 /** A Nano with no USB, D2 always on, and a bench supply's + on the header pin given (15 is D13, 27 5V, 30 VIN). */
-async function nano(pin: number | null, volts: number, load?: number) {
+async function nano(pin: number | null, volts: number, load?: number, [plus, minus] = ['+', '-']) {
   const doc = createDoc();
   doc.parts.push({
     id: 'nano',
@@ -25,8 +25,8 @@ async function nano(pin: number | null, volts: number, load?: number) {
     doc.supplies = [{ id: 's', x: -150, z: 0, volts, limit: 3 }];
     const lead = (id: string, hole: string, to: HoleRef): void =>
       void doc.wires.push({ id, a: { board: 's', hole }, b: to, color: 'red' });
-    lead('p', '+', h(`d${pin}`));
-    lead('m', '-', h('d29'));
+    lead('p', plus, h(`d${pin}`));
+    lead('m', minus, h('d29'));
   }
   const sim = new Simulator();
   sim.run(doc, new Connectivity(doc), new Set(), true);
@@ -79,6 +79,12 @@ describe('a Nano with its USB unplugged', () => {
     expect((await nano(30, 12, 25)).says[0]).toMatch(
       /^Its regulator is too hot: 1\.\d W, limit 1 W\. Use less than 12 V/,
     );
+  });
+
+  it('says when what’s wired to it is the wrong way round', async () => {
+    const says = async (pin: number) => (await nano(pin, 5, undefined, ['-', '+'])).says;
+    expect(await says(30)).toEqual(['Supply backwards: VIN (pin 30) is on − and GND (pin 29) is on +.']);
+    expect(await says(27)).toEqual(['Supply backwards: 5V (pin 27) is on − and GND (pin 29) is on +.']);
   });
 
   it('is kept with the circuit', async () => {
