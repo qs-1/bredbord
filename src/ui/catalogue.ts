@@ -205,7 +205,7 @@ function build(): CatalogueEntry[] {
     'st7735 spi colour color lcd',
   );
   part(
-    'i2s-amp',
+    'amp-max98357',
     'I2S amplifier',
     'MAX98357A, with a speaker',
     'Switches and displays',
@@ -488,4 +488,5 @@ export const SAME_TILE: Record<string, string> = {
   BC557: '2N3906',
   'dip-switch-4': 'dip-switch-8',
   '7seg-ca': '7seg-cc',
+  'i2s-amp': 'amp-max98357',
 };

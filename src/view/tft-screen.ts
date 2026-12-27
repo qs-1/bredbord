@@ -4,8 +4,8 @@
 import * as THREE from 'three';
 import type { Id } from '../engine/circuit';
 import { TFT_H as SCREEN_H, TFT_W as SCREEN_W } from '../engine/sim/tft';
-import { tftScreenGeometry } from './components';
 import { screenLights, setSpillLights, type SpillLight } from './grounding';
+import { TFT_MIDDLE, tftScreenGeometry } from './tft';
 
 export interface TftItem {
   id: Id;
@@ -24,7 +24,6 @@ interface Screen {
 }
 
 let geometry: THREE.BufferGeometry | null = null;
-const TFT_MIDDLE = new THREE.Vector3(0, 6.5, 22.5);
 const ALONG = new THREE.Vector3(0, 0, 11);
 
 /** The colour a picture throws on what's round it, from a sprinkling of its pixels. */

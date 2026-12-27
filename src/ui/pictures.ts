@@ -277,17 +277,21 @@ export const PICTURES = {
     sq(39.5, 16.5, 1.9, '#d8362c') +
     sq(43.5, 16.5, 1.9, '#3f8cff') +
     many(19, (i) => sq(5.6 + i * 2.83, 12.3, 1.2, '#e5c86b') + sq(5.6 + i * 2.83, 34.5, 1.2, '#e5c86b')),
-  // A 1.8" TFT module as it's sold: a blue board, its 8 pins down the right edge, the screen in a white frame.
+  // A 1.8" TFT module as it lies on its side: a blue board, its 8 pins down the right edge, the screen in a white frame
+  // and its film coming out at the left.
   tft:
-    `<rect x="5" y="5" width="54" height="38" rx="1.8" fill="#1f4c86"/><rect x="7" y="16" width="2" height="16" fill="#c9772a"/>` +
-    many(8, (i) => sq(55, 9.6 + i * 4, 1.3, '#e5c86b')) +
-    `<rect x="10.5" y="7.5" width="40" height="33" rx="1.5" fill="#e6e4de"/><rect x="12.5" y="9.5" width="36" height="29" rx=".5" fill="#141517"/>`,
-  // An I2S amplifier: a small blue board with its 7 pins along the bottom, and its speaker wired to it.
+    `<path d="M4 8h56l1 1v30l-1 1H4l-1-1V9z" fill="#155a9a"/><rect x="8" y="8.8" width="47" height="30.4" rx=".6" fill="#e6e4de"/><rect x="8.8" y="9.8" width="45" height="28.4" fill="#141517"/><rect x="8" y="14.5" width="4" height="19" fill="#b9731f"/><rect x="15.5" y="11" width="36.5" height="26" fill="#1c2f66"/><path d="M19 33.5v-6h5v6zM27 33.5v-11h5v11zM35 33.5v-15h5v15zM43 33.5v-19h5v19z" fill="#5fc6a4"/>` +
+    many(8, (i) => sq(57.2, 13.2 + i * 2.9, 1.5, '#cfd2d7')) +
+    [5.6, 58]
+      .map((x) => [10.4, 37.6].map((y) => `<circle cx="${x}" cy="${y}" r="1.1" fill="#fff"/>`).join(''))
+      .join(''),
+  // An I2S amplifier: a small blue board on 7 pins, with a screw terminal its speaker is wired to.
   amp:
-    `<circle cx="32" cy="15" r="13" fill="#2b2c2e"/><circle cx="32" cy="15" r="10.5" fill="#3d3e41"/><circle cx="32" cy="15" r="4.4" fill="#232426"/>` +
-    `<path d="M29.5 27.5V33M34.5 27.5V33" stroke-width="1.2" stroke="#b8372f" fill="none"/>` +
-    `<rect x="17" y="30" width="30" height="16" rx="1.4" fill="#2a4f9a"/><rect x="28.5" y="34" width="5" height="5" rx=".5" fill="#262422"/>` +
-    many(7, (i) => sq(19.4 + i * 4, 42, 1.3, '#e5c86b')),
+    `<circle cx="45.5" cy="24" r="16" fill="#aeb2b7"/><circle cx="45.5" cy="24" r="14.6" fill="#232426"/><circle cx="45.5" cy="24" r="11.4" fill="#3a3b3f"/><circle cx="45.5" cy="24" r="5" fill="#232426"/>` +
+    `<path d="M24 21.8H31M24 26.2H31" stroke-width="1.5" stroke="#2a2c30" fill="none"/><path d="M24 21.8H31" stroke-width="1.5" stroke="#d3343f"/>` +
+    `<rect x="2.5" y="13" width="23" height="22" rx="2.6" fill="#155a9a"/><rect x="18.5" y="19.4" width="7.6" height="9.2" rx=".5" fill="#2f7ccb"/><circle cx="22" cy="21.8" r="1.5" fill="#cfd2d7"/><circle cx="22" cy="26.2" r="1.5" fill="#cfd2d7"/><rect x="9.6" y="22" width="4" height="4" rx=".3" fill="#1d1e21"/><circle cx="22.4" cy="16.2" r="1.7" fill="#e5d6a6"/><circle cx="22.4" cy="31.8" r="1.7" fill="#e5d6a6"/><circle cx="22.4" cy="16.2" r="1" fill="#fff"/><circle cx="22.4" cy="31.8" r="1" fill="#fff"/>` +
+    many(7, (i) => sq(4.4, 14.6 + i * 2.8, 1.5, '#e5d6a6')) +
+    many(2, (i) => sq(15.4, 18.6 + i * 8.8, 1.9, '#cfc9ba')),
 } as const;
 
 export type PictureName = keyof typeof PICTURES;

@@ -68,7 +68,6 @@ const NAMES: Record<string, string> = {
   'lcd-1602': 'LCD',
   pico: 'Raspberry Pi Pico',
   'tft-st7735': 'TFT screen',
-  'i2s-amp': 'I2S amplifier',
   '2N3904': 'NPN transistor',
   '2N3906': 'PNP transistor',
 };

@@ -5,12 +5,13 @@ import type * as THREE from 'three';
 import { specOf } from '../engine/breadboard';
 import type { BoardDoc, HoleRef } from '../engine/circuit';
 import type { PartDef } from '../engine/parts';
+import { speakerOnDesk } from './amp';
 import { lookOf } from './modules';
 
 /**
  * For a power module, -1 at the left end of its board as it lies on the desk, 1 at the right. For one beside the
- * board, how far that way it is from its pins to where the boards end, mm: positive towards you. Undefined for all
- * others.
+ * board, how far that way it is from its pins to where the boards end, mm: positive towards you. For an I2S amplifier
+ * whose speaker lies on the desk, how far out that is. Undefined for all others.
  */
 export function facingOf(
   def: PartDef,
@@ -23,6 +24,7 @@ export function facingOf(
     const left = pins[0]?.hole === 'T+1';
     return left !== !!boards.find((b) => b.id === pins[0]?.board)?.turned ? -1 : 1;
   }
+  if (def.kind === 'amp') return speakerOnDesk(def, pins, at, boards);
   if (def.kind !== 'module' || !def.beside || !at.length) return undefined;
   const sides = boards.map((b) => {
     const { length, width } = specOf(b);
