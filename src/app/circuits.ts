@@ -483,7 +483,13 @@ export async function duplicateCircuit(id: string): Promise<CircuitInfo | null> 
   const name = freeName(`${from.name.trim() || 'Untitled circuit'} copy`);
   const copy = addRaw(
     { ...doc, name },
-    { name, description: from.description, tags: from.tags ? [...from.tags] : null, remixOf: from.remixOf ?? null, remixed: from.remixed },
+    {
+      name,
+      description: from.description,
+      tags: from.tags ? [...from.tags] : null,
+      remixOf: from.remixOf ?? null,
+      remixed: from.remixed,
+    },
   );
   if (!copy) return null;
   const jpeg = from.picture ? await readPicture(id) : null;

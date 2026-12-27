@@ -67,7 +67,12 @@ describe('a password or a key in a program', () => {
 
   it('doesn’t take long to say so of a line made to be hard to read', () => {
     const from = performance.now();
-    for (const hard of [' '.repeat(200_000), 'a'.repeat(200_000), 'pass = '.repeat(30_000), `connect(${'"'.repeat(90_000)}`])
+    for (const hard of [
+      ' '.repeat(200_000),
+      'a'.repeat(200_000),
+      'pass = '.repeat(30_000),
+      `connect(${'"'.repeat(90_000)}`,
+    ])
       secretIn(`password${hard}`);
     expect(performance.now() - from).toBeLessThan(500);
   });
