@@ -442,7 +442,8 @@ export function pinTags(def: PartDef, at: readonly THREE.Vector3[], facing?: num
     const out = across.clone();
     // An LCD's one row of pins: away from the screen, which reaches out over the other side.
     if (facing !== undefined && def.kind === 'module') out.set(0, 0, -Math.sign(facing));
-    else if (def.kind === 'lcd' || def.kind === 'tft' || def.kind === 'amp') out.negate();
+    else if (def.kind === 'lcd' || def.kind === 'tft' || (def.kind === 'amp' && def.toward)) out.negate();
+    else if (def.kind === 'amp') out.normalize();
     else if (def.kind === 'module' && !def.across) out.normalize();
     else if (at.length > 3) out.multiplyScalar(Math.sign(w.clone().sub(centre).dot(across)) || 1);
     else if (out.z < 0) out.negate();

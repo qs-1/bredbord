@@ -122,7 +122,7 @@ const RULES: [RegExp, string][] = [
   [/^pico$/, 'Raspberry Pi'],
   [/^esp32$/, 'ESP32'],
   [/^(lcd|7seg|tft|oled|matrix|tm1637)/, 'Displays'],
-  [/^(buzzer|speaker|i2s-amp)/, 'Sound'],
+  [/^(buzzer|speaker|i2s-amp|amp-max98357)/, 'Sound'],
   [/^sensor/, 'Sensors'],
   [/^(servo|motor|stepper)/, 'Motors'],
 ];

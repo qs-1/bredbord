@@ -152,10 +152,13 @@ const rgbLed = (shared: string): string =>
 
 const DRAWN = {
   'oled-ssd1306':
-    board(11, 3, 42, 42, '#1f4c86', 4) +
+    board(11, 3, 42, 42, '#155a9a', 4) +
     [hole(14, 6), hole(50, 6), hole(14, 42), hole(50, 42)].join('') +
-    rect(12, 9.5, 40, 29, '#0a0b10', 0.8) +
-    rect(24, 38.5, 16, 5.5, '#b06a1e') +
+    many(4, (i) => rect(25.7 + i * 3.6, 4.9, 1.8, 1.8, '#cfd2d7', 0.9)) +
+    rect(12, 9.5, 40, 24, '#0a0b10', 0.8) +
+    rect(12, 33, 40, 5.8, '#17181b', 0.4) +
+    rect(22, 38.8, 20, 5.2, '#d08a1c') +
+    rect(24.5, 33, 15, 11.4, '#2a2b2e') +
     `<path d="M17 28v-4h3v4zM22 28v-8h3v8zM27 28v-11h3v11zM32 28v-6h3v6zM37 28v-9h3v9zM42 28v-3h3v3z" fill="#d6ecff"/>` +
     rect(17, 14, 11, 1.6, '#d6ecff'),
   // The LCD in front, its black I2C board behind it with the blue knob for the contrast.

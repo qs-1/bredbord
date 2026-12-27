@@ -24,7 +24,7 @@ describe('searching the parts panel', () => {
     expect(find('seven segment')).toContain('7seg-cc');
     expect(find('battery')).toContain('supply');
     expect(find('knob')).toContain('pot');
-    expect(find('buzzer')).toContain('i2s-amp');
+    expect(find('buzzer')).toContain('amp-max98357');
     expect(find('mux')).toContain('74LS157');
     expect(find('arduino')).toContain('nano');
     expect(find('leds')).toContain('led');

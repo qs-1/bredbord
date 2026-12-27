@@ -449,14 +449,14 @@ const BY_ID: Readonly<Record<string, About>> = {
   'rgb-led-ca': {
     text: 'A red, a green and a blue LED in one body, which mix to any colour. They share an anode, the longest leg, which goes to the supply, so a colour lights when its leg is low: PWM works upside down, with 0 for full. Each of the other three needs a resistor of its own, 220 Ω to 1 kΩ from 5 V.',
   },
-  'i2s-amp': {
-    text: 'A MAX98357A amplifier with a small speaker. Sound arrives as numbers over I2S: BCLK ticks once a bit, DIN carries the bits, and LRC says whether they are for the left or the right. Left open, SD plays both sides together and GAIN is 9 dB; SD to GND turns it off.',
-    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/max98357a-max98357b.pdf',
-  },
 };
 
 /** By kind, for the parts without a part number worth looking up. */
 const BY_KIND: Partial<Record<PartDef['kind'], About>> = {
+  amp: {
+    text: 'A MAX98357A amplifier with a small speaker. Sound arrives as numbers over I2S: BCLK ticks once a bit, DIN carries the bits, and LRC says whether they are for the left or the right. Left open, SD plays both sides together and GAIN is 9 dB; SD to GND turns it off.',
+    datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/max98357a-max98357b.pdf',
+  },
   led: {
     text: 'Lights when current flows from its anode (the longer leg) to its cathode (the flat side). It always needs a resistor in series: 220 Ω to 1 kΩ from 5 V.',
   },

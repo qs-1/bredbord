@@ -261,6 +261,8 @@ export interface TftDef extends PartBase {
 export interface AmpDef extends PartBase {
   readonly kind: 'amp';
   readonly pinNames: readonly string[];
+  /** Its board reaches out to the wrong side of its pins, as all did before 0.9.0: it stays so in circuits from then. */
+  readonly toward?: true;
 }
 
 /**
@@ -1385,10 +1387,18 @@ export const PART_LIST: readonly PartDef[] = [
   { kind: 'tft', id: 'tft-st7735', title: 'TFT screen', subtitle: '1.8" 160 × 128, ST7735', pinNames: TFT_PIN_NAMES },
   {
     kind: 'amp',
+    id: 'amp-max98357',
+    title: 'I2S amplifier',
+    subtitle: 'MAX98357A, with a speaker',
+    pinNames: AMP_PIN_NAMES,
+  },
+  {
+    kind: 'amp',
     id: 'i2s-amp',
     title: 'I2S amplifier',
     subtitle: 'MAX98357A, with a speaker',
     pinNames: AMP_PIN_NAMES,
+    toward: true,
   },
   {
     kind: 'module',
