@@ -5,22 +5,23 @@
 //   node scripts/check-supabase.mjs
 //
 // It reads SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY from the environment, or from
-// .cache/apk-test/.env. It never prints them, and never reads the secret key.
+// .cache/apk-test/.env or .env.local. It never prints them, and never reads the secret key.
 import { readFile } from 'node:fs/promises';
 
 async function config() {
   let url = process.env.SUPABASE_URL;
   let key = process.env.SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !key) {
-    const env = await readFile(new URL('../.cache/apk-test/.env', import.meta.url), 'utf8').catch(() => '');
+  for (const file of ['../.cache/apk-test/.env', '../.env.local']) {
+    if (url && key) break;
+    const env = await readFile(new URL(file, import.meta.url), 'utf8').catch(() => '');
     for (const line of env.split(/\r?\n/)) {
       const [name, ...rest] = line.split('=');
       const value = rest
         .join('=')
         .trim()
         .replace(/^["']|["']$/g, '');
-      if (name.trim() === 'SUPABASE_URL') url ??= value;
-      if (name.trim() === 'SUPABASE_PUBLISHABLE_KEY') key ??= value;
+      if (/^(VITE_)?SUPABASE_URL$/.test(name.trim())) url ??= value;
+      if (/^(VITE_)?SUPABASE_PUBLISHABLE_KEY$/.test(name.trim())) key ??= value;
     }
   }
   if (!url || !key) throw new Error('Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY');
