@@ -208,6 +208,9 @@ describe('what can be pressed on a model', () => {
     for (const [def, names] of [
       ['keypad-4x4', [...KEYS]],
       ['joystick-ky023', ['stick']],
+      ['encoder-ky040', ['knob']],
+      ['sensor-sound', ['clap']],
+      ['rfid-rc522', ['card', 'fob', 'held']],
       ['sensor-ir', Object.keys(REMOTE_KEYS)],
     ] as const)
       for (const look of [MODULE_VIEWS[def], MODULE_VIEWS[def].far!])

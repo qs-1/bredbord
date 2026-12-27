@@ -515,7 +515,11 @@ function powerSymbol(end: PinEnd, net: SchNet, id: number): Prim[] {
     pen.M(gx - 8, gy).L(gx + 8, gy);
     pen.M(gx - 5, gy + 3.5).L(gx + 5, gy + 3.5);
     pen.M(gx - 2, gy + 7).L(gx + 2, gy + 7);
-    return [{ k: 'path', ink: 'power', d: pen.d, net: id }];
+    const sign: Prim = { k: 'path', ink: 'power', d: pen.d, net: id };
+    if (net.name === 'GND') return [sign];
+    // One of several that aren't joined says which it is.
+    const y = gy + 7 + SIZE.power;
+    return [sign, { k: 'text', s: net.name, size: SIZE.power, ink: 'power', net: id, x: gx, y, anchor: 'middle' }];
   }
   pen.M(...at(10, -6)).L(...at(10, 6));
   const [tx, ty] = at(14, 0);

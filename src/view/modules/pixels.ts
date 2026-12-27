@@ -1,5 +1,6 @@
-// WS2812 LEDs on black boards, lying on the desk beside the breadboard: a stick of 8 and a ring of 16. Each LED is a
-// white block with a round window, and behind it the chip that drives it and three specks of light.
+// WS2812 LEDs on black boards, lying on the desk beside the breadboard: a stick of 8, a ring of 16, a panel of 8 × 8 and
+// a strip of 30. Each LED is a white block with a round window, and behind it the chip that drives it and three specks of
+// light.
 
 import * as THREE from 'three';
 import type { Pixels } from '../../engine/sim/modules/pixels';
@@ -160,8 +161,23 @@ const light = new THREE.ShaderMaterial({
   toneMapped: false,
 });
 
-function shining(places: readonly Place[]): Live {
+/**
+ * The LEDs lit. `top` is the height of the board they're on; `beside`, for many of them close together, is how far
+ * apart the lights they throw on the desk are, each that of the LEDs round it.
+ */
+function shining(places: readonly Place[], top = TOP, beside = 0): Live {
   const n = places.length;
+  const shines = top + LED.height + 0.03;
+  const near = new Map<string, number[]>();
+  places.forEach(({ x, z }, i) => {
+    const key = beside ? `${Math.floor(x / beside)} ${Math.floor(z / beside)}` : `${i}`;
+    near.set(key, [...(near.get(key) ?? []), i]);
+  });
+  const throwing = [...near.values()].map((leds) => {
+    const at = new THREE.Vector3(0, shines + 1.4, 0);
+    for (const i of leds) at.add(new THREE.Vector3(places[i].x, 0, places[i].z).divideScalar(leds.length));
+    return { at, leds };
+  });
   const windows = new THREE.PlaneGeometry(LED.size + 0.6, LED.size + 0.6).rotateX(-Math.PI / 2);
   const halo = new THREE.PlaneGeometry(1, 1);
   const [lit, glow] = [new THREE.InstancedMesh(windows, light, n), new THREE.InstancedMesh(halo, flatHaloMaterial, n)];
@@ -169,7 +185,7 @@ function shining(places: readonly Place[]): Live {
   const spot = new THREE.Object3D();
   const tint = new THREE.Color();
   places.forEach(({ x, z, turn }, i) => {
-    spot.position.set(x, SHINES, z);
+    spot.position.set(x, shines, z);
     spot.rotation.y = (-turn * Math.PI) / 2;
     spot.scale.setScalar(1);
     spot.updateMatrix();
@@ -211,10 +227,12 @@ function shining(places: readonly Place[]): Live {
     },
     lights() {
       if (!object.visible) return [];
-      return places.flatMap(({ x, z }, i): SpillLight[] => {
-        const color = colors[i].clone();
-        const at = new THREE.Vector3(x, SHINES + 1.4, z);
-        return color.r + color.g + color.b > 0.01 ? [{ at, color, reach: 84, clear: 7 }] : [];
+      return throwing.flatMap(({ at, leds }): SpillLight[] => {
+        const color = new THREE.Color(0);
+        for (const i of leds) color.add(colors[i]);
+        // Their light adds up, but what they share the desk with is each other.
+        color.multiplyScalar(1 / Math.sqrt(leds.length));
+        return color.r + color.g + color.b > 0.01 ? [{ at: at.clone(), color, reach: 84, clear: 7 }] : [];
       });
     },
     dispose() {
@@ -414,3 +432,173 @@ function ring(behind: boolean): ModuleModel {
 }
 
 export const PIXEL_RING: ModuleModel = { ...ring(false), far: ring(true) };
+
+// ---- the panel ----
+
+/** 65 mm each way, 8.3 between its LEDs. The rows all run the same way, from the corner by DIN. */
+const PANEL = { half: 32.5, z0: 9.5, pitch: 8.3 };
+const PANEL_MIDDLE = PANEL.z0 + PANEL.half;
+const PANEL_LEDS = Array.from({ length: 64 }, (_, i): Place => ({
+  x: ((i % 8) - 3.5) * PANEL.pitch,
+  z: PANEL_MIDDLE + (Math.floor(i / 8) - 3.5) * PANEL.pitch,
+  turn: 0,
+}));
+/** Its pads: DIN, +5V and GND between its first two rows, and the same out of the far corner, going on. */
+const PANEL_PADS = [-1, 1].flatMap((side) =>
+  [31.1, 28.4, 25.9].map((x) => [side * x, PANEL_MIDDLE + side * 3 * PANEL.pitch] as const),
+);
+const panelSpec: BoardSpec = {
+  x0: -PANEL.half,
+  x1: PANEL.half,
+  z0: PANEL.z0,
+  z1: PANEL.z0 + 2 * PANEL.half,
+  color: 'black',
+  pins: [],
+  desk: DESK,
+  corner: 0.3,
+  hole: 2.2,
+  holes: [-1, 1].flatMap((side) => [-1, 0, 1].map((k) => [side * 31.1, PANEL_MIDDLE + k * PANEL.pitch] as const)),
+  print(p: Print) {
+    rounds(p, PCB_COLORS.black, 2, ...panelSpec.holes!);
+    tracks(
+      p,
+      COPPER,
+      0.3,
+      ...PANEL_LEDS.filter((_, i) => i % 8).map(({ x, z }): [number, number][] => [
+        [x - PANEL.pitch + 2.9, z + 1.6],
+        [x - 2.9, z - 1.6],
+      ]),
+      // From the end of a row back to the start of the next.
+      ...Array.from({ length: 7 }, (_, i): [number, number][] => {
+        const z = PANEL_LEDS[i * 8].z;
+        return [
+          [31.9, z + 1.6],
+          [31.9, z + 3.4],
+          [31.3, z + 4],
+          [-31.3, z + 4],
+          [-31.9, z + 4.6],
+          [-31.9, z + PANEL.pitch - 1.6],
+        ];
+      }),
+    );
+    p.text('WS2812B-64   RGB LEDS', -2, PANEL_MIDDLE + 3 * PANEL.pitch, 1.4);
+  },
+};
+const panel = {
+  shapes: populated(panelSpec, [
+    ...PANEL_LEDS.map(pixel),
+    ...PANEL_LEDS.filter((_, i) => i % 8 < 7).map(({ x, z }) => capacitor([x + PANEL.pitch / 2, z - 0.6, 1], '0603')),
+    ...PANEL_PADS.map(([x, z]) => joint([x, z, 0], 0.6)),
+  ]),
+  rooms: [{ x0: -PANEL.half, x1: PANEL.half, z0: PANEL.z0, z1: PANEL.z0 + 2 * PANEL.half, top: SHINES }],
+};
+const PANEL_TURNED = 2 * PANEL_MIDDLE;
+/** Its wires go to its pads from below: in under the edge nearest the breadboard, data at the left as you see it. */
+const under =
+  (far: boolean) =>
+  (pin: number): readonly At[] => {
+    const x = (far ? -1 : 1) * [-30.6, -28.2, -25.8, 28.2][pin];
+    return [
+      [x, 3.4, PANEL.z0 - 4],
+      [x, 0.75, PANEL.z0 - 0.8],
+      [x, 0.68, PANEL.z0 + 3],
+    ];
+  };
+/** Two of them cross the third on their way to the corner. */
+const TO_THE_CORNER = [0, 1.5, 3, 0];
+const panelLit = (): Live => shining(PANEL_LEDS, TOP, 2 * PANEL.pitch);
+export const PIXEL_PANEL: ModuleModel = {
+  ...panel,
+  lead: lead(under(false), false, TO_THE_CORNER),
+  live: panelLit,
+  far: {
+    shapes: turnedShapes(panel.shapes, PANEL_TURNED),
+    rooms: turnedRooms(panel.rooms, PANEL_TURNED),
+    lead: lead(under(true), true, TO_THE_CORNER),
+    live: () => turnedLive(panelLit(), PANEL_TURNED),
+  },
+};
+
+// ---- the strip ----
+
+/** Thirty off a reel with 144 to the metre: 12 mm wide, and thin enough to bend. */
+const STRIP = { pitch: 1000 / 144, z0: 13.5, width: 12, top: 0.45 };
+const STRIP_HALF = (30 * STRIP.pitch) / 2;
+const STRIP_ROW = STRIP.z0 + STRIP.width / 2;
+/** +5V, the data and GND, across it, at each place it can be cut. */
+const STRIP_PADS = [-3.6, 0, 3.6];
+/** A strip with its data coming in at the left as you see it, whichever side of the breadboard it lies (`behind`). */
+function strip(behind: boolean): ModuleModel {
+  const way = behind ? -1 : 1;
+  const leds = Array.from({ length: 30 }, (_, i): Place => ({
+    x: way * (i - 14.5) * STRIP.pitch,
+    z: STRIP_ROW,
+    turn: behind ? 2 : 0,
+  }));
+  const spec: BoardSpec = {
+    x0: -STRIP_HALF,
+    x1: STRIP_HALF,
+    z0: STRIP.z0,
+    z1: STRIP.z0 + STRIP.width,
+    color: 'black',
+    pins: [],
+    desk: 0,
+    thick: STRIP.top,
+    corner: 0.1,
+    print(p: Print) {
+      const { g } = p;
+      for (let i = 0; i <= 30; i++) {
+        const x = (i - 15) * STRIP.pitch;
+        g.fillStyle = '#c08a4e';
+        for (const z of STRIP_PADS) g.fillRect(p.x(x - 0.8), p.z(STRIP_ROW + z - 0.85), p.mm(1.6), p.mm(1.7));
+        // Where to cut.
+        g.fillStyle = '#e9ecef';
+        g.fillRect(p.x(x - 0.05), p.z(STRIP.z0), p.mm(0.1), p.mm(STRIP.width));
+      }
+      const turn = behind ? Math.PI : 0;
+      for (const { x } of leds) {
+        p.text('+5V', x - way * 2.2, STRIP_ROW - 3.6, 0.7, turn);
+        p.text('GND', x - way * 2.2, STRIP_ROW + 3.6, 0.7, turn);
+      }
+    },
+  };
+  const { x0, x1, z0, z1 } = spec;
+  return {
+    shapes: populated(spec, [
+      ...leds.map(pixel),
+      ...leds.map(({ x }) => capacitor([x + way * 0.9, STRIP_ROW - 3.9], '0603')),
+      ...[-1, 1].flatMap((side) =>
+        STRIP_PADS.filter((_, k) => k === 1 || side === -way).map((z) =>
+          joint([side * (STRIP_HALF - 0.9), STRIP_ROW + z, 0], 0.62),
+        ),
+      ),
+    ]),
+    rooms: [{ x0, x1, z0, z1, top: STRIP.top + LED.height + 0.03 }],
+    // Along the desk between it and the breadboard, and round its end: the one nearest the breadboard to the pad
+    // furthest from it.
+    lead: lead((pin) => {
+      const [side, along, pad] = [
+        [-1, 5, 2],
+        [-1, 7.2, 1],
+        [-1, 9.4, 0],
+        [1, 7.2, 1],
+      ][pin];
+      const s = side * way;
+      const out = STRIP_HALF + 3 + pad * 2.2;
+      const z = STRIP_ROW + STRIP_PADS[pad];
+      const from = pinX(behind ? 3 - pin : pin, 4);
+      return [
+        [from + s * 7, 0.7, along],
+        [s * (STRIP_HALF * 0.5), 0.62, along],
+        [s * (STRIP_HALF - 3), 0.62, along],
+        [s * out, 0.62, along + 2.6],
+        [s * out, 0.62, z - 2],
+        [s * (out - 2), 0.8, z],
+        [s * (STRIP_HALF - 0.9), STRIP.top + 0.75, z],
+      ];
+    }, behind),
+    live: () => shining(leds, STRIP.top, 2 * STRIP.pitch),
+  };
+}
+
+export const PIXEL_STRIP: ModuleModel = { ...strip(false), far: strip(true) };

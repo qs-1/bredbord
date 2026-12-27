@@ -527,3 +527,63 @@ describe('the examples', () => {
     expect(said(rig)).toEqual([]);
   }, 60_000);
 });
+
+describe('a panel and a strip', () => {
+  const wired = (def: string, pin: string, vcc: string): OnBoard => ({
+    def,
+    to: { GND: 'GND', DIN: pin, VCC: vcc, DOUT: '' },
+  });
+
+  it('a panel shows the rings of its example, the same from every side', async () => {
+    const rig = await onNano(readFileSync('src/code/arduino/sketches/LED panel.ino', 'utf8'), [
+      wired('pixels-ws2812-64', 'D6', '5V'),
+    ]);
+    rig.run(0.2);
+    const colors = shown(stick(rig, 'pixels-ws2812-64'));
+    expect(colors).toHaveLength(64);
+    const at = (x: number, y: number): string => colors[y * 8 + x];
+    for (const [x, y] of [
+      [0, 0],
+      [1, 3],
+      [2, 6],
+    ]) {
+      expect(at(x, y)).not.toBe(DARK);
+      expect([at(7 - x, y), at(x, 7 - y), at(y, x)]).toEqual([at(x, y), at(x, y), at(x, y)]);
+    }
+    expect(at(0, 0)).not.toBe(at(3, 3));
+    expect(said(rig)).toEqual([]);
+  }, 60_000);
+
+  it('a strip has a light run along it and back', async () => {
+    const rig = await onNano(readFileSync('src/code/arduino/sketches/LED strip.ino', 'utf8'), [
+      wired('pixels-ws2812-30', 'D6', '5V'),
+    ]);
+    const strip = (): string[] => shown(stick(rig, 'pixels-ws2812-30'));
+    const lit = (): number[] => strip().flatMap((c, i) => (c === DARK ? [] : [i]));
+    rig.run(0.4);
+    const [early] = [lit()];
+    rig.run(0.25);
+    expect(strip()).toHaveLength(30);
+    expect(Math.max(...lit())).toBeGreaterThan(Math.max(...early) + 3);
+    rig.run(0.6);
+    expect(Math.min(...lit())).toBeLessThan(29);
+    expect(said(rig)).toEqual([]);
+  }, 60_000);
+
+  it('a Pico draws a heart on the one and runs a light along the other', async () => {
+    const pico = async (name: string, def: string): Promise<string[]> => {
+      const rig = onPico(readFileSync(`src/code/pico/programs/${name}.py`, 'utf8'), [wired(def, 'GP15', 'VBUS')]);
+      await rig.until(() => shown(stick(rig, def)).filter((c) => c !== DARK).length > 2, 5);
+      expect(said(rig)).toEqual([]);
+      return shown(stick(rig, def));
+    };
+    const rows = (await pico('LED panel', 'pixels-ws2812-64')).map((c) => (c === DARK ? '.' : 'o'));
+    expect([0, 1, 5, 7].map((y) => rows.slice(y * 8, y * 8 + 8).join(''))).toEqual([
+      '.oo..oo.',
+      'oooooooo',
+      '..oooo..',
+      '........',
+    ]);
+    expect(await pico('LED strip', 'pixels-ws2812-30')).toHaveLength(30);
+  }, 60_000);
+});

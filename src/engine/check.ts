@@ -10,25 +10,29 @@
 // Most of it is in the wiring, looked over once per circuit (the constructor). `hints` adds what only shows as
 // it runs. `Hints` decides when they're shown.
 
-import { BOARDS, boardOf, pinOf } from './boards';
+import { BATTERIES } from './batteries';
+import { BOARDS, boardOf, isAtmega, pinOf } from './boards';
 import { boardSpec, describeHole, type Hole, type TerminalRow } from './breadboard';
 import { holeKey, type CircuitDoc, type HoleRef, type Id, type PartDoc, type WireDoc } from './circuit';
+import { breadboardsOf } from './desk-boards';
 import type { Connectivity } from './netlist';
 import {
   buttonPairs,
   formatOhms,
   LED_VF,
-  NANO_PIN_NAMES,
+  type PartDef,
   PARTS,
   powerSideVolts,
   RESISTOR_VALUES,
   SEGMENT_PINS,
-  type PartDef,
+  windingOhms,
 } from './parts';
+import { terminalsOf } from './scope';
 import { CHIP_MODELS } from './sim/chips';
-import { levelsOf, sourcesOf } from './sources';
+import { circuitsOf, levelsOf, onPaper, sourcesOf } from './sources';
 import { MODULE_MODELS } from './sim/modules';
 import type { Problem, SimResult } from './sim/simulator';
+import { isPinAgain } from './uno';
 
 /** Under this an LED is as good as off, amps. */
 const DIM_AMPS = 1e-4;
@@ -77,7 +81,11 @@ interface Way {
 const SAME_GROUND = 10;
 
 const isTwoLegged = (def: PartDef): boolean =>
-  def.kind === 'resistor' || def.kind === 'led' || def.kind === 'diode' || def.kind === 'capacitor';
+  def.kind === 'resistor' ||
+  def.kind === 'led' ||
+  def.kind === 'diode' ||
+  def.kind === 'capacitor' ||
+  def.kind === 'inductor';
 
 /** A two-legged part in a sentence. */
 const nameOf = (def: PartDef): string => (def.kind === 'led' ? 'LED' : def.kind);
@@ -87,6 +95,8 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
   switch (def.kind) {
     case 'resistor':
       return [[0, 1, part.value ?? 470]];
+    case 'inductor':
+      return [[0, 1, windingOhms(part.value ?? 10e-3)]];
     case 'network':
       return Array.from({ length: def.pins - 1 }, (_, k) => [0, k + 1, part.value ?? 1000]);
     case 'pot':
@@ -117,6 +127,7 @@ function waysThrough(part: PartDoc, def: PartDef): [number, number, number][] {
     case 'dipswitch':
       return Array.from({ length: def.positions }, (_, s) => [s, 2 * def.positions - 1 - s, 0]);
     case 'module':
+      if (MODULE_MODELS[def.id]?.powers) return [];
       return (MODULE_MODELS[def.id]?.joins ?? []).map(([a, b]) => [a - 1, b - 1, 0]);
     default:
       return [];
@@ -144,11 +155,15 @@ function lampsOf(def: PartDef): [number, number][] {
 }
 
 /** Whether a pin can drive its net: a chip's output, or a microcontroller's I/O pin. */
-function drives({ def, i }: Pin): boolean {
+function drives({ part, def, i }: Pin): boolean {
   if (def.kind === 'dip') return !!CHIP_MODELS[def.id]?.outputs.includes(i + 1);
   if (def.kind === 'module') return !!MODULE_MODELS[def.id]?.outputs.includes(i + 1);
   const board = boardOf(def);
-  return !!board?.io.test(board.pins[i]);
+  if (!board) return false;
+  // Its regulators give what comes in at one of its power pins, or at its barrel jack, out at the others.
+  if (part.jack && i + 1 === board.feed.pin) return true;
+  if (part.unplugged && [board.v5, board.v3].includes(i + 1)) return true;
+  return board.io.test(board.pins[i]);
 }
 
 const list = (names: readonly string[]): string => {
@@ -188,7 +203,7 @@ export class Checker {
       const nets = part.pins.map((ref) => conn.netOf(ref));
       part.pins.forEach((ref, i) => {
         if (nets[i] < 0) return;
-        this.push(this.pins, nets[i], { part, def, i });
+        if (!isPinAgain(part.def, i)) this.push(this.pins, nets[i], { part, def, i });
         this.plug({ ref, part });
       });
       for (const [a, b, ohms] of waysThrough(part, def)) this.join(nets[a], nets[b], part, ohms);
@@ -202,7 +217,7 @@ export class Checker {
       this.join(com, a, null, 0);
     }
     for (const scope of doc.scopes ?? [])
-      for (const hole of ['GND', 'CH1', 'CH2']) this.meant.add(conn.netOf({ board: scope.id, hole }));
+      for (const hole of Object.keys(terminalsOf(scope))) this.meant.add(conn.netOf({ board: scope.id, hole }));
     // A bench supply's leads feed whatever column they're in, with no rail in between.
     for (const generator of doc.generators ?? [])
       for (const hole of ['OUT', 'GND']) this.meant.add(conn.netOf({ board: generator.id, hole }));
@@ -265,12 +280,13 @@ export class Checker {
   }
 
   private findRails(): void {
-    const { doc, conn } = this;
+    const { conn } = this;
+    const doc = onPaper(this.doc);
     const sources = sourcesOf(doc, conn, () => true);
-    const { volts } = levelsOf(sources, doc, conn);
+    const { near } = levelsOf(sources, doc, conn);
     for (const { at } of sources.flatMap((s) => s.holds)) {
       const n = conn.netOf(at);
-      this.rails.set(n, { volts: volts.get(n)!, at });
+      this.rails.set(n, { volts: near.get(n)!, at });
     }
     for (const { id, def, pins, state } of doc.parts)
       if (PARTS[def]?.kind === 'power')
@@ -285,7 +301,7 @@ export class Checker {
 
   /** Which board, when there's more than one. */
   private on(ref: HoleRef): string {
-    const { boards } = this.doc;
+    const boards = breadboardsOf(this.doc);
     return boards.filter((b) => !b.on).length > 1 ? ` on board ${boards.findIndex((b) => b.id === ref.board) + 1}` : '';
   }
 
@@ -313,11 +329,11 @@ export class Checker {
         partId: module.id,
       });
     const supply = this.doc.supplies?.[0];
-    const board = this.doc.parts.find((p) => p.unplugged);
+    const board = this.doc.parts.find((p) => p.unplugged && !p.jack);
     if (board && !supply) {
       const facts = boardOf(PARTS[board.def])!;
       return this.say(
-        `The ${facts.name}’s USB is unplugged, so nothing gets power. Plug it in, or wire a bench supply to its ${pinOf(facts, facts.feed.pin)} and GND.`,
+        `The ${facts.name}’s USB is unplugged, so nothing gets power. Plug it in, ${facts.jack ? 'use its barrel jack, ' : ''}or wire a bench supply to its ${pinOf(facts, facts.feed.pin)} and GND.`,
         { partId: board.id },
       );
     }
@@ -383,6 +399,9 @@ export class Checker {
     for (const [kind, board] of Object.entries(BOARDS))
       if (this.doc.parts.some((p) => PARTS[p.def]?.kind === kind))
         return `Wire it to the ${board.name}’s ${plus ? pinOf(board, board.plus) : 'GND'} pin.`;
+    const battery = BATTERIES[this.doc.parts.find((p) => BATTERIES[p.def])?.def ?? ''];
+    if (battery && !this.doc.supplies?.length)
+      return `Put the ${battery.name.endsWith('s') ? 'batteries’' : `${battery.name}’s`} ${plus ? '+' : '−'} lead on it.`;
     return `Wire it to the bench supply’s ${plus ? '+' : '−'}.`;
   }
 
@@ -484,6 +503,10 @@ export class Checker {
         this.say('This RGB LED is common cathode: its − leg goes to −. Rewire it, or use a common anode one.', about);
       else if (def.id === 'rgb-led-ca')
         this.say('This RGB LED is common anode: its + leg goes to +. Rewire it, or use a common cathode one.', about);
+      else if (def.id === 'digits-4-cc')
+        this.say('This display is common cathode: its DIG pins go to −. Rewire it, or use a common anode one.', about);
+      else if (def.id === 'digits-4-ca')
+        this.say('This display is common anode: its DIG pins go to +. Rewire it, or use a common cathode one.', about);
     }
   }
 
@@ -556,64 +579,35 @@ export class Checker {
    */
   private grounds(): void {
     const { doc, conn } = this;
-    const sources: { name: string; ground: string; nets: number[]; grounds: number[]; at: { partId: Id } }[] = [];
-    for (const part of doc.parts) {
-      const nets = part.pins.map((ref) => conn.netOf(ref));
-      const add = (name: string, ground: string, grounds: readonly number[]): void =>
-        void sources.push({
-          name,
-          ground,
-          nets,
-          grounds: grounds.map((pin) => nets[pin - 1]),
-          at: { partId: part.id },
-        });
-      const kind = PARTS[part.def]?.kind;
-      const board = boardOf(PARTS[part.def]);
-      if (board) add(`the ${board.name}`, `the ${board.name}’s GND`, board.gnd);
-      if (kind === 'power') add('the power module', 'the − rail', [2, 4]);
+    // What each is called, how its ground is, and the nets it holds a set voltage apart.
+    const given: { name: string; ground: string; nets: number[]; at: { partId: Id } }[] = [];
+    for (const { id, kind, holds } of sourcesOf(doc, conn, () => true)) {
+      const def = PARTS[doc.parts.find((p) => p.id === id)?.def ?? ''];
+      const board = boardOf(def);
+      const all = holds.map(({ at }) => conn.netOf(at));
+      const add = (name: string, ground: string, nets = all): void =>
+        void given.push({ name, ground, nets, at: { partId: id } });
+      const grounds = all.filter((_, i) => holds[i].volts === 0);
+      if (board) add(`the ${board.name}`, `the ${board.name}’s GND`, grounds);
+      else if (kind === 'power') add('the power module', 'the − rail', grounds);
+      else if (kind === 'battery') {
+        const { name } = BATTERIES[def.id];
+        add(`the ${name}`, `the ${name}’${name.endsWith('s') ? '' : 's'} −`);
+      } else if (kind === 'supply') add('the bench supply', 'the bench supply’s −');
     }
-    for (const supply of doc.supplies ?? []) {
-      const [plus, minus] = ['+', '-'].map((hole) => conn.netOf({ board: supply.id, hole }));
-      if (this.rails.has(minus) && conn.members({ board: supply.id, hole: '-' }).length > 1)
-        sources.push({
-          name: 'the bench supply',
-          ground: 'the bench supply’s −',
-          nets: [plus, minus],
-          grounds: [minus],
-          at: { partId: supply.id },
-        });
-    }
-    if (sources.length < 2) return;
-    // Everything a part's pins are on is one circuit, but for the two sides of a relay, which are apart.
-    const circuit = new Map<number, number>();
-    const find = (n: number): number => {
-      let to = n;
-      while (circuit.has(to)) to = circuit.get(to)!;
-      return to;
-    };
-    const join = (nets: readonly number[]): void =>
-      nets.slice(1).forEach((n) => {
-        const [a, b] = [find(n), find(nets[0])];
-        if (a !== b) circuit.set(a, b);
-      });
+    if (given.length < 2) return;
+    const circuit = circuitsOf(doc, conn);
     const ground = new Map<number, number>();
     const same = (n: number): number => (ground.has(n) ? same(ground.get(n)!) : n);
-    for (const part of doc.parts) {
-      const nets = part.pins.map((ref) => conn.netOf(ref));
-      if (nets.some((n) => n < 0)) continue;
-      const model = MODULE_MODELS[part.def];
-      if (model?.passive) for (const [a, b] of model.joins ?? []) join([nets[a - 1], nets[b - 1]]);
-      else join(nets);
-    }
-    for (const { nets, grounds } of sources) {
-      join(nets);
-      for (const n of grounds) if (same(n) !== same(grounds[0])) ground.set(same(n), same(grounds[0]));
-    }
-    for (const [n, ways] of this.ways)
-      for (const { to, ohms } of ways) if (ohms <= SAME_GROUND && same(to) !== same(n)) ground.set(same(to), same(n));
-    const [first, ...rest] = sources;
+    const join = (a: number, b: number): void => {
+      if (same(a) !== same(b)) ground.set(same(a), same(b));
+    };
+    // Two that stand on each other needn't share more than the net they meet at.
+    for (const { nets } of given) for (const n of nets) join(n, nets[0]);
+    for (const [n, ways] of this.ways) for (const { to, ohms } of ways) if (ohms <= SAME_GROUND) join(to, n);
+    const [first, ...rest] = given;
     const other = rest.find(
-      (s) => find(s.nets[0]) === find(first.nets[0]) && same(s.grounds[0]) !== same(first.grounds[0]),
+      (s) => circuit(s.nets[0]) === circuit(first.nets[0]) && same(s.nets[0]) !== same(first.nets[0]),
     );
     if (!other) return;
     this.say(
@@ -703,14 +697,14 @@ export class Checker {
     return out;
   }
 
-  /** An LED lit only by the pull-up of a Nano's pin: digitalWrite(pin, HIGH) with no pinMode before it does that. */
+  /** An LED lit only by the pull-up of an Arduino's pin: digitalWrite(pin, HIGH) with no pinMode before it does that. */
   private neverSetAsOutput(led: PartDoc, result: SimResult): Problem | null {
     const anode = this.conn.netOf(led.pins[0]);
     const nets = [anode, ...(this.ways.get(anode) ?? []).map((way) => way.to)];
     for (const n of nets)
       for (const { part, i } of this.pins.get(n) ?? []) {
         if (!result.mcus.get(part.id)?.pulled?.includes(i + 1)) continue;
-        const pin = NANO_PIN_NAMES[i].split('/')[0];
+        const pin = pinOf(boardOf(PARTS[part.def])!, i + 1);
         return {
           partId: part.id,
           message: `The LED on ${pin} barely glows: the code has ${pin} as an input. Add pinMode(${pin.replace('D', '')}, OUTPUT) to setup.`,
@@ -805,14 +799,14 @@ export class Checker {
         if (names.length)
           out.push({ partId: id, message: what(list(names), names.length > 1 ? 'them' : 'it'), hint: true });
       };
-      if (board !== BOARDS.nano)
+      if (!isAtmega(PARTS[part.def]))
         tell(
           pins.map((pin) => pinOf(board, pin)),
           (names, it) =>
             `The code has ${names} as ${it === 'it' ? 'an input' : 'inputs'}, but nothing holds ${it} high or low. Use Pin.PULL_UP in the code, or a 10 kΩ resistor to 3V3 or GND.`,
         );
       else {
-        const names = pins.map((pin) => NANO_PIN_NAMES[pin - 1]);
+        const names = pins.map((pin) => board.pins[pin - 1]);
         tell(
           names.filter((name) => !/^A\d/.test(name)),
           (names, it) =>

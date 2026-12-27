@@ -7,8 +7,8 @@
 // that way makes the result not `whole`: saving it over the original would lose something, so My
 // circuits keeps changes to it as a copy (app/desk-keeper.ts).
 
-import { isBoard } from './boards';
-import { boardSpec, canTurn, isBoardType, type BoardType } from './breadboard';
+import { boardOf, isBoard } from './boards';
+import { boardSpec, canTurn, isBoardType, isUno, type BoardType } from './breadboard';
 import {
   NOTE_MAX,
   NOTE_REACH,
@@ -27,19 +27,28 @@ import {
   type ScopeDoc,
   type SupplyDoc,
   type WireDoc,
+  allocId,
+  sameHole,
 } from './circuit';
+import { unoPins } from './desk-boards';
 import { PARTS, pinCount } from './parts';
 import { GENERATOR_HOLES, GENERATOR_USUAL, WAVES, withinReach } from './generator';
+import { BLINK } from './sim/nano';
 import { OWN_LENGTH } from './sounds';
 import { SUPPLY_HOLES, SUPPLY_MAX_AMPS, SUPPLY_MAX_VOLTS, SUPPLY_MIN_AMPS } from './supply';
 import { isMeterMode, METER_HOLES } from './meter';
 import {
-  isScopeTimebase,
-  isScopeVoltsPerDiv,
+  channelNumber,
+  channelsOf,
+  holesOf,
   nearestStep,
-  SCOPE_HOLES,
+  SCOPE_SPANS,
   SCOPE_TIMEBASES,
   SCOPE_VOLTS_PER_DIV,
+  SCOPE_VOLTS_SAVED,
+  usualFft,
+  type ScopeChannel,
+  type ScopeFft,
   type ScopeTrigger,
 } from './scope';
 
@@ -73,14 +82,40 @@ const SOUND_MAX = 4 * Math.ceil(OWN_LENGTH / 3);
  * The most of each thing a circuit can hold, far past anything built by hand (Ben's whole 8-bit
  * computer is 14 boards, ~300 parts and ~730 wires), so a broken or hostile file can't swamp the app.
  */
-const MAX = { boards: 1000, parts: 10000, wires: 20000, probes: 100, instruments: 100, bends: 200 } as const;
+const MAX = {
+  boards: 1000,
+  parts: 10000,
+  wires: 20000,
+  probes: 100,
+  notes: NOTES_MAX,
+  supplies: 100,
+  meters: 100,
+  scopes: 100,
+  generators: 100,
+} as const;
+type Counted = keyof typeof MAX;
+/** What those are called, where that's not the word they go by here. */
+const CALLED: Partial<Record<Counted, string>> = {
+  supplies: 'bench supplies',
+  meters: 'multimeters',
+  scopes: 'oscilloscopes',
+  generators: 'signal generators',
+};
+/** The most bends in a wire. */
+const BENDS = 200;
+/**
+ * How deep things can lie in one another: ours go five or six deep, and a newer version's not many more. Thousands deep,
+ * it can't be copied or saved.
+ */
+const DEEPEST = 100;
 /** A desk position, in mm from the middle: anything beyond 100 m is nonsense. */
-const isPlace = (x: unknown): x is number => isNumber(x) && Math.abs(x) <= 100_000;
+export const isPlace = (x: unknown): x is number => isNumber(x) && Math.abs(x) <= 100_000;
 /** Base64 for at most 64 KB (the biggest EEPROM and the Nano's flash are 32 KB). */
 const isImage = (x: unknown): x is string => typeof x === 'string' && x.length <= 90_000;
-/** Ohms and farads a part can have; outside these the solver would divide by nothing or overflow. */
+/** Ohms, farads and henries a part can have; outside these the solver would divide by nothing or overflow. */
 const OHMS: readonly [number, number] = [0.001, 1e12];
 const FARADS: readonly [number, number] = [1e-15, 100];
+const HENRIES: readonly [number, number] = [1e-9, 1e4];
 /** Hertz and baud: any more and there would be nothing but its ticks to work out. */
 const SPEEDS: readonly [number, number] = [1, 1e8];
 const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -119,6 +154,7 @@ const KNOWN = {
     source: true,
     around: true,
     unplugged: true,
+    jack: true,
   } satisfies Fields<PartDoc>,
   supply: { id: true, x: true, z: true, volts: true, limit: true, off: true } satisfies Fields<SupplyDoc>,
   meter: { id: true, x: true, z: true, mode: true } satisfies Fields<MeterDoc>,
@@ -126,17 +162,38 @@ const KNOWN = {
     id: true,
     x: true,
     z: true,
+    channels: true,
     timebase: true,
     voltsPerDiv: true,
     voltsPerDiv2: true,
+    voltsPerDiv3: true,
+    voltsPerDiv4: true,
+    wide1: true,
+    wide2: true,
+    wide3: true,
+    wide4: true,
     offset1: true,
     offset2: true,
+    offset3: true,
+    offset4: true,
     off1: true,
     off2: true,
+    off3: true,
+    off4: true,
     ac1: true,
     ac2: true,
+    ac3: true,
+    ac4: true,
+    flip1: true,
+    flip2: true,
+    flip3: true,
+    flip4: true,
+    chosen: true,
     trigger: true,
+    fft: true,
   } satisfies Fields<ScopeDoc>,
+  trigger: { source: true, edge: true, level: true, mode: true } satisfies Fields<ScopeTrigger>,
+  fft: { source: true, top: true, log: true, volts: true } satisfies Fields<ScopeFft>,
   generator: {
     id: true,
     x: true,
@@ -160,35 +217,97 @@ function carryOver<T extends object>(to: T, from: Loose, known: object): T {
   return to;
 }
 
-/** A saved scope's settings, each put back on one of its knob's steps; anything unreadable is left at its default. */
-function readScope(s: Loose, id: string, x: number, z: number): ScopeDoc {
-  const out: ScopeDoc = {
-    id,
-    x,
-    z,
-    timebase: isScopeTimebase(s.timebase) ? nearestStep(SCOPE_TIMEBASES, s.timebase) : 0.1,
-    voltsPerDiv: isScopeVoltsPerDiv(s.voltsPerDiv) ? nearestStep(SCOPE_VOLTS_PER_DIV, s.voltsPerDiv) : 2,
+/** The steps a channel's scale is saved on: 20 V a division is a 10 with `wideN` beside it. */
+const SAVED_VOLTS = SCOPE_VOLTS_PER_DIV.filter((v) => v <= SCOPE_VOLTS_SAVED);
+
+/**
+ * A saved scope's settings, each put back on one of its knob's steps; anything unreadable is left at its default.
+ * `knows` hears of each word that may be a newer version's, and `beyond` of a number none of our knobs goes to.
+ */
+function readScope(
+  s: Loose,
+  at: Pick<ScopeDoc, 'id' | 'x' | 'z'>,
+  knows: (x: unknown, words: readonly string[]) => boolean,
+  beyond: () => void,
+): ScopeDoc {
+  const step = (x: unknown, steps: readonly number[]): number | undefined => {
+    if (!isNumber(x) || x <= 0) return undefined;
+    // Older versions had steps of their own, so one between ours is nothing newer.
+    if (x < steps[0] * 0.999 || x > steps[steps.length - 1] * 1.001) beyond();
+    return nearestStep(steps, x);
   };
-  if (isScopeVoltsPerDiv(s.voltsPerDiv2)) out.voltsPerDiv2 = nearestStep(SCOPE_VOLTS_PER_DIV, s.voltsPerDiv2);
-  for (const k of ['offset1', 'offset2'] as const)
-    if (isNumber(s[k]) && s[k] !== 0) out[k] = Math.max(-4, Math.min(4, s[k]));
-  for (const k of ['off1', 'off2', 'ac1', 'ac2'] as const) if (s[k] === true) out[k] = true;
+  const four = isNumber(s.channels) && s.channels > 2;
+  if (s.channels !== undefined && s.channels !== 2 && s.channels !== 4) beyond();
+  const out: ScopeDoc = {
+    ...at,
+    ...(four ? { channels: 4 } : {}),
+    timebase: step(s.timebase, SCOPE_TIMEBASES) ?? 0.1,
+    voltsPerDiv: step(s.voltsPerDiv, SAVED_VOLTS) ?? 2,
+  };
+  const names = channelsOf(out);
+  const numbers = names.map(channelNumber);
+  for (const n of numbers) {
+    const volts = n === 1 ? 'voltsPerDiv' : (`voltsPerDiv${n}` as const);
+    const own = step(s[volts], SAVED_VOLTS);
+    if (own !== undefined) out[volts] = own;
+    // An older version keeps it by whatever it sets the scale to, where it means nothing.
+    if (own === SCOPE_VOLTS_SAVED && s[`wide${n}`] === true) out[`wide${n}` as const] = true;
+  }
+  for (const n of numbers) {
+    const [k, up] = [`offset${n}` as const, s[`offset${n}`]];
+    if (isNumber(up) && up !== 0) out[k] = clamp(up, -4, 4);
+  }
+  for (const what of ['off', 'ac', 'flip'] as const)
+    for (const n of numbers) if (s[`${what}${n}`] === true) out[`${what}${n}` as const] = true;
+  /** One of its channels: any other is some newer scope's. */
+  const channel = (x: unknown): ScopeChannel | undefined => (knows(x, names) ? (x as ScopeChannel) : undefined);
+  if (four && s.chosen !== undefined) out.chosen = channel(s.chosen) ?? 'CH1';
   const t = s.trigger;
   if (isObject(t)) {
+    knows(t.edge, ['rise', 'fall']);
+    knows(t.mode, ['auto', 'normal', 'single']);
     const trigger: ScopeTrigger = {
-      source: t.source === 'CH2' ? 'CH2' : 'CH1',
+      source: channel(t.source) ?? 'CH1',
       edge: t.edge === 'fall' ? 'fall' : 'rise',
       mode: t.mode === 'normal' || t.mode === 'single' ? t.mode : 'auto',
     };
     if (isNumber(t.level)) trigger.level = clamp(t.level, -100, 100);
-    out.trigger = trigger;
+    out.trigger = carryOver(trigger, t, KNOWN.trigger);
+  }
+  const f = s.fft;
+  if (isObject(f)) {
+    const usual = usualFft(out);
+    const fft: ScopeFft = {
+      source: channel(f.source) ?? usual.source,
+      top: step(f.top, SCOPE_SPANS) ?? usual.top,
+      ...(f.log === true ? { log: true } : {}),
+      ...(f.volts === true ? { volts: true } : {}),
+    };
+    out.fft = carryOver(fft, f, KNOWN.fft);
   }
   return out;
 }
 
+/**
+ * Why `more` can't go in `doc` as well, to tell the user, or null. With more of something than a circuit can hold, it
+ * would be saved, and the rest left out when it's next opened.
+ */
+export function tooMany(doc: CircuitDoc, more: { readonly [what in Counted]?: { length: number } }): string | null {
+  for (const what of Object.keys(MAX) as Counted[]) {
+    const adds = more[what]?.length ?? 0;
+    const all = (doc[what]?.length ?? 0) + adds;
+    if (adds && all > MAX[what])
+      return `That would make ${all.toLocaleString('en')} ${CALLED[what] ?? what}, and a circuit can have ${MAX[what].toLocaleString('en')} at most`;
+  }
+  return null;
+}
+
+const tooDeep = (x: unknown, left = DEEPEST): boolean =>
+  typeof x === 'object' && x !== null && (!left || Object.values(x).some((v) => tooDeep(v, left - 1)));
+
 /** Reads a document from parsed JSON: upgraded, checked and tidied, or why it can't be used. */
 export function readDoc(raw: unknown): ReadResult {
-  if (!isObject(raw) || !isNumber(raw.version) || !Array.isArray(raw.boards))
+  if (!isObject(raw) || !isNumber(raw.version) || !Array.isArray(raw.boards) || tooDeep(raw))
     return { error: 'That isn’t a saved circuit' };
   if (raw.version > DOC_VERSION) return { error: 'Saved by a newer version. Reload the page to update' };
   const doc = structuredClone(raw);
@@ -251,7 +370,7 @@ export function readDoc(raw: unknown): ReadResult {
   // A rail clipped to a board that isn't there is just a rail.
   for (const b of boards) if (b.on && !boards.some((o) => o.id === b.on && o.id !== b.id)) delete b.on;
   const supplies: SupplyDoc[] = [];
-  for (const s of upTo(doc.supplies, MAX.instruments, 'other')) {
+  for (const s of upTo(doc.supplies, MAX.supplies, 'other')) {
     if (isObject(s) && fresh(s.id) && isPlace(s.x) && isPlace(s.z)) {
       supplies.push(
         carryOver<SupplyDoc>(
@@ -270,7 +389,7 @@ export function readDoc(raw: unknown): ReadResult {
     } else dropped.other++;
   }
   const meters: MeterDoc[] = [];
-  for (const m of upTo(doc.meters, MAX.instruments, 'other')) {
+  for (const m of upTo(doc.meters, MAX.meters, 'other')) {
     if (isObject(m) && fresh(m.id) && isPlace(m.x) && isPlace(m.z)) {
       const mode = isMeterMode(m.mode) ? m.mode : 'dcv';
       if (typeof m.mode === 'string' && m.mode !== mode) misread = true;
@@ -278,17 +397,14 @@ export function readDoc(raw: unknown): ReadResult {
     } else dropped.other++;
   }
   const scopes: ScopeDoc[] = [];
-  for (const s of upTo(doc.scopes, MAX.instruments, 'other')) {
+  for (const s of upTo(doc.scopes, MAX.scopes, 'other')) {
     if (isObject(s) && fresh(s.id) && isPlace(s.x) && isPlace(s.z)) {
-      scopes.push(carryOver(readScope(s, s.id, s.x, s.z), s, KNOWN.scope));
-      const t = isObject(s.trigger) ? s.trigger : {};
-      knows(t.source, ['CH1', 'CH2']);
-      knows(t.edge, ['rise', 'fall']);
-      knows(t.mode, ['auto', 'normal', 'single']);
+      const read = readScope(s, { id: s.id, x: s.x, z: s.z }, knows, () => (misread = true));
+      scopes.push(carryOver(read, s, KNOWN.scope));
     } else dropped.other++;
   }
   const generators: GeneratorDoc[] = [];
-  for (const g of upTo(doc.generators, MAX.instruments, 'other')) {
+  for (const g of upTo(doc.generators, MAX.generators, 'other')) {
     if (isObject(g) && fresh(g.id) && isPlace(g.x) && isPlace(g.z)) {
       const { wave: usual, ...set } = GENERATOR_USUAL;
       const wave = WAVES.find((w) => w === g.wave) ?? usual;
@@ -319,7 +435,7 @@ export function readDoc(raw: unknown): ReadResult {
   const boardTypes = new Map(boards.map((b) => [b.id, b.type]));
   const supplyIds = new Set(supplies.map((s) => s.id));
   const meterIds = new Set(meters.map((m) => m.id));
-  const scopeIds = new Set(scopes.map((s) => s.id));
+  const scopeHoles = new Map(scopes.map((s) => [s.id, holesOf(s)]));
   const generatorIds = new Set(generators.map((g) => g.id));
   const hole = (r: unknown): HoleRef | null => {
     if (!isObject(r) || typeof r.board !== 'string' || typeof r.hole !== 'string') return null;
@@ -330,8 +446,8 @@ export function readDoc(raw: unknown): ReadResult {
         ? !!SUPPLY_HOLES.hole(r.hole)
         : meterIds.has(r.board)
           ? !!METER_HOLES.hole(r.hole)
-          : scopeIds.has(r.board)
-            ? !!SCOPE_HOLES.hole(r.hole)
+          : scopeHoles.has(r.board)
+            ? !!scopeHoles.get(r.board)!.hole(r.hole)
             : generatorIds.has(r.board) && !!GENERATOR_HOLES.hole(r.hole);
     return real ? { board: r.board, hole: r.hole } : null;
   };
@@ -341,24 +457,34 @@ export function readDoc(raw: unknown): ReadResult {
   };
 
   const parts: PartDoc[] = [];
+  /** Unos with no part yet. An Uno's pins are the sockets of one of these, and no other part goes in those. */
+  const unos = new Set(boards.filter((b) => isUno(b.type)).map((b) => b.id));
+  const inPlace = (def: string, pins: readonly HoleRef[]): boolean => {
+    const { board } = pins[0];
+    if (def !== 'uno') return !pins.some((ref) => isUno(boardTypes.get(ref.board) ?? 'mini'));
+    return unos.has(board) && unoPins(board).every((ref, i) => sameHole(ref, pins[i]));
+  };
   for (const p of upTo(doc.parts, MAX.parts, 'parts')) {
     const def = isObject(p) && typeof p.def === 'string' ? PARTS[p.def] : undefined;
     const pins = isObject(p) ? holes(p.pins) : null;
-    if (!isObject(p) || !def || !pins || pins.length !== pinCount(def) || !fresh(p.id)) {
+    if (!isObject(p) || !def || !pins || pins.length !== pinCount(def) || !inPlace(def.id, pins) || !fresh(p.id)) {
       dropped.parts++;
       continue;
     }
+    if (def.kind === 'uno') unos.delete(pins[0].board);
     const part: PartDoc = { id: p.id, def: def.id, pins };
     if (isNumber(p.value)) {
-      // A resistance, capacitance or speed of nothing (or less) would break the solver: such a part gets its default.
+      // A resistance, capacitance, inductance or speed of nothing (or less) would break the solver: such a part gets its default.
       const range =
         def.kind === 'resistor' || def.kind === 'pot' || def.kind === 'network'
           ? OHMS
           : def.kind === 'capacitor'
             ? FARADS
-            : def.kind === 'module' && def.speed
-              ? SPEEDS
-              : null;
+            : def.kind === 'inductor'
+              ? HENRIES
+              : def.kind === 'module' && def.speed
+                ? SPEEDS
+                : null;
       if (!range) part.value = p.value;
       else if (p.value > 0) part.value = clamp(p.value, range[0], range[1]);
     }
@@ -384,6 +510,8 @@ export function readDoc(raw: unknown): ReadResult {
       if (Object.keys(around).length) part.around = around;
     }
     if (p.unplugged === true && isBoard(def.kind)) part.unplugged = true;
+    const jack = boardOf(def)?.jack;
+    if (jack && isNumber(p.jack)) part.jack = clamp(p.jack, jack.min, jack.max);
     parts.push(carryOver(part, p, KNOWN.part));
   }
 
@@ -401,7 +529,7 @@ export function readDoc(raw: unknown): ReadResult {
       color: knows(w.color, WIRE_COLORS) ? (w.color as WireDoc['color']) : 'red',
     };
     const points = list(w.points)
-      .slice(0, MAX.bends)
+      .slice(0, BENDS)
       .filter((p): p is DeskPoint => isObject(p) && isPlace(p.x) && isPlace(p.z));
     if (points.length) wire.points = points.map((p) => ({ x: p.x, z: p.z }));
     wires.push(carryOver(wire, w, KNOWN.wire));
@@ -420,7 +548,7 @@ export function readDoc(raw: unknown): ReadResult {
   }
 
   const labels: NoteDoc[] = [];
-  for (const n of upTo(doc.notes, NOTES_MAX, 'other')) {
+  for (const n of upTo(doc.notes, MAX.notes, 'other')) {
     const at = isObject(n) ? hole(n.at) : null;
     if (!isObject(n) || !at || typeof n.text !== 'string' || !fresh(n.id)) {
       dropped.other++;
@@ -445,6 +573,11 @@ export function readDoc(raw: unknown): ReadResult {
   }
 
   const out: CircuitDoc = { version: DOC_VERSION, boards, wires, parts, nextId: Math.max(1, next) };
+  // An Uno whose part is lost gets another, as it was never there by itself.
+  for (const board of unos) {
+    misread = true;
+    parts.push({ id: allocId(out, 'p'), def: 'uno', pins: unoPins(board), state: BLINK });
+  }
   if (typeof doc.name === 'string') out.name = doc.name.slice(0, 200);
   if (probes.length) out.probes = probes;
   if (labels.length) out.notes = labels;

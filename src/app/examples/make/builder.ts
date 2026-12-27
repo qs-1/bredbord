@@ -1,10 +1,11 @@
 // What the made examples are put together with: parts by the holes they go in, and wires by what they join, each laid
 // in a lane of its own by the lane router. Not used by the app at run time.
 
-import { BOARD_LENGTH, BOARD_WIDTH, boardSpec, type RailName } from '../../../engine/breadboard';
+import { BOARD_LENGTH, BOARD_WIDTH, boardSpec, RAIL_GRID_ROW, type RailName } from '../../../engine/breadboard';
 import { holeKey, type CircuitDoc, type HoleRef, type PartDoc, type WireColor } from '../../../engine/circuit';
 import { LaneRouter } from '../../../engine/autoroute';
 import {
+  type DipDef,
   dipFootprint,
   dipPinHoles,
   NANO_PIN_NAMES,
@@ -17,6 +18,10 @@ import { coveredHoles } from '../../../view/covered';
 const spec = boardSpec('bb830');
 const BOARD = 'b1';
 const hole = (name: string): HoleRef => ({ board: BOARD, hole: name });
+
+/** The hole of a rail by column `col` (from 1), or the next one along where it has a gap. */
+export const railHole = (rail: RailName, col: number): string =>
+  (spec.holeAt(col - 1, RAIL_GRID_ROW[rail]) ?? spec.holeAt(col, RAIL_GRID_ROW[rail]))!.name;
 
 /** Where a wire can end: a hole (or any joined to it), a rail, or a pin of the Nano or Pico by name. */
 export type End = string;
@@ -56,6 +61,14 @@ export class Builder {
       this.pins.set(short, [...(this.pins.get(short) ?? []), holes[i]]);
     });
     return this.part(def, holes.join(' '), extra);
+  }
+
+  /** A chip across the channel, its pin 1 in column `col` (from 1). Its pins go by its id and their names: 'NE555.OUT'. */
+  chip(def: string, col: number): this {
+    const chip = PARTS[def] as DipDef;
+    const holes = dipPinHoles(chip, col - 1, false).map((p) => `${p.row}${p.col + 1}`);
+    chip.pinNames.forEach((name, i) => this.pins.set(`${def}.${name}`, [holes[i]]));
+    return this.part(def, holes.join(' '));
   }
 
   /** A wire from anywhere joined to `from` to anywhere joined to `to`. */

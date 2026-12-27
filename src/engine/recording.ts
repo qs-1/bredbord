@@ -3,7 +3,7 @@
 // goes round thousands of times a frame. So it's kept as the curve it is until the end of the frame, and then
 // read: closely where somebody is looking, and thinly before that.
 
-import { addSample, readingsBetween, type Samples } from './scope';
+import { addSample, readingsBetween, SAME_VOLTS, type Samples } from './scope';
 
 /** A voltage that goes round and round by itself, as the engine has it. */
 export interface Curve {
@@ -31,6 +31,8 @@ interface Reading {
 const PER_TURN = 25;
 /** The last this many turns are always read that closely, so there's something to measure. */
 const TAIL = 40;
+/** And no more than this many, however many are asked for: a turn for each line of a spectrum. */
+const LONG_TAIL = 800;
 /** The most readings one frame adds, where it's looked at and before that. */
 const NEAR = 3000;
 const FAR = 300;
@@ -52,8 +54,10 @@ export function momentsOf(from: number, to: number, turns: number, rate: number)
 
 /** How a recording is kept. */
 export interface Kept {
-  /** Readings a turn of a wave: more for a meter, which works out its RMS from them. */
+  /** Readings a turn of a wave: more for a meter or a scope, which work out its RMS from them. */
   perTurn?: number;
+  /** With this many it still counts as read closely, where there's no room for as many as that. */
+  enough?: number;
   /** Voltages closer than this are the same reading. */
   same?: number;
   /**
@@ -63,8 +67,15 @@ export interface Kept {
   levels?: readonly number[];
 }
 
-/** The most readings kept, and how far back: a little more than the widest view, seconds. */
+/**
+ * How a scope's channels are kept: closely enough for the RMS of a wave to come out right to a part in a thousand, or
+ * five where there's a lot of it, and for a small one's steps not to show.
+ */
+export const SCOPE_KEPT: Kept = { perTurn: 64, enough: PER_TURN, same: 5e-4 };
+
+/** The most readings kept, how many are left once that's too many, and how far back: a little more than the widest view. */
 const MOST = 200_000;
+const LEFT = 160_000;
 const SECONDS = 12;
 
 export class Recording implements Samples {
@@ -73,13 +84,24 @@ export class Recording implements Samples {
   held: Samples['held'] = null;
   closeFrom = -Infinity;
   private waiting: (Stretch | Reading)[] = [];
+  /** When it was last settled, and the end of it from then that's to be read again: from which reading on, and what it was. */
+  private settled = -Infinity;
+  private again: { from: number; held: Samples['held']; waiting: (Stretch | Reading)[] } | null = null;
+  /** How far back it was looked at then, and how close voltages have to be now to count as the same reading. */
+  private look = 0;
+  private same: number;
 
-  constructor(private readonly kept: Kept = {}) {}
+  constructor(private readonly kept: Kept = {}) {
+    this.same = kept.same ?? SAME_VOLTS;
+  }
 
   /** It reads `v` at `t`. */
   read(t: number, v: number): void {
     if (this.waiting.length) this.waiting.push({ t, v });
-    else this.add(t, v);
+    else {
+      this.again = null;
+      this.add(t, v);
+    }
   }
 
   /** It goes along `curve` from `from` to `to`. */
@@ -95,45 +117,83 @@ export class Recording implements Samples {
     return !!last && 'curve' in last && last.curve === curve && last.to === t;
   }
 
-  /** Writes down what's waiting, at circuit time `now`, with the last `look` seconds of it being looked at. */
-  settle(now: number, look: number): void {
-    const { waiting } = this;
-    if (!waiting.length) return;
+  /**
+   * Writes down what's waiting, at circuit time `now`, with the last `look` seconds of it being looked at, and the last
+   * `closely` seconds of a wave read closely however fast it is, as far as LONG_TAIL goes.
+   */
+  settle(now: number, look: number, closely = 0): void {
+    if (look !== this.look) {
+      this.look = look;
+      this.same = this.kept.same ?? SAME_VOLTS;
+    }
+    if (!this.waiting.length) return;
+    this.readAgain();
+    const { waiting, settled } = this;
     this.waiting = [];
+    this.settled = now;
+    const { perTurn = PER_TURN, enough = perTurn, levels } = this.kept;
     const start = 'curve' in waiting[0] ? waiting[0].from : waiting[0].t;
-    const near = Math.max(start, now - look);
-    for (const w of waiting) {
-      if (!('curve' in w)) {
-        this.add(w.t, w.v);
-        continue;
-      }
+    const looked = Math.max(start, now - look);
+    // All that's looked at has to stay: read any closer, its beginning would have to go before its end had come.
+    const room = levels ? Infinity : (LEFT - LONG_TAIL * PER_TURN) / Math.min(look, SECONDS);
+    const near = Math.min(NEAR / Math.max(now - Math.max(looked, settled), 1e-12), room);
+    const far = Math.min(FAR / Math.max(looked - Math.max(start, settled), 1e-12), near);
+    // Whether the end of it is read any closer than the rest.
+    let closer = false;
+    waiting.forEach((w, i) => {
+      if (!('curve' in w)) return this.add(w.t, w.v);
       const { curve, from, to } = w;
-      const close = ((this.kept.perTurn ?? PER_TURN) * curve.turns) / (2 * Math.PI);
+      const turn = (2 * Math.PI) / curve.turns;
       const end = Math.min(to, curve.until);
-      const tail = now - TAIL * ((2 * Math.PI) / curve.turns);
+      const turns = Math.min(LONG_TAIL, Math.max(TAIL, closely / turn));
+      const tail = now - turns * turn;
+      closer ||= near < perTurn / turn;
       let at = from;
       for (const [until, most] of [
-        [Math.min(near, tail), FAR / Math.max(near - start, 1e-12)],
-        [tail, NEAR / Math.max(now - near, 1e-12)],
-        [Infinity, Infinity],
+        [Math.min(looked, tail), far],
+        [tail, near],
+        [Infinity, Math.max(near, (LONG_TAIL * PER_TURN) / (turns * turn))],
       ] as const) {
         const stop = Math.min(end, until);
         if (stop <= at) continue;
-        const moments = momentsOf(at, stop, curve.turns, Math.min(close, most));
+        const last = until === Infinity;
+        if (last && !this.again) {
+          const rest = [{ curve, from: at, to }, ...waiting.slice(i + 1)];
+          this.again = { from: this.t.length, held: this.held, waiting: rest };
+        }
+        const moments = momentsOf(at, stop, curve.turns, Math.min(perTurn / turn, most));
         // Too thin to find its way between them.
-        if (most < close) {
+        if (!last && most < enough / turn) {
           for (const t of moments) this.add(t, curve.at(t));
           this.closeFrom = stop;
         } else this.trace(curve, [...moments, stop]);
         at = stop;
       }
       if (to > at) this.trace(curve, [at, ...readingsBetween(at, to, curve.rate), to]);
-    }
+    });
+    if (!closer || !look || levels) this.again = null;
+  }
+
+  /**
+   * Takes back the end that was only read closely for being the end, to be read as the rest of it is: one from every
+   * frame would soon leave no room for anything else.
+   */
+  private readAgain(): void {
+    const { again } = this;
+    if (!again) return;
+    this.again = null;
+    this.t.length = this.v.length = again.from;
+    this.held = again.held;
+    this.waiting = [...again.waiting, ...this.waiting];
   }
 
   /** Reads a curve at each of these moments, and where it gets to one of the levels asked about in between. */
   private trace(curve: Curve, moments: readonly number[]): void {
-    const { levels = [] } = this.kept;
+    const { levels } = this.kept;
+    if (!levels) {
+      for (const t of moments) this.add(t, curve.at(t));
+      return;
+    }
     let [before, was] = [NaN, NaN];
     for (const t of moments) {
       const v = curve.at(t);
@@ -155,7 +215,7 @@ export class Recording implements Samples {
 
   private add(t: number, v: number): void {
     if (this.kept.levels) this.step(t, v);
-    else addSample(this, t, v, this.kept.same);
+    else addSample(this, t, v, this.same);
     if (this.t.length > MOST || (this.t.length & 1023) === 0) this.prune(t);
   }
 
@@ -176,12 +236,24 @@ export class Recording implements Samples {
   }
 
   private prune(now: number): void {
+    if (this.t.length > MOST && this.t[this.t.length - LEFT] > now - this.look) this.easeOff();
     // Room for a good few more, since moving what's left down for each one that comes would take all day.
-    let drop = this.t.length > MOST ? this.t.length - MOST * 0.8 : 0;
+    let drop = this.t.length > MOST ? this.t.length - LEFT : 0;
     // One from before the widest view is kept, so the trace starts with the right value.
     while (drop < this.t.length - 1 && this.t[drop + 1] < now - SECONDS) drop++;
     if (!drop) return;
     this.t.splice(0, drop);
     this.v.splice(0, drop);
+    if (this.again && (this.again.from -= drop) < 0) this.again = null;
+  }
+
+  /** Lets go of its smallest changes, so that less of the beginning of what's looked at has to go. */
+  private easeOff(): void {
+    if (this.kept.levels || this.same >= SAME_VOLTS) return;
+    this.same = SAME_VOLTS;
+    const [t, v] = [this.t.slice(), this.v.slice()];
+    this.t.length = this.v.length = 0;
+    this.held = this.again = null;
+    t.forEach((at, i) => addSample(this, at, v[i], this.same));
   }
 }

@@ -75,8 +75,10 @@ export interface LensLed {
 export interface Lie {
   /** From its pins to where the board ends, mm. */
   out: number;
-  /** Its first pin is to the right, seen from the board. */
+  /** Its first pin is to the right, seen from the board; or on a rail, the nearer of the two to the edge. */
   crossed: boolean;
+  /** Its two pins are one behind the other, in the + and the − row of a power rail. */
+  rail?: boolean;
 }
 
 export interface ModuleModel {
@@ -84,8 +86,11 @@ export interface ModuleModel {
   /** What's printed on it that goes by the part's value (`ModuleDef.speed`). The same value gives the same shapes. */
   marked?: (value: number) => readonly Shape[];
   rooms: readonly Room[];
-  /** What can be pressed on it, by the name its chip knows it by (`ChipIO.pressed`): held down while the mouse is. */
-  controls?: readonly { name: string; room: Room }[];
+  /**
+   * What can be pressed on it, by the name its chip knows it by (`ChipIO.pressed`): held down while the mouse is. One
+   * that `sets` something round it instead (`ModuleDef.senses`) does so with a click, and isn't there while that's so.
+   */
+  controls?: readonly { name: string; room: Room; sets?: { key: string; to: number } }[];
   live?: () => Live;
   /** Some of what's live is there with the power off too, like a knob that turns. All of it is taken to be with a lead. */
   solid?: true;
@@ -107,6 +112,9 @@ export const pinX = (i: number, pins: number): number => (i - (pins - 1) / 2) * 
 
 export const PCB_COLORS = {
   blue: '#1f4c86',
+  teal: '#0f6273',
+  leaf: '#137a45',
+  sea: '#0a675c',
   cobalt: '#155a9a',
   green: '#1d6b3c',
   black: '#1d1f22',
@@ -163,18 +171,22 @@ export interface BoardSpec {
   shape?: () => THREE.Shape;
   /** For one lying on the desk: how high its underside is there, on the ends of what's soldered through it. */
   desk?: number;
+  /** How thick it is, for one that's a film and not a stiff board, mm. */
+  thick?: number;
   print?(p: Print): void;
 }
 
-/** Pixels per mm of what's printed. */
-const PX = 24;
+/** Pixels per mm of what's printed, and how long a picture any phone can take. */
+const FINE = 24;
+const LONGEST = 4096;
 
 /** A circuit board on its header: board, print, header and pins. One without `pins` is the bare board. */
 export function board(spec: BoardSpec): Shape[] {
-  const { x0, x1, z0, z1, pins, holes = [], hole = 2.6, corner = 0.8, desk } = spec;
+  const { x0, x1, z0, z1, pins, holes = [], hole = 2.6, corner = 0.8, desk, thick = PCB } = spec;
   const under = desk ?? SPACER;
   const [w, d] = [x1 - x0, z1 - z0];
   const [cx, cz] = [(x0 + x1) / 2, (z0 + z1) / 2];
+  const px = Math.min(FINE, LONGEST / Math.max(w, d));
   const round = spec.shape ? 48 : 10;
   const outline = (): THREE.Shape => {
     if (spec.shape) return spec.shape();
@@ -189,12 +201,12 @@ export function board(spec: BoardSpec): Shape[] {
     return s;
   };
   const printed = (): THREE.Material => {
-    const [canvas, g] = canvas2d(w * PX, d * PX);
+    const [canvas, g] = canvas2d(w * px, d * px);
     const p: Print = {
       g,
-      x: (mm) => (mm - x0) * PX,
-      z: (mm) => (mm - z0) * PX,
-      mm: (length) => length * PX,
+      x: (mm) => (mm - x0) * px,
+      z: (mm) => (mm - z0) * px,
+      mm: (length) => length * px,
       text(words, x, z, size = 1.2, turn = 0) {
         g.save();
         g.translate(p.x(x), p.z(z));
@@ -202,14 +214,14 @@ export function board(spec: BoardSpec): Shape[] {
         g.fillStyle = spec.color === 'white' ? '#26282b' : SILK;
         g.textAlign = 'center';
         g.textBaseline = 'middle';
-        g.font = canvasFont('label', 600, size * 1.35 * PX);
+        g.font = canvasFont('label', 600, size * 1.35 * px);
         g.fillText(words, 0, 0);
         g.restore();
       },
       outline(ax, az, bx, bz, width = 0.16) {
         g.strokeStyle = SILK;
-        g.lineWidth = width * PX;
-        g.strokeRect(p.x(ax), p.z(az), (bx - ax) * PX, (bz - az) * PX);
+        g.lineWidth = width * px;
+        g.strokeRect(p.x(ax), p.z(az), (bx - ax) * px, (bz - az) * px);
       },
     };
     g.fillStyle = PCB_COLORS[spec.color];
@@ -218,7 +230,7 @@ export function board(spec: BoardSpec): Shape[] {
     for (const [x, z] of holes) {
       g.fillStyle = '#c9ccd1';
       g.beginPath();
-      g.arc(p.x(x), p.z(z), (hole / 2 + 0.7) * PX, 0, Math.PI * 2);
+      g.arc(p.x(x), p.z(z), (hole / 2 + 0.7) * px, 0, Math.PI * 2);
       g.fill();
     }
     if (spec.names !== 'none')
@@ -232,7 +244,7 @@ export function board(spec: BoardSpec): Shape[] {
       name: 'pcb',
       material: plain(PCB_COLORS[spec.color], 0.4, 0, desk === undefined ? 'part' : 'foot'),
       geometry: () =>
-        new THREE.ExtrudeGeometry(outline(), { depth: PCB, bevelEnabled: false, curveSegments: round })
+        new THREE.ExtrudeGeometry(outline(), { depth: thick, bevelEnabled: false, curveSegments: round })
           .rotateX(-Math.PI / 2)
           .translate(0, under, 0),
     },
@@ -242,7 +254,7 @@ export function board(spec: BoardSpec): Shape[] {
       geometry: () => {
         const top = new THREE.ShapeGeometry(outline(), round)
           .rotateX(-Math.PI / 2)
-          .translate(0, under + PCB + 0.015, 0);
+          .translate(0, under + thick + 0.015, 0);
         // The picture goes across the whole board, whatever its outline.
         const [at, uv] = [top.getAttribute('position'), top.getAttribute('uv')];
         for (let i = 0; i < uv.count; i++) uv.setXY(i, (at.getX(i) - cx) / w + 0.5, 0.5 - (at.getZ(i) - cz) / d);
@@ -253,8 +265,8 @@ export function board(spec: BoardSpec): Shape[] {
   ];
 }
 
-/** A row of header pins at z = 0, soldered through a board standing on them. */
-export function header(pins: number): Shape[] {
+/** A row of header pins at z = 0, soldered through a board standing on them, its top at `top`. */
+export function header(pins: number, top = PCB_TOP): Shape[] {
   return [
     { name: 'header', material: epoxyMaterial, geometry: () => block(pins * PITCH, SPACER, 2.5, 0, SPACER / 2, 0) },
     {
@@ -263,10 +275,10 @@ export function header(pins: number): Shape[] {
       geometry: () =>
         mergeGeometries(
           Array.from({ length: pins }, (_, i) => [
-            block(0.64, PCB_TOP + HOLE_DEPTH + 0.8, 0.64, pinX(i, pins), (PCB_TOP + 0.8 - HOLE_DEPTH) / 2, 0),
+            block(0.64, top + HOLE_DEPTH + 0.8, 0.64, pinX(i, pins), (top + 0.8 - HOLE_DEPTH) / 2, 0),
             new THREE.SphereGeometry(0.75, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
               .scale(1, 0.6, 1)
-              .translate(pinX(i, pins), PCB_TOP, 0),
+              .translate(pinX(i, pins), top, 0),
           ]).flat(),
         )!,
     },
@@ -464,6 +476,45 @@ export const plugRoom = (pins: number): Room => ({
   top: PLUG,
 });
 
+/**
+ * The lead of a body with a row of pins at one end of it, a wire to each: over the breadboard's edge, down past that
+ * end and round into it. `x` is where the wires go in, `y` how high and `z` the middle of the row, its first pin at the
+ * back; `turned` is what the body is turned about to lie behind the breadboard (`far`).
+ */
+export function endLead(
+  o: { colors: readonly number[]; x: number; y: number; z: number; pitch?: number; turned: number },
+  far: boolean,
+): NonNullable<ModuleModel['lead']> {
+  const { colors, y, turned, pitch = PITCH } = o;
+  const n = colors.length;
+  const x = far ? -o.x : o.x;
+  const side = Math.sign(x);
+  const ends = (pin: number): At[] => {
+    const at = o.z + (pin - (n - 1) / 2) * pitch;
+    const z = far ? turned - at : at;
+    return [
+      [x + side * 8, y + 9, z - 6],
+      [x + side * 9.4, y + 2.6, z - 1.3],
+      [x + side * 5, y, z],
+      [x - side * 0.4, y, z],
+    ];
+  };
+  return {
+    rooms: [plugRoom(n)],
+    shapes: (lie) => [
+      ...plugs(n, 1),
+      wires('leads-wires', () =>
+        colors.map((color, i) => ({
+          color,
+          radius: 0.6,
+          // Those that go further go higher, over the others.
+          path: leadPath(lie, [pinX(lie.crossed ? n - 1 - i : i, n), PLUG, 0], ends(i), (far ? n - 1 - i : i) * 1.7),
+        })),
+      ),
+    ],
+  };
+}
+
 // ---- the same thing turned half round, `depth` from the board's edge to where its own z = 0 comes ----
 
 export const turnedAt = ([x, y, z]: At, depth: number): At => [-x, y, depth - z];
@@ -481,5 +532,15 @@ export function turnedLive(live: Live, depth: number): Live {
   const object = new THREE.Group().add(live.object);
   object.rotation.y = Math.PI;
   object.position.z = depth;
-  return { ...live, object };
+  const { lights, leds } = live;
+  const turn = <T extends { at: THREE.Vector3 }>(one: T): T => ({
+    ...one,
+    at: new THREE.Vector3(...turnedAt([one.at.x, one.at.y, one.at.z], depth)),
+  });
+  return {
+    ...live,
+    object,
+    ...(lights && { lights: () => lights().map(turn) }),
+    ...(leds && { leds: () => leds().map(turn) }),
+  };
 }

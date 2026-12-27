@@ -8,6 +8,7 @@ import {
   boardSpec,
   detachableType,
   isRailStrip,
+  isUno,
   pieceOf,
   pieceOffset,
   pieceType,
@@ -144,7 +145,8 @@ export function clipTarget(boards: readonly BoardDoc[], strip: BoardDoc): Id | u
   if (!isRailStrip(strip.type)) return undefined;
   const ss = boardSpec(strip.type);
   for (const b of boards) {
-    if (b.id === strip.id || isRailStrip(b.type) || b.type === 'data-bus' || b.type === 'power-rail') continue;
+    if (b.id === strip.id || isRailStrip(b.type) || isUno(b.type)) continue;
+    if (b.type === 'data-bus' || b.type === 'power-rail') continue;
     const bs = boardSpec(b.type);
     // Across: the two touch; along: they overlap by at least half the shorter one.
     const [across, along] = ss.vertical ? (['x', 'z'] as const) : (['z', 'x'] as const);

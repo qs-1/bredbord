@@ -19,7 +19,7 @@ export interface GlowItem {
   kind: 'led' | 'small' | 'segment' | 'bar' | 'halo';
   /** Segment a–g, dp (0–7), for segments. */
   segment?: number;
-  /** LED size, mm. */
+  /** LED size, mm. For a little surface-mount one, how much bigger it is than a Nano's. */
   size?: number;
   /** The part's placement; the lens and segment geometry are in the part's own frame. */
   matrix: THREE.Matrix4;
@@ -261,13 +261,13 @@ export class Glow {
     const thrown: SpillLight[] = [];
     for (const item of lit) {
       if (item.kind === 'segment' || item.kind === 'bar') continue;
-      const scale = item.kind === 'led' ? (item.size ?? 5) / 5 : 1;
+      const scale = item.kind === 'led' ? (item.size ?? 5) / 5 : (item.size ?? 1);
       const size = (item.kind === 'small' ? 7 : item.kind === 'halo' ? 26 : 19) * scale * (0.75 + 0.25 * item.level);
       halos.push([
         item.center,
         size,
         new THREE.Color(item.color).multiplyScalar(
-          (item.kind === 'halo' ? 0.2 : item.kind === 'small' ? 0.26 : 0.38) * item.level,
+          (item.kind === 'halo' ? 0.2 : item.kind === 'small' ? 0.26 * scale : 0.38) * item.level,
         ),
       ]);
       thrown.push({
@@ -275,7 +275,7 @@ export class Glow {
         at: item.center.clone().setY(item.center.y + (item.kind === 'halo' ? 4 : item.kind === 'small' ? 1 : 0)),
         clear: item.kind === 'led' ? 3 * scale : 1,
         color: new THREE.Color(item.color).multiplyScalar(
-          (item.kind === 'small' ? 0.35 : item.kind === 'halo' ? 0.9 : 1.5 * scale) * item.level,
+          (item.kind === 'small' ? 0.35 * scale : item.kind === 'halo' ? 0.9 : 1.5 * scale) * item.level,
         ),
         reach: item.kind === 'small' ? 26 : item.kind === 'halo' ? 90 : 76 * scale,
       });

@@ -132,6 +132,7 @@ describe('an edit that has nothing to do with it', () => {
         .wire('a14', rail('T-', 14));
       doc.supplies = [{ id: 's1', x: 0, z: 0, volts: 5, limit: 1 }];
       doc.meters = [{ id: 'm1', x: 0, z: 0, mode: 'dcv' }];
+      doc.scopes = [{ id: 'o1', x: 0, z: 0, timebase: 0.1, voltsPerDiv: 2 }];
       return doc;
     };
     const was = electricalKey(make());
@@ -150,6 +151,9 @@ describe('an edit that has nothing to do with it', () => {
       (d) => (d.boards[0].x = 30),
       (d) => (d.supplies![0].z = 30),
       (d) => (d.meters![0].mode = 'ohm' as never),
+      (d) => Object.assign(d.scopes![0], { timebase: 1, voltsPerDiv: 10, wide1: true, flip2: true, off1: true }),
+      (d) => (d.scopes![0].trigger = { source: 'CH2', edge: 'fall', mode: 'auto' }),
+      (d) => (d.scopes![0].fft = { source: 'CH2', top: 1000 }),
       (d) => (part(d, 'led').value = 3),
       (d) => (part(d, 'nano').source = 'void loop() {}'),
     ];
@@ -157,6 +161,8 @@ describe('an edit that has nothing to do with it', () => {
     const electrical: ((doc: CircuitDoc) => void)[] = [
       (d) => d.wires.pop(),
       (d) => (d.wires[0].a = h('a63')),
+      // It has more sockets.
+      (d) => (d.scopes![0].channels = 4),
       (d) => d.parts.pop(),
       (d) => (part(d, 'led').pins = [h('a11'), h('a10')]),
       (d) => (part(d, 'led').def = 'led-blue'),

@@ -3,6 +3,7 @@
 //
 // All in the frame gates.ts draws in: rows of pins 22 px apart, the first at 12.5, and 93 px across for a chip.
 
+import type { TransistorDef } from '../engine/parts';
 import { GATES_WIDTH as W, type BlockLayout } from './gates';
 
 /** The middle of a row of pins, counted from 1 at the top. */
@@ -178,15 +179,20 @@ const BOTH_WAYS = Array.from({ length: 8 }, (_, i) => {
   return `M${x0} ${y0}L${x1} ${y1}${head(x0, y0, 1)}${head(x1, y1, -1)}`;
 }).join('');
 
-/** A transistor: its base on the middle leg, and the arrow on the emitter, which is leg 1. */
-const transistor = (pnp: boolean): BlockLayout => ({
-  leads: 'M37 34.5H24M24 30.5L13 22V12.5H37M24 38.5L13 47V56.5H37',
-  bodies: [],
-  marks: `M24 25V44${pnp ? 'M18.2 22.6L20.6 27.9L15.1 26.9' : 'M18.9 29.9L16.2 24.5L21.9 25.3'}`,
-  width: 37,
-});
-export const NPN_LAYOUT = transistor(false);
-export const PNP_LAYOUT = transistor(true);
+/** A transistor: its base on the middle leg, and the arrow on the emitter, which is the first leg or the last. */
+export function transistorLayout({ pnp, legs }: TransistorDef): BlockLayout {
+  // Drawn with the emitter at the top; the other way up for the others.
+  const y = (at: number): number => (legs === 'EBC' ? at : Number((69 - at).toFixed(1)));
+  const arrow = pnp
+    ? `M18.2 ${y(22.6)}L20.6 ${y(27.9)}L15.1 ${y(26.9)}`
+    : `M18.9 ${y(29.9)}L16.2 ${y(24.5)}L21.9 ${y(25.3)}`;
+  return {
+    leads: 'M37 34.5H24M24 30.5L13 22V12.5H37M24 38.5L13 47V56.5H37',
+    bodies: [],
+    marks: `M24 25V44${arrow}`,
+    width: 37,
+  };
+}
 
 /** Eight resistors with an end of each on pin 1. */
 export const NETWORK_LAYOUT: BlockLayout = {
@@ -222,6 +228,25 @@ export function boardLayout(rows: number, usb: 'top' | 'bottom'): BlockLayout {
     width: 53,
   };
 }
+
+/** An Arduino Uno, its USB socket at the top: its two sides are level at the other end, and its pins have no numbers. */
+export const UNO_LAYOUT: BlockLayout = {
+  ...boardLayout(18, 'top'),
+  pads: boardLayout(18, 'top').pads!.filter(([x], i) => x > 20 || i >= 2 * 4),
+  left: 14,
+  named: true,
+};
+
+/** Cells in a row, + at the top. */
+const CELLS: BlockLayout = {
+  leads: 'M37 12.5H16V16M37 34.5H16V31',
+  bodies: [],
+  marks: 'M6 16H26M11 21H21M6 26H26M11 31H21M16 21V26M2 9.5H8M5 6.5V12.5',
+  width: 37,
+};
+
+/** A digit's seven segments. */
+const DIGIT: BlockLayout = { leads: '', bodies: [], marks: 'M39 78H54V97H39ZM39 97V116H54V97' };
 
 /** What's inside each chip and module that isn't just gates, by its id. */
 export const BLOCK_LAYOUTS: Readonly<Record<string, BlockLayout>> = {
@@ -346,8 +371,17 @@ export const BLOCK_LAYOUTS: Readonly<Record<string, BlockLayout>> = {
   '74LS139': together(TWO_TO_FOUR, moved(TWO_TO_FOUR, 1, true)),
   '74LS47': together(
     boxed([20, 73], [19, 175], ['2', '4', '~', '~', '~', '8', '1'], ['', '~', '~', '~', '~', '~', '~', '~']),
-    { leads: '', bodies: [], marks: 'M39 78H54V97H39ZM39 97V116H54V97' },
+    DIGIT,
   ),
+  CD4511: together(
+    boxed([20, 73], [19, 175], ['2', '4', '~', '~', '.', '8', '1'], ['', '.', '.', '.', '.', '.', '.', '.']),
+    DIGIT,
+  ),
+  CD4026: together(
+    boxed([20, 73], [19, 175], ['>+1', '~', '.', '.', '.', '.', '.'], ['', '.', '.', '.', '.', '.', '.', '.']),
+    DIGIT,
+  ),
+  CD4017: boxed([20, 73], [19, 175], ['5', '1', '0', '2', '6', '7', '3'], ['', '.', '>+1', '~', '.', '9', '4', '8']),
   '74LS157': together(TWO_TO_ONE, moved(TWO_TO_ONE, 3), moved(TWO_TO_ONE, 1, true), moved(TWO_TO_ONE, 4, true), {
     // S down the middle to the top of each, and G beside it to the bottom of each.
     leads: [
@@ -523,6 +557,15 @@ export const BLOCK_LAYOUTS: Readonly<Record<string, BlockLayout>> = {
   'speaker-8ohm': {
     leads: 'M37 12.5H26V19.5H19M37 34.5H26V27.5H19',
     bodies: [rect(12, 15.5, 19, 31.5), 'M12 15.5L3 6.5V40.5L12 31.5Z'],
+    width: 37,
+  },
+  'battery-9v': CELLS,
+  'battery-2aa': CELLS,
+  'battery-4aa': CELLS,
+  'battery-coin': {
+    leads: 'M37 12.5H16V21M37 34.5H16V26',
+    bodies: [],
+    marks: 'M6 21H26M11 26H21M4 13.5H9M6.5 11V16',
     width: 37,
   },
   'motor-dc': {

@@ -11,6 +11,7 @@ import {
   METER_TERMINALS,
   formatVolts,
   isMeterTerminal,
+  METER_OHMS,
   meterTerminalPos,
   meterToDesk,
   METER_MODES,
@@ -28,6 +29,7 @@ import { createDoc, type CircuitDoc, type HoleRef } from '../src/engine/circuit'
 import { Connectivity } from '../src/engine/netlist';
 import { ohmmeterVolts, Simulator } from '../src/engine/sim/simulator';
 import { buildBodyGeometry, buildDialGeometry } from '../src/view/meter';
+import { Bench, pinHole, sameStrip } from './helpers/bench';
 
 const h = (hole: string): HoleRef => ({ board: 'b1', hole });
 
@@ -251,5 +253,84 @@ describe('meter in a circuit', () => {
     const amps = ((r.volts(m('mA')) ?? NaN) - (r.volts(m('COM')) ?? NaN)) / SHUNT_MA;
     // 5 V across 1 kΩ plus the 1 Ω shunt.
     expect(amps).toBeCloseTo(5 / 1001, 6);
+  });
+
+  /** A bench supply's 5 V on hole a10 and its 0 V on a20, with the meter's leads in two holes. */
+  const measuring = (v: string, com: string): CircuitDoc => {
+    const doc = meterDoc('dcv');
+    doc.supplies = [{ id: 's1', x: -250, z: 0, volts: 5, limit: 1 }];
+    wire(doc, { board: 's1', hole: '+' }, h('a10'));
+    wire(doc, { board: 's1', hole: '-' }, h('a20'));
+    wire(doc, m('V'), h(v));
+    wire(doc, m('COM'), h(com));
+    return doc;
+  };
+  const reading = (sim: Simulator): number =>
+    (sim.snapshot().volts(m('V')) ?? NaN) - (sim.snapshot().volts(m('COM')) ?? NaN);
+
+  it('reads low where there’s a lot of resistance in the way', () => {
+    const doc = measuring('e15', 'e20');
+    doc.parts.push({ id: 'r1', def: 'resistor', pins: [h('b10'), h('b15')], value: 1e6 });
+    doc.parts.push({ id: 'r2', def: 'resistor', pins: [h('c15'), h('c20')], value: 1e6 });
+    const sim = new Simulator();
+    sim.run(doc, new Connectivity(doc), new Set());
+    // The 10 MΩ in the meter across the lower one.
+    const low = 1 / (1e-6 + 1 / METER_OHMS);
+    expect(reading(sim)).toBeCloseTo((5 * low) / (low + 1e6), 4);
+    // With small ones it makes no difference that shows.
+    for (const r of doc.parts) r.value = 1000;
+    sim.run(doc, new Connectivity(doc), new Set());
+    expect(meterDisplay('dcv', { volts: reading(sim), amps: 0, hertz: 0 })?.text).toBe('2.50');
+  });
+
+  it('empties a capacitor while it measures it', () => {
+    const doc = measuring('e15', 'e20');
+    doc.parts.push({ id: 'sw', def: 'slide-switch', pins: ['b10', 'b15', 'b16'].map(h), state: 0 });
+    doc.parts.push({ id: 'c1', def: 'cap-ceramic', pins: [h('c15'), h('c20')], value: 1e-6 });
+    const sim = new Simulator();
+    sim.run(doc, new Connectivity(doc), new Set());
+    sim.advance(0.1);
+    expect(reading(sim)).toBeCloseTo(5, 2);
+    doc.parts[0].state = 1;
+    sim.run(doc, new Connectivity(doc), new Set());
+    sim.advance(METER_OHMS * 1e-6);
+    expect(reading(sim)).toBeCloseTo(5 * Math.exp(-1), 2);
+  });
+
+  it('isn’t what holds an input that’s left open', () => {
+    const b = new Bench().chip('u', '74HC153', 20);
+    const said = (): string[] => b.run().problems.map((p) => p.message);
+    const before = said();
+    expect(before.some((message) => message.includes('not connected'))).toBe(true);
+    b.doc.meters = [{ id: 'm1', x: -150, z: 0, mode: 'dcv' }];
+    wire(b.doc, m('V'), h(sameStrip(pinHole('74HC153', 20, 1))));
+    wire(b.doc, m('COM'), h('T-20'));
+    expect(said()).toEqual(before);
+  });
+
+  it('reads the voltage of a battery, and nothing between two circuits that aren’t joined', () => {
+    const doc = meterDoc('dcv');
+    doc.parts.push({ id: 'bt', def: 'battery-9v', pins: [h('T+5'), h('T-5')] });
+    doc.parts.push({ id: 'b2', def: 'battery-2aa', pins: [h('B+5'), h('B-5')] });
+    wire(doc, m('V'), h('T+10'));
+    wire(doc, m('COM'), h('T-10'));
+    const sim = new Simulator();
+    sim.run(doc, new Connectivity(doc), new Set());
+    expect(reading(sim)).toBeGreaterThan(9);
+    doc.wires[1].b = h('B-10');
+    sim.run(doc, new Connectivity(doc), new Set());
+    expect(Math.abs(reading(sim))).toBeLessThan(0.1);
+  });
+
+  it('sees through more resistance than its own', () => {
+    // A 47 MΩ resistor is still a connection: the capacitor behind it charges.
+    const doc = createDoc();
+    doc.supplies = [{ id: 's1', x: -250, z: 0, volts: 5, limit: 1 }];
+    wire(doc, { board: 's1', hole: '+' }, h('a10'));
+    wire(doc, { board: 's1', hole: '-' }, h('a20'));
+    doc.parts.push({ id: 'r1', def: 'resistor', pins: [h('b10'), h('b15')], value: 47e6 });
+    doc.parts.push({ id: 'r2', def: 'resistor', pins: [h('c15'), h('c20')], value: 47e6 });
+    const at = new Simulator().run(doc, new Connectivity(doc), new Set()).volts(h('a15'));
+    expect(at).toBeCloseTo(2.5, 2);
   });
 });

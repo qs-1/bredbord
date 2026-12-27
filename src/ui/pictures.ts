@@ -37,6 +37,7 @@ export const CHIP_SYMBOLS: Readonly<Record<string, Symbol>> = {
   '74LS02': 'nor',
   '74LS04': 'not',
   '74LS14': 'not',
+  CD40106: 'not',
   '74LS08': 'and',
   '74LS10': 'nand',
   '74LS11': 'and',
@@ -49,6 +50,7 @@ export const CHIP_SYMBOLS: Readonly<Record<string, Symbol>> = {
   TL072: 'amp',
   LM741: 'amp',
   LM393: 'amp',
+  LM386: 'amp',
 };
 
 /** A gate's symbol, white on the chip, with its middle at x, 24 and its wires. */
@@ -125,6 +127,7 @@ export const PICTURES = {
   probe: `<path d="M14 33c-6 2-9 7-6 11" stroke="#262422" stroke-width="1.6" fill="none" stroke-linecap="round"/><g transform="rotate(-32 32 24)"><rect x="12" y="20" width="30" height="8" rx="3" fill="#2a2826"/><rect x="34" y="20" width="4" height="8" fill="#e2362a"/><rect x="42" y="21.5" width="6" height="5" rx="1" fill="#47443f"/><line x1="48" y1="24" x2="58" y2="24" stroke="#bab7b1" stroke-width="1.6" stroke-linecap="round"/><rect x="16" y="22.5" width="12" height="3" rx="1.5" fill="#47443f"/></g>`,
   meter: `<rect x="18" y="3" width="28" height="42" rx="4" fill="#f0c419" stroke="#c99a12" stroke-width=".8"/><rect x="21.5" y="7" width="21" height="10" rx="1" fill="#cbd3c0" stroke="#3b3935" stroke-width=".7"/><text x="32" y="14.6" text-anchor="middle" font-family="${MONO}" font-size="6.5" fill="#1d1c1a">4.98</text><circle cx="32" cy="28.5" r="7.5" fill="#2a2826"/><line x1="32" y1="28.5" x2="36" y2="23.5" stroke="#ece9e3" stroke-width="1.4" stroke-linecap="round"/><circle cx="25" cy="40.5" r="1.8" fill="#d8352b"/><circle cx="32" cy="40.5" r="1.8" fill="#1d1c1a"/><circle cx="39" cy="40.5" r="1.8" fill="#d8352b"/>`,
   scope: `<rect x="6" y="4" width="52" height="8" rx="2.5" fill="#4a4e55"/><rect x="3" y="7" width="58" height="36" rx="3.5" fill="#dcdbd8" stroke="#b9b6b0" stroke-width=".8"/><rect x="6" y="10" width="35" height="24" rx="1.4" fill="#0b0c0d"/><path d="M8.5 20h4.5v-6h6v6h6v-6h6v6h6v-6h1.5" stroke="#f4ef3a" stroke-width="1.1" fill="none"/><path d="M8.5 29l5-3 7 3 7-3 7 3 4-1.7" stroke="#f468e4" stroke-width="1.1" fill="none"/><rect x="8.0" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="14.4" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="20.8" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="27.2" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="33.6" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="43.5" y="10" width="6.5" height="3.4" rx="1.4" fill="#7dea5a"/><rect x="52" y="10" width="6.5" height="3.4" rx="1.4" fill="#1f6fce"/><path d="M47 20v9" stroke="#e7dd21" stroke-width="1.6"/><path d="M55.5 20v9" stroke="#f397c5" stroke-width="1.6"/><circle cx="47" cy="20" r="3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="47" y1="20" x2="47" y2="17.6" stroke="#4a4f59" stroke-width=".9"/><circle cx="55.5" cy="20" r="3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="55.5" y1="20" x2="55.5" y2="17.6" stroke="#4a4f59" stroke-width=".9"/><circle cx="47" cy="29" r="2.3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="47" y1="29" x2="47" y2="27.3" stroke="#4a4f59" stroke-width=".9"/><circle cx="55.5" cy="29" r="2.3" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="55.5" y1="29" x2="55.5" y2="27.3" stroke="#4a4f59" stroke-width=".9"/><circle cx="47" cy="37.5" r="2" fill="#9b9ea3"/><circle cx="47" cy="37.5" r=".8" fill="#2b2e35"/><circle cx="55.5" cy="37.5" r="2" fill="#9b9ea3"/><circle cx="55.5" cy="37.5" r=".8" fill="#2b2e35"/>`,
+  scope4: `<rect x="6" y="4" width="52" height="8" rx="2.5" fill="#4a4e55"/><rect x="3" y="7" width="58" height="36" rx="3.5" fill="#dcdbd8" stroke="#b9b6b0" stroke-width=".8"/><rect x="6" y="10" width="35" height="24" rx="1.4" fill="#0b0c0d"/><path d="M8.5 16h4v-3.6h5v3.6h5v-3.6h5v3.6h5v-3.6h5v3.6h1" stroke="#f4ef3a" stroke-width="1" fill="none"/><path d="M8.5 20.5l4-2.4 5 2.4 5-2.4 5 2.4 5-2.4 5 2.4 1-.5" stroke="#f468e4" stroke-width="1" fill="none"/><path d="M8.5 25c2.4-4 4.8-4 7.2 0s4.8 4 7.2 0 4.8-4 7.2 0 4.8 4 8.4-.6" stroke="#6a9dff" stroke-width="1" fill="none"/><path d="M8.5 31.5h7v-3h10v3h7v-3h6" stroke="#43dd8c" stroke-width="1" fill="none"/><rect x="8.0" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="14.4" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="20.8" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="27.2" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="33.6" y="37" width="4.6" height="2.2" rx="1" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".5"/><rect x="43.5" y="10" width="6.5" height="3.4" rx="1.4" fill="#7dea5a"/><rect x="52" y="10" width="6.5" height="3.4" rx="1.4" fill="#1f6fce"/><rect x="43.4" y="16.4" width="3.8" height="2.6" rx="1.3" fill="#e7dd21"/><rect x="43.4" y="20.6" width="3.8" height="2.6" rx="1.3" fill="#f397c5"/><rect x="43.4" y="24.8" width="3.8" height="2.6" rx="1.3" fill="#6dbfea"/><rect x="43.4" y="29" width="3.8" height="2.6" rx="1.3" fill="#86d69b"/><circle cx="51.2" cy="19.4" r="2.6" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="51.2" y1="19.4" x2="51.2" y2="17.3" stroke="#4a4f59" stroke-width=".9"/><circle cx="57" cy="19.4" r="2.6" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="57" y1="19.4" x2="57" y2="17.3" stroke="#4a4f59" stroke-width=".9"/><circle cx="51.2" cy="28.4" r="2" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="51.2" y1="28.4" x2="51.2" y2="26.8" stroke="#4a4f59" stroke-width=".9"/><circle cx="57" cy="28.4" r="2" fill="#f1f0ed" stroke="#a9a69f" stroke-width=".7"/><line x1="57" y1="28.4" x2="57" y2="26.8" stroke="#4a4f59" stroke-width=".9"/><rect x="41.8" y="33.4" width="3.6" height=".9" fill="#e7dd21"/><circle cx="43.6" cy="37.5" r="1.9" fill="#9b9ea3"/><circle cx="43.6" cy="37.5" r=".8" fill="#2b2e35"/><rect x="46.5" y="33.4" width="3.6" height=".9" fill="#f397c5"/><circle cx="48.3" cy="37.5" r="1.9" fill="#9b9ea3"/><circle cx="48.3" cy="37.5" r=".8" fill="#2b2e35"/><rect x="51.2" y="33.4" width="3.6" height=".9" fill="#6dbfea"/><circle cx="53" cy="37.5" r="1.9" fill="#9b9ea3"/><circle cx="53" cy="37.5" r=".8" fill="#2b2e35"/><rect x="55.9" y="33.4" width="3.6" height=".9" fill="#86d69b"/><circle cx="57.7" cy="37.5" r="1.9" fill="#9b9ea3"/><circle cx="57.7" cy="37.5" r=".8" fill="#2b2e35"/>`,
   generator: `<rect x="7" y="7" width="50" height="8" rx="2.5" fill="#4a4e55"/><rect x="4" y="10" width="56" height="31" rx="3.5" fill="#dcdbd8" stroke="#b9b6b0" stroke-width=".8"/><rect x="8" y="14" width="36" height="10.5" rx="1.2" fill="#0b0c0d"/><path d="M10.5 19.2c1.6-5 3.2-5 4.8 0s3.2 5 4.8 0" stroke="#ffc53d" stroke-width="1.2" fill="none" stroke-linecap="round"/><text x="33" y="22" text-anchor="middle" font-family="${MONO}" font-size="7" fill="#8dff4a">1.00</text><rect x="47" y="16" width="4" height="3" rx="1" fill="#f1f0ed"/><rect x="53" y="16" width="4" height="3" rx="1" fill="#7dea5a"/><circle cx="13" cy="33" r="3.6" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".6"/><circle cx="23" cy="33" r="3.6" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".6"/><circle cx="33" cy="33" r="3.6" fill="#f1f0ed" stroke="#b9b6b0" stroke-width=".6"/><circle cx="45" cy="33" r="3" fill="#1b1c1f"/><circle cx="54" cy="33" r="3" fill="#d22a35"/>`,
   res: `<line x1="4" y1="24" x2="60" y2="24" stroke="#a5a29c" stroke-width="1.4" stroke-linecap="round"/><rect x="19" y="18.5" width="26" height="11" rx="5.5" fill="#dcc39a"/><rect x="24" y="18.5" width="2.6" height="11" fill="#e07b2a"/><rect x="29" y="18.5" width="2.6" height="11" fill="#e07b2a"/><rect x="34" y="18.5" width="2.6" height="11" fill="#7a4a1e"/><rect x="39.5" y="18.5" width="2.6" height="11" fill="#c9a227"/>`,
   led:
@@ -139,6 +142,14 @@ export const PICTURES = {
     leg(29, 32, 45) +
     leg(35, 32, 42) +
     `<rect x="23" y="5" width="18" height="28" rx="3" fill="#25305c"/><rect x="34" y="5" width="4.5" height="28" fill="#a9b4d6"/>`,
+  coil:
+    leg(29, 32, 45) +
+    leg(35, 32, 42) +
+    `<rect x="23.5" y="9" width="17" height="21" fill="#b8622b"/>${[11.5, 14.5, 17.5, 20.5, 23.5, 26.5]
+      .map((y) => `<line x1="23.5" y1="${y}" x2="40.5" y2="${y}" stroke="#8a431a" stroke-width=".9"/>`)
+      .join(
+        '',
+      )}<rect x="20" y="5" width="24" height="5" rx="1.5" fill="#3a3937"/><rect x="20" y="29" width="24" height="5" rx="1.5" fill="#2a2928"/>`,
   diode: `<line x1="4" y1="24" x2="60" y2="24" stroke="#a5a29c" stroke-width="1.4" stroke-linecap="round"/><rect x="21" y="19.5" width="22" height="9" rx="1.5" fill="#1d1c1a"/><rect x="36.5" y="19.5" width="3" height="9" fill="#c9c5bd"/>`,
   npn:
     leg(26, 30, 45) +
@@ -230,14 +241,33 @@ export const PICTURES = {
         .join('');
     return s + text(0, 'Hello,') + text(1, 'world');
   })(),
+  // An Arduino Uno: its USB socket and jack at the left, its headers along both sides and the chip in its socket.
+  uno:
+    `<path d="M8.2 2.7H59l1 1v9.2l2 2v26.4l-2 2v2.1H8.2a1 1 0 0 1-1-1V3.7a1 1 0 0 1 1-1z" fill="#137586"/>` +
+    `<rect x="2" y="10.2" width="12.8" height="9.6" rx=".8" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="5.8" y="35" width="11.5" height="7.4" rx=".8" fill="#1d1c1a"/>` +
+    `<rect x="10.2" y="4.8" width="4.4" height="4.4" rx=".5" fill="#c6c3bd"/><circle cx="12.4" cy="7" r="1.3" fill="#c0392b"/><rect x="17.8" y="22.6" width="9" height="3.8" rx="1.9" fill="#c6c3bd"/>` +
+    `<path d="M21.2 3.7h20.4v2.2H21.2zM42.7 3.7h16.4v2.2H42.7zM28.4 42.2h16.4v2.2H28.4zM46.7 42.2h12.4v2.2H46.7z" fill="#1d1c1a"/>` +
+    many(10, (i) => sq(21.8 + i * 2.03, 4.35, 0.9, '#8d8f94')) +
+    many(8, (i) => sq(43.3 + i * 2.03, 4.35, 0.9, '#8d8f94') + sq(29 + i * 2.03, 42.85, 0.9, '#8d8f94')) +
+    many(6, (i) => sq(47.3 + i * 2.03, 42.85, 0.9, '#8d8f94')) +
+    `<rect x="30.2" y="28.3" width="28.4" height="7.8" rx=".6" fill="#262422"/><circle cx="56.2" cy="32.2" r=".9" fill="#5c5a55"/>`,
   nano:
-    `<rect x="4" y="15" width="56" height="18" rx="1.5" fill="#1f5fa8"/><rect x="1" y="20" width="9" height="8" rx="1" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="27" y="19" width="10" height="10" rx=".8" fill="#1d1c1a" transform="rotate(45 32 24)"/><rect x="42" y="21.5" width="5.5" height="5" rx=".6" fill="#262422"/><circle cx="44.75" cy="24" r="1.3" fill="#efede8"/><rect x="53.5" y="19.8" width="5" height="8.4" rx=".4" fill="#262422"/>` +
-    many(3, (i) => sq(54.9, 21.4 + i * 2.6, 1, '#c6c3bd') + sq(57.2, 21.4 + i * 2.6, 1, '#c6c3bd')) +
-    many(15, (i) => sq(13 + i * 3.1, 17, 1.3, '#e5c86b') + sq(13 + i * 3.1, 31, 1.3, '#e5c86b')),
-  // A Raspberry Pi Pico: the green board, its USB socket at the left and two rows of 20 pads.
+    `<rect x="4" y="13" width="54" height="22" rx="1" fill="#0a675c"/><rect x="51" y="19.2" width="10.5" height="9.6" rx=".9" fill="#c9ccd0" stroke="#8d9197" stroke-width=".5"/><rect x="36" y="20.5" width="7" height="7" rx=".5" fill="#1d1e21" transform="rotate(45 39.5 24)"/><rect x="24.5" y="20.8" width="4" height="6.4" rx=".4" fill="#c9ccd0"/><circle cx="26.5" cy="24" r="1.2" fill="#efede4"/><rect x="4.4" y="19.2" width="6.4" height="9.6" rx=".5" fill="#1d1e21"/>` +
+    many(3, (i) => sq(5.5, 20.3 + i * 3.1, 1.2, '#c9ccd0') + sq(8.5, 20.3 + i * 3.1, 1.2, '#c9ccd0')) +
+    many(
+      4,
+      (i) =>
+        `<rect x="17.5" y="${17.7 + i * 3.6}" width="3" height="1.7" fill="${['#e8c23c', '#59c46a', '#d8574a', '#59c46a'][i]}"/>`,
+    ) +
+    many(15, (i) => sq(7.7 + i * 3.2, 14.3, 1.5, '#cfd2d7') + sq(7.7 + i * 3.2, 32.2, 1.5, '#cfd2d7')),
+  // A Raspberry Pi Pico: the green board, its USB socket at the left and two rows of 20 gold pads out to its edges.
   pico:
-    `<rect x="4" y="14" width="56" height="20" rx="1.5" fill="#2a8a4a"/><rect x="1" y="20" width="7" height="8" rx="1" fill="#c6c3bd" stroke="#9c988f" stroke-width=".5"/><rect x="27" y="19" width="10" height="10" rx=".8" fill="#262422"/>` +
-    many(20, (i) => sq(8 + i * 2.6, 15.6, 1.1, '#e5c86b') + sq(8 + i * 2.6, 31.2, 1.1, '#e5c86b')),
+    `<rect x="4" y="13" width="56" height="23" rx=".8" fill="#137a45"/><rect x="2.4" y="20.4" width="6.2" height="8.2" rx=".7" fill="#c9ccd0" stroke="#8d9197" stroke-width=".5"/><rect x="28.5" y="20.6" width="7.8" height="7.8" rx=".5" fill="#1d1e21"/><rect x="14.6" y="25" width="4.8" height="3.6" rx=".4" fill="#c9ccd0"/><rect x="15.5" y="25.8" width="3" height="2" rx="1" fill="#efede4"/><rect x="22.6" y="25.8" width="3" height="2.4" fill="#1d1e21"/><rect x="14.8" y="20.6" width="2.8" height="2.8" fill="#1d1e21"/><rect x="40" y="25.4" width="2.6" height="3.4" fill="#d5c48a"/>` +
+    many(3, (i) => `<rect x="57.4" y="${20.8 + i * 2.8}" width="2.6" height="1.7" fill="#d9b04c"/>`) +
+    many(
+      20,
+      (i) => `<path d="M${5.1 + i * 2.75} 13h1.6v2.6h-1.6zM${5.1 + i * 2.75} 33.4h1.6V36h-1.6z" fill="#d9b04c"/>`,
+    ),
   // An ESP32 board: black, its radio module with the aerial at the left, its USB socket at the right.
   esp32:
     `<rect x="4" y="11" width="56" height="26" rx="1.5" fill="#26282b"/><rect x="4.5" y="14.5" width="29" height="19" rx=".6" fill="#121315"/>` +

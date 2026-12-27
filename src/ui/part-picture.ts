@@ -18,6 +18,7 @@ const BY_KIND: Partial<Record<PartDef['kind'], string>> = {
   resistor: PICTURES.res,
   pot: PICTURES.pot,
   diode: PICTURES.diode,
+  inductor: PICTURES.coil,
   power: PICTURES.pmod,
   button: PICTURES.push,
   slide: PICTURES.slide,
@@ -27,6 +28,7 @@ const BY_KIND: Partial<Record<PartDef['kind'], string>> = {
   bargraph: PICTURES.bar,
   network: PICTURES.network,
   nano: PICTURES.nano,
+  uno: PICTURES.uno,
   lcd: PICTURES.lcd,
   pico: PICTURES.pico,
   esp32: PICTURES.esp32,
@@ -48,7 +50,7 @@ export function partPictureBody(id: string): string {
     case 'capacitor':
       return d.id === 'cap-electrolytic' ? PICTURES.elec : PICTURES.cer;
     case 'transistor':
-      return d.id === '2N3906' ? PICTURES.pnp : PICTURES.npn;
+      return d.pnp ? PICTURES.pnp : PICTURES.npn;
     case 'module':
       return MODULE_PICTURES[d.id] ?? '';
     default:

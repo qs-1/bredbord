@@ -206,6 +206,23 @@ describe('mistakes everyone makes once', () => {
     ]);
   });
 
+  it('a four-digit display of the wrong kind', () => {
+    // A segment on + through a resistor and a digit on ground: right for a common cathode one only.
+    const wire = (def: string): Bench =>
+      new Bench()
+        .part(
+          'ds',
+          def,
+          [20, 21, 22, 23, 24, 25].map((c) => `h${c}`).concat([25, 24, 23, 22, 21, 20].map((c) => `c${c}`)),
+        )
+        .toRail('a20', 'T-', 20)
+        .part('r', 'resistor', ['a21', railNear('T+', 26)], { value: 1000 });
+    expect(said(wire('digits-4-cc'))).toEqual([]);
+    expect(said(wire('digits-4-ca'))).toEqual([
+      'This display is common anode: its DIG pins go to +. Rewire it, or use a common cathode one.',
+    ]);
+  });
+
   it('doesn’t say it when the power has been cut by a short, or a part already has a problem', () => {
     const short = lamp({ led: ['a11', 'a10'] }).wire(rail('T+', 20), rail('T-', 20));
     expect(said(short)).toEqual([]);

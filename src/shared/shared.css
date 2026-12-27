@@ -117,7 +117,7 @@ a {
   opacity: 1;
 }
 
-/* Play: over the picture until pressed, then the circuit itself runs in its place. */
+/* Play, over the picture. */
 .playbig {
   position: absolute;
   left: 50%;
@@ -148,91 +148,41 @@ a {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
 }
-.pic iframe {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  opacity: 0;
-  transition: opacity 0.25s var(--ease);
-}
-.pic.running iframe {
-  opacity: 1;
-}
-.pwait {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  z-index: 2;
-  transform: translate(-50%, -50%);
-  padding: 6px 12px;
-  border-radius: var(--r);
-  background: var(--card);
-  color: var(--ink-2);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.12);
-}
-.pbar {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  right: 8px;
-  z-index: 2;
-  display: flex;
-  gap: 6px;
-  pointer-events: none;
-}
-.pbar > * {
-  pointer-events: auto;
-}
-.pbtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 32px;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r);
-  background: var(--card);
-  color: var(--ink);
-  font: 500 14px var(--font);
-  cursor: pointer;
-  transition:
-    background-color 0.15s var(--ease),
-    color 0.15s var(--ease);
-}
-.pbtn.ib {
-  padding: 0;
-}
-.pbtn[hidden] {
-  display: none;
-}
-.pbtn:hover {
-  background: var(--raised);
-}
-.pbtn.on {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #fff;
-}
-.pbtn:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-/* Full screen: the player fills the whole window, and the page behind it stays still. */
-.pic.full {
-  aspect-ratio: auto;
-  border: 0;
-  border-radius: 0;
-}
-.pic.full {
+/* The circuit being played, over the whole page (src/play brings its own bar). */
+.player {
   position: fixed;
   inset: 0;
   z-index: 50;
+  background: var(--bar);
 }
+.player iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+/* Until the player's own bar is there. */
+.pwait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 16px;
+  text-align: center;
+  background: var(--bar);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.pwait p {
+  margin: 0;
+}
+.pwait > div {
+  display: flex;
+  gap: 8px;
+}
+/* The page behind the player or the schematic stays still. */
 body.noscroll {
   overflow: hidden;
 }

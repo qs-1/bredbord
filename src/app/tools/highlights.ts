@@ -66,6 +66,7 @@ export class Highlights {
   private readonly preview: Slot = { key: '', obj: null };
   private readonly pins: Slot = { key: '', obj: null };
   private readonly taken: Slot = { key: '', obj: null };
+  private readonly shown: Slot = { key: '', obj: null };
 
   constructor(
     private readonly view: View,
@@ -88,8 +89,7 @@ export class Highlights {
           continue;
         }
         const part = this.sync.partOutline(id);
-        const board = this.sync.boardBounds(id);
-        const box = part ?? board;
+        const box = part ?? this.deskBounds(id);
         if (box) {
           box.expandByScalar(part ? PART_PAD : 0.7);
           box.min.y = Math.max(box.min.y, (part ? this.sync.partFloor(id) : 0) + 0.05);
@@ -98,6 +98,21 @@ export class Highlights {
       }
       if (boxes.length) container.add(boxShell(boxes, SELECTED));
       return container.children.length ? container : null;
+    });
+  }
+
+  /** The box there is round what's under the pointer, round several parts at once: what a lesson's hint is about. */
+  setShown(ids: readonly Id[]): void {
+    if (ids.length && !this.shown.obj) this.shown.key = '';
+    this.replace(this.shown, `${ids.join(',')}@${this.sync.layoutVersion}`, () => {
+      const boxes = ids.flatMap((id) => {
+        const box = this.sync.partOutline(id);
+        if (!box) return [];
+        box.expandByScalar(PART_PAD);
+        box.min.y = Math.max(box.min.y, this.sync.partFloor(id) + 0.05);
+        return [box];
+      });
+      return boxes.length ? boxShell(boxes, HOVERED) : null;
     });
   }
 
@@ -217,13 +232,7 @@ export class Highlights {
       const pieces = this.boardPieces(id);
       if (pieces) return this.pieceBoxes(pieces, look);
       const part = this.sync.partOutline(id);
-      const box =
-        part ??
-        this.sync.supplyBounds(id) ??
-        this.sync.meterBounds(id) ??
-        this.sync.scopeBounds(id) ??
-        this.sync.generatorBounds(id) ??
-        this.sync.boardBounds(id);
+      const box = part ?? this.deskBounds(id);
       if (!box) return null;
       // A part's box hugs its body; anything else gets a little more room. Nothing dips below the
       // board's surface (or the desk).
@@ -231,6 +240,18 @@ export class Highlights {
       box.min.y = Math.max(box.min.y, (part ? this.sync.partFloor(id) : 0) + 0.05);
       return boxShell([box], look);
     });
+  }
+
+  /** Where something standing on the desk is, an instrument or a board. */
+  private deskBounds(id: Id): THREE.Box3 | undefined {
+    const { sync } = this;
+    return (
+      sync.supplyBounds(id) ??
+      sync.meterBounds(id) ??
+      sync.scopeBounds(id) ??
+      sync.generatorBounds(id) ??
+      sync.boardBounds(id)
+    );
   }
 
   /**

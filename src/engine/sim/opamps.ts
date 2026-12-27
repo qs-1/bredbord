@@ -6,14 +6,14 @@ import type { ChipIO, ChipModel } from './chips';
 import type { AmpLimits } from './electrical';
 import type { ModuleState } from './modules';
 
-export interface AmpUnit {
+export interface AmpUnit extends Partial<AmpTraits> {
   readonly plus: number;
   readonly minus: number;
   readonly out: number;
 }
 
-export interface Amplifiers {
-  readonly units: readonly AmpUnit[];
+/** What an amplifier is like: the same for all in a chip, but for what one says of itself. */
+interface AmpTraits {
   /** How many times the volts between its inputs its output goes to. */
   readonly gain: number;
   /** Its output's resistance. */
@@ -21,10 +21,14 @@ export interface Amplifiers {
   /** Where its gain has come down to 1, hertz, and the fastest its output can move, volts a second. */
   readonly bandwidth: number;
   readonly slew: number;
-  /** What its inputs give out, amps: enough to say where one is with nothing on it. */
-  readonly bias: number;
   /** What its output can do on `vcc` volts, volts above its − supply pin. */
   limits(vcc: number): AmpLimits;
+}
+
+export interface Amplifiers extends AmpTraits {
+  readonly units: readonly AmpUnit[];
+  /** What its inputs give out, amps: enough to say where one is with nothing on it. */
+  readonly bias: number;
   /** Between which volts, above its − supply pin, at least one of its inputs has to be. */
   range(vcc: number): readonly [from: number, to: number];
 }

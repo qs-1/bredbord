@@ -196,6 +196,18 @@ describe('a voltage regulator', () => {
     expect(out(r)).toBeCloseTo(6, 2);
   });
 
+  it('makes up its mind when something holds its output only just higher', () => {
+    // Half a microvolt over its own voltage, by way of next to nothing: neither side of it is quite right.
+    const b = regulated('L7805', 9, 1e6);
+    b.doc.supplies!.push({ id: 's2', x: 150, z: 0, volts: 5.0000005, limit: 1 });
+    b.doc.wires.push({ id: 's2p', a: { board: 's2', hole: '+' }, b: h('j40'), color: 'red' });
+    b.doc.wires.push({ id: 's2m', a: { board: 's2', hole: '-' }, b: h('T-2'), color: 'black' });
+    b.part('r2', 'resistor', ['i40', 'i45'], { value: 0.01 }).wire('h45', 'c30');
+    const r = run(b);
+    expect(r.settled).toBe(true);
+    expect(out(r)).toBeCloseTo(5, 5);
+  });
+
   it('runs chips, and doesn’t mind something else holding its output up', () => {
     const b = regulated('L7805', 9, 1000).wire('c30', 'B+1');
     b.doc.wires.push({ id: 'g', a: h('T-50'), b: h('B-50'), color: 'black' });

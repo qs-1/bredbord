@@ -7,6 +7,7 @@
 const KEYS = {
   snapping: 'breadboard-sim/snapping',
   panel: 'breadboard-sim/panel',
+  aboutPanel: 'bredbord/about-panel',
   wireQuality: 'breadboard-sim/wire-quality',
   wireStyle: 'bredbord/wire-style',
   pinNames: 'breadboard-sim/pin-names',
@@ -16,6 +17,8 @@ const KEYS = {
   wheel: 'bredbord/wheel',
   lampOff: 'bredbord/lamp-off',
   muted: 'bredbord/muted',
+  electricity: 'bredbord/electricity',
+  markPace: 'bredbord/mark-pace',
   recentParts: 'breadboard-sim/recent-parts',
   folded: 'breadboard-sim/folded',
   hideWires: 'breadboard-sim/hide-wires',
@@ -25,6 +28,7 @@ const KEYS = {
   codeTheme: 'bredbord/code-theme',
   codeWidth: 'bredbord/code-width',
   pageWindow: 'bredbord/page-window',
+  lessons: 'bredbord/lessons',
 } as const;
 
 export type Setting = keyof typeof KEYS;
@@ -49,6 +53,12 @@ export function writeSetting(name: Setting, value: string): void {
 export function readFlag(name: Setting, fallback: boolean): boolean {
   const v = readSetting(name);
   return v === null ? fallback : v === '1';
+}
+
+/** 2D or 3D as it was last left. Before it has been switched, 2D where fingers do the work: one can't turn the desk. */
+export function startsIn2D(): boolean {
+  const was = readSetting('view');
+  return was ? was === '2d' : matchMedia('(pointer: coarse)').matches;
 }
 
 export function writeFlag(name: Setting, on: boolean): void {

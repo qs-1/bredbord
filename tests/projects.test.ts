@@ -17,7 +17,7 @@ import { useEsp32, usePico } from './helpers/rig';
 import { firmware } from './helpers/sketch';
 
 const PROGRAMS = ['parking-sensor', 'keypad-lock', 'led-ring', 'weather-station', 'wifi-lamp'] as const;
-const FILES = [...PROGRAMS, 'low-pass-filter', 'fuzz-pedal'] as const;
+const FILES = [...PROGRAMS, 'low-pass-filter', 'fuzz-pedal', 'running-light'] as const;
 const path = (file: string): string => `src/app/examples/${file}`;
 const text = (file: string): string => readFileSync(path(`make/${file}`), 'utf8').replaceAll('\r\n', '\n');
 const sketch = async (name: string): Promise<make.Program> => {
@@ -39,6 +39,7 @@ if (process.env.MAKE_EXAMPLES) {
     'wifi-lamp': make.wifiLamp(python('wifi-lamp')),
     'low-pass-filter': make.lowPassFilter(),
     'fuzz-pedal': make.fuzzPedal(),
+    'running-light': make.runningLight(),
   };
   for (const name of FILES) writeFileSync(path(`${name}.breadboard.json`), `${JSON.stringify(made[name], null, 2)}\n`);
 }
@@ -110,6 +111,7 @@ describe('the examples with a program', () => {
     expect(saved('wifi-lamp').parts.find((p) => p.def === 'esp32')!.source).toBe(text('wifi-lamp.py'));
     expect(atob(pico.data!)).toBe(pico.source);
     expect(saved('low-pass-filter')).toEqual(JSON.parse(JSON.stringify(make.lowPassFilter())));
+    expect(saved('running-light')).toEqual(JSON.parse(JSON.stringify(make.runningLight())));
     expect(saved('fuzz-pedal')).toEqual(JSON.parse(JSON.stringify(make.fuzzPedal())));
   });
 
@@ -251,6 +253,36 @@ describe('the examples with a program', () => {
     expect(serial()).not.toContain('Traceback');
     expect(r.quiet).toBe(true);
   }, 120_000);
+
+  it('runs one light along ten LEDs and starts again, faster or slower by its knob', () => {
+    /** Which LEDs are lit, one step after another, and how long a step takes. */
+    const steps = (knob: number, seconds: number): { lit: number[][]; each: number } => {
+      const doc = saved('running-light');
+      doc.parts.find((p) => p.def === 'pot')!.state = knob;
+      const r = new Running(doc).run(0.05);
+      const leds = doc.parts.filter((p) => p.def === 'led-red');
+      const on = (): number[] => {
+        const now = r.sim.snapshot().leds;
+        return leds.flatMap((led, i) => ((now.get(led.id)?.current ?? 0) > 0.003 ? [i] : []));
+      };
+      const lit = [on()];
+      const from = r.sim.time;
+      while (r.sim.time < from + seconds) {
+        r.sim.advance(0.0005);
+        const now = on();
+        if (now.length && `${now}` !== `${lit.at(-1)}`) lit.push(now);
+      }
+      expect(r.quiet).toBe(true);
+      return { lit, each: seconds / (lit.length - 1) };
+    };
+    const { lit, each } = steps(500, 1);
+    lit.slice(1).forEach((now, i) => expect(now).toEqual([(lit[i][0] + 1) % 10]));
+    expect(each).toBeGreaterThan(0.06);
+    expect(each).toBeLessThan(0.1);
+    const ends = [steps(0, 0.4).each, steps(1000, 0.4).each].sort((a, b) => a - b);
+    expect(ends[0]).toBeLessThan(0.02);
+    expect(ends[1]).toBeGreaterThan(0.1);
+  });
 
   it('lets a wave at its corner through at 70 %, and one ten times as fast at a tenth', () => {
     const swing = (hz: number): number => {

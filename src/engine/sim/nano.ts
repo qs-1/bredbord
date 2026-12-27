@@ -1,19 +1,36 @@
-// The Arduino Nano: which header pin is which Arduino pin, the sketches it comes with, and its chip
-// model. A sketch is a generator that drives and reads pins and yields how long (seconds) until its
-// next step, the way a real one spends a few microseconds on every digitalWrite.
+// The Arduino boards with an ATmega328P, the Nano and the Uno: which header pin is which Arduino pin, the sketches they
+// come with, and their chip's model, which is the same but for where its pins are. A sketch is a generator that drives
+// and reads pins and yields how long (seconds) until its next step, the way a real one spends a few microseconds on
+// every digitalWrite.
 
 import { SERIAL_KEEP, type PartDoc } from '../circuit';
 import { benDisplayRom, benMicrocodeRom, decodeBytes, hexDigitRom } from '../roms';
 import { AvrFirmwareRun, EEPROM_BYTES, FLASH_BYTES, type AvrPins } from './avr';
-import type { Bit, ChipIO, ChipModel, SketchRun } from './chips';
+import { UNO_AREF, UNO_HEADER, UNO_POWER, UNO_RESET } from '../uno';
+import { LIGHT_TIME, type Bit, type ChipIO, type ChipModel, type SketchRun, type Together } from './chips';
 import { OpenReads } from './reads';
 
-/** Header pin (1–30) of Arduino pins D0–D13, then A0–A7. */
-const HEADER = [2, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26];
+/** What's different from one ATmega board to another: which of its pins are what. */
+interface Atmega {
+  /** Its pins of Arduino pins D0–D13, then A0 up to A5, or to A7 where it has those. */
+  header: readonly number[];
+  aref: number;
+  v5: number;
+  gnd: number;
+  /** Any of these held low keeps the processor in reset. */
+  resets: readonly number[];
+  /** The resistor on the board that holds them high, ohms, beside the chip's own weak one. */
+  resetOhms: number;
+}
+
+/** What's between RX and the board's USB chip, ohms, which holds it high whenever it has nothing to say. */
+const RX_OHMS = 1000;
+
 /** Header pins of the 5V output, the two grounds, the 3.3 V output, and VIN, which is where to power it without USB. */
 export const NANO_POWER = { v5: 27, gnd: [4, 29], v3: 17, vin: 30 } as const;
-/** Arduino pin that lights the on-board L LED. */
+/** Arduino pin that lights the on-board L LED, and the one its serial port listens on. */
 const LED_PIN = 13;
+const RX_PIN = 0;
 
 /** A digitalWrite on a 16 MHz ATmega328P. */
 const WRITE_TIME = 4e-6;
@@ -32,30 +49,34 @@ const WRITE_WAIT = 0.01;
 
 /** What a sketch works with: Arduino pin numbers and a serial port. */
 class Pins {
-  constructor(private readonly run: SketchRun) {}
+  constructor(
+    private readonly run: SketchRun,
+    private readonly header: readonly number[],
+  ) {}
 
   private get io(): ChipIO {
     return this.run.board.io;
   }
 
   write(pin: number, value: Bit): void {
-    this.io.set(HEADER[pin], value);
+    this.io.set(this.header[pin], value);
   }
 
   /** pinMode(pin, INPUT): lets go of it. */
   input(pin: number): void {
-    this.io.set(HEADER[pin], null);
+    this.io.set(this.header[pin], null);
   }
 
   read(pin: number): Bit {
-    this.run.open.note(HEADER[pin], this.io.volts(HEADER[pin]), this.io.now);
-    return this.io.get(HEADER[pin]);
+    const at = this.header[pin];
+    this.run.open.note(at, this.io.volts(at), this.io.now);
+    return this.io.get(at);
   }
 
   print(text: string): void {
     const s = this.run.serial + text;
     this.run.serial = s.length > SERIAL_KEEP ? s.slice(s.length - SERIAL_KEEP) : s;
-    this.run.txUntil = this.io.now + 0.04;
+    this.run.txUntil = this.io.now + LIGHT_TIME;
   }
 
   set progress(v: number) {
@@ -170,14 +191,14 @@ export interface Sketch {
   start(p: Pins, image: Uint8Array): Steps;
 }
 
-/** What a Nano can run, by its `state`. */
+/** What an ATmega board can run, by its `state`. */
 export const SKETCHES: readonly Sketch[] = [
   { title: 'EEPROM programmer', usesImage: true, start: programmer },
   { title: 'EEPROM reader', usesImage: false, start: (p) => reader(p) },
   { title: 'Blink', usesImage: false, start: (p) => blink(p) },
 ];
 
-/** The sketch a new Nano comes with. */
+/** The sketch a new one comes with. */
 export const BLINK = SKETCHES.findIndex((s) => s.title === 'Blink');
 
 /** Images the programmer can write, by the part's `value`. */
@@ -248,18 +269,33 @@ export function firmwareBytes(part: PartDoc): Uint8Array | null {
   }
 }
 
-/** The ATmega328P's ports on the header: Arduino pins 0–7 are port D, 8–13 port B and A0–A5 port C. */
-export const NANO_PINS: AvrPins = {
-  ports: HEADER.slice(0, 20).map((pin, n) => ({
+/** The ATmega328P's ports on a board's pins: Arduino pins 0–7 are port D, 8–13 port B and A0–A5 port C. */
+const portsOf = ({ header, aref }: Atmega): AvrPins => ({
+  ports: header.slice(0, 20).map((pin, n) => ({
     port: n < 8 ? 'd' : n < 14 ? 'b' : 'c',
     bit: n < 8 ? n : n < 14 ? n - 8 : n - 14,
     pin,
   })),
-  adc: HEADER.slice(14),
-  aref: 18,
-};
-/** Either of these held low keeps the processor in reset. */
-const RESET = [3, 28] as const;
+  adc: header.slice(14),
+  aref,
+});
+
+/**
+ * What an ATmega328P's pins may give and take together, amps, by its datasheet: each side of the chip has its own way in
+ * and out for the current, and past 200 mA in all the chip itself is harmed.
+ */
+function togetherOf(header: readonly number[]): readonly Together[] {
+  const pins = (from: number, to: number): readonly number[] => header.slice(from, to + 1);
+  const all = pins(0, 19);
+  return [
+    { pins: [...pins(0, 4), ...pins(14, 19)], level: 1, amps: 0.15, called: 'D0 to D4 and A0 to A5' },
+    { pins: pins(5, 13), level: 1, amps: 0.15, called: 'D5 to D13' },
+    { pins: pins(0, 4), level: 0, amps: 0.1, called: 'D0 to D4' },
+    { pins: pins(5, 13), level: 0, amps: 0.1, called: 'D5 to D13' },
+    { pins: pins(14, 19), level: 0, amps: 0.1, called: 'A0 to A5' },
+    ...([1, 0] as const).map((level) => ({ pins: all, level, amps: 0.2, called: 'all its pins' })),
+  ];
+}
 
 export const sketchOf = (part: PartDoc): Sketch => SKETCHES[part.state ?? 0] ?? SKETCHES[0];
 
@@ -280,68 +316,97 @@ function sketchKey(part: PartDoc): string {
   return key;
 }
 
-export const NANO_MODEL: ChipModel = {
-  family: 'AVR',
-  vcc: NANO_POWER.v5,
-  gnd: NANO_POWER.gnd[1],
-  inputs: [...HEADER, ...RESET],
-  outputs: HEADER,
-  clocked: true,
-  taps: true,
-  bares: HEADER.slice(0, 14),
-  ahead: true,
-  eeprom: EEPROM_BYTES,
-  crossings: (pin, s) => s.avr?.crossings(pin) ?? [],
-  eval(io, s) {
-    for (const pin of RESET) io.pull?.(pin, true);
-    if (RESET.some((pin) => !io.get(pin))) {
-      s.said = (s.avr ?? s.run)?.serial ?? s.said;
-      s.run = s.avr = undefined;
-      for (const pin of HEADER) {
-        io.set(pin, null);
-        io.pull?.(pin, false);
+/** The chip of an ATmega board: all that's true of any of them, on that board's pins. */
+const atmegaModel = (board: Atmega): ChipModel => {
+  const { header, resets, resetOhms } = board;
+  const pins = portsOf(board);
+  const up = (pin: number, ohms: number): NonNullable<ChipModel['bias']>[number] => ({
+    pin,
+    volts: (vcc) => vcc,
+    g: 1 / ohms,
+  });
+  return {
+    family: 'AVR',
+    vcc: board.v5,
+    gnd: board.gnd,
+    inputs: [...header, ...resets],
+    outputs: header,
+    bias: [up(header[RX_PIN], RX_OHMS), ...resets.map((pin) => up(pin, resetOhms))],
+    together: togetherOf(header),
+    lamp: header[LED_PIN],
+    clocked: true,
+    taps: true,
+    waits: true,
+    bares: header.slice(0, 14),
+    ahead: true,
+    eeprom: EEPROM_BYTES,
+    crossings: (pin, s) => s.avr?.crossings(pin) ?? [],
+    eval(io, s) {
+      for (const pin of resets) io.pull?.(pin, true);
+      if (resets.some((pin) => !io.get(pin))) {
+        s.said = (s.avr ?? s.run)?.serial ?? s.said;
+        s.run = s.avr = undefined;
+        for (const pin of header) {
+          io.set(pin, null);
+          io.pull?.(pin, false);
+        }
+        s.wake = Infinity;
+        return;
       }
-      s.wake = Infinity;
-      return;
-    }
-    if (io.part.firmware) {
-      s.run = undefined;
-      const key = io.part.firmware;
-      if (s.avr?.key !== key) {
-        const flash = firmwareBytes(io.part);
-        s.avr = flash
-          ? new AvrFirmwareRun(key, flash, NANO_PINS, { bytes: s.mem!, wrote: () => io.wrote() })
-          : undefined;
-        if (s.avr) s.avr.serial = s.said ?? '';
+      if (io.part.firmware) {
+        s.run = undefined;
+        const key = io.part.firmware;
+        if (s.avr?.key !== key) {
+          const flash = firmwareBytes(io.part);
+          s.avr = flash ? new AvrFirmwareRun(key, flash, pins, { bytes: s.mem!, wrote: () => io.wrote() }) : undefined;
+          if (s.avr) s.avr.serial = s.said ?? '';
+        }
+        s.wake = s.avr ? io.now + s.avr.step(io) : Infinity;
+        return;
       }
-      s.wake = s.avr ? io.now + s.avr.step(io) : Infinity;
-      return;
-    }
-    s.avr = undefined;
-    const key = sketchKey(io.part);
-    if (!s.run || s.run.key !== key) {
-      // Reset: every pin an input until the sketch says otherwise.
-      for (const pin of HEADER) io.set(pin, null);
-      for (const pin of HEADER) io.pull?.(pin, false);
-      const run: SketchRun = {
-        key,
-        steps: undefined!,
-        board: { io },
-        serial: s.said ?? '',
-        txUntil: 0,
-        open: new OpenReads(),
-      };
-      run.steps = sketchOf(io.part).start(new Pins(run), sketchImage(io.part));
-      s.run = run;
-      s.wake = io.now + BOOT_TIME;
-    }
-    s.run.board.io = io;
-    while ((s.wake ?? Infinity) <= io.now) {
-      const step = s.run.steps.next();
-      s.wake = step.done ? Infinity : io.now + Math.max(step.value, 1e-7);
-    }
-  },
+      s.avr = undefined;
+      const key = sketchKey(io.part);
+      if (!s.run || s.run.key !== key) {
+        // Reset: every pin an input until the sketch says otherwise.
+        for (const pin of header) io.set(pin, null);
+        for (const pin of header) io.pull?.(pin, false);
+        const run: SketchRun = {
+          key,
+          steps: undefined!,
+          board: { io },
+          serial: s.said ?? '',
+          txUntil: 0,
+          open: new OpenReads(),
+        };
+        run.steps = sketchOf(io.part).start(new Pins(run, header), sketchImage(io.part));
+        s.run = run;
+        s.wake = io.now + BOOT_TIME;
+      }
+      s.run.board.io = io;
+      while ((s.wake ?? Infinity) <= io.now) {
+        const step = s.run.steps.next();
+        s.wake = step.done ? Infinity : io.now + Math.max(step.value, 1e-7);
+      }
+    },
+  };
 };
 
-/** Arduino pin 13's header pin, which the L LED follows. */
-export const NANO_LED_HEADER = HEADER[LED_PIN];
+const NANO: Atmega = {
+  header: [2, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26],
+  aref: 18,
+  v5: NANO_POWER.v5,
+  gnd: NANO_POWER.gnd[1],
+  resets: [3, 28],
+  resetOhms: 1000,
+};
+export const NANO_PINS = portsOf(NANO);
+export const NANO_MODEL = atmegaModel(NANO);
+
+export const UNO_MODEL = atmegaModel({
+  header: UNO_HEADER,
+  aref: UNO_AREF,
+  v5: UNO_POWER.v5,
+  gnd: UNO_POWER.gnd[0],
+  resets: [UNO_RESET],
+  resetOhms: 10_000,
+});

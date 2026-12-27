@@ -4,7 +4,7 @@ import { boardSpec } from './breadboard';
 import type { CircuitDoc, HoleRef, Id } from './circuit';
 import { SUPPLY_HOLES, type HoleSet } from './supply';
 import { METER_HOLES } from './meter';
-import { SCOPE_HOLES } from './scope';
+import { holesOf } from './scope';
 import { GENERATOR_HOLES } from './generator';
 
 interface BoardSlot {
@@ -26,7 +26,7 @@ export class Connectivity {
       ...doc.boards.map((b) => ({ id: b.id, spec: boardSpec(b.type) as HoleSet })),
       ...(doc.supplies ?? []).map((s) => ({ id: s.id, spec: SUPPLY_HOLES })),
       ...(doc.meters ?? []).map((m) => ({ id: m.id, spec: METER_HOLES })),
-      ...(doc.scopes ?? []).map((s) => ({ id: s.id, spec: SCOPE_HOLES })),
+      ...(doc.scopes ?? []).map((s) => ({ id: s.id, spec: holesOf(s) })),
       ...(doc.generators ?? []).map((g) => ({ id: g.id, spec: GENERATOR_HOLES })),
     ];
     for (const b of holders) {
@@ -51,6 +51,13 @@ export class Connectivity {
   netOf(ref: HoleRef): number {
     const i = this.indexOf(ref);
     return i < 0 ? -1 : this.find(i);
+  }
+
+  /** The strip of metal a hole is on, wires left out (stable only within this snapshot), or -1 as for `netOf`. */
+  stripOf(ref: HoleRef): number {
+    const slot = this.slotById.get(ref.board);
+    const hole = slot?.spec.hole(ref.hole);
+    return slot && hole ? slot.offset + slot.spec.groups[hole.group][0] : -1;
   }
 
   connected(a: HoleRef, b: HoleRef): boolean {

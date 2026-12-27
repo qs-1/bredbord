@@ -1,7 +1,7 @@
 // The saved document: boards on the desk, wires and components plugged into holes.
 
 import type { BoardType } from './breadboard';
-import type { ScopeTrigger } from './scope';
+import type { ScopeChannel, ScopeFft, ScopeTrigger } from './scope';
 import type { MeterMode } from './meter';
 
 export type Id = string;
@@ -51,7 +51,7 @@ export interface PartDoc {
   id: Id;
   def: string;
   pins: HoleRef[];
-  /** Ohms for resistors and potentiometers, farads for capacitors, millimetres across for LEDs. */
+  /** Ohms for resistors and potentiometers, farads for capacitors, henries for inductors, millimetres across for LEDs. */
   value?: number;
   /** Switch positions as bits (power module, DIP and slide switches), or a potentiometer's knob (0–1000). */
   state?: number;
@@ -71,6 +71,8 @@ export interface PartDoc {
   around?: Record<string, number>;
   /** A microcontroller's USB cable is out: it goes on what's wired to its VIN or VSYS, or to its 5V or 3V3 pin. */
   unplugged?: true;
+  /** What's plugged into an Uno's barrel jack, volts. */
+  jack?: number;
 }
 
 /** What a part holds and how it's set, apart from where it is. */
@@ -123,29 +125,56 @@ export interface MeterDoc {
   mode: MeterMode;
 }
 
-/** A two-channel, high-impedance oscilloscope standing on the desk. */
+/**
+ * A high-impedance oscilloscope standing on the desk. Its channels' settings lie side by side under names of their own
+ * (`channelOf` and `channelChange` in scope.ts read and write them), because older versions look for them there.
+ */
 export interface ScopeDoc {
   id: Id;
   /** Centre on the desk, mm. */
   x: number;
   z: number;
+  /** One with four channels. Unset, it has two. */
+  channels?: 4;
   /** Seconds across the screen (ten divisions), one of SCOPE_TIMEBASES. */
   timebase: number;
   /** CH1's volts per division, one of SCOPE_VOLTS_PER_DIV. */
   voltsPerDiv: number;
   /** CH2's volts per division; CH1's when unset (older saves had one knob for both). */
   voltsPerDiv2?: number;
+  voltsPerDiv3?: number;
+  voltsPerDiv4?: number;
+  /** 20 V a division. The setting itself says 10, the most an older version knows: it would keep a 20 as a 10. */
+  wide1?: boolean;
+  wide2?: boolean;
+  wide3?: boolean;
+  wide4?: boolean;
   /** Where each channel's 0 V line sits, in divisions above the middle of the screen. */
   offset1?: number;
   offset2?: number;
+  offset3?: number;
+  offset4?: number;
   /** A channel switched off the screen. */
   off1?: boolean;
   off2?: boolean;
+  off3?: boolean;
+  off4?: boolean;
   /** AC coupling: the channel's average is taken off, so a small ripple on a steady voltage shows. */
   ac1?: boolean;
   ac2?: boolean;
+  ac3?: boolean;
+  ac4?: boolean;
+  /** A channel shown upside down. */
+  flip1?: boolean;
+  flip2?: boolean;
+  flip3?: boolean;
+  flip4?: boolean;
+  /** With four channels, the one the vertical knobs turn; CH1 when unset. */
+  chosen?: ScopeChannel;
   /** What the picture locks onto; the default is CH1 rising through the middle of its swing. */
   trigger?: ScopeTrigger;
+  /** The screen shows a signal's frequencies in place of the waves. */
+  fft?: ScopeFft;
 }
 
 /** Which way a probe's level has to go to pause the circuit. */
@@ -220,13 +249,17 @@ export interface Occupant {
   pin: number;
 }
 
-/** Which lead sits in each hole. A real breadboard hole takes exactly one lead. */
+/**
+ * Which lead sits in each hole. A real breadboard hole takes exactly one lead. An Uno's pins are its sockets themselves,
+ * so they're free until a wire is in them.
+ */
 export function occupancy(doc: CircuitDoc): Map<string, Occupant> {
   const map = new Map<string, Occupant>();
   for (const w of doc.wires) {
     map.set(holeKey(w.a), { kind: 'wire', id: w.id, pin: 0 });
     map.set(holeKey(w.b), { kind: 'wire', id: w.id, pin: 1 });
   }
-  for (const p of doc.parts) p.pins.forEach((ref, pin) => map.set(holeKey(ref), { kind: 'part', id: p.id, pin }));
+  for (const p of doc.parts)
+    if (p.def !== 'uno') p.pins.forEach((ref, pin) => map.set(holeKey(ref), { kind: 'part', id: p.id, pin }));
   return map;
 }

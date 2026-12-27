@@ -17,6 +17,7 @@ export class SelectionBar {
   ) {
     $('#sb-rotate').addEventListener('click', () => tools.rotate());
     $('#sb-duplicate').addEventListener('click', () => tools.duplicate());
+    $('#sb-cut').addEventListener('click', () => tools.cut());
     $('#sb-delete').addEventListener('click', () => tools.deleteSelection());
     view.onCameraChange(() => this.refresh());
   }

@@ -14,9 +14,11 @@ import {
 } from '../engine/circuit';
 import { aroundOf, PARTS, withPowerJumper, type PowerSide } from '../engine/parts';
 import { MODULE_MODELS, type ModuleState } from '../engine/sim/modules';
+import { sketchOf } from '../engine/sim/nano';
 import { UsbSerial } from '../engine/sim/modules/usb-serial';
 import { setWallClock } from '../engine/sim/modules/ds3231';
 import { isBoard } from '../engine/boards';
+import { canPower } from '../engine/sources';
 import { setDeskLamp } from '../engine/sim/modules/photoresistor';
 import { setRun } from '../engine/sim/open-pin';
 import type { Cpu65 } from '../engine/sim/cpu65';
@@ -28,6 +30,7 @@ import type { PicoProgram } from '../engine/sim/pico/program';
 import { wiringFaults, type PicoWiring } from '../engine/sim/pico/wiring';
 import { Checker, Hints } from '../engine/check';
 import { LOGIC_HIGH, LOGIC_LOW } from '../engine/sim/chips';
+import { Currents } from '../engine/sim/currents';
 import { electricalKey, memoryField, Simulator, type Problem, type SimResult } from '../engine/sim/simulator';
 import { tftPicture } from '../engine/sim/tft';
 import {
@@ -56,8 +59,9 @@ import { Input } from './input';
 import { Pace } from './pace';
 import type { Store } from './store';
 import type { BusRecord } from '../engine/sim/chips';
-import { Recording } from '../engine/recording';
-import { measureTurns, type ScopeTerminalName } from '../engine/scope';
+import { Recording, SCOPE_KEPT } from '../engine/recording';
+import { channelsOf, measureTurns, type ScopeChannel, type ScopeTerminalName } from '../engine/scope';
+import { spectrumWindow } from '../engine/spectrum';
 import { AC_WINDOW, isOhmsMode, MODE_JACK, SHUNT_A, SHUNT_MA, testSource, type MeterInputs } from '../engine/meter';
 import { ohmmeterVolts } from '../engine/sim/simulator';
 
@@ -89,11 +93,8 @@ const DC_WINDOW = 0.25;
 /** What one probe has seen: times and voltages of each change, oldest first. */
 export type Trace = Recording;
 
-/** The differential traces shown by one physical two-channel scope. */
-export interface ScopeTrace {
-  ch1: Trace;
-  ch2: Trace;
-}
+/** What a scope shows: each of its channels, against its ground. */
+export type ScopeTrace = Partial<Record<ScopeChannel, Trace>>;
 
 /** A breakpoint that stopped the circuit: which probe, which way it went, and when. */
 export interface BreakHit {
@@ -120,11 +121,14 @@ interface MeterWatch {
 
 interface ScopeWatch {
   id: Id;
-  /** Its two channels, against its ground. */
+  /** Its channels, against its ground. */
   inputs: readonly Input[];
-  wired: Readonly<Record<ScopeTerminalName, boolean>>;
+  /** Which of its sockets have a wire to something in the circuit. */
+  wired: Partial<Record<ScopeTerminalName, boolean>>;
   /** How far back from now its screen may reach, seconds. */
   look: number;
+  /** The channel whose frequencies it shows, and how much of it they take, seconds. */
+  fft?: { recording: Recording; window: number };
 }
 
 /** A net switching faster than the screen can show: how often it goes high, and the share of the time it's high. */
@@ -145,6 +149,31 @@ interface EdgeBase {
   lastRise: Float64Array;
   high: Float64Array;
 }
+
+/** What there is in a circuit's wires just now, for drawing it (see Seeing). */
+export interface InWires {
+  /** Goes up each time the circuit is put together again, when its nets have other numbers. */
+  generation: number;
+  /** The net a hole is on, or -1. */
+  netOf(ref: HoleRef): number;
+  /** Its voltage now, or on average while it switches faster than can be seen; NaN if nothing gives it one. */
+  volts(net: number): number;
+  /** Its voltage this very moment, however fast it switches. */
+  voltsNow(net: number): number;
+  switches(net: number): boolean;
+  /**
+   * How it switches, if the circuit isn't gone through that but only counts it: a bus that's handed over whole, say.
+   * Its voltage isn't what's on it meanwhile, and what goes through its wires isn't known.
+   */
+  unseen(net: number): Switching | null;
+  /** What goes through a wire from its first end to its second, amps; NaN if that can't be told. */
+  amps(wire: Id): number;
+  /** The voltages what powers it holds nets at. */
+  rails: Iterable<number>;
+}
+
+/** What a board with its USB out, and nothing else to run from, says it's doing. */
+const NO_POWER = 'Nothing, it has no power';
 
 export class Simulation {
   result: SimResult;
@@ -192,6 +221,8 @@ export class Simulation {
   private meterNets: MeterWatch[] = [];
   /** Volts across the leads of each meter on resistance, diode test or continuity, from its own test current. */
   private readonly testVolts = new Map<Id, number>();
+  /** While somebody is looking at the electricity itself, what's in every wire. */
+  private currents: Currents | null = null;
   /** Pairs of places a card is showing the voltage between, and when each was last asked for. */
   private readonly between = new Map<string, { a: HoleRef; b: HoleRef; trace: Recording; asked: number }>();
   private hit: BreakHit | null = null;
@@ -261,6 +292,32 @@ export class Simulation {
   /** Called on every frame the circuit runs, for things that scroll with it. */
   onFrame(fn: () => void): void {
     this.frameListeners.add(fn);
+  }
+
+  /** Has the current in every wire worked out a few times a second, for `inWires`, or no longer. */
+  followWires(on: boolean): void {
+    if (on === !!this.currents) return;
+    this.currents = on ? new Currents(this.sim) : null;
+    this.hook();
+    if (this.started) this.refresh(true);
+  }
+
+  /** What's in the wires now; null with the power off, or unless it's followed. */
+  inWires(): InWires | null {
+    const { sim, currents, switchingNets } = this;
+    const wired = sim.wired;
+    if (!currents || !this.started || !this.result.live || !wired) return null;
+    const volts = sim.readAll();
+    return {
+      generation: sim.generation,
+      netOf: (ref) => sim.netOf(ref),
+      volts: (n) => (switchingNets[n] ? currents.meanOf(n) : (volts[n] ?? NaN)),
+      voltsNow: (n) => volts[n] ?? NaN,
+      switches: (n) => !!switchingNets[n],
+      unseen: (n) => (sim.onlyCounted(n) ? (switchingNets[n] ?? null) : null),
+      amps: (id) => currents.ampsOf(id),
+      rails: wired.rails,
+    };
   }
 
   /** Called when a breakpoint pauses the circuit. */
@@ -378,7 +435,8 @@ export class Simulation {
 
   /** What a Pico or an ESP32 is doing, while the simulation runs. */
   boardStatus(id: Id): string {
-    if (!this.started || !this.result.live) return '';
+    if (!this.started) return '';
+    if (!this.sim.isPowered(id)) return NO_POWER;
     const mcu = this.result.mcus.get(id);
     if (!mcu) return 'Starting';
     if (mcu.fault) return mcu.fault;
@@ -388,6 +446,19 @@ export class Simulation {
     const speed = this.speed * pace;
     if (speed < 0.95) return `Running at ${speed.toFixed(2)}× real time`;
     return cpu < 0.97 ? `Running, its processor at ${Math.round(cpu * 100)}%` : 'Running';
+  }
+
+  /** What a Nano or an Uno is doing. */
+  arduinoStatus(id: Id): string {
+    if (!this.started) return '';
+    if (!this.sim.isPowered(id)) return NO_POWER;
+    const mcu = this.result.mcus.get(id);
+    if (!mcu) return 'Starting';
+    if (mcu.progress === undefined) return 'Running';
+    if (mcu.progress >= 1) return 'Done';
+    const part = this.partOf(id);
+    const doing = part && sketchOf(part).usesImage ? 'Programming' : 'Reading';
+    return `${doing}, ${Math.floor(mcu.progress * 100)} %`;
   }
 
   /** The network a board with WiFi is on, for a browser on it; null while it isn't running. */
@@ -500,6 +571,9 @@ export class Simulation {
     if (!model?.passive || !model.leds || def.kind !== 'module') return '';
     const own = model.leds[0].anode === model.leds[1]?.anode ? 'cathode' : 'anode';
     const readings = this.result.segments.get(id) ?? [];
+    // A display has too many to go through.
+    if (model.leds.length > 4)
+      return `${(readings.reduce((sum, { current }) => sum + current, 0) * 1000).toFixed(1)} mA`;
     return model.leds
       .map((led, i) => `${def.pinNames[led[own] - 1]} ${((readings[i]?.current ?? 0) * 1000).toFixed(1)}`)
       .join(', ')
@@ -644,14 +718,7 @@ export class Simulation {
 
   /** Starts or stops the simulation. Returns false if there's nothing to power it from. */
   setRunning(on: boolean): boolean {
-    if (
-      on &&
-      !this.powerModules.length &&
-      !this.mcuBoards.length &&
-      !this.store.doc.supplies?.length &&
-      !this.store.doc.generators?.length
-    )
-      return false;
+    if (on && !canPower(this.store.doc)) return false;
     this.started = on;
     this.paused = false;
     this.hit = null;
@@ -844,7 +911,7 @@ export class Simulation {
     // What's being watched shows every edge, even on a bus a microcontroller could work by itself.
     this.sim.lookAt([
       ...this.probes.map((p) => p.at),
-      ...(this.store.doc.scopes ?? []).flatMap((s) => ['CH1', 'CH2'].map((hole) => ({ board: s.id, hole }))),
+      ...(this.store.doc.scopes ?? []).flatMap((s) => channelsOf(s).map((hole) => ({ board: s.id, hole }))),
     ]);
     this.watchProbes();
     this.watchScopes();
@@ -939,14 +1006,21 @@ export class Simulation {
     for (const id of this.scopeTraces.keys()) if (!ids.has(id)) this.scopeTraces.delete(id);
     this.scopeNets = scopes.map((scope) => {
       let trace = this.scopeTraces.get(scope.id);
-      if (!trace) this.scopeTraces.set(scope.id, (trace = { ch1: new Recording(), ch2: new Recording() }));
-      const [ground, ch1, ch2] = ['GND', 'CH1', 'CH2'].map((hole) => this.sim.netOf({ board: scope.id, hole }));
+      if (!trace) this.scopeTraces.set(scope.id, (trace = {}));
+      const netOf = (hole: ScopeTerminalName): number => this.sim.netOf({ board: scope.id, hole });
+      const ground = netOf('GND');
+      const { timebase, fft } = scope;
+      const window = fft ? spectrumWindow(fft.top) : 0;
+      const inputs = channelsOf(scope).map(
+        (name) => new Input(this.sim, (trace[name] ??= new Recording(SCOPE_KEPT)), netOf(name), ground),
+      );
       return {
         id: scope.id,
-        inputs: [new Input(this.sim, trace.ch1, ch1, ground), new Input(this.sim, trace.ch2, ch2, ground)],
-        wired: { GND: ground >= 0, CH1: ch1 >= 0, CH2: ch2 >= 0 },
+        inputs,
+        wired: Object.fromEntries(['GND' as const, ...channelsOf(scope)].map((name) => [name, netOf(name) >= 0])),
         // A screen is a whole span, and may end half of one ago to have the trigger in the middle of it.
-        look: scope.timebase * 2,
+        look: timebase + Math.max(timebase, window),
+        fft: fft && { recording: trace[fft.source]!, window },
       };
     });
   }
@@ -981,8 +1055,20 @@ export class Simulation {
       const [net, com] = [a, b].map((ref) => this.sim.netOf(ref));
       if (net >= 0 && com >= 0) this.meterNets.push({ id: key, input: new Input(this.sim, trace, net, com) });
     }
-    const any = this.probeNets.length || this.scopeNets.length || this.meterNets.length;
-    this.sim.between = any ? (from, to) => this.record(from, to) : null;
+    this.hook();
+  }
+
+  /** Has the simulator tell of the time it goes through, if there's anything to follow in it. */
+  private hook(): void {
+    const { currents } = this;
+    const any = this.probeNets.length + this.scopeNets.length + this.meterNets.length > 0;
+    this.sim.between =
+      any || currents
+        ? (from, to) => {
+            currents?.follow(from, to);
+            if (any) this.record(from, to);
+          }
+        : null;
   }
 
   /**
@@ -1074,7 +1160,8 @@ export class Simulation {
   private settleTraces(): void {
     const time = this.sim.time;
     for (const { input } of this.probeNets) input.recording.settle(time, PROBE_LOOK);
-    for (const { inputs, look } of this.scopeNets) for (const { recording } of inputs) recording.settle(time, look);
+    for (const { inputs, look, fft } of this.scopeNets)
+      for (const { recording } of inputs) recording.settle(time, look, recording === fft?.recording ? fft.window : 0);
     for (const { input } of this.meterNets) input.recording.settle(time, 0);
     const old = performance.now() - WATCH_MS;
     const gone = [...this.between].filter(([, { asked }]) => asked < old);
@@ -1193,6 +1280,7 @@ export class Simulation {
     this.playSound();
     if (!readouts) return;
     this.lastReadout = performance.now();
+    this.currents?.read(this.paused || !this.sim.active, this.switchingNets.some(Boolean));
     this.showSupplies();
     for (const fn of this.listeners) fn();
   }
@@ -1207,15 +1295,12 @@ export class Simulation {
     }
     for (const m of this.store.doc.meters ?? []) this.sync.meters.show(m.id, this.meterInputs(m));
     for (const scope of this.store.doc.scopes ?? []) {
-      const trace = this.scopeTraces.get(scope.id);
-      const wired = this.scopeNets.find((w) => w.id === scope.id)?.wired ?? { GND: false, CH1: false, CH2: false };
       this.sync.scopes.show(scope.id, {
         on: this.started,
         paused: this.paused,
         time: this.sim.time,
-        ch1: trace?.ch1,
-        ch2: trace?.ch2,
-        wired,
+        traces: this.scopeTraces.get(scope.id) ?? {},
+        wired: this.scopeNets.find((w) => w.id === scope.id)?.wired ?? {},
       });
     }
     this.view.invalidate();
@@ -1349,11 +1434,12 @@ export class Simulation {
       } else if (isBoard(def.kind)) {
         const mcu = this.result.live ? this.result.mcus.get(part.id) : undefined;
         if (!mcu) continue;
-        boardLights(def.kind, mcu).forEach(({ at, color, on }, i) => {
+        boardLights(def.kind, mcu).forEach(({ at, color, on, size }, i) => {
           if (!on) return;
           items.push({
             kind: 'small',
-            matrix: boardLedMatrix(matrix, at),
+            size,
+            matrix: boardLedMatrix(matrix, at, size),
             color: LED_HEX[color],
             level: 1,
             center: at.clone().applyMatrix4(matrix),

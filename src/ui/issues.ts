@@ -6,7 +6,7 @@ import type { Simulation } from '../app/simulation';
 import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import { PARTS } from '../engine/parts';
-import type { Problem } from '../engine/sim/simulator';
+import { harms, type Problem } from '../engine/sim/simulator';
 import { $, el } from './dom';
 import { closeMenus } from './menus';
 import { pxSVG } from './px';
@@ -31,10 +31,13 @@ export class Issues {
     private readonly store: Store,
     private readonly tools: Tools,
     private readonly sim: Simulation,
+    /** Only what does harm is wanted: a lesson is going, and says itself what's still to be done. */
+    private readonly onlyHarm: () => boolean = () => false,
   ) {}
 
   refresh(): void {
-    const problems: readonly Problem[] = this.sim.isOn ? this.sim.result.problems : [];
+    const { problems: all, live } = this.sim.result;
+    const problems = !this.sim.isOn ? [] : this.onlyHarm() ? all.filter((p) => harms(p, live)) : all;
     this.root.hidden = problems.length === 0;
     const key = JSON.stringify(problems.map((p) => [p.partId, p.wireId, p.message]));
     if (key === this.shown) return;

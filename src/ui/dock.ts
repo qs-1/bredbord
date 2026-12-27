@@ -13,7 +13,9 @@ import type { Simulation, Trace } from '../app/simulation';
 import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import { BusTrace, type BusViewMode } from '../engine/busview';
+import { describeHole } from '../engine/breadboard';
 import { holeKey, type Id, type ProbeDoc } from '../engine/circuit';
+import { breadboardsNumbered, partOfBoard } from '../engine/desk-boards';
 import { Decoder, READS, roleAt, type Piece, type Role } from '../engine/decode';
 import { CHIP_MODELS, type BusRecord } from '../engine/sim/chips';
 import { PROBE_COLORS } from '../view/markers';
@@ -184,6 +186,8 @@ export class Dock {
     private readonly sync: SceneSync,
     private readonly sim: Simulation,
     private readonly tool: Tools,
+    /** Shut to its header until it's opened, where there's little room and nobody has said. */
+    startShut = false,
   ) {
     const grip = el('div', 'grip');
     const head = el('div', 'dhead');
@@ -195,7 +199,8 @@ export class Dock {
     this.lanes.append(this.lcol, this.lsvg);
     const h = Number(readSetting('dockHeight'));
     if (h >= MIN_HEIGHT) this.height = h;
-    this.collapsed = readSetting('dockMin') === '1';
+    const min = readSetting('dockMin');
+    this.collapsed = min ? min === '1' : startShut;
 
     this.probesTab.addEventListener('click', () => this.show('probes'));
     this.busTab.addEventListener('click', () => this.show('bus'));
@@ -643,7 +648,9 @@ export class Dock {
       remove.append(icon('close', true));
       remove.addEventListener('click', () => this.tool.removeProbe(p.id));
       // Where it is it stays: what comes up as the mouse goes over the row comes up either side of it.
-      row.append(dot, text, pick, listen, remove);
+      row.append(dot, text, pick, listen);
+      // The probes of a circuit that's only played are there to be read.
+      if (!this.tool.isVisiting) row.append(remove);
       this.lcol.append(row);
       if (decoder || missing) {
         if (role) says.textContent = SPEAKS[role]!;
@@ -670,8 +677,8 @@ export class Dock {
   private where(at: ProbeDoc['at']): string {
     const hole = this.sync.hole(at);
     const name = hole?.name ?? at.hole;
-    const board =
-      this.store.doc.boards.filter((b) => !b.on).length > 1 ? `Board ${this.sync.boardNumber(at.board)}, ` : '';
+    if (hole && partOfBoard(this.store.doc, at.board)) return `Uno ${describeHole(hole)}`;
+    const board = breadboardsNumbered(this.store.doc) ? `Board ${this.sync.boardNumber(at.board)}, ` : '';
     if (hole?.kind === 'rail' && hole.rail)
       return `${board}${hole.rail[0] === 'T' ? 'top' : 'bottom'} ${hole.rail[1] === '+' ? '+' : '−'} rail, hole ${name.slice(2)}`;
     return `${board}hole ${name}`;

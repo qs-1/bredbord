@@ -1,8 +1,9 @@
 // What the parts panel offers, in its sections: plain data, so the phone app's parts sheet is made from
 // the same list (scripts/build-embed.mjs writes it into the app).
 
+import type { DeskTile } from '../app/tools/desk';
 import type { BoardType } from '../engine/breadboard';
-import { PART_LIST, PARTS, type PartDef } from '../engine/parts';
+import { PART_LIST, PARTS, RESISTOR_SIZES, type PartDef } from '../engine/parts';
 import type { ModulePictureName } from './module-pictures';
 import type { PictureName, TilePicture } from './pictures';
 
@@ -46,12 +47,17 @@ const CHIP_SUB: Record<string, string> = {
   '74LS283': '4-bit adder',
   '74HC595': 'Shift register',
   '74HC165': 'Parallel to serial',
+  CD4017: 'Counter, 10 outputs',
+  CD4026: 'Counter for a digit',
+  CD4511: '7-segment decoder',
+  CD40106: '6 Schmitt inverters',
   NE555: 'Timer',
   LM358: '2 op-amps',
   MCP6002: '2 op-amps, 1.8 to 6 V',
   TL072: '2 op-amps, for sound',
   LM741: 'Op-amp',
   LM393: '2 comparators',
+  LM386: 'Speaker amplifier',
   L293D: 'Motor driver, 2 motors',
   ULN2003A: '7 power switches',
   W65C02S: '6502 processor',
@@ -64,6 +70,9 @@ const CHIP_SUB: Record<string, string> = {
 };
 const MEMORY_ORDER = ['W65C02S', 'AT28C256', '62256', 'W65C22', 'W65C51', '28C16', '74LS189'];
 
+/** Something for the desk that isn't a board. */
+export type InstrumentTile = Exclude<DeskTile, 'board' | 'uno'>;
+
 /**
  * What picking a tile brings out: a part by its id ('led' is the LED in the last colour picked), a
  * board, something for the desk, or the probe.
@@ -72,7 +81,7 @@ export type CataloguePick =
   | { kind: 'part'; part: string }
   | { kind: 'led' }
   | { kind: 'board'; type: BoardType }
-  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' | 'generator' }
+  | { kind: 'desk'; what: InstrumentTile }
   | { kind: 'probe' };
 
 export interface CatalogueEntry {
@@ -93,13 +102,15 @@ function build(): CatalogueEntry[] {
   const board = (id: string, type: BoardType, name: string, sub: string, pic: PictureName, keywords: string) =>
     out.push({ id, name, sub, section: 'Boards and power', pic, keywords, pick: { kind: 'board', type } });
   const desk = (
-    what: 'supply' | 'meter' | 'scope' | 'generator',
+    what: InstrumentTile,
     name: string,
     sub: string,
     section: Section,
     pic: PictureName,
     keywords: string,
   ) => out.push({ id: what, name, sub, section, pic, keywords, pick: { kind: 'desk', what } });
+  const module = (id: ModulePictureName, name: string, sub: string, section: Section, keywords: string) =>
+    part(id, name, sub, section, { module: id }, keywords);
 
   board('bb', 'bb830', 'Full breadboard', '830 holes', 'bb', 'bb830 full');
   board('bb-bare', 'core-bb830', 'Full breadboard, no rails', '630 holes', 'core', 'bb830 630 bare core no rails');
@@ -108,6 +119,28 @@ function build(): CatalogueEntry[] {
   board('rail', 'strip-bb830-top', 'Full power rail', '+ and −', 'rail', 'bus strip');
   part('power', 'Power module', '5 V or 3.3 V', 'Boards and power', 'pmod', 'usb mb102');
   desk('supply', 'Bench supply', '0 to 30 V', 'Boards and power', 'bench', 'power psu');
+  module('battery-9v', '9 V battery', 'PP3, on a clip', 'Boards and power', '9v block 6lr61 power supply cell');
+  module(
+    'battery-2aa',
+    '2 AA batteries',
+    '3 V, in a holder',
+    'Boards and power',
+    'cells alkaline mignon lr6 power supply',
+  );
+  module(
+    'battery-4aa',
+    '4 AA batteries',
+    '6 V, in a holder',
+    'Boards and power',
+    'cells alkaline mignon lr6 power supply',
+  );
+  module(
+    'battery-coin',
+    'Coin cell',
+    '3 V, CR2032',
+    'Boards and power',
+    'battery button cell lithium 2032 power supply',
+  );
   out.push({
     id: 'probe',
     name: 'Probe',
@@ -118,7 +151,9 @@ function build(): CatalogueEntry[] {
     pick: { kind: 'probe' },
   });
   desk('meter', 'Multimeter', 'Volts, ohms, amps', 'Instruments', 'meter', 'voltmeter ammeter dmm continuity');
-  desk('scope', 'Oscilloscope', '2 channels', 'Instruments', 'scope', 'scope');
+  const looks = 'scope fft spectrum analyser analyzer frequency frequencies dso';
+  desk('scope', 'Oscilloscope', '2 channels', 'Instruments', 'scope', looks);
+  desk('scope4', 'Four-channel oscilloscope', '4 channels', 'Instruments', 'scope4', `${looks} 4-channel quad`);
   desk(
     'generator',
     'Signal generator',
@@ -128,7 +163,7 @@ function build(): CatalogueEntry[] {
     'function waveform sine square triangle awg oscillator frequency clock',
   );
 
-  part('resistor', 'Resistor', 'Any value', 'Basics', 'res', 'ohm');
+  part('resistor', 'Resistor', 'Any value', 'Basics', 'res', 'ohm watt power cement');
   out.push({
     id: 'led',
     name: 'LED',
@@ -140,9 +175,10 @@ function build(): CatalogueEntry[] {
   });
   part('cap-ceramic', 'Capacitor', 'Ceramic', 'Basics', 'cer', 'disc');
   part('cap-electrolytic', 'Capacitor', 'Electrolytic', 'Basics', 'elec', 'polarised polarized');
+  part('inductor', 'Inductor', 'Any value', 'Basics', 'coil', 'coil choke henry');
   part('1N4148', 'Diode', 'Signal, rectifier or Zener', 'Basics', 'diode', '1n4148 1n4007 1n4733a');
-  part('2N3904', 'Transistor', 'NPN', 'Basics', 'npn', 'bjt 2n3904 2n2222');
-  part('2N3906', 'Transistor', 'PNP', 'Basics', 'pnp', 'bjt 2n3906');
+  part('2N3904', 'Transistor', 'NPN', 'Basics', 'npn', 'bjt 2n3904 2n2222 bc547 bc548 s8050 ss8050 8050');
+  part('2N3906', 'Transistor', 'PNP', 'Basics', 'pnp', 'bjt 2n3906 bc557 bc558');
   part('pot', 'Potentiometer', 'Knob', 'Basics', 'pot', 'variable resistor trimmer');
   part('resistor-network', 'Resistor network', '8 resistors', 'Basics', 'network', 'sip array bussed');
 
@@ -177,8 +213,6 @@ function build(): CatalogueEntry[] {
     'sound audio max98357 i2s loudspeaker buzzer music',
   );
 
-  const module = (id: ModulePictureName, name: string, sub: string, section: Section, keywords: string) =>
-    part(id, name, sub, section, { module: id }, keywords);
   module('IRLZ44N', 'MOSFET', 'IRLZ44N, switches motors', 'Basics', 'n-channel transistor irlz44n irf520 power switch');
   module('L7805', '5 V regulator', 'L7805, from 7 V or more', 'Basics', 'l7805 7805 voltage supply linear');
   module('LD1117V33', '3.3 V regulator', 'LD1117, from 5 V', 'Basics', 'ld1117 ams1117 voltage supply linear');
@@ -205,6 +239,23 @@ function build(): CatalogueEntry[] {
     'ws2812b sk6812 neopixel pixels addressable rgb circle colour color fastled',
   );
   module(
+    'pixels-ws2812-64',
+    'LED panel',
+    '64 LEDs of any colour',
+    'Switches and displays',
+    'ws2812b sk6812 neopixel pixels addressable rgb matrix 8x8 square grid colour color fastled',
+  );
+  module(
+    'pixels-ws2812-30',
+    'LED strip',
+    '30 LEDs of any colour',
+    'Switches and displays',
+    'ws2812b sk6812 neopixel pixels addressable rgb tape colour color fastled',
+  );
+  const four = 'four digits 7-segment seven segment numbers clock counter multiplexed';
+  module('digits-4-cc', '4-digit display', 'Common cathode, −', 'Switches and displays', `${four} 5461as`);
+  module('digits-4-ca', '4-digit display', 'Common anode, +', 'Switches and displays', `${four} 5461bs`);
+  module(
     'matrix-max7219',
     'LED matrix',
     '8 × 8 dots, MAX7219',
@@ -224,6 +275,13 @@ function build(): CatalogueEntry[] {
     '16 keys, 4 × 4',
     'Switches and displays',
     '4x4 keyboard matrix membrane number pad buttons pin code',
+  );
+  module(
+    'encoder-ky040',
+    'Rotary encoder',
+    'KY-040, a knob with clicks',
+    'Switches and displays',
+    'ky040 ky-040 ec11 knob dial endless turn volume menu quadrature',
   );
   module(
     'joystick-ky023',
@@ -288,7 +346,14 @@ function build(): CatalogueEntry[] {
     'Temperature sensor',
     'TMP36, gives volts',
     'Sensors and motors',
-    'tmp36 tmp35 lm35 analog analogue thermometer',
+    'tmp36 tmp35 analog analogue thermometer',
+  );
+  module(
+    'sensor-lm35',
+    'Temperature sensor',
+    'LM35, gives volts',
+    'Sensors and motors',
+    'lm35 lm35dz analog analogue thermometer',
   );
   module(
     'sensor-thermistor',
@@ -312,11 +377,46 @@ function build(): CatalogueEntry[] {
     'ir infrared receiver vs1838b hx1838 tsop38238 tsop4838 nec irremote ky-022 tv',
   );
   module(
+    'rfid-rc522',
+    'RFID reader',
+    'RC522, with a card and fob',
+    'Sensors and motors',
+    'mfrc522 rfid-rc522 nfc mifare classic 1k tag key card fob contactless 13.56 mhz iso 14443 access lock door',
+  );
+  module(
     'sensor-pir',
     'Motion sensor',
     'HC-SR501, sees people',
     'Sensors and motors',
     'pir hcsr501 hc-sr501 infrared movement presence alarm person detector',
+  );
+  module(
+    'sensor-sound',
+    'Sound sensor',
+    'KY-038, hears a clap',
+    'Sensors and motors',
+    'ky038 ky-037 ky037 microphone mic electret clap noise loud lm393 analog analogue',
+  );
+  module(
+    'sensor-water',
+    'Water level sensor',
+    'Gives volts, up to 40 mm',
+    'Sensors and motors',
+    'hw-038 rain leak depth liquid analog analogue',
+  );
+  module(
+    'sensor-soil',
+    'Soil sensor',
+    'Moisture, gives volts',
+    'Sensors and motors',
+    'capacitive hw-390 sen0193 plant ground water humidity analog analogue',
+  );
+  module(
+    'tilt-switch',
+    'Tilt switch',
+    'SW-520D, opens past 45°',
+    'Sensors and motors',
+    'sw520d sw-520d ball angle lean knock sensor',
   );
   module('servo-sg90', 'Servo', 'SG90, turns to an angle', 'Sensors and motors', 'micro servo sg90 motor arm 9g');
   module('motor-dc', 'DC motor', '4.5 to 9 V, with a fan', 'Sensors and motors', 'hobby toy 130 brushed spin');
@@ -368,6 +468,7 @@ function build(): CatalogueEntry[] {
   );
   module('oscillator', 'Crystal oscillator', '1 to 16 MHz clock', 'Memory and CPU', 'clock can mhz square wave xo');
   module('crystal', 'Crystal', 'Sets a chip’s speed', 'Memory and CPU', 'quartz xtal 1.8432 mhz hc-49 hc49');
+  part('uno', 'Arduino Uno', 'Runs sketches', 'Memory and CPU', 'uno', 'atmega328 arduino r3');
   part('nano', 'Arduino Nano', 'Runs sketches', 'Memory and CPU', 'nano', 'atmega328 arduino');
   part('pico', 'Raspberry Pi Pico', 'RP2040', 'Memory and CPU', 'pico', 'rp2040 raspberry uf2 doom');
   part('esp32', 'ESP32', 'With WiFi', 'Memory and CPU', 'esp32', 'nodemcu wroom espressif wifi web server iot devkit');
@@ -375,3 +476,16 @@ function build(): CatalogueEntry[] {
 }
 
 export const CATALOGUE: readonly CatalogueEntry[] = build();
+
+/** Parts whose card switches between them while placing, and the tile they share. */
+export const SAME_TILE: Record<string, string> = {
+  ...Object.fromEntries(RESISTOR_SIZES.map((d) => [d.id, 'resistor'])),
+  '1N4007': '1N4148',
+  '1N4733A': '1N4148',
+  '2N2222': '2N3904',
+  BC547: '2N3904',
+  S8050: '2N3904',
+  BC557: '2N3906',
+  'dip-switch-4': 'dip-switch-8',
+  '7seg-ca': '7seg-cc',
+};

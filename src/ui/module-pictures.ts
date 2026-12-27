@@ -18,8 +18,63 @@ const board = (x: number, y: number, w: number, h: number, fill: string, pins: n
 const hole = (x: number, y: number): string =>
   `<circle cx="${x}" cy="${y}" r="1.5" fill="#f8f6f0" stroke="#c9ccd1" stroke-width=".7"/>`;
 
+/** A digit with the segments in `on` lit, a the lowest bit, its top left corner at `x`, `y`. */
+const digit = (on: number, x: number, y: number): string => {
+  const bar = (bit: number, d: string): string =>
+    `<path d="M${d}" stroke="${(on >> bit) & 1 ? '#ff3b2c' : '#4a4845'}" stroke-width="1.5" stroke-linecap="round"/>`;
+  return (
+    bar(0, `${x + 1.3} ${y}h2.8`) +
+    bar(1, `${x + 5.2} ${y + 1.2}v3.7`) +
+    bar(2, `${x + 5.2} ${y + 7.1}v3.7`) +
+    bar(3, `${x + 1.3} ${y + 12}h2.8`) +
+    bar(4, `${x} ${y + 7.1}v3.7`) +
+    bar(5, `${x} ${y + 1.2}v3.7`) +
+    bar(6, `${x + 1.3} ${y + 6}h2.8`)
+  );
+};
+/** Four of them in one body on two rows of legs, and which way round its LEDs are. */
+const fourDigits = (common: string): string =>
+  [11.5, 34.5].map((y) => many(6, (i) => rect(22.4 + i * 3.6, y, 1.2, 4, '#b9bcc1'))).join('') +
+  rect(4, 13.5, 56, 23, '#1c1c1e', 0.8) +
+  [0x3f, 0x06, 0x5b, 0x4f]
+    .map(
+      (on, i) =>
+        digit(on, 9.6 + i * 12.6, 19) +
+        `<circle cx="${(18 + i * 12.6).toFixed(1)}" cy="31.4" r="1" fill="${i === 2 ? '#ff3b2c' : '#4a4845'}"/>`,
+    )
+    .join('') +
+  `<text x="57" y="11" font-size="9" text-anchor="middle" fill="#6d7076">${common}</text>`;
+
 /** The jumper wires of the USB serial adapter. */
 const COLOURS = ['#262422', '#7b4a2a', '#e2362a', '#f07a1a', '#f0c419', '#2fa84f'];
+
+/** A battery's red and black leads, going off the left edge at `red` and `black`. */
+const leads = (red: number, black: number, to: number): string =>
+  `<path d="M0 ${red}H${to}" stroke="#d3343f" stroke-width="2"/><path d="M0 ${black}H${to}" stroke="#2a2c30" stroke-width="2"/>`;
+/** Light along the top of something round and shade along the bottom. */
+const round = (x: number, y: number, w: number, h: number): string =>
+  `<path d="M${x} ${y + h * 0.17}h${w}v${h * 0.14}h-${w}z" fill="#fff" opacity=".45"/>` +
+  `<path d="M${x} ${y + h * 0.72}h${w}v${h * 0.28}h-${w}z" opacity=".14"/>`;
+/** An AA cell from above, + to the right or (`way` −1) to the left. */
+const aa = (x: number, y: number, w: number, h: number, way: number): string => {
+  const middle = y + h / 2;
+  const drawn =
+    rect(x, middle - h * 0.3, 2.4, h * 0.6, '#9a9ea4') +
+    rect(x + 2.4, y, w - 4.2, h, '#e4e0d5', 0.8) +
+    rect(x + w - 11.8, y, 8, h, '#c9432e') +
+    round(x + 2.4, y, w - 4.2, h) +
+    rect(x + w - 1.8, middle - h * 0.18, 1.8, h * 0.36, '#c4c7cb');
+  return way < 0 ? `<g transform="matrix(-1 0 0 1 ${2 * x + w} 0)">${drawn}</g>` : drawn;
+};
+/** A black holder with `n` cells in it, one above the other. */
+const holder = (n: number, h: number): string => {
+  const [tall, y] = [n * (h + 1) + 3, 24 - (n * (h + 1) + 3) / 2];
+  return (
+    leads(22, 26, 9) +
+    rect(8, y, 54, tall, '#232427', 1.6) +
+    many(n, (i) => aa(11, y + 2 + i * (h + 1), 48, h, i % 2 ? -1 : 1))
+  );
+};
 
 /** A TO-220 from the front, with what's printed on it. */
 const to220 = (...lines: string[]): string =>
@@ -218,6 +273,7 @@ const DRAWN = {
   'sensor-dht11': dht('#2a9fd3', 15.4, 17.5),
   'sensor-ds18b20': to92('18B20', '2034C4', '+817AB'),
   'sensor-tmp36': to92('TMP36', 'GT9Z', '#2218'),
+  'sensor-lm35': to92('LM35', 'DZ', '35A9'),
   // A drop of black epoxy on two legs.
   'sensor-thermistor':
     '<path d="M28.6 26L26 34v13M35.4 26l2.6 8v13" fill="none" stroke="#b9bcc1" stroke-width="1.5"/>' +
@@ -248,6 +304,62 @@ const DRAWN = {
     many(12, (i) => `<path d="M32 13.8V7" transform="rotate(${i * 30} 32 24)"/>`) +
     '</g>' +
     '<path d="M20 18a14 14 0 0 1 8.6-7.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>',
+  // The reader with its waves, its pins at the right, and the card in front of it.
+  'rfid-rc522':
+    many(6, (i) => rect(57, 8.4 + i * 3.4, 6.5, 1.2, '#b9bcc1')) +
+    rect(8, 4, 50, 30, '#1c62a8', 1) +
+    '<rect x="10" y="6" width="28" height="26" rx="3" fill="none" stroke="#4b8fd0" stroke-width="1.4"/>' +
+    '<g fill="none" stroke="#eef2f6" stroke-width="1.3" stroke-linecap="round">' +
+    '<path d="M20.5 15.4a5 5 0 0 1 7 0M17.8 11.8a10 10 0 0 1 12.4 0M20.5 22.6a5 5 0 0 0 7 0M17.8 26.2a10 10 0 0 0 12.4 0"/></g>' +
+    '<circle cx="24" cy="19" r="1.3" fill="#eef2f6"/>' +
+    rect(42, 14, 7.4, 7.4, '#232427', 0.4) +
+    rect(42, 26.4, 11, 4.4, '#c9cdd2', 2.2) +
+    rect(54, 7, 3.4, 21, '#111214', 0.4) +
+    rect(2, 25, 33, 20.8, '#f6f6f3', 2).replace('/>', ' stroke="#c9ccd1" stroke-width=".8"/>') +
+    '<circle cx="46" cy="38.6" r="5.6" fill="#2a63b0"/><path d="M42.6 42.6h6.8l-1.6 4.4h-3.6z" fill="#2a63b0"/>',
+  // Its microphone at the left, the trimmer over the chip, and its pins at the right.
+  'sensor-sound':
+    many(4, (i) => rect(55, 17.6 + i * 4.2, 8, 1.4, '#b9bcc1')) +
+    '<path d="M9 11.5h47v25H9v-6.8h6V18.4H9z" fill="#c23a30"/>' +
+    rect(11, 21.4, 11, 1.2, '#d3d6da') +
+    rect(11, 25.6, 11, 1.2, '#d3d6da') +
+    rect(3, 18.6, 11, 10.8, '#c9cdd2', 1.4) +
+    rect(3, 18.6, 1.8, 10.8, '#2a2b2e', 0.8) +
+    rect(6.4, 20, 6.4, 1.8, '#eef0f2', 0.9) +
+    rect(24.6, 13.4, 13, 8.4, '#232427', 0.6) +
+    many(4, (i) => rect(26 + i * 2.9, 12, 1.4, 1.6, '#d3d6da') + rect(26 + i * 2.9, 21.6, 1.4, 1.6, '#d3d6da')) +
+    rect(22, 26, 17, 9.4, '#2f69c4', 0.8) +
+    '<circle cx="35.8" cy="32" r="2" fill="#c79a45"/>' +
+    rect(34, 31.6, 3.6, 0.8, '#8a6828') +
+    rect(43, 13.4, 3.4, 2, '#ff8a7a', 0.4) +
+    rect(43, 32.4, 3.4, 2, '#d8d2ba', 0.4) +
+    '<circle cx="45.4" cy="23.8" r="2.6" fill="#f8f6f0"/>' +
+    rect(51.6, 15.8, 4, 17, '#111214', 0.4),
+  // In the water up to half way, its pins at the left.
+  'sensor-water':
+    ['#f0c419', '#e2362a', '#262422'].map((c, i) => rect(0, 19.6 + i * 3.6, 4, 1.6, c)).join('') +
+    '<path d="M3.5 14h5.6l1.8 2.7h6.2L20 14h41v20H20l-2.9-2.7h-6.2L9.1 34H3.5z" fill="#c23a30"/>' +
+    [16.4, 31.6].map((y) => `<circle cx="6.2" cy="${y}" r="1.4" fill="#f8f6f0"/>`).join('') +
+    rect(4, 19, 2.4, 10, '#232427', 0.4) +
+    rect(14, 22.6, 3, 2.8, '#232427', 0.4) +
+    many(8, (i) => rect(i % 2 ? 22.6 : 21.4, 15.6 + i * 2.32, i % 2 ? 36.8 : 38, 1, '#d3d6da')) +
+    rect(41, 11.5, 22, 25, '#3f9fe0', 1.5).replace('/>', ' opacity=".5"/>'),
+  // Long and black with a point, its white connector at the other end.
+  'sensor-soil':
+    ['#262422', '#e2362a', '#f0c419'].map((c, i) => rect(59, 20.8 + i * 2.5, 5, 1.5, c)).join('') +
+    '<path d="M1.5 24L8 16.8h36.4l1 1h2l1-1H61v14.4H48.4l-1-1h-2l-1 1H8z" fill="#1f2124"/>' +
+    '<path d="M42 19H13a5 5 0 0 0 0 10h29M42 24H14" fill="none" stroke="#3b3f45" stroke-width="2"/>' +
+    rect(43, 18.4, 0.7, 11.2, '#e9ecef') +
+    rect(49.4, 21.8, 4, 4.4, '#3a3c40', 0.4) +
+    rect(56.6, 20, 5, 8, '#eceae0', 0.6) +
+    '<circle cx="4.8" cy="24" r=".9" fill="#c9ccd1"/>',
+  // Leaning on its two legs.
+  'tilt-switch':
+    '<path d="M29 34v13M35 34v13" stroke="#cfa95a" stroke-width="1.8"/><g transform="rotate(20 32 35)">' +
+    '<path d="M29.4 28v8M34.6 28v8" stroke="#cfa95a" stroke-width="1.8"/>' +
+    rect(25.5, 3, 13, 27.5, '#26272a', 1.6) +
+    rect(27.6, 2.4, 8.8, 1.6, '#cfa95a', 0.5) +
+    '<path d="M28.6 6v21" stroke="#fff" stroke-opacity=".35" stroke-width="1.8" stroke-linecap="round"/></g>',
   // A stick of eight, each lit a colour of its own, and the wires it's soldered to.
   'pixels-ws2812-8':
     ['#262422', '#2fa84f', '#e2362a']
@@ -268,6 +380,21 @@ const DRAWN = {
       const a = (i * Math.PI) / 8;
       return pixel(32 + 17.6 * Math.sin(a), 25 - 17.6 * Math.cos(a), 5, hue(i / 16), i * 22.5);
     }),
+  // Eight by eight, the rainbow going across it from corner to corner.
+  'pixels-ws2812-64':
+    rect(10, 2, 44, 44, '#1f2124', 0.8) +
+    many(64, (i) => pixel(12.95 + (i % 8) * 5.44, 4.95 + Math.floor(i / 8) * 5.44, 4, hue(((i % 8) + (i >> 3)) / 16))),
+  // A length of it, going on past both sides.
+  'pixels-ws2812-30':
+    rect(0, 14.5, 64, 19, '#1f2124') +
+    many(6, (i) => {
+      const x = 4.5 + i * 11;
+      return (
+        [17.2, 24, 30.8].map((y) => rect(x + 4.1, y - 1.4, 2.8, 2.8, '#c08a4e')).join('') +
+        rect(x + 5.35, 14.5, 0.3, 19, '#e9ecef')
+      );
+    }) +
+    many(6, (i) => pixel(4.5 + i * 11, 24, 8, hue(i / 7))),
   // The pad with its sixteen keys, and the flat cable out of its foot.
   'keypad-4x4':
     rect(25, 36, 14, 12, '#dcdcd6') +
@@ -279,6 +406,18 @@ const DRAWN = {
       return rect(x, y, 7, 7, i % 4 === 3 || i === 12 || i === 14 ? '#d8322c' : '#3f83cf', 0.9);
     }),
   // The stick from the front, on its board.
+  // The knob on its board, its pins at the right.
+  'encoder-ky040':
+    many(5, (i) => rect(54, 14.4 + i * 4.2, 9, 1.4, '#b9bcc1')) +
+    rect(7, 8, 48, 32, '#1f2124', 1) +
+    [11, 37].map((y) => hole(10.4, y)).join('') +
+    rect(13, 12, 25, 24, '#c4c8cd', 1) +
+    rect(50.6, 12.6, 4, 22, '#111214', 0.4) +
+    many(5, (i) => rect(43.4, 14.4 + i * 4.2, 5, 1.4, '#9b9da1')) +
+    '<circle cx="25.5" cy="24" r="14.2" fill="#17181a"/>' +
+    many(24, (i) => rect(24.9, 9.4, 1.2, 2, '#3a3c40').replace('/>', ` transform="rotate(${i * 15} 25.5 24)"/>`)) +
+    '<circle cx="25.5" cy="24" r="11.6" fill="#2b2d31"/>' +
+    '<path d="M25.5 13.6v8" stroke="#f1f0ec" stroke-width="1.8" stroke-linecap="round" transform="rotate(36 25.5 24)"/>',
   'joystick-ky023':
     rect(10, 38, 44, 4, '#232427', 0.6) +
     many(5, (i) => rect(4, 38.4 + i * 0.7, 6, 0.4, '#b9bcc1')) +
@@ -316,23 +455,10 @@ const DRAWN = {
     rect(53.6, 16.2, 3, 14.6, '#232427', 0.4) +
     rect(10.6, 14, 41, 20, '#e4e3de', 0.6) +
     rect(11.2, 14.6, 39.8, 18.8, '#1c1c1e', 0.4) +
-    [0x06, 0x5b, 0x4f, 0x66]
-      .map((on, i) => {
-        const [x, y] = [14.2 + i * 9.2 + (i > 1 ? 1.4 : 0), 18];
-        const bar = (bit: number, d: string): string =>
-          `<path d="M${d}" stroke="${(on >> bit) & 1 ? '#ff3b2c' : '#4a4845'}" stroke-width="1.5" stroke-linecap="round"/>`;
-        return (
-          bar(0, `${x + 1.3} ${y}h2.8`) +
-          bar(1, `${x + 5.2} ${y + 1.2}v3.7`) +
-          bar(2, `${x + 5.2} ${y + 7.1}v3.7`) +
-          bar(3, `${x + 1.3} ${y + 12}h2.8`) +
-          bar(4, `${x} ${y + 7.1}v3.7`) +
-          bar(5, `${x} ${y + 1.2}v3.7`) +
-          bar(6, `${x + 1.3} ${y + 6}h2.8`)
-        );
-      })
-      .join('') +
+    [0x06, 0x5b, 0x4f, 0x66].map((on, i) => digit(on, 14.2 + i * 9.2 + (i > 1 ? 1.4 : 0), 18)).join('') +
     [21, 27].map((y) => `<circle cx="31.1" cy="${y}" r="1" fill="#ff3b2c"/>`).join(''),
+  'digits-4-cc': fourDigits('−'),
+  'digits-4-ca': fourDigits('+'),
   // The matrix from above with a heart on it, below the chip that drives it.
   'matrix-max7219':
     rect(18, 1, 28, 46, '#1d6b3c', 1.2) +
@@ -366,6 +492,23 @@ const DRAWN = {
     `<rect x="19.5" y="28.4" width="21" height="13.6" fill="none" stroke="#e6cf86" stroke-width=".5"/>` +
     rect(21, 33.6, 18, 3.6, '#e6cf86') +
     `<text x="30" y="32.6" font-size="3.7" text-anchor="middle" fill="#e6cf86">MICRO SERVO</text><text x="30" y="41" font-size="3.7" text-anchor="middle" fill="#e6cf86">SG90</text>`,
+  'battery-9v':
+    leads(18.5, 29.5, 6) +
+    rect(5, 12.5, 5, 23, '#232427', 1.4) +
+    rect(10, 15.5, 3, 6, '#b9bcc1') +
+    rect(10, 26.5, 3, 6, '#b9bcc1') +
+    rect(12.6, 11, 47.4, 26, '#e4e0d5', 1.6) +
+    rect(17, 11, 9, 26, '#c9432e') +
+    '<text x="43" y="27.6" font-size="10" text-anchor="middle" fill="#26282b">9V</text>' +
+    `<path d="M12.6 13.4h47.4v2.6H12.6z" fill="#fff" opacity=".4"/><path d="M12.6 33.4H60v2q0 1.6-1.6 1.6H14.2q-1.6 0-1.6-1.6z" opacity=".13"/>`,
+  'battery-2aa': holder(2, 12.4),
+  'battery-4aa': holder(4, 9.4),
+  'battery-coin':
+    leads(22, 26, 18) +
+    '<path d="M16 11h20a13 13 0 0 1 0 26H16z" fill="#232427"/>' +
+    '<circle cx="36" cy="24" r="11.4" fill="#9a9ea4"/><circle cx="36" cy="24" r="10.4" fill="#cfd2d6"/>' +
+    '<path d="M36 18.8v5.2M33.4 21.4h5.2" stroke="#6d7177" stroke-width="1.2"/>' +
+    rect(18, 21, 9.6, 6, '#b9bcc1', 0.6),
   'motor-dc':
     `<path d="M14 15.5H9q-5 0-5-5V3" fill="none" stroke="#d3343f" stroke-width="2"/><path d="M14 32.5H9q-5 0-5 5V45" fill="none" stroke="#2a2c30" stroke-width="2"/>` +
     rect(10, 18.5, 4, 11, '#dedacb', 1) +

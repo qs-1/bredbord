@@ -35,8 +35,10 @@ export class CodePanel {
     sim: Simulation,
     private readonly toast: (text: string) => void,
     private readonly onToggle: () => void,
+    /** To read only: then most who come by never open it, so nothing is fetched till they do. */
+    private readonly readOnly = false,
   ) {
-    this.session = new CodeSession(store, sim, (state) => this.show(state));
+    this.session = new CodeSession(store, sim, (state) => this.show(state), readOnly);
     this.setWidth(Number(readSetting('codeWidth')) || 0);
     this.root.append(this.grip());
   }
@@ -67,7 +69,7 @@ export class CodePanel {
 
   refresh(): void {
     this.session.refresh();
-    if (this.fetched || !this.store.doc.parts.some((p) => programmable(p))) return;
+    if (this.fetched || this.readOnly || !this.store.doc.parts.some((p) => programmable(p))) return;
     this.fetched = true;
     // If it can't be had now, opening the panel tries again and says so.
     const fetch = (): void => void fetchView().catch(() => {});

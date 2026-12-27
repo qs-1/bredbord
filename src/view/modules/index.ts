@@ -9,6 +9,7 @@ import { owned } from '../geometry';
 import { setSpillLights, type SpillLight } from '../grounding';
 import { boxObstacle, type Obstacle } from '../routing';
 import { cached, centroid, placement } from '../solids';
+import { BATTERY_2AA, BATTERY_4AA, BATTERY_9V, BATTERY_COIN } from './battery';
 import { BME280 } from './bme280';
 import { CRYSTAL, OSCILLATOR } from './crystal';
 import { ACTIVE_BUZZER, PASSIVE_BUZZER } from './buzzer';
@@ -24,19 +25,26 @@ import { LCD_1602_I2C } from './lcd-1602-i2c';
 import { MATRIX } from './max7219';
 import { MPU6050 } from './mpu6050';
 import { DC_MOTOR } from './motor';
+import { ENCODER } from './encoder';
+import { FOUR_DIGITS } from './four-digits';
 import { OLED } from './oled';
 import { PHOTORESISTOR } from './photoresistor';
 import { PIR } from './pir';
-import { PIXEL_RING, PIXEL_STICK } from './pixels';
+import { PIXEL_PANEL, PIXEL_RING, PIXEL_STICK, PIXEL_STRIP } from './pixels';
 import { RELAY } from './relay';
 import { RGB_LED } from './rgb-led';
 import { SERVO } from './servo';
+import { SOIL_SENSOR } from './soil-sensor';
 import { STEPPER } from './stepper';
 import { THERMISTOR } from './thermistor';
+import { TILT_SWITCH } from './tilt-switch';
 import { to220 } from './to220';
 import { to92 } from './to92';
 import { CLOCK_DISPLAY } from './tm1637';
 import { USB_SERIAL } from './usb-serial';
+import { RFID } from './rfid';
+import { SOUND_SENSOR } from './sound-sensor';
+import { WATER_SENSOR } from './water-sensor';
 
 export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'oled-ssd1306': OLED,
@@ -49,13 +57,23 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'sensor-dht11': DHT11,
   'sensor-ds18b20': to92('18B20', '2034C4', '+817AB'),
   'sensor-tmp36': to92('TMP36', 'GT9Z', '#2218'),
+  'sensor-lm35': to92('LM35', 'DZ', '35A9'),
   'sensor-thermistor': THERMISTOR,
   'sensor-light': PHOTORESISTOR,
   'sensor-pir': PIR,
+  'sensor-sound': SOUND_SENSOR,
+  'rfid-rc522': RFID,
+  'sensor-water': WATER_SENSOR,
+  'sensor-soil': SOIL_SENSOR,
+  'tilt-switch': TILT_SWITCH,
   IRLZ44N: to220('IRLZ44N'),
   L7805: to220('L7805'),
   LD1117V33: to220('LD1117', 'V33'),
   'servo-sg90': SERVO,
+  'battery-9v': BATTERY_9V,
+  'battery-2aa': BATTERY_2AA,
+  'battery-4aa': BATTERY_4AA,
+  'battery-coin': BATTERY_COIN,
   'motor-dc': DC_MOTOR,
   'stepper-28byj48': STEPPER,
   'relay-5v': RELAY,
@@ -64,12 +82,17 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
   'speaker-8ohm': SPEAKER,
   'pixels-ws2812-8': PIXEL_STICK,
   'pixels-ws2812-16': PIXEL_RING,
+  'pixels-ws2812-64': PIXEL_PANEL,
+  'pixels-ws2812-30': PIXEL_STRIP,
   'rgb-led': RGB_LED,
   'rgb-led-ca': RGB_LED,
+  'digits-4-cc': FOUR_DIGITS,
+  'digits-4-ca': FOUR_DIGITS,
   'matrix-max7219': MATRIX,
   tm1637: CLOCK_DISPLAY,
   'keypad-4x4': KEYPAD,
   'joystick-ky023': JOYSTICK,
+  'encoder-ky040': ENCODER,
   'sensor-ir': IR_REMOTE,
   oscillator: OSCILLATOR,
   crystal: CRYSTAL,
@@ -79,10 +102,15 @@ export const MODULE_VIEWS: Readonly<Record<string, ModuleModel>> = {
 /** Off row a of a full breadboard, for one beside the board whose board isn't known. */
 const USUAL_FACING = 13.3;
 
-const lieOf = (pins: readonly THREE.Vector3[], facing = USUAL_FACING): Lie => ({
-  out: Math.round(Math.abs(facing) * 10) / 10,
-  crossed: (pins[pins.length - 1].x - pins[0].x) * facing < 0,
-});
+function lieOf(pins: readonly THREE.Vector3[], facing = USUAL_FACING): Lie {
+  const [first, last] = [pins[0], pins[pins.length - 1]];
+  const rail = Math.abs(last.x - first.x) < 0.1;
+  return {
+    out: Math.round(Math.abs(facing) * 10) / 10,
+    crossed: (rail ? last.z - first.z : last.x - first.x) * facing < 0,
+    ...(rail && { rail }),
+  };
+}
 
 /** What it's drawn as: one that lies behind the board can have a look of its own there. */
 export const lookOf = (def: ModuleDef, facing = USUAL_FACING): ModuleModel => {
@@ -120,13 +148,15 @@ export function moduleControlAt(
   pins: readonly THREE.Vector3[],
   ray: THREE.Ray,
   facing?: number,
+  around: Readonly<Record<string, number>> = {},
 ): string | null {
   const { controls } = lookOf(def, facing);
   if (!controls) return null;
   const local = ray.clone().applyMatrix4(framed(def, pins, facing).invert());
   let [name, near]: [string | null, number] = [null, Infinity];
   const at = new THREE.Vector3();
-  for (const { name: control, room } of controls) {
+  for (const { name: control, room, sets } of controls) {
+    if (sets && around[sets.key] === sets.to) continue;
     const box = new THREE.Box3(
       new THREE.Vector3(room.x0, room.bottom ?? 0, room.z0),
       new THREE.Vector3(room.x1, room.top, room.z1),
@@ -135,6 +165,12 @@ export function moduleControlAt(
     if (far < near) [name, near] = [control, far];
   }
   return name;
+}
+
+/** What a click on one of its controls sets round it, for one that isn't pressed. */
+export function controlSets(def: ModuleDef, name: string): Record<string, number> | null {
+  const sets = MODULE_VIEWS[def.id].controls?.find((c) => c.name === name)?.sets;
+  return sets ? { [sets.key]: sets.to } : null;
 }
 
 export function modulePieces(
@@ -160,7 +196,14 @@ export function modulePieces(
   if (marked) own.push(...pieces(marked(value), framed(def, pins, facing), `-${value}`));
   if (!lead) return own;
   const lie = lieOf(pins, facing);
-  return [...own, ...pieces(lead.shapes(lie), standing(def, pins, facing), `-${lie.out}${lie.crossed ? '-x' : ''}`)];
+  return [
+    ...own,
+    ...pieces(
+      lead.shapes(lie),
+      standing(def, pins, facing),
+      `-${lie.out}${lie.crossed ? '-x' : ''}${lie.rail ? '-r' : ''}`,
+    ),
+  ];
 }
 
 /** What turns on one, at rest, for the preview of one that isn't on the desk yet. */

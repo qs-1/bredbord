@@ -13,7 +13,7 @@ import {
   TERMINAL_ROWS,
   type BoardSpec,
 } from '../engine/breadboard';
-import { resistorBands } from '../engine/parts';
+import { formatOhms, resistorBands } from '../engine/parts';
 import { canvasFont } from '../fonts';
 
 /** How far a rail's red and blue stripes sit in from the sides of the rail strip, mm. */
@@ -417,19 +417,25 @@ export function transistorTexture(name: string): THREE.CanvasTexture {
   return tex;
 }
 
-export function capacitorCodeTexture(code: string): THREE.CanvasTexture {
-  const cached = codeTextures.get(code);
+export const capacitorCodeTexture = (code: string): THREE.CanvasTexture => codeTexture(code, '#c4712c', '#3d1f0b');
+
+/** The code on top of a coil's core, in white. */
+export const inductorCodeTexture = (code: string): THREE.CanvasTexture => codeTexture(code, '#343335', '#f1eee7');
+
+function codeTexture(code: string, paper: string, ink: string): THREE.CanvasTexture {
+  const key = `${code}|${paper}`;
+  const cached = codeTextures.get(key);
   if (cached) return cached;
   const [canvas, g] = canvas2d(96, 52);
-  g.fillStyle = '#c4712c';
+  g.fillStyle = paper;
   g.fillRect(0, 0, 96, 52);
-  g.fillStyle = '#3d1f0b';
+  g.fillStyle = ink;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.font = canvasFont('label', 700, 34);
   g.fillText(code, 48, 28);
   const tex = toTexture(canvas);
-  codeTextures.set(code, tex);
+  codeTextures.set(key, tex);
   return tex;
 }
 
@@ -525,101 +531,24 @@ export function resistorTexture(ohms: number): THREE.CanvasTexture {
   return tex;
 }
 
-let nanoTexture: THREE.CanvasTexture | null = null;
+const cementTextures = new Map<number, THREE.CanvasTexture>();
 
-/**
- * The top of an Arduino Nano's board, `lengthMm` long with the USB end at the right: blue solder
- * mask, gold pads for the header pins and their names printed beside them.
- */
-export function nanoTopTexture(
-  lengthMm: number,
-  widthMm: number,
-  pins: readonly { x: number; z: number; name: string }[],
-): THREE.CanvasTexture {
-  if (nanoTexture) return nanoTexture;
-  const PX = 24;
-  const [canvas, g] = canvas2d(lengthMm * PX, widthMm * PX);
-  const X = (x: number): number => (x + lengthMm / 2) * PX;
-  const Z = (z: number): number => (z + widthMm / 2) * PX;
-  g.fillStyle = '#1f5f9e';
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  speckle(g, canvas.width, canvas.height, 1800, 'rgba(10, 40, 80, 0.25)', 'rgba(120, 170, 220, 0.12)');
+/** What's printed on a 5 W resistor's cement block: what it's made for, its value and J, for 5 % either way. */
+export function cementTexture(ohms: number): THREE.CanvasTexture {
+  const cached = cementTextures.get(ohms);
+  if (cached) return cached;
+  const [canvas, g] = canvas2d(352, 128);
+  g.fillStyle = '#e9e6dd';
+  g.fillRect(0, 0, 352, 128);
+  g.fillStyle = '#26241f';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  for (const pin of pins) {
-    g.fillStyle = '#d9b964';
-    g.beginPath();
-    g.arc(X(pin.x), Z(pin.z), 0.85 * PX, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#3a3527';
-    g.fillRect(X(pin.x) - 0.32 * PX, Z(pin.z) - 0.32 * PX, 0.64 * PX, 0.64 * PX);
-    // Names read across the board, just inside each row of pins.
-    g.save();
-    g.translate(X(pin.x), Z(pin.z - Math.sign(pin.z) * 2.35));
-    g.rotate(-Math.PI / 2);
-    g.fillStyle = '#eef2f6';
-    g.font = canvasFont('label', 600, 0.95 * PX);
-    g.fillText(pin.name.replace('D1/TX', 'TX1').replace('D0/RX', 'RX0'), 0, 0);
-    g.restore();
-  }
-  g.fillStyle = '#eef2f6';
-  g.font = canvasFont('label', 700, 1.5 * PX);
-  g.fillText('NANO', X(-1), Z(-3.6));
-  g.font = canvasFont('label', 600, 0.85 * PX);
-  for (const [label, z] of [
-    ['TX', 3.6],
-    ['RX', 1.2],
-    ['PWR', -1.2],
-    ['L', -3.6],
-  ] as const) {
-    // Up against its LED.
-    g.textAlign = 'right';
-    g.fillText(label, X(-11.1), Z(z));
-  }
-  nanoTexture = toTexture(canvas);
-  return nanoTexture;
-}
-
-let picoTexture: THREE.CanvasTexture | null = null;
-
-/** The top of a Raspberry Pi Pico, `lengthMm` long with the USB end at the left: green solder mask, castellated pads and the GPIO numbers. */
-export function picoTopTexture(
-  lengthMm: number,
-  widthMm: number,
-  pins: readonly { x: number; z: number; name: string }[],
-): THREE.CanvasTexture {
-  if (picoTexture) return picoTexture;
-  const PX = 24;
-  const [canvas, g] = canvas2d(lengthMm * PX, widthMm * PX);
-  const X = (x: number): number => (x + lengthMm / 2) * PX;
-  const Z = (z: number): number => (z + widthMm / 2) * PX;
-  g.fillStyle = '#1d7c42';
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  speckle(g, canvas.width, canvas.height, 1800, 'rgba(8, 50, 25, 0.25)', 'rgba(120, 220, 160, 0.1)');
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  for (const pin of pins) {
-    g.fillStyle = '#d9b964';
-    g.fillRect(X(pin.x) - 0.8 * PX, Z(pin.z) - 0.9 * PX, 1.6 * PX, 1.8 * PX);
-    g.fillStyle = '#3a3527';
-    g.beginPath();
-    g.arc(X(pin.x), Z(pin.z), 0.45 * PX, 0, Math.PI * 2);
-    g.fill();
-    g.save();
-    g.translate(X(pin.x), Z(pin.z - Math.sign(pin.z) * 2.25));
-    g.rotate(-Math.PI / 2);
-    g.fillStyle = '#eef2f6';
-    g.font = canvasFont('label', 600, PX);
-    g.fillText(pin.name.replace('ADC_VREF', 'VREF').replace('3V3_EN', 'EN'), 0, 0);
-    g.restore();
-  }
-  g.fillStyle = '#eef2f6';
-  g.font = canvasFont('label', 700, 1.2 * PX);
-  g.fillText('Raspberry Pi Pico', X(13), Z(-0.4));
-  g.font = canvasFont('label', 600, 0.8 * PX);
-  g.fillText('BOOTSEL', X(-14.5), Z(-0.2));
-  picoTexture = toTexture(canvas);
-  return picoTexture;
+  const text = `5W ${formatOhms(ohms).replace(' ', '')}J`;
+  g.font = canvasFont('label', 700, text.length > 9 ? 52 : 64);
+  g.fillText(text, 176, 68);
+  const tex = toTexture(canvas);
+  cementTextures.set(ohms, tex);
+  return tex;
 }
 
 /** The print on the power module's board: what each jumper does, the rings round its capacitors, and its name. */

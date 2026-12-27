@@ -126,12 +126,15 @@ function advance(timed: Timed, now: number): number {
   return (timed.t = THREE.MathUtils.clamp((now - timed.start) / timed.duration, 0, 1));
 }
 
-/** A glide from `from` to `to`, off at the speed this one had. */
-const carryOn = (from: number, to: number, was: Glide | undefined, then: Timed | null, duration: number): Glide => ({
-  from,
-  to,
-  speed: was && then ? (glideSpeed(was, then.t) * duration) / then.duration : 0,
-});
+/**
+ * A glide from `from` to `to`, off at the speed this one had. Going the same way that's no faster than it can still
+ * stop at `to` from: a second press as it arrived took the camera round past where it was going, and back.
+ */
+const carryOn = (from: number, to: number, was: Glide | undefined, then: Timed | null, duration: number): Glide => {
+  const speed = was && then ? (glideSpeed(was, then.t) * duration) / then.duration : 0;
+  const most = 3 * Math.abs(to - from);
+  return { from, to, speed: speed * (to - from) > 0 ? THREE.MathUtils.clamp(speed, -most, most) : speed };
+};
 
 /** Told when the view goes to 2D or back. */
 type ModeListener = (is2D: boolean) => void;
@@ -623,7 +626,7 @@ export class View {
   /** The nearest spot to `target` to look at in 2D with some of what's on the desk in view. */
   private withinView(target: THREE.Vector3, perPixel: number): THREE.Vector3 {
     if (this.contents.isEmpty()) return target.clone();
-    const { covered, below } = this.visibleArea();
+    const { covered, left, below, above } = this.visibleArea();
     const { min, max } = this.contents;
     const [w, h] = [this.canvas.clientWidth * perPixel, this.canvas.clientHeight * perPixel];
     const hold = (at: number, near: number, far: number, low: number, high: number): number => {
@@ -631,8 +634,8 @@ export class View {
       // Its near side no further on than where the far edge of the view leaves it that much room, and the other way.
       return THREE.MathUtils.clamp(at, low + kept - far, high - kept - near);
     };
-    const x = hold(target.x, -w / 2, w / 2 - covered * perPixel, min.x, max.x);
-    const z = hold(target.z, -h / 2, h / 2 - below * perPixel, min.z, max.z);
+    const x = hold(target.x, -w / 2 + left * perPixel, w / 2 - covered * perPixel, min.x, max.x);
+    const z = hold(target.z, -h / 2 + above * perPixel, h / 2 - below * perPixel, min.z, max.z);
     return new THREE.Vector3(x, target.y, z);
   }
 
@@ -835,6 +838,22 @@ export class View {
       distance = nearest();
     }
     this.lookFrom(center, dir, distance, animate);
+    this.fitted = { box: box.clone(), ...this.heading() };
+  }
+
+  /** What fit() last framed, and where that put the camera. */
+  private fitted: { box: THREE.Box3; target: THREE.Vector3; dir: THREE.Vector3; distance: number } | null = null;
+
+  /** Something came to cover part of the canvas, or went: frames the same again, unless it's been moved since. */
+  refit(): void {
+    const [was, is] = [this.fitted, this.heading()];
+    if (
+      was &&
+      was.target.distanceTo(is.target) < 0.5 &&
+      was.dir.distanceTo(is.dir) < 0.002 &&
+      Math.abs(was.distance - is.distance) < 0.5
+    )
+      this.fit(was.box, !lessMotion());
   }
 
   /**
@@ -854,15 +873,31 @@ export class View {
   /** Pixels along the bottom of the canvas hidden behind the dock. */
   coveredBottom: () => number = () => 0;
 
-  /** The shape of the part of the canvas not behind a panel or the dock, and how much is hidden. */
-  private visibleArea(): { aspect: number; covered: number; below: number; visible: number } {
+  /** Pixels down the left of the canvas, and along its top, that a lesson's panel is over. */
+  coveredLeft: () => number = () => 0;
+  coveredTop: () => number = () => 0;
+
+  /** The shape of the part of the canvas not behind a panel or the dock, and how much is hidden on each side. */
+  private visibleArea(): {
+    aspect: number;
+    covered: number;
+    left: number;
+    below: number;
+    above: number;
+    visible: number;
+  } {
     const w = this.canvas.clientWidth || 1;
     const h = this.canvas.clientHeight || 1;
     // A picture keeps the 4:3 middle of the canvas (see `picture`), whatever panels the app has up.
-    if (this.framing) return { aspect: 4 / 3, covered: 0, below: 0, visible: Math.min(1, (w * 3) / 4 / h) };
+    if (this.framing)
+      return { aspect: 4 / 3, covered: 0, left: 0, below: 0, above: 0, visible: Math.min(1, (w * 3) / 4 / h) };
     const covered = THREE.MathUtils.clamp(this.coveredRight(), 0, w / 2);
     const below = THREE.MathUtils.clamp(this.coveredBottom(), 0, h * 0.6);
-    return { aspect: (w - covered) / (h - below), covered, below, visible: (h - below) / h };
+    // However much is hidden, a quarter of the desk is left to look at.
+    const left = THREE.MathUtils.clamp(this.coveredLeft(), 0, w * 0.75 - covered);
+    const above = THREE.MathUtils.clamp(this.coveredTop(), 0, h * 0.75 - below);
+    const tall = h - below - above;
+    return { aspect: (w - covered - left) / tall, covered, left, below, above, visible: tall / h };
   }
 
   /**
@@ -870,16 +905,16 @@ export class View {
    * `center` lands in the middle of the visible part of the canvas rather than behind a panel.
    */
   private lookFrom(center: THREE.Vector3, dir: THREE.Vector3, distance: number, animate: boolean): void {
-    const { covered, below } = this.visibleArea();
+    const { covered, left, below, above } = this.visibleArea();
     const perPixel =
       (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)) / (this.canvas.clientHeight || 1);
     const right = new THREE.Vector3(0, 1, 0).cross(dir);
     const target = center.clone();
     if (right.lengthSq() > 1e-12) {
       right.normalize();
-      target.addScaledVector(right, (covered / 2) * perPixel);
+      target.addScaledVector(right, ((covered - left) / 2) * perPixel);
       // Up the screen: the middle of what's left above the dock.
-      target.addScaledVector(dir.clone().cross(right).normalize(), -(below / 2) * perPixel);
+      target.addScaledVector(dir.clone().cross(right).normalize(), ((above - below) / 2) * perPixel);
     }
     const pos = target.clone().addScaledVector(dir, distance);
     if (animate) this.animateTo(pos, target);
@@ -889,6 +924,12 @@ export class View {
       this.controls.update();
       this.invalidate();
     }
+  }
+
+  /** Goes to where `at` is in the middle of what's not behind a panel, seen from the same side and as far away as now. */
+  centreOn(at: THREE.Vector3): void {
+    const { dir, distance } = this.heading();
+    this.lookFrom(at, dir, distance, !lessMotion());
   }
 
   /** Moves the camera towards (factor < 1) or away from (factor > 1) what it's looking at, or on its way to. */
@@ -994,15 +1035,18 @@ export class View {
   }
 
   /**
-   * Looks at the same spot from as far, from the side `from` points to: from the edge of the desk, or from above,
-   * which is 2D.
+   * Looks at the same spot from as far, in 3D, from the side `from` points to: from the edge of the desk, or from
+   * straight above with the back of the desk up. 2D is seen from there already.
    */
   lookFromSide(from: THREE.Vector3): void {
-    if (from.y > 0.5) return this.set2D(true);
+    const above = from.y > 0.5;
+    if (above && this.flat) return;
     const { target, distance } = this.heading();
+    const dir = above ? TOP_DOWN : new THREE.Vector3().setFromSphericalCoords(1, LOWEST, Math.atan2(from.x, from.z));
     const animate = !lessMotion();
     this.setMode(false, animate);
-    const dir = new THREE.Vector3().setFromSphericalCoords(1, LOWEST, Math.atan2(from.x, from.z));
+    // Or what's left of a drag's own glide would take it on past there.
+    this.stopGliding();
     this.glideTo(target, dir, distance, animate ? TURN_MS : 0);
   }
 
@@ -1259,14 +1303,15 @@ export class View {
    * Screens painted on canvases (an LCD's text, a meter's or a scope's display) change while a circuit
    * runs. Sent to the graphics card in the middle of a frame, on some phones (seen on an Android WebView)
    * that frame draws everything else a shade different from the next, so wires flicker as an LCD
-   * types. Sent on their own just before the frame, every frame comes out the same.
+   * types. Sent on their own just before the frame, every frame comes out the same. Likewise a picture that a
+   * shader reads something from, which its material says is `sent`.
    */
   private uploadScreens(): void {
     this.scene.traverseVisible((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
       if (!m || Array.isArray(m)) return;
-      for (const t of [m.map, m.emissiveMap]) {
-        if (!t || !(t as THREE.CanvasTexture).isCanvasTexture) continue;
+      for (const t of [m.map, m.emissiveMap, m.userData.sent as THREE.Texture | undefined]) {
+        if (!t || !((t as THREE.CanvasTexture).isCanvasTexture || t === m.userData.sent)) continue;
         const sent = this.renderer.properties.get(t) as { __version?: number };
         if (sent.__version !== t.version) this.renderer.initTexture(t);
       }

@@ -30,14 +30,15 @@ function start(): void {
       );
 }
 
-// Play runs on the circuit's own page now; an old /app/?play=<code> link goes there.
+// Play runs on the circuit's own page. An /app/?play=<code> link goes there: an old one, or a phone's, where that's the
+// address of a circuit being played (mobile/src/links.ts).
 const played = new URLSearchParams(location.search).get('play');
-if (played && /^[A-Za-z0-9_-]{4,64}$/.test(played)) location.replace(`/c/${played}`);
+if (played && /^[A-Za-z0-9_-]{4,64}$/.test(played)) location.replace(`/c/${played}?play`);
 else begin();
 
 function begin(): void {
   // Opening a circuit from its page: the last one's name mustn't show while it comes in.
-  if (/[?&](edit|remix|c|example|open)=|[?&]new\b/.test(location.search))
+  if (/[?&](edit|remix|c|example|open|lesson)=|[?&]new\b/.test(location.search))
     document.documentElement.classList.add('opening');
   paintChrome();
   // The parts panel, the wire colour and the account button don't need the desk: they show while it loads.
@@ -49,8 +50,10 @@ function begin(): void {
   } catch {
     // Storage blocked: ask each time.
   }
-  // On an Android phone or tablet, once: point to the app. Anywhere else, straight in.
-  if (!onTouch() || !/Android/i.test(navigator.userAgent) || touchOk) start();
+  // On an Android phone or tablet, once: point to the app. Anywhere else, straight in, and to a lesson, which the app
+  // doesn't have.
+  const lesson = /[?&]lesson=/.test(location.search);
+  if (!onTouch() || !/Android/i.test(navigator.userAgent) || touchOk || lesson) start();
   else {
     const ask = document.getElementById('phone')!;
     ask.classList.add('open');

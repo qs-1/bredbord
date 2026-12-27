@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { BOARD_HEIGHT as H } from '../src/engine/breadboard';
+import { METER_SIZE, meterTerminalPos } from '../src/engine/meter';
 import { Leads, type Area } from '../src/view/leads';
+import { meterObstacles } from '../src/view/meter';
 import { boxObstacle, Router, WIRE_RADIUS } from '../src/view/routing';
 import { wireShape } from '../src/view/wires';
 
@@ -156,6 +158,50 @@ describe('bench leads', () => {
       else if (left) expect(p.z).toBeGreaterThan(4);
     }
     expect(left).toBe(true);
+  });
+
+  /** How steep it gets anywhere, mm up or down for each along. */
+  const steepest = ({ plan, heights }: ReturnType<typeof routed>): number =>
+    Math.max(...Array.from(heights.slice(1), (h, i) => Math.abs(h - heights[i]) / plan.step));
+
+  it.each(['A', 'mA', 'COM', 'V'] as const)(
+    'hangs down off the multimeter from %s, with no step on the way',
+    (jack) => {
+      const { x, y, z } = METER_SIZE;
+      const box = new THREE.Box3(new THREE.Vector3(-x / 2, 0, -z / 2), new THREE.Vector3(x / 2, y, z / 2));
+      const at = meterTerminalPos({ x: 0, z: 0 }, jack);
+      const a = new THREE.Vector3(at.x, at.y, at.z);
+      for (const b of [board(120, 20), board(-20, 110), post(160, 60)]) {
+        const lead = routed(a, b, meterObstacles(box, 0));
+        expect(lead.heights[0]).toBeCloseTo(a.y, 6);
+        const down = lead.heights.slice(0, Math.floor(lead.heights.length / 3));
+        // It never has to go up over its own meter.
+        down.forEach((h, i) => i && expect(h).toBeLessThan(down[i - 1] + 0.05));
+        expect(steepest({ ...lead, heights: down })).toBeLessThan(1.5);
+      }
+    },
+  );
+
+  it('climbs over what stands right beside its post without a step', () => {
+    const a = post(38, 0, 20);
+    const b = board(60, 0);
+    const lead = routed(a, b, [box]);
+    expect(lead.heights[0]).toBeCloseTo(a.y, 6);
+    expect(Math.max(...lead.heights)).toBeGreaterThan(58 + WIRE_RADIUS);
+    const n = lead.heights.length;
+    expect(steepest({ ...lead, heights: lead.heights.slice(0, Math.floor(n / 2)) })).toBeLessThan(5);
+  });
+
+  it('starts and ends right at its posts, whatever is beside them', () => {
+    for (const [a, b] of [
+      [post(0, 0, 18), post(120, 0, 24)],
+      [post(20, 0, 16), post(100, 30, 16)],
+      [post(41, 70, 20), post(60, 72, 27)],
+    ]) {
+      const { heights } = routed(a, b, [box]);
+      expect(heights[0]).toBeCloseTo(a.y, 6);
+      expect(heights.at(-1)).toBeCloseTo(b.y, 6);
+    }
   });
 
   it('takes crossing leads one over the other instead of through each other', () => {

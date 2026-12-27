@@ -6,12 +6,13 @@ import makeLd from './kit/ld.mjs';
 import kit from './kit/kit.json';
 import { kept, unpacked as unpack } from '../kept';
 import { libraryFiles } from './libraries';
-import { SKETCH, toCpp } from './sketch';
+import { forBoard, SKETCH, toCpp, type SketchBoard } from './sketch';
 import { compile, type Compiled, type Tool, type Toolchain, type ToolName } from './toolchain';
 
 export interface Ask {
   id: number;
   sketch: string;
+  board: SketchBoard;
   /** Where the compiler's files are served. */
   base: string;
 }
@@ -63,11 +64,11 @@ async function load(base: string, progress: (got: number) => void): Promise<Tool
 
 let chain: Promise<Toolchain> | null = null;
 
-self.onmessage = async ({ data: { id, sketch, base } }: MessageEvent<Ask>) => {
+self.onmessage = async ({ data: { id, sketch, board, base } }: MessageEvent<Ask>) => {
   const answer = (a: Answer): void => self.postMessage(a);
   try {
     chain ??= load(base, (got) => answer({ id, got }));
-    const done = await compile(await chain, toCpp(sketch));
+    const done = await compile(forBoard(await chain, board), toCpp(sketch));
     // What's wrong in the declarations added is wrong in the sketch too, and said there.
     const inSketch = done.diagnostics.filter((d) => d.file === SKETCH);
     answer({ id, done: { ...done, diagnostics: inSketch.length ? inSketch : done.diagnostics } });

@@ -3,10 +3,13 @@
 // dragging a tile out drops it where it's let go. The panel is drawn before the desk is built (early.ts),
 // and its tiles start working once the desk's tools are attached.
 
+import type { Simulation } from '../app/simulation';
+import type { Store } from '../app/store';
 import type { Tools } from '../app/tools/tools';
 import type { BoardType } from '../engine/breadboard';
 import { PARTS, type LedColor, type PartDef } from '../engine/parts';
-import { CATALOGUE, SECTIONS, type Section } from './catalogue';
+import { CATALOGUE, SAME_TILE, SECTIONS, type InstrumentTile, type Section } from './catalogue';
+import { DeskList } from './desk-list';
 import { colorIn, searchParts } from './part-search';
 import { $ } from './dom';
 import { closeMenus } from './menus';
@@ -19,7 +22,7 @@ const RECENT_MAX = 6;
 type Pick =
   | { kind: 'part'; def: () => PartDef }
   | { kind: 'board'; type: BoardType }
-  | { kind: 'desk'; what: 'supply' | 'meter' | 'scope' | 'generator' }
+  | { kind: 'desk'; what: InstrumentTile }
   | { kind: 'probe' };
 
 interface Entry {
@@ -32,14 +35,27 @@ interface Entry {
   pick: Pick;
 }
 
+/** The list of what's on the desk, among the sections of parts to put there. */
+const ON_DESK = 'On this desk';
+/** The parts the lesson that's up needs, and no others. */
+const OF_LESSON = 'This lesson';
+type Shown = 'All parts' | Section | typeof OF_LESSON;
+
 export class Library {
   /** The colour the LED tile places; it follows the last colour picked for an LED. */
   ledColor: LedColor = 'red';
+  /** The part looked for by its own name, which its tile then brings out. */
+  private named: string | undefined;
 
   private readonly list = $('#plist');
+  private readonly deskBox = $('#dlist');
+  private deskList: DeskList | null = null;
   private readonly search = $<HTMLInputElement>('#q');
   private readonly entries: Entry[] = [];
-  private section: 'All parts' | Section = 'All parts';
+  private section: Shown | typeof ON_DESK = 'All parts';
+  /** The section to go back to from the list of what's on the desk. */
+  private before: Shown = 'All parts';
+  private needed: readonly string[] | null = null;
   private recent: string[] = [];
   private activeKey = '';
   /** A drag just ended on a tile: its click isn't a pick. */
@@ -56,6 +72,9 @@ export class Library {
     this.search.addEventListener('input', () => this.render());
     this.search.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.search.blur();
+      if (this.section !== ON_DESK || (e.key !== 'Enter' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      this.deskList?.enter(e.key === 'Enter');
     });
     this.list.addEventListener('click', (e) => {
       const tile = (e.target as Element).closest<HTMLElement>('.tile');
@@ -72,22 +91,52 @@ export class Library {
     $('#menu-cat').addEventListener('click', (e) => {
       const b = (e.target as Element).closest<HTMLElement>('[data-cat]');
       if (!b) return;
-      this.section = b.dataset.cat as Section;
-      $('#cat-l').textContent = this.section;
-      this.search.value = '';
-      this.renderSections();
-      this.render();
-      this.list.scrollTop = 0;
+      this.show(b.dataset.cat as Section);
       closeMenus();
     });
   }
 
-  attach(tools: Tools): void {
+  attach(tools: Tools, store: Store, sim: Simulation): void {
     this.tools = tools;
+    this.deskList = new DeskList(this.deskBox, store, tools, sim);
+    this.deskList.onPick = () => this.onPick();
+    this.render();
   }
 
-  /** Lights the tile of whatever is being placed or carried. */
+  private show(section: typeof this.section): void {
+    if (section !== ON_DESK) this.before = section;
+    this.section = section;
+    $('#cat-l').textContent = section;
+    this.search.value = '';
+    this.renderSections();
+    this.render();
+    this.list.scrollTop = 0;
+  }
+
+  /** The tiles a lesson needs, by id: only they show, unless something else is picked from the menu. Null when it's over. */
+  set lesson(tiles: readonly string[] | null) {
+    if (!tiles && !this.needed) return;
+    this.needed = tiles;
+    if (tiles) this.show(OF_LESSON);
+    else if (this.section === OF_LESSON) this.show('All parts');
+    else {
+      if (this.before === OF_LESSON) this.before = 'All parts';
+      this.renderSections();
+    }
+  }
+
+  get showsDesk(): boolean {
+    return this.section === ON_DESK;
+  }
+
+  /** The D key: the list of what's on the desk, or back to the parts. */
+  toggleDesk(on = !this.showsDesk): void {
+    if (on !== this.showsDesk) this.show(on ? ON_DESK : this.before);
+  }
+
+  /** Lights the tile of whatever is being placed or carried, or brings the list of what's on the desk up to date. */
   refresh(): void {
+    this.deskList?.refresh();
     const key = this.entries.find((x) => this.isActive(x))?.id ?? '';
     if (key === this.activeKey) return;
     this.activeKey = key;
@@ -110,7 +159,7 @@ export class Library {
       const p = c.pick;
       const pick: Pick =
         p.kind === 'part'
-          ? { kind: 'part', def: () => PARTS[p.part] }
+          ? { kind: 'part', def: () => PARTS[this.named && SAME_TILE[this.named] === p.part ? this.named : p.part] }
           : p.kind === 'led'
             ? { kind: 'part', def: () => PARTS[`led-${this.ledColor}`] }
             : p;
@@ -124,6 +173,7 @@ export class Library {
     switch (e.pick.kind) {
       case 'part': {
         const def = e.pick.def();
+        if (def.kind === 'uno') return t.carrying === 'uno';
         if (!t.placing) return false;
         if (e.id === 'led') return t.placing.kind === 'led';
         // A tile stands for the kinds its card can switch between while placing.
@@ -166,9 +216,10 @@ export class Library {
   }
 
   private renderSections(): void {
-    $('#menu-cat').innerHTML = ['All parts', ...SECTIONS]
-      .map((n) => `<button class="mi${n === this.section ? ' cur' : ''}" data-cat="${n}">${n}</button>`)
-      .join('');
+    const item = (n: string, key = ''): string =>
+      `<button class="mi${n === this.section ? ' cur' : ''}" data-cat="${n}">${n}${key && `<kbd>${key}</kbd>`}</button>`;
+    $('#menu-cat').innerHTML =
+      `${item(ON_DESK, 'D')}<div class="msep"></div>${[...(this.needed ? [OF_LESSON] : []), 'All parts', ...SECTIONS].map((n) => item(n)).join('')}`;
   }
 
   private tileHTML(e: Entry): string {
@@ -176,10 +227,17 @@ export class Library {
   }
 
   private render(): void {
+    const desk = this.showsDesk;
+    this.list.hidden = desk;
+    this.deskBox.hidden = !desk;
+    if (desk) return this.deskList?.search(this.search.value);
     const q = this.search.value.trim().toLowerCase();
-    const found = searchParts(this.entries, q);
+    const lesson = this.section === OF_LESSON ? this.needed : null;
+    const found = searchParts(lesson && !q ? this.entries.filter((x) => lesson.includes(x.id)) : this.entries, q);
     // "Blue LED" brings out a blue one.
     this.ledColor = colorIn(q) ?? this.ledColor;
+    // And "BC547" one of those, not the transistor whose tile it shares.
+    this.named = Object.keys(SAME_TILE).find((id) => id.toLowerCase() === q);
     let html = '';
     if (!q && this.section === 'All parts' && this.recent.length)
       html += `<div class="sect"><h3>Recent</h3><div class="grid">${this.recent
@@ -188,7 +246,7 @@ export class Library {
         .map((x) => this.tileHTML(x))
         .join('')}</div></div>`;
     for (const name of SECTIONS) {
-      if (!q && this.section !== 'All parts' && this.section !== name) continue;
+      if (!q && !lesson && this.section !== 'All parts' && this.section !== name) continue;
       const hits = found.filter((x) => x.section === name);
       if (!hits.length) continue;
       html += `<div class="sect"><h3>${name}</h3><div class="grid">${hits.map((x) => this.tileHTML(x)).join('')}</div></div>`;
@@ -277,12 +335,3 @@ export class Library {
     window.addEventListener('pointerup', up);
   }
 }
-
-/** Parts whose card switches between them while placing, and the tile they share. */
-export const SAME_TILE: Record<string, string> = {
-  '1N4007': '1N4148',
-  '1N4733A': '1N4148',
-  '2N2222': '2N3904',
-  'dip-switch-4': 'dip-switch-8',
-  '7seg-ca': '7seg-cc',
-};

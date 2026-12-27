@@ -1,12 +1,12 @@
 // Where a part's legs go when it's placed with the pointer over a hole, and whether it fits there.
 
 import * as THREE from 'three';
-import { BOARD_HEIGHT as H, PITCH, specOf, type BoardSpec, type Hole } from '../../engine/breadboard';
+import { BOARD_HEIGHT as H, isUno, PITCH, specOf, type BoardSpec, type Hole } from '../../engine/breadboard';
 import { sameHole, type HoleRef, type Id } from '../../engine/circuit';
-import { dipFootprint, dipPinHoles, type PartDef } from '../../engine/parts';
+import { dipFootprint, dipPinHoles, type PartDef, LEAD_BENDS } from '../../engine/parts';
 import { facingOf } from '../../view/facing';
 import type { HoleHit } from '../scene-sync';
-import type { Fit } from './fit';
+import { ONLY_WIRES, type Fit } from './fit';
 
 export interface Placement {
   pins: HoleRef[];
@@ -16,7 +16,7 @@ export interface Placement {
   facing?: number;
 }
 
-/** How the part being placed is turned, and an LED or capacitor's first leg when its legs are being dragged apart. */
+/** How the part being placed is turned, and a two-legged part's first leg when its legs are being dragged apart. */
 export interface Orientation {
   /** Flipped end for end (chips, buttons, rows of legs). */
   flipped: boolean;
@@ -32,8 +32,49 @@ export const LEG_DIRECTIONS: readonly [number, number][] = [
   [-1, 0],
   [0, -1],
 ];
-/** Holes from a resistor's or diode's first leg to its second when it's dropped in: four holes end to end. */
-const AXIAL_SPAN = 3;
+/** Holes from a resistor's or diode's first leg to its second when it's dropped in: four holes end to end, or as many as it needs to lie down. */
+const axialSpan = (def: PartDef): number =>
+  def.kind === 'resistor' ? Math.ceil((def.length + LEAD_BENDS) / PITCH - 0.01) : 3;
+/**
+ * The hole a wire lead bends to when there's none just where it would go, as from a power rail to the rows or over the
+ * channel: the one in line with it nearest to there, far enough from the first leg for the body to lie down between.
+ */
+function bentTo(spec: BoardSpec, from: Hole, x: number, z: number): Hole | undefined {
+  const far = Math.hypot(x - from.x, z - from.z);
+  const [ux, uz] = [(x - from.x) / far, (z - from.z) / far];
+  let best: { hole: Hole; off: number } | undefined;
+  for (const hole of spec.holes) {
+    if (hole.group === from.group) continue;
+    const [dx, dz] = [hole.x - from.x, hole.z - from.z];
+    const along = dx * ux + dz * uz;
+    const aside = Math.abs(dx * uz - dz * ux);
+    if (aside > PITCH * 0.55 || along < far - PITCH * 1.01 || along > far + PITCH * 2.1) continue;
+    // Between two just as near, the left one: a turned board has its holes the other way round.
+    const off = Math.abs(along - far) + aside + hole.x * 1e-4;
+    if (!best || off < best.off) best = { hole, off };
+  }
+  return best?.hole;
+}
+
+/** From a + rail to a − one: nothing is put there without being asked for. */
+const acrossRails = (a: Hole, b: Hole): boolean => a.kind === 'rail' && b.kind === 'rail' && a.rail !== b.rail;
+
+/** Where the second leg of a resistor or a diode goes when it's turned so many quarters round its first. */
+export function turnedLeg(spec: BoardSpec, a: Hole, b: Hole, quarters: number): Hole | undefined {
+  let [dc, dr, x, z] = [b.col - a.col, b.row - a.row, b.x - a.x, b.z - a.z];
+  for (let i = 0; i < quarters; i++) [dc, dr, x, z] = [-dr, dc, -z, x];
+  const own = spec.holeAt(a.col + dc, a.row + dr);
+  if (own && !acrossRails(a, own)) return own;
+  // Straight to that side, or bent to the nearest there is.
+  const far = Math.round(Math.hypot(x, z) / PITCH);
+  const [sx, sz] = Math.abs(x) > Math.abs(z) ? [Math.sign(x), 0] : [0, Math.sign(z)];
+  const way = spec.turned ? -1 : 1;
+  const straight = spec.holeAt(a.col + way * sx * far, a.row + way * sz * far);
+  return straight && !acrossRails(a, straight)
+    ? straight
+    : bentTo(spec, a, a.x + sx * far * PITCH, a.z + sz * far * PITCH);
+}
+
 /** A power module's pins in the end holes of the rails: hole 1 on the left, the last (50 on a BB830, 25 on a half board) on the right; on a turned board the other way round. */
 function powerPins(spec: BoardSpec, side: 'left' | 'right'): string[] {
   const last = spec.holes.filter((x) => x.rail === 'T+').length;
@@ -45,7 +86,8 @@ function powerPins(spec: BoardSpec, side: 'left' | 'right'): string[] {
 export const twoLegged = (def: PartDef | null | undefined): boolean =>
   def?.kind === 'resistor' || def?.kind === 'diode';
 /** Parts that drop in with their legs side by side, or can be dragged out to bend them further apart. */
-export const bendable = (def: PartDef | null | undefined): boolean => def?.kind === 'led' || def?.kind === 'capacitor';
+export const bendable = (def: PartDef | null | undefined): boolean =>
+  def?.kind === 'led' || def?.kind === 'capacitor' || def?.kind === 'inductor';
 /** Parts that sit across the centre channel and have to keep their rows when moved. */
 export const straddles = (def: PartDef | null | undefined): boolean =>
   !!def && (!!dipFootprint(def) || def.kind === 'button');
@@ -89,6 +131,7 @@ export function placementFor(
   value?: number,
 ): Placement | null {
   let h = hit;
+  if (isUno(h.board.type)) return { pins: [], world: [], valid: false, reason: ONLY_WIRES };
   const spec = specOf(h.board);
   // To the right and to the front on the desk is back along the columns and rows of a board that's turned.
   const way = spec.turned ? -1 : 1;
@@ -107,6 +150,15 @@ export function placementFor(
     if (!near) return null;
     h = { ...h, hole: near };
     reason = 'It has to go across the centre channel';
+  }
+  if (o.spanFrom && (bendable(def) || twoLegged(def))) {
+    // Dragged out: legs bent from the first hole to this one.
+    const from = o.spanFrom;
+    if (sameHole(from.ref, h.ref)) return null;
+    const pins = [from.ref, h.ref];
+    const world = [from.world, h.world];
+    reason = fit.holesReason(pins, ignore) ?? fit.bodyReason(def, world, ignore, value, pins);
+    return { pins, world, valid: !reason, reason };
   }
   const footprint = dipFootprint(def);
   if (footprint) {
@@ -153,6 +205,13 @@ export function placementFor(
         // Its pins along the row, pin 1 where you click; flipped, pin 1 is at the right and the screen faces away.
         const n = def.pinNames.length;
         step = (def.kind === 'module' && def.apart) || 1;
+        // A battery goes straight onto a power rail, + to + and − to −.
+        const { rail } = h.hole;
+        if (rail && def.kind === 'module' && def.rails) {
+          const n = h.hole.name.slice(2);
+          holes = ['+', '-'].map((row) => spec.hole(`${rail[0]}${row}${n}`));
+          break;
+        }
         const row = Array.from({ length: n }, (_, i) =>
           spec.holeAt(h.hole.col + way * step * (o.flipped ? n - 1 - i : i), h.hole.row),
         );
@@ -161,15 +220,8 @@ export function placementFor(
         break;
       }
       case 'led':
-      case 'capacitor': {
-        const from = o.spanFrom;
-        if (from) {
-          // Dragged out: legs bent from the first hole to this one.
-          if (sameHole(from.ref, h.ref)) return null;
-          reason =
-            fit.holesReason([from.ref, h.ref], ignore) ?? fit.bodyReason(def, [from.world, h.world], ignore, value);
-          return { pins: [from.ref, h.ref], world: [from.world, h.world], valid: !reason, reason };
-        }
+      case 'capacitor':
+      case 'inductor': {
         const [dc, dr] = LEG_DIRECTIONS[o.direction];
         const other = spec.holeAt(h.hole.col + way * dc, h.hole.row + way * dr);
         const world = [at(h.hole), at(h.hole).add(new THREE.Vector3(dc * PITCH, 0, dr * PITCH))];
@@ -179,13 +231,12 @@ export function placementFor(
       }
       case 'resistor':
       case 'diode': {
-        // Dropped in across four holes; drag a leg afterwards to stretch it.
         const [dc, dr] = LEG_DIRECTIONS[o.direction];
-        const other = spec.holeAt(h.hole.col + way * dc * AXIAL_SPAN, h.hole.row + way * dr * AXIAL_SPAN);
-        const world = [
-          at(h.hole),
-          at(h.hole).add(new THREE.Vector3(dc * AXIAL_SPAN * PITCH, 0, dr * AXIAL_SPAN * PITCH)),
-        ];
+        const span = axialSpan(def);
+        const other =
+          spec.holeAt(h.hole.col + way * dc * span, h.hole.row + way * dr * span) ??
+          bentTo(spec, h.hole, h.hole.x + dc * span * PITCH, h.hole.z + dr * span * PITCH);
+        const world = [at(h.hole), at(h.hole).add(new THREE.Vector3(dc * span * PITCH, 0, dr * span * PITCH))];
         if (!other) return { pins: [], world, valid: false, reason: 'No hole for the other leg there' };
         holes = [h.hole, other];
         break;

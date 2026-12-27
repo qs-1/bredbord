@@ -1,7 +1,7 @@
 // Keeps the 3D scene in step with the document, and answers "what's under the cursor?".
 
 import * as THREE from 'three';
-import { BOARD_HEIGHT as H, boardSpec, specOf, TERMINAL_GRID_ROW, type Hole } from '../engine/breadboard';
+import { BOARD_HEIGHT as H, boardSpec, holeOnDesk, isUno, specOf, type Hole } from '../engine/breadboard';
 import {
   occupancy,
   type BoardDoc,
@@ -13,6 +13,7 @@ import {
   type MeterDoc,
   type ScopeDoc,
 } from '../engine/circuit';
+import { breadboardsOf } from '../engine/desk-boards';
 import { Connectivity } from '../engine/netlist';
 import { PARTS, type PartDef } from '../engine/parts';
 import { GENERATOR_HOLES, GENERATOR_SIZE, isGeneratorTerminal } from '../engine/generator';
@@ -28,14 +29,14 @@ import {
   meterTerminalPos,
   meterToDesk,
 } from '../engine/meter';
-import { isScopeTerminal, SCOPE_HOLES, SCOPE_SIZE } from '../engine/scope';
+import { holesOf, isScopeTerminal, SCOPE_SIZE, type ScopeControl } from '../engine/scope';
 import { InstanceBatcher, piecesBounds, type Piece } from '../view/batcher';
 import { boardPiece } from '../view/board';
 import { partObstacles, partPieces } from '../view/components';
 import type { View } from '../view/view';
 import { SupplyLayer, supplyObstacles, type SupplyKnob } from '../view/supply';
 import { MeterLayer, meterObstacles } from '../view/meter';
-import { ScopeLayer, scopeObstacle, type ScopeControl } from '../view/scope';
+import { ScopeLayer, scopeObstacle } from '../view/scope';
 import { GeneratorLayer, generatorObstacles, type GeneratorControl } from '../view/generator';
 import { DressThread } from '../view/dress-thread';
 import DressWorker from '../view/dress-worker?worker&inline';
@@ -76,9 +77,6 @@ export interface ItemRef {
   setting?: GeneratorControl;
 }
 
-/** Rows a to j, counted from 0 with the channel between them. */
-const ROWS_ACROSS = TERMINAL_GRID_ROW.j;
-
 interface PartEntry {
   signature: string;
   pieces: Piece[];
@@ -89,8 +87,13 @@ interface PartEntry {
   legs: Piece[];
   /** Its solid pieces, which wires go round and other parts keep out of. */
   solid: Obstacle[];
-  /** What it stands on, which is where pointing at it stops: the breadboard, or the desk for one that lies beside it. */
+  /** What it stands on, which is where pointing at it stops: the breadboard, or the desk for one that lies there. */
   floor: number;
+  /**
+   * The boxes it's pointed at by, if one round all of it would take in too much that isn't it (an Uno's low middle), or
+   * leave out what turns on it or lies by it: a knob, a card.
+   */
+  boxes?: THREE.Box3[];
 }
 
 /**
@@ -105,6 +108,9 @@ function bodyPieces(pieces: readonly Piece[]): readonly Piece[] {
 function outlineBounds(pieces: readonly Piece[]): THREE.Box3 {
   return piecesBounds(bodyPieces(pieces));
 }
+
+const boxOf = (o: Obstacle): THREE.Box3 =>
+  new THREE.Box3(new THREE.Vector3(o.minX, o.bottom, o.minZ), new THREE.Vector3(o.maxX, o.top, o.maxZ));
 
 /** How close (mm) the pointer has to come to a leg to point at its part. */
 const LEG_REACH = 0.6;
@@ -258,20 +264,24 @@ export class SceneSync {
               const solid = partObstacles(def, world, options);
               const bounds = piecesBounds(pieces);
               const beside = def.kind === 'module' && !!def.beside;
+              const alone = def.kind === 'uno';
               // Room for what turns on it too, which isn't among its pieces.
               if (beside)
                 for (const o of solid)
                   bounds
                     .expandByPoint(new THREE.Vector3(o.minX, o.bottom, o.minZ))
                     .expandByPoint(new THREE.Vector3(o.maxX, o.top, o.maxZ));
+              const outline = outlineBounds(pieces);
+              const boxes = solid.map(boxOf);
               return {
                 signature,
                 pieces,
                 bounds,
-                outline: outlineBounds(pieces),
+                outline,
                 legs: pieces.filter((p) => !body.includes(p)),
                 solid,
-                floor: beside ? 0 : H,
+                floor: beside || alone ? 0 : H,
+                ...(alone ? { boxes } : beside ? { boxes: [outline, ...boxes] } : {}),
               };
             })();
       parts.set(p.id, entry);
@@ -311,7 +321,8 @@ export class SceneSync {
       this.layoutSignature = layout;
       this.shaded = false;
       this.layoutVersion++;
-      const boardPieces = doc.boards.map((b) => boardPiece(b.type, b.x, b.z, b.turned));
+      // An Uno is drawn as the part it is.
+      const boardPieces = breadboardsOf(doc).map((b) => boardPiece(b.type, b.x, b.z, b.turned));
       this.batcher.rebuild([...boardPieces, ...shown.flatMap((e) => e.pieces)]);
     }
 
@@ -398,8 +409,8 @@ export class SceneSync {
       return isGeneratorTerminal(ref.hole) ? this.generators.post(generator, ref.hole, tipped) : null;
     }
     const board = this.boards.get(ref.board);
-    const hole = board && specOf(board).hole(ref.hole);
-    return board && hole ? new THREE.Vector3(board.x + hole.x, H, board.z + hole.z) : null;
+    const at = board && holeOnDesk(board, ref.hole);
+    return at ? new THREE.Vector3(at.x, boardSpec(board.type).height, at.z) : null;
   }
 
   /** Redraws push buttons that are pressed, and marks the ones held down. */
@@ -411,7 +422,7 @@ export class SceneSync {
 
   /** Whether a spot on the desk is over a breadboard. */
   overBoard(x: number, z: number): boolean {
-    return this.store.doc.boards.some((b) => {
+    return breadboardsOf(this.store.doc).some((b) => {
       const s = boardSpec(b.type);
       return Math.abs(x - b.x) <= s.length / 2 && Math.abs(z - b.z) <= s.width / 2;
     });
@@ -423,6 +434,11 @@ export class SceneSync {
     this.hidden = id;
     this.sync();
     this.onHiddenChange?.();
+  }
+
+  /** The part or wire left out of the scene, if any. */
+  get hiddenId(): Id | null {
+    return this.hidden;
   }
 
   /** Whether a part or wire is left out of the scene (see setHidden). */
@@ -454,8 +470,8 @@ export class SceneSync {
 
   /** The row a hole is in as the board lies on the desk, counted from the back: on a turned board, a is where j was. */
   rowSeen(ref: HoleRef): number | undefined {
-    const row = this.hole(ref)?.row;
-    return row !== undefined && this.boards.get(ref.board)?.turned ? ROWS_ACROSS - row : row;
+    const board = this.boards.get(ref.board);
+    return board ? holeOnDesk(board, ref.hole)?.row : this.hole(ref)?.row;
   }
 
   /** A part's placement in the world (its pieces share it). */
@@ -556,13 +572,13 @@ export class SceneSync {
     };
     for (const supply of this.supplyDocs.values()) consider(supply.id, supply.x, supply.z, SUPPLY_HOLES.holes);
     for (const meter of this.meterDocs.values()) consider(meter.id, meter.x, meter.z, METER_HOLES.holes);
-    for (const scope of this.scopeDocs.values()) consider(scope.id, scope.x, scope.z, SCOPE_HOLES.holes);
+    for (const scope of this.scopeDocs.values()) consider(scope.id, scope.x, scope.z, holesOf(scope).holes);
     for (const g of this.generatorDocs.values()) consider(g.id, g.x, g.z, GENERATOR_HOLES.holes);
     return candidate.value?.hit ?? null;
   }
 
   boardNumber(id: Id): number {
-    return this.store.doc.boards.findIndex((b) => b.id === id) + 1;
+    return breadboardsOf(this.store.doc).findIndex((b) => b.id === id) + 1;
   }
 
   /** The part (other than those in `ignore`) that a part `def` with its legs at `world` would sit inside of, if any. */
@@ -589,16 +605,30 @@ export class SceneSync {
     return this.parts.get(id)?.outline.clone();
   }
 
-  /** How high what a part stands on is: the breadboard's surface, or the desk's for one lying beside it. */
+  /** How high what a part stands on is: the breadboard's surface, or the desk's for one lying there. */
   partFloor(id: Id): number {
     return this.parts.get(id)?.floor ?? H;
   }
 
-  /** The hole nearest to where the ray meets the board surface. */
+  /** The hole nearest to where the ray meets the board surface, or the tops of an Uno's sockets. */
   pickHole(ray: THREE.Ray, reach = 1.4): HoleHit | null {
     const p = ray.intersectPlane(this.surface, new THREE.Vector3());
+    for (const board of this.store.doc.boards) {
+      if (!isUno(board.type)) continue;
+      const spec = specOf(board);
+      const at = ray.intersectPlane(new THREE.Plane(this.surface.normal, -spec.height), new THREE.Vector3());
+      const hole = at && spec.nearestHole(at.x - board.x, at.z - board.z, reach);
+      if (hole)
+        return {
+          ref: { board: board.id, hole: hole.name },
+          hole,
+          board,
+          world: new THREE.Vector3(board.x + hole.x, spec.height, board.z + hole.z),
+        };
+    }
     if (!p) return null;
     for (const board of this.store.doc.boards) {
+      if (isUno(board.type)) continue;
       const spec = specOf(board);
       const lx = p.x - board.x;
       const lz = p.z - board.z;
@@ -628,7 +658,11 @@ export class SceneSync {
       // only its body's box or the legs themselves count.
       const body = e.outline.clone();
       body.min.y = Math.max(body.min.y, e.floor);
-      let distance: number | null = ray.intersectBox(body, hit) ? hit.distanceTo(ray.origin) : null;
+      let distance: number | null = null;
+      for (const box of e.boxes ?? [body]) {
+        const far = ray.intersectBox(box, hit) ? hit.distanceTo(ray.origin) : Infinity;
+        if (far < (distance ?? Infinity)) distance = far;
+      }
       const leg = nearPieces(ray, e.legs);
       if (leg !== null && (distance === null || leg < distance)) distance = leg;
       if (distance === null) continue;
@@ -683,7 +717,7 @@ export class SceneSync {
       return { kind: 'wire', id: wire.id, point: ray.at(wire.distance, new THREE.Vector3()) };
     if (best) return best.item;
     // Nothing on it: the board itself.
-    for (const b of this.store.doc.boards) {
+    for (const b of breadboardsOf(this.store.doc)) {
       const box = this.boardBounds(b.id);
       if (box && ray.intersectBox(box, hit)) return { kind: 'board', id: b.id, point: hit.clone() };
     }

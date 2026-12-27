@@ -4,33 +4,35 @@
 // Local frame: x from the antenna end (pin 1) towards the USB end (pin 19), pins 1–19 at +z.
 
 import * as THREE from 'three';
-import { BOARD_HEIGHT as H, PITCH } from '../engine/breadboard';
+import { PITCH } from '../engine/breadboard';
 import { BOARDS } from '../engine/boards';
 import { canvasFont } from '../fonts';
 import type { Piece } from './batcher';
+import { boardObstacles, boardPieces, headers, pinsOf, type TwoRows } from './board-kit';
 import { epoxyMaterial } from './materials';
-import { header, once, PCB_TOP, plain, SPACER, type Shape } from './modules/kit';
+import { once, PCB_TOP, plain, type Shape } from './modules/kit';
 import {
   capacitor,
   chip,
   flatChip,
   led,
   letters,
-  moved,
   populated,
   resistor,
   rounds,
   row,
+  sot223,
   type Smd,
 } from './modules/smd';
-import { boxObstacle, type Obstacle } from './routing';
-import { block, cached, centroid, mergeGeometries, placement, roundedBox, moulded } from './solids';
+import type { Obstacle } from './routing';
+import { block, mergeGeometries, roundedBox, moulded } from './solids';
 import { canvas2d, speckle, toTexture } from './textures';
 
 const LENGTH = 48.26;
 const WIDTH = 25.4;
-const ROW = (9 * PITCH) / 2;
-const PINS = 19;
+/** How far its rows of pins are from its middle, and how high the top of the board is, mm. */
+export const ESP32_ROW = (9 * PITCH) / 2;
+export const ESP32_TOP = PCB_TOP;
 /** Its two lights, side by side: the red one is on with the power, the blue one is on GPIO 2. */
 export const ESP32_LIGHTS = {
   power: new THREE.Vector3(11.1, PCB_TOP + 0.3, 7.1),
@@ -42,14 +44,9 @@ const MODULE = { x0: -24, x1: 1.5, half: 9, thick: 0.8 };
 const CAN = { x0: -17.3, x1: 0.4, half: 7.9, height: 2.3 };
 const CAN_TOP = PCB_TOP + MODULE.thick + CAN.height;
 
-const pinX = (i: number): number => (i - (PINS - 1) / 2) * PITCH;
-
+const ESP32: TwoRows = { pins: 19, row: ESP32_ROW, half: LENGTH / 2 + 1, side: WIDTH / 2, height: CAN_TOP };
 /** What's printed by each pin: on the board that's the shorter of its names. */
-const names = BOARDS.esp32.pins.map((name, i) => ({
-  name: name.split('/')[1] ?? name,
-  x: i < PINS ? pinX(i) : pinX(2 * PINS - 1 - i),
-  side: i < PINS ? 1 : -1,
-}));
+const names = pinsOf(ESP32, BOARDS.esp32.pins).map(({ name, x, z }) => ({ name: name.split('/')[1] ?? name, x, z }));
 
 /** A little push button in a tin frame. */
 function button(x: number, z: number): Smd {
@@ -71,38 +68,6 @@ function button(x: number, z: number): Smd {
     },
   };
 }
-
-/** The regulator: three legs one side and a wide tab the other. */
-const regulator: Smd = (() => {
-  const [length, width, height] = [6.5, 3.5, 1.7];
-  return {
-    x: 6.2,
-    z: -3.9,
-    print(g) {
-      g.fillStyle = '#c3c7cc';
-      for (const i of row(3)) g.fillRect(i * 2.3 - 0.6, 2, 1.2, 1.9);
-      g.fillRect(-1.75, -3.9, 3.5, 1.9);
-      g.fillStyle = '#242528';
-      g.fillRect(-length / 2, -width / 2, length, width);
-      letters(g, 'AMS1117', 0, -0.6, 0.95, '#a9abb0');
-      letters(g, '3.3  0249', 0, 0.75, 0.85, '#8d8f94');
-    },
-    build(put) {
-      put.body(0x26272a, block(length, height, width, 0, height / 2 + 0.05, 0, 0.14));
-      put.face(length - 0.26, width - 0.26, height + 0.05);
-      put.metal(
-        ...row(3).flatMap((i) => [
-          block(0.75, 0.28, 0.9, i * 2.3, 0.75, 1.95),
-          block(0.75, 0.8, 0.26, i * 2.3, 0.4, 2.35),
-          block(0.75, 0.22, 1.2, i * 2.3, 0.11, 2.95),
-        ]),
-        block(3, 0.28, 0.9, 0, 0.75, -1.95),
-        block(3, 0.8, 0.26, 0, 0.4, -2.35),
-        block(3, 0.22, 1.2, 0, 0.11, -2.95),
-      );
-    },
-  };
-})();
 
 /** The yellow block of a tantalum capacitor. */
 const tantalum: Smd = {
@@ -143,7 +108,7 @@ const PARTS: readonly Smd[] = [
   button(20.7, -7.4),
   // The USB chip.
   flatChip([14.6, 0], { size: 5, height: 0.85, pitch: 0.5, sides: 7, pads: 0.7, marks: ['SILABS', 'CP2102', '2041A'] }),
-  regulator,
+  sot223([6.2, -3.9], ['AMS1117', '3.3  0249']),
   tantalum,
   transistor(15.7),
   transistor(11.9),
@@ -168,9 +133,9 @@ const board = populated(
     pins: [],
     corner: 1,
     print(p) {
-      const pads = names.map(({ x, side }) => [x, side * ROW] as const);
+      const pads = names.map(({ x, z }) => [x, z] as const);
       rounds(p, '#d9b964', 0.85, ...pads);
-      for (const { name, x, side } of names) p.text(name, x, side * (ROW - 1.5), 0.84);
+      for (const { name, x, z } of names) p.text(name, x, z - Math.sign(z) * 1.5, 0.84);
       p.text('EN', 20.7, 5.1, 0.85);
       p.text('IO0', 20.7, -5.1, 0.85);
     },
@@ -253,12 +218,7 @@ const lying = (x0: number, x1: number, half: number, y: number): THREE.BufferGeo
 
 const SHAPES: readonly Shape[] = [
   ...board,
-  ...[1, -1].flatMap((side) =>
-    moved(header(PINS), new THREE.Matrix4().makeTranslation(0, 0, side * ROW)).map((s) => ({
-      ...s,
-      name: `${s.name}${side}`,
-    })),
-  ),
+  ...headers(ESP32),
   {
     name: 'module',
     material: plain(0x17191c, 0.45),
@@ -320,30 +280,5 @@ const SHAPES: readonly Shape[] = [
   { name: 'usb-mouth', material: epoxyMaterial, geometry: () => block(0.06, 1.7, 6.6, 25.13, PCB_TOP + 1.35, 0) },
 ];
 
-export function esp32Pieces(pins: readonly THREE.Vector3[]): Piece[] {
-  const matrix = placement(pins[0], pins[PINS - 1], centroid(pins));
-  return SHAPES.map(({ name, geometry, material }) => ({
-    key: `esp32-${name}`,
-    geometry: cached(`esp32-${name}`, geometry),
-    material: typeof material === 'function' ? material() : material,
-    matrix,
-  }));
-}
-
-/** The room it takes: wires pass under it, between its rows of pins. */
-export function esp32Obstacles(pins: readonly THREE.Vector3[]): Obstacle[] {
-  const { x, z } = centroid(pins);
-  const half = LENGTH / 2 + 1;
-  return [
-    boxObstacle(x - half, x + half, z - WIDTH / 2, z + WIDTH / 2, H + CAN_TOP, H + SPACER),
-    ...[-1, 1].map((side) =>
-      boxObstacle(
-        x - (PINS / 2) * PITCH,
-        x + (PINS / 2) * PITCH,
-        z + side * ROW - 1.25,
-        z + side * ROW + 1.25,
-        H + SPACER,
-      ),
-    ),
-  ];
-}
+export const esp32Pieces = (pins: readonly THREE.Vector3[]): Piece[] => boardPieces('esp32', ESP32, SHAPES, pins);
+export const esp32Obstacles = (pins: readonly THREE.Vector3[]): Obstacle[] => boardObstacles(ESP32, pins);

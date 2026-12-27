@@ -141,6 +141,10 @@ export interface BlockLayout {
   labels?: readonly (readonly [number, number, string, ('start' | 'middle' | 'end')?])[];
   /** Plated holes, for a board with a row of pins rather than a chip. */
   pads?: readonly (readonly [number, number])[];
+  /** How many pins go down the left, where it's not half of them. Both sides end at the bottom. */
+  left?: number;
+  /** Its pins go by their names, and their numbers aren't shown. */
+  named?: true;
   /** Width of the drawing, px, for a package narrower than a chip's (one row of pins). */
   width?: number;
 }

@@ -50,6 +50,13 @@ export function setText(node: HTMLElement, text: string): void {
 /** A number in upper-case hex, padded to `digits`. */
 export const hexDigits = (n: number, digits: number): string => n.toString(16).toUpperCase().padStart(digits, '0');
 
+/** It's worked with fingers rather than a mouse. */
+export const fingers = (): boolean => matchMedia('(pointer: coarse)').matches;
+
+/** Fingers tap; they don't click. */
+export const forFingers = (text: string): string =>
+  fingers() ? text.replace(/\bClick\b/g, 'Tap').replace(/\bclick\b/g, 'tap') : text;
+
 export const capitalise = (s: string): string => s[0].toUpperCase() + s.slice(1);
 
 /** Hands the browser a file to save. */

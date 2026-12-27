@@ -124,6 +124,22 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'Holding load low takes a snapshot of eight inputs; then each clock pulse shifts one of them out of a single pin. The usual way to read eight buttons with three wires.',
     datasheet: TI('sn74hc165'),
   },
+  CD4017: {
+    text: 'Each rising edge of CLK takes the one high output a step on, from Q0 to Q9 and round again. INH high stops it and RST high goes back to Q0. CO rises every ten, to clock the next. 3 to 18 V.',
+    datasheet: TI('cd4017b'),
+  },
+  CD4026: {
+    text: 'Each rising edge of CLK counts one, shown on a common cathode digit. DE IN has to be high for the digit to light. CO rises every ten, to clock the next digit. 3 to 18 V.',
+    datasheet: TI('cd4026b'),
+  },
+  CD4511: {
+    text: 'Turns a number from 0 to 9 into the segments of a common cathode digit, each through its own resistor. LE high holds the number; LT and BL go to + when not used. 3 to 18 V.',
+    datasheet: TI('cd4511b'),
+  },
+  CD40106: {
+    text: 'The 74LS14 for 3 to 18 V: its inputs switch up at about 0.6 of the supply and down at 0.4. With a resistor and a capacitor, one makes a clock.',
+    datasheet: TI('cd40106b'),
+  },
   NE555: {
     text: 'Two resistors and a capacitor make it a clock, at about 1.44 ÷ ((R1 + 2·R2) × C) hertz. Wired as a one-shot, a pulse on its trigger gives one output pulse 1.1 × R × C long.',
     datasheet: TI('ne555'),
@@ -144,6 +160,10 @@ const BY_ID: Readonly<Record<string, About>> = {
   LM741: {
     text: 'From 1968, and still in many books. It wants plenty of supply, such as +9 V and −9 V, and can’t get near either end of it. For 5 V, take an LM358 or an MCP6002.',
     datasheet: TI('lm741'),
+  },
+  LM386: {
+    text: 'Makes a signal of up to 0.4 V at IN+ 20 times bigger, and drives a speaker of 4 to 32 Ω through 250 µF from VOUT, which rests at half the supply. 10 µF from pin 1 to pin 8 makes it 200 times. IN− goes to GND.',
+    datasheet: TI('lm386'),
   },
   LM393: {
     text: 'Says which of two voltages is higher: it pulls its output down while − is above +, and lets go while it isn’t. A resistor to the supply makes that a high. Good for turning a sensor’s voltage into yes or no.',
@@ -221,6 +241,19 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'Turns its arm to an angle and holds it there. Brown goes to GND, red to 5 V, and orange (SIG) to a pin that sends it a pulse about 50 times a second: 0.5 ms for 0°, 1.5 ms for the middle, 2.4 ms for 180°. Servo.h sends them for you. It draws up to 650 mA as it turns, so more than one wants a supply of its own, with the grounds joined.',
     datasheet: 'https://components101.com/sites/default/files/component_datasheet/SG90%20Servo%20Motor%20Datasheet.pdf',
   },
+  'battery-9v': {
+    text: 'About 9.5 V when fresh, 550 mAh. For 5 V chips, add a regulator such as an L7805.',
+    datasheet: 'https://data.energizer.com/pdfs/522.pdf',
+  },
+  'battery-2aa': {
+    text: 'About 3.2 V when fresh, 2500 mAh.',
+  },
+  'battery-4aa': {
+    text: 'About 6.3 V when fresh, 2500 mAh. Good for motors and servos.',
+  },
+  'battery-coin': {
+    text: 'CR2032, 3 V. Only for small currents, a few milliamps at most.',
+  },
   'motor-dc': {
     text: 'Spins with a voltage across it, and the other way with its leads swapped. It takes about 70 mA running free at 5 V but over half an amp as it starts, far more than a pin can give: switch it with a transistor or a MOSFET, or with an L293D to turn it both ways. A diode across it, stripe to +, catches the kick as it’s switched off. PWM sets its speed.',
   },
@@ -254,9 +287,25 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'A PNP transistor that conducts from emitter to collector when its base is pulled roughly 0.7 V below its emitter, up to 200 mA. Used to switch the positive (high) side of a load.',
     datasheet: ONSEMI('2n3906-d'),
   },
+  BC547: {
+    text: 'NPN, gain about 290, up to 100 mA. Its legs are the other way round from a 2N3904: collector, base, emitter.',
+    datasheet: ONSEMI('bc546-d'),
+  },
+  BC557: {
+    text: 'PNP, the BC547’s partner: gain about 290, up to 100 mA. Its legs are collector, base, emitter.',
+    datasheet: ONSEMI('bc556b-d'),
+  },
+  S8050: {
+    text: 'NPN, gain about 250, up to 500 mA. Its legs are emitter, base, collector.',
+    datasheet: 'https://mccsemi.com/pdf/products/S8050(TO-92)-V1.pdf',
+  },
   nano: {
     text: 'A small board around an ATmega328P microcontroller. It runs a program, reading and driving its pins: D0 to D13 digital, A0 to A7 analog inputs.',
     datasheet: 'https://docs.arduino.cc/hardware/nano',
+  },
+  uno: {
+    text: 'ATmega328P, the same chip as the Nano. Powered from USB, or 7 to 12 V in the barrel jack or on VIN.',
+    datasheet: 'https://docs.arduino.cc/resources/datasheets/A000066-datasheet.pdf',
   },
   'lcd-1602': {
     text: 'Two rows of 16 characters, run by an HD44780 controller. RS chooses a command or a character, the data lines carry it, and a pulse on E sends it.',
@@ -318,6 +367,10 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'A thermometer from −40 to 125 °C whose VOUT is a voltage: half a volt at 0 °C, and a hundredth more for each degree, whatever it is powered from. An analog pin reads it straight. It takes 2.7 to 5.5 V, and with +VS and GND swapped a real one gets hot enough to burn.',
     datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/tmp35_36_37.pdf',
   },
+  'sensor-lm35': {
+    text: '10 mV for each degree from 0 °C: 0.25 V at 25 °C. It needs 4 to 30 V, so 3.3 V is too little.',
+    datasheet: TI('lm35'),
+  },
   'sensor-thermistor': {
     text: 'A resistor that changes with the warmth: 10 kΩ at 25 °C, about 34 kΩ at 0 °C and 1.5 kΩ at 75 °C. Put it in a row with a 10 kΩ resistor between the supply and ground, and an analog pin between the two reads a voltage that says how warm it is. Either way round will do.',
   },
@@ -333,12 +386,51 @@ const BY_ID: Readonly<Record<string, About>> = {
     text: 'Sixteen WS2812B LEDs in a circle, each any colour you like, on one data wire. The first is by DIN and the rest follow clockwise, each keeping the first colour it is sent and passing the others along, and DOUT carries on to another ring or stick. They take 5 V, and 0.8 A with all of them at full white: more than a board’s 5V pin should give, so keep them dimmer or give them a supply of their own, with its ground joined to the board’s.',
     datasheet: 'https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf',
   },
+  'pixels-ws2812-64': {
+    text: '64 WS2812B LEDs on one data wire. The first is in the corner by DIN, and each row runs from left to right. 5 V, and over 3 A with all of them at full white: keep them dim, or give them a supply of their own with its ground joined to the board’s.',
+    datasheet: 'https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf',
+  },
+  'pixels-ws2812-30': {
+    text: '30 WS2812B LEDs on one data wire, cut from a reel with 144 to the metre. DIN is at the left. 5 V, and 1.6 A with all of them at full white: keep them dim, or give them a supply of their own with its ground joined to the board’s.',
+    datasheet: 'https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf',
+  },
+  'sensor-sound': {
+    text: 'A microphone with a comparator. AO is the microphone itself: the trimmer sets where it rests, and a clap moves it by a volt or so. DO is high while AO is under half of +, which for a clap is a few milliseconds. + takes 3.3 V or 5 V.',
+  },
+  'sensor-water': {
+    text: 'Water joins its bare traces, and S rises with how deep it is: at 5 V about 0.6 V at 5 mm, 1.7 V at 20 mm and 2.4 V at 40 mm. + takes 3.3 V or 5 V. Left on, the traces corrode, so power it from a pin only while reading.',
+  },
+  'sensor-soil': {
+    text: 'AOUT falls as the soil gets wetter: about 2.5 V in dry air and 1.3 V in water. VCC takes 3.3 V or 5 V, and AOUT is the same with either. No bare metal, so it does not corrode.',
+    datasheet: 'https://wiki.dfrobot.com/Capacitive_Soil_Moisture_Sensor_SKU_SEN0193',
+  },
+  'tilt-switch': {
+    text: 'Two loose balls join its legs while it stands. Lean it past 45° and they roll off, and it opens. For signals only: up to 12 V and 20 mA. Put it from a pin with a pull-up to GND, either way round.',
+    datasheet: 'https://atta.szlcsc.com/upload/public/pdf/source/20211019/D35E357195AB798ED926F8FEB7FEC86C.pdf',
+  },
+  'digits-4-cc': {
+    text: 'Four red digits, as the 5461AS. They share pins a to g and dp, and each has a DIG pin of its own, which goes low to light it. A program lights one digit at a time, hundreds of times a second. Each segment pin needs a resistor: with 1 kΩ from 5 V, a DIG pin takes up to 25 mA.',
+    datasheet: 'https://www.xlitx.com/datasheet/5461AS.pdf',
+  },
+  'digits-4-ca': {
+    text: 'Four red digits, as the 5461BS. They share pins a to g and dp, which go low to light a segment, and each has a DIG pin of its own, which goes high to light it. A program lights one digit at a time, hundreds of times a second. Each segment pin needs a resistor: with 1 kΩ from 5 V, a DIG pin gives up to 25 mA.',
+    datasheet: 'https://www.xlitx.com/datasheet/5461BS.pdf',
+  },
   'matrix-max7219': {
     text: 'Sixty-four red LEDs in 8 rows of 8, and a MAX7219 that keeps them lit on three wires. An address and a value go in at DIN a bit at a time, one for each tick of CLK, and are taken as CS goes high: a row of dots, or how bright they are. It starts shut down, so a program has to wake it. DOUT to the DIN of another makes the two one long display. It takes 5 V and up to 0.33 A; a Pico’s 3.3 V on DIN is a little under what it asks for, and usually works.',
     datasheet: 'https://www.analog.com/media/en/technical-documentation/data-sheets/max7219-max7221.pdf',
   },
   'keypad-4x4': {
     text: 'Sixteen keys on eight wires: a key joins the wire of its row, R1 to R4, to that of its column, C1 to C4. A program pulls one column low at a time and sees which row goes low with it. Click a key to press it, or hold Shift to keep it down.',
+  },
+  'encoder-ky040': {
+    text: 'A knob that turns without end, 20 clicks a turn. Each click pulls CLK and DT low and lets them go again: CLK first when it turns clockwise, DT first the other way. Pushing it joins SW to GND. The board has 10 kΩ pull-ups on CLK and DT, and none on SW: use INPUT_PULLUP.',
+    datasheet:
+      'https://www.f5kav.fr/wp-content/uploads/simple-file-list/F5RCT/Realisations/Squirrely/Module-PLL/ALPS_EC11.pdf',
+  },
+  'rfid-rc522': {
+    text: 'Reads and writes cards within 5 cm, over SPI. SDA is its chip select. The card and the key fob are MIFARE Classic 1K: each has a number that never changes, and 1 KB in 16 sectors. The key of a new one is FF FF FF FF FF FF. 3.3 V only.',
+    datasheet: 'https://www.nxp.com/docs/en/data-sheet/MFRC522.pdf',
   },
   'joystick-ky023': {
     text: 'Two 10 kΩ potentiometers that the stick turns, and a switch that pushing it down closes. VRx goes from 0 V at the left to +5V at the right, VRy from 0 V at the top, and both rest near the middle. SW joins to GND, so give its pin a pull-up. Drag the stick to lean it, and click it to press it. Beside a Pico, +5V goes to 3V3.',
@@ -369,7 +461,7 @@ const BY_KIND: Partial<Record<PartDef['kind'], About>> = {
     text: 'Lights when current flows from its anode (the longer leg) to its cathode (the flat side). It always needs a resistor in series: 220 Ω to 1 kΩ from 5 V.',
   },
   resistor: {
-    text: 'Limits current: the current through it is the voltage across it divided by its resistance. Its coloured bands give its value, and it goes either way round.',
+    text: 'Limits current. Works either way round.',
   },
   pot: {
     text: 'A resistor with a contact that slides along it as the knob turns, so the middle leg’s voltage moves between those of the outer two.',
@@ -388,6 +480,9 @@ const BY_KIND: Partial<Record<PartDef['kind'], About>> = {
   },
   dipswitch: {
     text: 'A row of tiny on and off switches, each joining the two pins across from it. With pull-up or pull-down resistors, it sets a number by hand.',
+  },
+  inductor: {
+    text: 'A coil on a ferrite core. Put a diode across it if it’s switched.',
   },
   display: {
     text: 'Seven LEDs in the shape of a digit, plus a decimal point, with one leg shared by all of them. Each segment still needs its own resistor.',

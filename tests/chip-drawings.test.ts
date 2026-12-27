@@ -1,9 +1,9 @@
 // The drawings on the parts' cards: every pin that does something has its wire, and nothing else does.
 
 import { describe, expect, it } from 'vitest';
-import { PARTS } from '../src/engine/parts';
+import { PART_LIST, PARTS } from '../src/engine/parts';
 import { CHIP_MODELS, GATE_LAYOUTS } from '../src/engine/sim/chips';
-import { BLOCK_LAYOUTS, NETWORK_LAYOUT, NPN_LAYOUT, PNP_LAYOUT } from '../src/ui/chip-drawings';
+import { BLOCK_LAYOUTS, NETWORK_LAYOUT, transistorLayout } from '../src/ui/chip-drawings';
 import { GATES_WIDTH, type BlockLayout } from '../src/ui/gates';
 import { CHIP_SYMBOLS } from '../src/ui/pictures';
 
@@ -65,8 +65,8 @@ describe('the drawing of what’s inside a part', () => {
   });
 
   it('has a wire to every leg of a transistor and a resistor network', () => {
-    expect(wired(NPN_LAYOUT, 3, true)).toEqual([1, 2, 3]);
-    expect(wired(PNP_LAYOUT, 3, true)).toEqual([1, 2, 3]);
+    for (const def of PART_LIST)
+      if (def.kind === 'transistor') expect(wired(transistorLayout(def), 3, true), def.id).toEqual([1, 2, 3]);
     expect(wired(NETWORK_LAYOUT, 9, true)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 

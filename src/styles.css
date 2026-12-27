@@ -714,7 +714,8 @@ kbd {
 /* ---------- work area ---------- */
 /* The desk always fills the whole work area. The parts panel, the Code panel and the dock float over
    it, so opening, closing or resizing them never moves or resizes the view.
-   --pw: how much of the right side a panel covers; --dh: how tall the dock is. */
+   --pw: how much of the right side a panel covers; --lw: how much of the left a lesson does; --dh: how tall the
+   dock is. */
 .work {
   position: relative;
   display: grid;
@@ -722,6 +723,7 @@ kbd {
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   --pw: 296px;
+  --lw: 0px;
   --dh: 0px;
 }
 .work > * {
@@ -759,7 +761,7 @@ kbd {
 }
 .empty {
   position: absolute;
-  left: 0;
+  left: var(--lw, 0px);
   right: var(--pw);
   top: 44%;
   margin: 0;
@@ -793,12 +795,15 @@ kbd {
 .empty > * {
   pointer-events: auto;
 }
-#open-examples {
+#open-examples,
+.empty a {
+  color: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-color: var(--line-2);
 }
 #open-examples:hover,
+.empty a:hover,
 #open-examples[aria-expanded='true'] {
   text-decoration-color: var(--ink);
 }
@@ -836,22 +841,64 @@ kbd {
   justify-items: start;
   z-index: 10;
 }
-/* the little desk in the corner: which way it's seen from */
+/* what the wires' colours mean, beside those buttons while the electricity shows */
+.volt-key {
+  position: absolute;
+  left: max(52px, var(--lw, 0px));
+  top: 12px;
+  width: 196px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  /* over the notes on the board; the schematic goes over it, but not over the buttons */
+  z-index: 9;
+}
+.volt-key[hidden] {
+  display: none;
+}
+.volt-key .scale {
+  display: flex;
+  gap: 2px;
+}
+.volt-key .scale i {
+  flex: 1;
+  height: 8px;
+  border-radius: 2px;
+}
+.volt-key .marks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font: 400 12px/16px var(--mono);
+}
+.volt-key .floating {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+.volt-key .floating i {
+  width: 20px;
+  height: 8px;
+  border-radius: 2px;
+}
+/* the little desk in the corner: which way it's seen from. This is the room for it, from the camera buttons on. */
 .gizmo {
   position: absolute;
+  left: max(48px, var(--lw, 0px));
   right: calc(var(--pw) + 12px);
   top: 12px;
-  width: 84px;
   height: 84px;
-  border-radius: 50%;
   z-index: 6;
-  cursor: grab;
-  touch-action: none;
+  container-type: inline-size;
+  pointer-events: none;
   transition:
-    background-color 0.12s var(--ease),
     right 0.16s var(--ease),
-    opacity 0.2s var(--ease),
-    visibility 0.2s;
+    top 0.16s var(--ease);
 }
 /* Beside the card while there is one, as they have the same corner. */
 .desk:has(.card.open) .gizmo {
@@ -863,12 +910,48 @@ kbd {
 .desk:has(.card.xwide.open) .gizmo {
   right: calc(var(--pw) + 412px);
 }
-.gizmo:hover,
-.gizmo.turning {
+/* Folded, the card gives the corner back: 8 px under its chip, which is 39 px tall. */
+.desk:has(.card.mini.open) .gizmo {
+  right: calc(var(--pw) + 12px);
+  top: 59px;
+}
+/* As long as the card takes to fold, or the Code panel to open. */
+.coding .gizmo {
+  transition-duration: 0.22s;
+}
+.desk:has(.card.refolding) .gizmo {
+  transition-duration: 0.28s;
+}
+.code-sizing .gizmo {
+  transition: none;
+}
+.gizmo .ball {
+  position: absolute;
+  right: 0;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+  transition:
+    background-color 0.12s var(--ease),
+    opacity 0.2s var(--ease),
+    visibility 0.2s;
+}
+/* A narrow window has no room for it beside an open card. */
+@container (width < 84px) {
+  .gizmo .ball {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+.gizmo .ball:hover,
+.gizmo .ball.turning {
   background: rgba(31, 29, 26, 0.07);
 }
-.gizmo.turning,
-.gizmo.turning button {
+.gizmo .ball.turning,
+.gizmo .ball.turning button {
   cursor: grabbing;
 }
 .gizmo canvas {
@@ -908,7 +991,7 @@ kbd {
   color: #fff;
 }
 /* gone in 2D, where nothing turns */
-.gizmo[inert] {
+.gizmo[inert] .ball {
   opacity: 0;
   visibility: hidden;
 }
@@ -1234,6 +1317,9 @@ select[data-dd] {
 .pair .inp {
   flex: 1;
   min-width: 0;
+}
+.pair .inp:disabled {
+  color: var(--ink-3);
 }
 .pair .sel {
   width: 72px;
@@ -1913,7 +1999,7 @@ a.primary {
 /* ---------- hint: what's in progress, and Esc to cancel it ---------- */
 .hint {
   position: absolute;
-  left: calc((100% - var(--pw)) / 2);
+  left: calc((100% - var(--pw) + var(--lw, 0px)) / 2);
   bottom: calc(var(--dh) + 16px);
   transform: translateX(-50%);
   background: var(--ink);
@@ -1949,10 +2035,12 @@ a.primary {
 /* a short message: after a keyboard toggle, or what something just did */
 .toast {
   position: absolute;
-  left: calc((100% - var(--pw)) / 2);
+  /* In the middle of what's free: beside an open card, not behind it. */
+  left: calc((100% - var(--pw) + var(--lw, 0px) - var(--beside, 0px)) / 2);
   top: 12px;
   transform: translate(-50%, -6px);
-  max-width: min(560px, calc(100% - var(--pw) - 120px));
+  width: max-content;
+  max-width: min(560px, max(200px, 100% - var(--pw) - var(--lw, 0px) - 120px - var(--beside, 0px)));
   background: var(--ink);
   color: #fff;
   padding: 6px 12px;
@@ -1968,6 +2056,18 @@ a.primary {
 .toast.show {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+@media (width > 760px) {
+  .desk:has(.card.open) .toast {
+    --beside: 268px;
+  }
+  .desk:has(.card.wide.open) .toast {
+    --beside: 368px;
+  }
+  .desk:has(.card.xwide.open) .toast {
+    --beside: 400px;
+  }
 }
 
 /* ---------- parts panel ---------- */
@@ -2129,6 +2229,63 @@ a.primary {
   color: var(--ink-3);
   max-width: 100%;
   text-wrap: balance;
+}
+/* What's on the desk: a line each, its name as on the schematic, what it is and its value. */
+#dlist {
+  position: relative;
+  padding-top: 8px;
+  /* It keeps its own place as lines come and go (desk-list.ts). */
+  overflow-anchor: none;
+}
+#dlist h3 {
+  margin: 12px 8px 4px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+.dline {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  text-align: left;
+  line-height: 18px;
+}
+.dline:hover,
+.dline:focus-visible {
+  background: var(--raised);
+}
+/* Quieter than a tile's: a whole group can be selected at once. */
+.dline.on {
+  background: var(--card);
+  border-color: var(--line-2);
+}
+.dline .r {
+  font: 400 12px/18px var(--mono);
+  color: var(--ink-2);
+}
+.dline .v {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.dline .p {
+  grid-column: 2 / -1;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+.dline .p > span {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+.dline .p .ic {
+  flex: none;
+  margin-top: 1px;
 }
 .none {
   padding: 32px 12px;
@@ -2685,7 +2842,8 @@ a.primary {
 @media (prefers-reduced-motion: reduce) {
   .codep,
   .coding .parts,
-  .coding:not(.code-sizing) :is(.card, .dock) {
+  .coding:not(.code-sizing) :is(.card, .dock),
+  .gizmo {
     transition: none;
   }
   .card .hd .cfold .ic {
@@ -2856,6 +3014,10 @@ a.primary {
   margin: 18px 0 6px;
   font-size: 17px;
   font-weight: 500;
+}
+.boot .acts {
+  display: flex;
+  gap: 8px;
 }
 .boot p {
   margin: 0 0 16px;
@@ -3082,7 +3244,7 @@ a.primary {
 }
 .phone .hint,
 .phone .probs {
-  bottom: calc(var(--ch, 0px) + 12px);
+  bottom: calc(var(--dh) + var(--ch, 0px) + 12px);
 }
 .phone .hint kbd {
   display: none;
@@ -3093,7 +3255,7 @@ a.primary {
   left: auto;
   top: auto;
   right: 10px;
-  bottom: calc(var(--ch, 0px) + 12px);
+  bottom: calc(var(--dh) + var(--ch, 0px) + 12px);
   flex-direction: column;
   border-radius: var(--r-card);
 }
@@ -3127,6 +3289,7 @@ a.primary {
   border-left: 0;
 }
 .phone .hint {
+  width: max-content;
   max-width: calc(100% - 16px);
   white-space: normal;
 }
@@ -3152,6 +3315,9 @@ a.primary {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
+.phone .volt-key {
+  left: 64px;
+}
 .phone .camera button {
   width: 44px;
   height: 44px;
@@ -3164,7 +3330,7 @@ a.primary {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: calc(var(--ch, 0px) + 12px);
+  bottom: calc(var(--dh) + var(--ch, 0px) + 12px);
   height: 46px;
   z-index: 24;
   border-radius: var(--r-card);
@@ -3175,7 +3341,7 @@ a.primary {
 }
 .phone .running .work:not(.tasking) .selbar,
 .phone .running .work:not(.tasking) .probs {
-  bottom: calc(var(--ch, 0px) + 66px);
+  bottom: calc(var(--dh) + var(--ch, 0px) + 66px);
 }
 .phone .desk > .grp.run > * {
   height: 100%;
@@ -3222,7 +3388,8 @@ a.primary {
   bottom: calc(100% + 6px);
 }
 /* Held sideways there's little height: shorter bars, no labels under the tools, taller sheets. */
-@media (orientation: landscape) {
+/* A phone on its side: hardly any height. A window that's only wider than it's tall has room for the names. */
+@media (orientation: landscape) and (max-height: 500px) {
   .phone .app {
     grid-template-rows: 40px minmax(0, 1fr) auto;
   }
@@ -3703,8 +3870,12 @@ a.primary {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 12px 0 64px;
+  /* Clear of the camera buttons, and of a lesson beside them. */
+  padding: 12px 12px 0 max(64px, var(--lw, 0px));
   pointer-events: none;
+}
+.schem:not(.schem-full) .schem-page {
+  margin-left: var(--lw, 0px);
 }
 .schem.schem-full .schem-bar {
   padding-left: 12px;

@@ -162,8 +162,8 @@ export class Editor {
     this.view = new EditorView({ parent });
   }
 
-  /** Puts code in it, with an undo history of its own. */
-  load(text: string, language: Language): void {
+  /** Puts code in it, with an undo history of its own; or only to read, find things in and copy from. */
+  load(text: string, language: Language, readOnly = false): void {
     this.view.setState(
       EditorState.create({
         doc: text,
@@ -182,7 +182,9 @@ export class Editor {
           indentUnit.of(' '.repeat(language.indent)),
           EditorState.tabSize.of(8),
           problemLines,
-          EditorView.contentAttributes.of({ 'aria-label': 'Code' }),
+          EditorView.contentAttributes.of({ 'aria-label': 'Code', ...(readOnly ? { tabindex: '0' } : {}) }),
+          // Not being editable keeps a tablet's keyboard down.
+          readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [],
           EditorState.transactionFilter.of((tr) => {
             if (!tr.docChanged || tr.newDoc.length <= this.max || tr.newDoc.length <= tr.startState.doc.length)
               return tr;

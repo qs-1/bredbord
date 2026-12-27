@@ -16,7 +16,14 @@ function view3D(): View {
     ...{ key: new THREE.DirectionalLight(), hemi: new THREE.HemisphereLight(), background: new THREE.Color() },
     ...{ desk: null, grounding: null, lamp: 1, turned: 0, turning: null, flat: false, tween: null, glide: null },
     ...{ modeListeners: new Set(), turnListeners: new Set(), cameraListeners: new Set() },
-    ...{ wheelZooms: true, coveredRight: () => 0, coveredBottom: () => 0, picture: () => 'a picture' },
+    ...{
+      wheelZooms: true,
+      coveredRight: () => 0,
+      coveredBottom: () => 0,
+      coveredLeft: () => 0,
+      coveredTop: () => 0,
+      picture: () => 'a picture',
+    },
   };
   Object.assign(view, parts);
   controls.addEventListener('change', () => (view as unknown as { syncProjection(): void }).syncProjection());
