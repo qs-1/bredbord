@@ -18,6 +18,7 @@
 import { emptyDoc, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
 import { dropCopied } from './copied';
+import { PICTURE } from '../view/picture';
 import { dropPicture, keepPicture, readPicture } from './pictures';
 
 /** Who can open a circuit: its owner only, anyone with its link, or everyone (in Community). */
@@ -40,6 +41,8 @@ export interface CircuitInfo {
   picture?: number;
   /** The `picture` last sent up to the account. */
   pictureUp?: number;
+  /** How wide this browser's picture is, in pixels. Not there for one from when they were 480. */
+  pictureWidth?: number;
   /** Remixed from someone's shared circuit: its id in the account, so the maker is credited. */
   remixOf?: string | null;
   /** It's a remix, also when what it was made from is gone. */
@@ -499,6 +502,7 @@ export async function duplicateCircuit(id: string): Promise<CircuitInfo | null> 
       copy.id,
       {
         picture: from.picture! >= from.changed ? Date.now() : copy.changed - 1,
+        pictureWidth: from.pictureWidth,
         ...(from.pictureCustom ? { pictureCustom: true } : {}),
       },
       false,
@@ -667,12 +671,17 @@ export function deleteForever(id: string): void {
  * Its picture, kept in this browser: taken from above by the desk, or framed by hand (`custom`, kept
  * until it's framed again or reset). `sent`: the account has it already.
  */
-export async function setLocalPicture(id: string, jpeg: string, custom = false, sent = false): Promise<void> {
-  if (!(await keepPicture(id, jpeg)) || !getCircuit(id)) return;
+export async function setLocalPicture(id: string, picture: string, custom = false, sent = false): Promise<void> {
+  if (!(await keepPicture(id, picture)) || !getCircuit(id)) return;
   const at = Date.now();
   changeCircuit(
     id,
-    { picture: at, ...(custom ? { pictureCustom: true } : {}), ...(sent ? { pictureUp: at } : {}) },
+    {
+      picture: at,
+      pictureWidth: PICTURE.width,
+      ...(custom ? { pictureCustom: true } : {}),
+      ...(sent ? { pictureUp: at } : {}),
+    },
     false,
   );
 }

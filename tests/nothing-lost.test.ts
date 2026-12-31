@@ -576,6 +576,18 @@ describe('a picture framed by hand', () => {
   });
 });
 
+it('a circuit has one picture in the account, a WebP or a JPEG, and none once it’s deleted', async () => {
+  const mine = circuits.addCircuit(board('w1'))!;
+  await sync.syncNow();
+  for (const type of ['image/jpeg', 'image/webp']) {
+    await sync.setPicture(mine.id, `data:${type};base64,AAAA`);
+    expect([...account.pictures]).toEqual([[`me/${account.rows[0].id}.jpg`, type]]);
+  }
+  circuits.deleteCircuit(mine.id);
+  await sync.syncNow();
+  expect(account.pictures.size).toBe(0);
+});
+
 describe('a sign-in that has run out', () => {
   it('takes nothing for deleted', async () => {
     const mine = circuits.addCircuit(board('w1'))!;

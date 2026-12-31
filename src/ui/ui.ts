@@ -54,6 +54,7 @@ import { emptyDoc, WIRE_COLORS, type CircuitDoc } from '../engine/circuit';
 import { readDoc } from '../engine/document';
 import { codeFromSearch } from '../community/links';
 import { PARTS } from '../engine/parts';
+import { PICTURE } from '../view/picture';
 import type { View } from '../view/view';
 import type { WireStyle } from '../view/wires';
 import { earlyAccount, earlyLibrary } from './early';
@@ -628,8 +629,8 @@ export class UI {
 
   /**
    * The picture of the desk's circuit for My circuits (and the account), if it changed since the last
-   * one: always from straight above with the boards framed, never whatever the view happens to be. One
-   * framed by hand stays until it's reset.
+   * one, or that one is from when they were small: always from straight above with the boards framed, never
+   * whatever the view happens to be. One framed by hand stays until it's reset.
    */
   private takePicture(): void {
     window.clearTimeout(this.pictureTimer);
@@ -639,7 +640,7 @@ export class UI {
       return;
     // One that can't all be shown keeps the picture it has.
     if (!isWhole(id)) return;
-    if (c.picture && c.picture >= c.changed) return;
+    if (c.picture && c.picture >= c.changed && c.pictureWidth === PICTURE.width) return;
     void setLocalPicture(
       id,
       this.seeing.aside(() => this.view.pictureAbove(() => this.sync.boardsBox())),

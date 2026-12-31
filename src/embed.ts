@@ -343,7 +343,7 @@ export type FromDesk =
   | { type: 'list'; lines: Pick<DeskLine, 'section' | 'ref' | 'name' | 'value' | 'problems'>[] }
   /** The circuit just changed by the user's hand; the app may give a light vibration. */
   | { type: 'bump' }
-  /** The picture asked for, with which kind it is. */
+  /** The picture asked for, with which kind it is. In `jpeg`, as it was called when it always was one: a data URL. */
   | { type: 'picture'; jpeg: string; view: 'top' | 'current' }
   /** Something to say in passing, for so long if it matters. */
   | { type: 'toast'; text: string; ms?: number }

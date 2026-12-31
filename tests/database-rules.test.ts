@@ -4,6 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MOST_BYTES } from '../src/view/picture';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
@@ -124,6 +125,13 @@ describe('the database', () => {
     expect(await as(ANN, big(1))).toEqual(DONE);
     const tags = `insert into public.circuits (title, doc, visibility, tags) values ('x', '{}', 'private', array[repeat('a', 5000)])`;
     expect(await as(BOB, tags)).toMatch(/circuits_tags_size/);
+  });
+
+  it('takes a circuit’s picture as WebP, and as JPEG from older apps and Safari', async () => {
+    const { rows } = await db.query('select id, public, file_size_limit, allowed_mime_types from storage.buckets');
+    expect(rows).toEqual([
+      { id: 'pictures', public: true, file_size_limit: MOST_BYTES, allowed_mime_types: ['image/webp', 'image/jpeg'] },
+    ]);
   });
 
   it('has so much room for each account’s pictures', async () => {

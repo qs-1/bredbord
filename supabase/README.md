@@ -15,7 +15,8 @@ function, inside Supabase. It is never put in the app, the website, this repo or
    `20261118100000_private_circuits.sql` (every circuit kept in its owner's account, private ones too), then
    `20261118200000_names_with_spaces.sql` (names may have spaces), then
    `20261120100000_custom_circuit_pictures.sql` (keeps custom preview behavior in step across devices), then
-   `20261227100000_account_limits.sql` (room for each account, blocked accounts, names nobody can take).
+   `20261227100000_account_limits.sql` (room for each account, blocked accounts, names nobody can take), then
+   `20261231100000_webp_pictures.sql` (pictures can be WebP).
 2. **Check the rules from outside.** From the main project:
    ```bash
    node scripts/check-supabase.mjs
@@ -77,7 +78,7 @@ and `VITE_GOOGLE_CLIENT_ID`.
 | Report                              | no                 | 20 a day                        | read and handle |
 | Keep                                | no                 | 200 new a day, 2000 or 25 MB    |                 |
 | Share                               | no                 | 30 a day, 500 in all, 1 MB each |                 |
-| Pictures                            | read by address    | JPEG, 256 KB each, 100 MB       |                 |
+| Pictures                            | read by address    | WebP or JPEG, 256 KB each, 100 MB |                 |
 | Block an account                    | no                 | no                              | yes             |
 
 A blocked account keeps its own circuits, but can't share, like, report or put up pictures, and a new account with the same

@@ -29,7 +29,7 @@ export interface Preview {
   title: string;
   maker: string | null;
   description: string;
-  /** Its picture's address, 480 by 360; null without one. */
+  /** Its picture's address; null without one. */
   picture: string | null;
 }
 
@@ -53,9 +53,10 @@ export function withPreview(html: string, p: Preview, address: string): string {
   if (p.picture)
     tags.push(
       tag('property', 'og:image', p.picture),
-      tag('property', 'og:image:type', 'image/jpeg'),
-      tag('property', 'og:image:width', '480'),
-      tag('property', 'og:image:height', '360'),
+      // As pictures are taken now (src/view/picture.ts). One from before is smaller, in the same shape. Some are WebP
+      // and some JPEG, which the picture's own answer says, so no type is given here.
+      tag('property', 'og:image:width', '1200'),
+      tag('property', 'og:image:height', '900'),
       tag('property', 'og:image:alt', p.title),
     );
   return html

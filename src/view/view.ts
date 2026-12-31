@@ -11,6 +11,7 @@ import { Grounding, GROUNDING, groundUniforms } from './grounding';
 import { holeFlat, setHoleDepth } from './holes';
 import { BOARD_LAYER, Lens } from './lens';
 import { LIGHT_DIRECTION } from './materials';
+import { PICTURE, pictureFile } from './picture';
 import { disposeStudio, studio } from './studio';
 import { setTextureLimits } from './textures';
 import { meet } from './warm';
@@ -60,6 +61,9 @@ const LAMP_FAR = 800;
 /** Moving frames timed before the view is called slow, and how long the middle one of them has to take, ms. */
 const SLOW_FRAMES = 50;
 const SLOW_MS = 42;
+
+/** The most pixels the view is drawn across or up for a circuit's picture, unless the screen has more. */
+const MOST_ACROSS = 4096;
 
 /**
  * How the view is set up. The workbench takes the defaults; the landing page draws the board on a
@@ -387,9 +391,14 @@ export class View {
 
   /** The view as it is now, drawn afresh so the canvas can be copied from (for a circuit's picture). */
   snapshot(): HTMLCanvasElement {
-    // Pictures are taken at full detail even on Low graphics, then the view goes back to how it was.
+    // Pictures are taken at full detail even on Low graphics, then the view goes back to how it was. In a small
+    // window or on a phone that's more detail than the screen has, so that the picture isn't a small one made larger.
     const ratio = this.renderer.getPixelRatio();
-    const full = Math.min(window.devicePixelRatio, 2);
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const sharp = PICTURE.width / Math.min(w, (h * PICTURE.width) / PICTURE.height);
+    const screen = Math.min(window.devicePixelRatio, 2);
+    // Out of sight there's no size to go by.
+    const full = w && h ? Math.max(screen, Math.min(sharp, MOST_ACROSS / Math.max(w, h))) : screen;
     if (ratio < full) this.renderer.setPixelRatio(full);
     // Never of things halfway over between 2D and 3D.
     this.turnTo(1);
@@ -409,19 +418,20 @@ export class View {
     return this.canvas;
   }
 
-  /** A small JPEG of the middle of the view (480 by 360), as a circuit's picture. */
+  /** The middle of the view as a circuit's picture: a WebP or a JPEG, as a data URL (see picture.ts). */
   picture(): string {
     const from = this.snapshot();
-    const w = 480;
-    const h = 360;
+    const { width: w, height: h } = PICTURE;
     const out = document.createElement('canvas');
     out.width = w;
     out.height = h;
     const scale = Math.max(w / from.width, h / from.height);
     const sw = w / scale;
     const sh = h / scale;
-    out.getContext('2d')!.drawImage(from, (from.width - sw) / 2, (from.height - sh) / 2, sw, sh, 0, 0, w, h);
-    return out.toDataURL('image/jpeg', 0.8);
+    const g = out.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(from, (from.width - sw) / 2, (from.height - sh) / 2, sw, sh, 0, 0, w, h);
+    return pictureFile(out);
   }
 
   /**
