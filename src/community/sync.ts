@@ -62,9 +62,17 @@ class NoRoom extends Error {}
 /** This browser has a picture of it the account hasn't got yet (one framed by hand goes up as it's set). */
 const pictureToSend = (c: CircuitInfo): boolean => !c.pictureCustom && !!c.picture && c.picture !== c.pictureUp;
 
-async function jpegBlob(dataUrl: string): Promise<Blob> {
-  return (await fetch(dataUrl)).blob();
+/** A picture's bytes and what kind they are, a WebP or a JPEG: the account keeps it as that. */
+async function fileOf(dataUrl: string): Promise<{ file: Blob; contentType: string }> {
+  const file = await (await fetch(dataUrl)).blob();
+  return { file, contentType: file.type };
 }
+
+/**
+ * Where a circuit's picture is in the account. The name ends in .jpg for a WebP too: phones with an older app put a JPEG
+ * there and delete that name, so there's always one picture of a circuit and never one left behind.
+ */
+const picturePath = (owner: string, remoteId: string): string => `${owner}/${remoteId}.jpg`;
 
 /**
  * Saves one circuit to the account, and its picture if this browser has a newer one. Throws with the
@@ -182,13 +190,12 @@ async function sendPicture(
   uid: string,
   synced: string,
 ): Promise<void> {
-  const jpeg = await readPicture(id);
-  if (!jpeg || !info.picture) return;
+  const picture = await readPicture(id);
+  if (!picture || !info.picture) return;
   const sb = await need();
-  const path = `${uid}/${remoteId}.jpg`;
-  const up = await sb.storage
-    .from('pictures')
-    .upload(path, await jpegBlob(jpeg), { contentType: 'image/jpeg', upsert: true });
+  const path = picturePath(uid, remoteId);
+  const { file, contentType } = await fileOf(picture);
+  const up = await sb.storage.from('pictures').upload(path, file, { contentType, upsert: true });
   if (up.error) return;
   const write = (fields: Record<string, unknown>) => {
     const q = sb.from('circuits').update(fields).eq('id', remoteId);
@@ -202,23 +209,23 @@ async function sendPicture(
 }
 
 /**
- * A circuit's picture, framed by hand on the desk (`jpeg`), kept in the account until it's set again;
+ * A circuit's picture, framed by hand on the desk (`picture`), kept in the account until it's set again;
  * or, with null, back to the automatic one from above, taken the next time it's saved.
  */
-export const setPicture = (id: string, jpeg: string | null): Promise<void> =>
-  oneTabAtATime(() => setPictureNow(id, jpeg));
+export const setPicture = (id: string, picture: string | null): Promise<void> =>
+  oneTabAtATime(() => setPictureNow(id, picture));
 
-async function setPictureNow(id: string, jpeg: string | null): Promise<void> {
+async function setPictureNow(id: string, picture: string | null): Promise<void> {
   const me = signedIn();
   if (!me) throw new Error('Sign in first');
-  if (!jpeg) {
+  if (!picture) {
     // Back to the automatic picture: the desk takes it the next time the circuit is open there.
     dropPicture(id);
     changeCircuit(id, { pictureCustom: false, picture: undefined, pictureUp: undefined });
     return pushOne(id);
   }
   const sb = await need();
-  const jpg = await jpegBlob(jpeg);
+  const { file, contentType } = await fileOf(picture);
   // Over the row as this browser last saw it. If another device has changed the circuit since, that comes
   // down first: its version mustn't be taken for seen just because the picture went over it.
   for (let tries = 0; ; tries++) {
@@ -230,8 +237,8 @@ async function setPictureNow(id: string, jpeg: string | null): Promise<void> {
       else await pull(me.uid);
       continue;
     }
-    const path = `${me.uid}/${remote.id}.jpg`;
-    const up = await sb.storage.from('pictures').upload(path, jpg, { contentType: 'image/jpeg', upsert: true });
+    const path = picturePath(me.uid, remote.id);
+    const up = await sb.storage.from('pictures').upload(path, file, { contentType, upsert: true });
     if (up.error) throw new Error(up.error.message);
     const { data, error } = await sb
       .from('circuits')
@@ -247,7 +254,7 @@ async function setPictureNow(id: string, jpeg: string | null): Promise<void> {
     if (info.dirty) await pushOne(id);
     else await pull(me.uid);
   }
-  await setLocalPicture(id, jpeg, true, true);
+  await setLocalPicture(id, picture, true, true);
 }
 
 async function flushGone(uid: string): Promise<void> {
@@ -261,7 +268,7 @@ async function flushGone(uid: string): Promise<void> {
     }
     const { error } = await sb.from('circuits').delete().eq('id', g.id);
     if (error) left.push(g);
-    else await sb.storage.from('pictures').remove([`${g.owner}/${g.id}.jpg`]);
+    else await sb.storage.from('pictures').remove([picturePath(g.owner, g.id)]);
   }
   if (left.length !== gone.length) setGone(left);
 }

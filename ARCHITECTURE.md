@@ -480,12 +480,13 @@ A circuit row has a visibility: `private` (only its owner can read it), `link` (
 link code, through `circuit_by_link`) or `public` (in Community). The phone keeps every circuit of
 a signed-in account in that account, private ones too, so signing in elsewhere brings them back:
 changes go up a few seconds after they're made, and the account's copies come down on sign-in and
-when the app returns to the front. Pictures are JPEGs in a public storage
-bucket, each person writing only their own folder. On the website, a shared circuit open on the desk
+when the app returns to the front. Pictures are 1200 by 900 (`src/view/picture.ts`), WebP or, from Safari, which can't
+make that, JPEG. They're in a public storage bucket, each person writing only their own folder, and each circuit's has
+one name, which ends in .jpg for both kinds: its content type says which it is. On the website, a shared circuit open on the desk
 gets a picture in 2D, with everything on it framed and the bench tools face up, each time a change of it is
 saved (`View.pictureAbove`). A picture framed by hand in the app (`picture_custom`) is never replaced; a
 shared circuit not opened on the desk since keeps whatever picture it had (or the drawing of its
-biggest part).
+biggest part). One from when pictures were 480 by 360 is taken again the next time its owner has the circuit on the desk.
 
 ### On the website
 

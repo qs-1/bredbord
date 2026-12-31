@@ -108,8 +108,20 @@ export class FakeAccount {
     getSession: async () => ({ data: { session: this.signedIn ? { user: { id: 'me' } } : null } }),
   };
 
+  /** The pictures it has: what kind it was told each is, by name. */
+  readonly pictures = new Map<string, string>();
   storage = {
-    from: () => ({ upload: async () => ({ error: null }), remove: async () => ({}) }),
+    from: () => ({
+      upload: async (name: string, file: Blob, { contentType }: { contentType: string }) => {
+        if (file.type !== contentType) throw new Error(`A ${file.type} sent as a ${contentType}`);
+        this.pictures.set(name, contentType);
+        return { error: null };
+      },
+      remove: async (names: string[]) => {
+        for (const n of names) this.pictures.delete(n);
+        return {};
+      },
+    }),
   };
 }
 

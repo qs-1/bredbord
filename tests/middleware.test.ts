@@ -51,6 +51,9 @@ describe('link previews', () => {
       'content="https://db.test/storage/v1/object/public/pictures/me/one.jpg?v=2026-12-22T10%3A00%3A00%2B00%3A00"',
     );
     expect(html).toContain('content="summary_large_image"');
+    // Some pictures are WebP and some JPEG, so it doesn't say which.
+    expect(html).toContain('<meta property="og:image:width" content="1200" />');
+    expect(html).not.toContain('og:image:type');
     expect(html).not.toContain('A circuit on Bredbord');
     // Still out of search engines, still the page itself, and the circuit's document isn't asked for.
     expect(html).toContain('noindex');

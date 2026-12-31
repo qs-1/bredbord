@@ -1,5 +1,5 @@
-// Each circuit's picture, kept in this browser as the phone keeps its own: a JPEG of the boards from
-// straight above, taken by the desk a few seconds after the circuit changes (or one framed by hand).
+// Each circuit's picture, kept in this browser as the phone keeps its own: a WebP of the boards from
+// straight above (a JPEG in Safari), taken by the desk a few seconds after the circuit changes (or one framed by hand).
 // My circuits and Edit show it, and signed in it goes up to the account (community/sync.ts). Kept in
 // IndexedDB, not localStorage, which a few dozen pictures would fill. A circuit's `picture` (in
 // circuits.ts) says when its picture was taken; without it, there's none here yet.
